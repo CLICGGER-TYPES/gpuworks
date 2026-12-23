@@ -479,6 +479,16 @@
       }
     }
   },
+  "logExport": {
+    "action": "Export logs",
+    "contents": "Instance, node and server logs since this startup began, with the related records",
+    "adminOnly": "Administrators only",
+    "wait": "Collecting logs to download, also kept in Settings → Diagnostics",
+    "ready": "Logs exported",
+    "missing": "{{count}} not collected, see manifest.json",
+    "again": "Download again",
+    "failed": "Log export failed"
+  },
   "instance": {
     "field": {
       "instance": "Instance ID",
@@ -692,6 +702,8 @@
     "hostMemory": "host memory",
     "selectedGpu": "Scheduled GPUs",
     "followLogs": "Follow latest logs",
+    "fullscreen": "Full screen",
+    "exitFullscreen": "Exit full screen",
     "logsHistoryHint": "Showing persisted logs in the selected range (timestamps are server arrival times).",
     "logsTruncated": "More than {{count}} log lines fall in this range; showing the newest {{count}}. Narrow the range or search by keyword on the Logs page.",
     "noLogsInRange": "No logs in the selected range",

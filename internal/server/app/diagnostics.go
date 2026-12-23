@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/debuglog"
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
@@ -30,7 +31,7 @@ import (
 // within the term that leads when it is asked for, reads its records through
 // it, so its reads end with the term (GWKS-1024). The checks of a request
 // made before anything starts read st.
-func newDiagnostics(cfg Config, st, term *store.Store, h *hub.Hub, obs *observability, px *proxy.Proxy, peers *diagnostics.PeerRouter, log *slog.Logger) api.Diagnostics {
+func newDiagnostics(cfg Config, st, term *store.Store, h *hub.Hub, prep deployment.ModelPreparation, obs *observability, px *proxy.Proxy, peers *diagnostics.PeerRouter, log *slog.Logger) api.Diagnostics {
 	if cfg.DebugLog == nil {
 		return nil
 	}
@@ -42,7 +43,8 @@ func newDiagnostics(cfg Config, st, term *store.Store, h *hub.Hub, obs *observab
 		OpenNode: func(ctx context.Context, uuid string, sessions []string) (io.ReadCloser, error) {
 			return h.OpenDiagnosticsRead(ctx, uuid, sessions)
 		},
-		Logs: obs.Logs(), UX: obs.UX(), LogFile: cfg.LogFile, DataDir: cfg.DataDir, BackupsDir: installBackupsDir(cfg),
+		PreparationNodes: deployment.NewStoreRows(term, prep).PreparationNodeUUIDs,
+		Logs:             obs.Logs(), UX: obs.UX(), LogFile: cfg.LogFile, DataDir: cfg.DataDir, BackupsDir: installBackupsDir(cfg),
 	})
 	if members := newClusterDiagnostics(cfg); members != nil {
 		// A control-plane cluster member's collection covers every member,

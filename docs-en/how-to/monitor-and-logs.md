@@ -170,6 +170,11 @@ For API access, use `GET /api/v1/monitor/deployments/{id}/requests`, `GET /api/v
 
 Open instance details on the deployments page. Events (state changes, scheduling results, and errors) and logs appear in a single timeline. Live logs appear while the instance is running. After the container exits, persisted logs appear; you can also select a historical time range to review. Instances and logs are retained after startup failures. Check errors here before changing parameters and retrying.
 
+Two actions are at the top right of the log:
+
+- **Full screen**: the log fills the screen, which makes a long stack trace easier to read; a live log is not interrupted, and Esc leaves it.
+- **Export logs** (administrators): collects the logs and records since this startup began and downloads them when ready. A deployment without instances can be exported too. For what the archive holds and how to read it, see [Instance Startup Failure](troubleshooting.md#实例启动失败反复重启或-oom).
+
 ## 4. Search on the Logs Page
 
 After identifying a time range and instance ID in instance details, open **Logs** in the sidebar to search historical records. You can also query node, agent, and server logs here.
@@ -261,7 +266,7 @@ For startup methods without automatic injection, reasons multi-GPU logs may stil
 
 <!-- translation-source-sha256: 7d5e2242c0ef91ec54ea427f20d7ba12e20e07cfaa81e7b560b10e8211a2476e ### Missing Requests or Data -->
 
-<!-- translation-source-sha256: 20f57df85784d9abef676e890be3828bbb9ee6110699342e44023e5a6e88dcca ## 3. View Instance Events and Live Logs -->
+<!-- translation-source-sha256: 287dc0cb59be9d5161e390d90d6f212c3652d3a476fff8981a8b252054b398a0 ## 3. View Instance Events and Live Logs -->
 
 <!-- translation-source-sha256: d14a1e56807746052a36ac5a0657ad59d647974acb85f756dce8aa2eafc104a1 ## 4. Search on the Logs Page -->
 

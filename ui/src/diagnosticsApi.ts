@@ -80,6 +80,7 @@ export interface DiagnosticsBundle {
   // Why a failed collection failed, when the server knows; error is then
   // its English fallback.
   code?: string;
+  params?: Record<string, unknown>;
   error?: string;
   size_bytes: number;
   items: DiagnosticsBundleItem[];
@@ -110,6 +111,8 @@ export interface DiagnosticsBundleStart {
   deployment_ids?: number[];
   instance_uuids?: string[];
   node_uuids?: string[];
+  /** The server chooses the window, instances and nodes that cover the deployments' startup. */
+  startup?: boolean;
   doctor?: boolean;
 }
 

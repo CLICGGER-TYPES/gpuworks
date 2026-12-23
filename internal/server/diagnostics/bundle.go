@@ -44,6 +44,11 @@ type Sources interface {
 	InstanceNodes(uuids []string) ([]string, error)
 	// DeploymentInstances are the deployments' instances.
 	DeploymentInstances(ids []uint) ([]string, error)
+	// DeploymentStartup is what the records say of a deployment's startup.
+	DeploymentStartup(id uint) (StartupRecords, error)
+	// EventInstances are the instances the deployment's events in the window
+	// name, the latest first and at most limit: the ones removed since too.
+	EventInstances(id uint, from, to time.Time, limit int) ([]StartupInstance, error)
 	// Snapshot is the related records, by document name.
 	Snapshot(ctx context.Context, scope SnapshotScope) (map[string]any, error)
 	// ServerLogFiles are the server's log file and its rotated generations.
@@ -70,6 +75,9 @@ type BundleRequest struct {
 	InstanceUUIDs []string
 	NodeUUIDs     []string
 	RequestedBy   string
+	// Startup chooses the window and the nodes left out, and the instances,
+	// so that the collection covers the deployments' startup (coverStartup).
+	Startup bool
 	// Doctor runs each collected node's diagnosis (up to two minutes).
 	Doctor bool
 }
@@ -199,7 +207,19 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 	if m.sources == nil {
 		return nil, fmt.Errorf("diagnostics collection is not available")
 	}
+	if id, unknown := m.scope.UnknownDeployment(req.DeploymentIDs); unknown {
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such deployment", map[string]any{"id": fmt.Sprint(id)})
+	}
+	if uuid, unknown := m.scope.UnknownNode(req.NodeUUIDs); unknown {
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such node", map[string]any{"id": uuid})
+	}
 	now := m.now()
+	if req.Startup {
+		var err error
+		if req, err = m.coverStartup(req, now); err != nil {
+			return nil, err
+		}
+	}
 	if req.To.IsZero() {
 		req.To = now
 	}
@@ -210,14 +230,8 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "the window must end after it starts and span at most 7 days",
 			map[string]any{"field": "window", "max": int(MaxBundleWindow.Seconds())})
 	}
-	if id, unknown := m.scope.UnknownDeployment(req.DeploymentIDs); unknown {
-		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such deployment", map[string]any{"id": fmt.Sprint(id)})
-	}
-	if uuid, unknown := m.scope.UnknownNode(req.NodeUUIDs); unknown {
-		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such node", map[string]any{"id": uuid})
-	}
 	instances := append([]string(nil), req.InstanceUUIDs...)
-	if len(req.DeploymentIDs) > 0 {
+	if len(req.DeploymentIDs) > 0 && !req.Startup {
 		more, err := m.sources.DeploymentInstances(req.DeploymentIDs)
 		if err != nil {
 			return nil, err

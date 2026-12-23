@@ -259,7 +259,7 @@ export function LogStream({
   const showTruncated = historical && truncated;
 
   return (
-    <div>
+    <div className="deployment-log-stream">
       {showHistoryHint && (
         <Typography.Text type="secondary" style={{ display: "block", fontSize: "var(--font-size-body)", margin: "4px 0" }}>
           {t("instance.logsHistoryHint")}
@@ -277,7 +277,8 @@ export function LogStream({
           padding: 12,
           borderRadius: "var(--radius-md)",
           margin: 0,
-          height: 320,
+          // Full screen gives the log the height that is left (styles.css).
+          height: "var(--log-height, 320px)",
           overflowY: "auto",
           fontFamily: "var(--font-mono, ui-monospace, monospace)",
           fontSize: "var(--font-size-body)",

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -163,6 +164,65 @@ func (r *DiagnosticsRepo) DeploymentInstances(ids []uint) ([]string, error) {
 	return out, nil
 }
 
+// DeploymentStartup is when the deployment was created and the instances it
+// has, each with its node.
+func (r *DiagnosticsRepo) DeploymentStartup(id uint) (diagnostics.StartupRecords, error) {
+	if r == nil || r.st == nil {
+		return diagnostics.StartupRecords{}, errNilDiagnosticsStore
+	}
+	dep, err := r.st.GetDeployment(id)
+	if err != nil {
+		return diagnostics.StartupRecords{}, err
+	}
+	instances, err := r.st.InstancesForDeployment(id)
+	if err != nil {
+		return diagnostics.StartupRecords{}, err
+	}
+	out := diagnostics.StartupRecords{CreatedAt: dep.CreatedAt}
+	for _, inst := range instances {
+		started := diagnostics.StartupInstance{UUID: inst.UUID, State: inst.State, CreatedAt: inst.CreatedAt}
+		if node, err := r.st.NodeByID(inst.NodeID); err == nil {
+			started.NodeUUID = node.UUID
+		}
+		out.Instances = append(out.Instances, started)
+	}
+	return out, nil
+}
+
+// EventInstances are the instances the deployment's events in the window
+// name, the latest first: an instance's events outlive its row.
+func (r *DiagnosticsRepo) EventInstances(id uint, from, to time.Time, limit int) ([]diagnostics.StartupInstance, error) {
+	if r == nil || r.st == nil {
+		return nil, errNilDiagnosticsStore
+	}
+	events, err := r.st.deploymentEventsIn(id, EventWindow{Since: from, Until: to})
+	if err != nil {
+		return nil, err
+	}
+	var out []diagnostics.StartupInstance
+	seen := map[string]bool{}
+	for i := len(events) - 1; i >= 0 && len(out) < limit; i-- {
+		if e := events[i]; e.InstanceUUID != "" && !seen[e.InstanceUUID] {
+			seen[e.InstanceUUID] = true
+			out = append(out, diagnostics.StartupInstance{UUID: e.InstanceUUID, NodeUUID: e.NodeUUID})
+		}
+	}
+	return out, nil
+}
+
+// deploymentEventsIn is the latest snapshotEventsPerScope events of the
+// deployment in the window, oldest first.
+func (s *Store) deploymentEventsIn(id uint, window EventWindow) ([]InstanceEvent, error) {
+	scope, args, empty, err := s.deploymentTimelineScope(id, window)
+	if err != nil || empty {
+		return nil, err
+	}
+	var events []InstanceEvent
+	err = acrossTenants(s.reader()).db.Where(scope, args...).Order("id desc").Limit(snapshotEventsPerScope).Find(&events).Error
+	slices.Reverse(events)
+	return events, err
+}
+
 // SnapshotRecords collects the database documents for a diagnostics bundle
 // snapshot and returns the sorted deployment IDs covered by the scope.
 func (r *DiagnosticsRepo) SnapshotRecords(_ context.Context, scope diagnostics.SnapshotScope) (map[string]any, []uint, error) {
@@ -190,9 +250,6 @@ func (r *DiagnosticsRepo) SnapshotRecords(_ context.Context, scope diagnostics.S
 	docs["instances"] = instances
 	deps := []Deployment{}
 	events := []InstanceEvent{}
-	inWindow := func(e InstanceEvent) bool {
-		return !e.CreatedAt.Before(scope.From) && !e.CreatedAt.After(scope.To)
-	}
 	depIDs := make([]uint, 0, len(deployments))
 	for id := range deployments {
 		depIDs = append(depIDs, id)
@@ -202,20 +259,17 @@ func (r *DiagnosticsRepo) SnapshotRecords(_ context.Context, scope diagnostics.S
 		if dep, err := r.st.GetDeployment(id); err == nil {
 			deps = append(deps, *dep)
 		}
-		rows, err := r.st.DeploymentEvents(id, snapshotEventsPerScope)
+		rows, err := r.st.deploymentEventsIn(id, EventWindow{Since: scope.From, Until: scope.To})
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, e := range rows {
-			if inWindow(e) {
-				events = append(events, e)
-			}
-		}
+		events = append(events, rows...)
 	}
 	docs["deployments"] = deps
 	docs["events"] = events
 
 	images := map[string][]ImageNode{}
+	modelFiles := map[string][]ModelFile{}
 	for _, uuid := range scope.NodeUUIDs {
 		node, err := r.st.NodeByUUID(uuid)
 		if err != nil {
@@ -225,8 +279,16 @@ func (r *DiagnosticsRepo) SnapshotRecords(_ context.Context, scope diagnostics.S
 		if err == nil {
 			images[uuid] = rows
 		}
+		if files, err := r.st.ModelFilesForNode(node.ID); err == nil {
+			modelFiles[uuid] = files
+		}
 	}
 	docs["image_nodes"] = images
+	// A shared storage's rows belong to no node.
+	if files, err := r.st.ModelFilesForNode(0); err == nil {
+		modelFiles["shared"] = files
+	}
+	docs["model_files"] = modelFiles
 	if catalog, err := r.st.ListImages(); err == nil {
 		docs["images"] = catalog
 	}

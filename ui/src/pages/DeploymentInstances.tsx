@@ -12,6 +12,8 @@ import { isModelFileReady } from "../storageTypes";
 import InstancePanel, { type InstanceView } from "./InstancePanel";
 import { distRank, instanceStatusGroups, instanceSummaryState } from "./instanceGroups";
 import { imageMismatch } from "./instanceImage";
+import { StartupLogExportButton, StartupLogExportStatus } from "./StartupLogExport";
+import { useStartupLogExport } from "./useStartupLogExport";
 
 function readyModelAtLaunch(dep: Deployment, inst: Instance) {
   const progress = (dep.model_progress ?? []).filter(row => row.node_uuid === inst.node_uuid);
@@ -33,6 +35,7 @@ export default function DeploymentInstances({ dep, focus, focusStartup, initialV
   const [selectedReplica, setSelectedReplica] = useState<string>();
   const [statusFilter, setStatusFilter] = useState("all");
   const [view, setView] = useState(initialView);
+  const logExport = useStartupLogExport(dep.id);
   const instances = dep.instances ?? [];
   const replicas = deploymentReplicaGroups(dep);
   const selected = instances.find(inst => inst.uuid === selectedUuid);
@@ -148,9 +151,15 @@ export default function DeploymentInstances({ dep, focus, focusStartup, initialV
           previousAttempt={current.previous_attempt}
           rank={distRank(current, instances)}
           imageDiffers={differing.has(current.uuid)}
+          logExport={logExport}
         />
       ) : (
-        <EmptyState kind="deployments" description={t("detail.noInstances")} />
+        <EmptyState kind="deployments" description={t("detail.noInstances")} action={
+          <div className="flex flex-col items-center gap-2">
+            <StartupLogExportButton logExport={logExport} />
+            <StartupLogExportStatus logExport={logExport} />
+          </div>
+        } />
       )}
       </section>
     </section>

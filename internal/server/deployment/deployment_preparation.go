@@ -164,6 +164,22 @@ func (l StoreRows) PreparationNodes(dep *store.Deployment) []uint {
 	return l.preparationNodeIDs(dep, l.Instances(dep.ID))
 }
 
+// PreparationNodeUUIDs is PreparationNodes of the deployment by its id, for
+// a reader outside the deployment views; none for one that is gone.
+func (l StoreRows) PreparationNodeUUIDs(id uint) []string {
+	dep := l.Deployment(id)
+	if dep == nil {
+		return nil
+	}
+	var out []string
+	for _, nodeID := range l.PreparationNodes(dep) {
+		if node := l.Node(nodeID); node != nil {
+			out = append(out, node.UUID)
+		}
+	}
+	return out
+}
+
 func (l *ListRows) PreparationNodes(dep *store.Deployment) []uint {
 	return l.preparationNodeIDs(dep, l.Instances(dep.ID))
 }

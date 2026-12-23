@@ -4,6 +4,7 @@ import type { Dayjs } from "dayjs";
 import dayjs from "dayjs";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { usePortalContainer } from "../lib/portal-container-context";
 import { QUICK_RANGES, TimeRangeSelection, type QuickRangeKey } from "../timeRange";
 
 // A null value means "no explicit window": the live/recent first option that
@@ -28,6 +29,7 @@ const CUSTOM_OPTION = "custom";
 
 export default function TimeRangePicker({ value, onChange, liveLabel, quickRanges, size, deploymentDetail = false, className = "inline-flex items-center gap-2" }: Props) {
   const { t } = useTranslation("deployments");
+  const portalContainer = usePortalContainer();
   // Picking 自定义 only reveals the range picker; the selection is emitted
   // once the user confirms concrete dates there.
   const [draftingCustom, setDraftingCustom] = useState(false);
@@ -72,6 +74,7 @@ export default function TimeRangePicker({ value, onChange, liveLabel, quickRange
         <DatePicker.RangePicker
           size={size}
           showTime
+          getPopupContainer={portalContainer ? () => portalContainer : undefined}
           value={value?.kind === "custom" ? [dayjs(value.startMS), dayjs(value.endMS)] : null}
           onOk={(dates: Array<Dayjs | null>) => {
             if (dates?.[0] && dates?.[1]) {

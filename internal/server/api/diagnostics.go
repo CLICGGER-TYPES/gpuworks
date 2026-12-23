@@ -260,7 +260,7 @@ func (a *apiHandlers) postDiagnosticsBundle(w http.ResponseWriter, r *http.Reque
 	}
 	doctor := req.Doctor == nil || *req.Doctor
 	b, err := a.d.Diagnostics.StartBundle(r.Context(), diagnostics.BundleRequest{From: from, To: to, DeploymentIDs: req.DeploymentIDs,
-		InstanceUUIDs: req.InstanceUUIDs, NodeUUIDs: req.NodeUUIDs, RequestedBy: a.agentUpgradeActor(r), Doctor: doctor})
+		InstanceUUIDs: req.InstanceUUIDs, NodeUUIDs: req.NodeUUIDs, Startup: req.Startup, RequestedBy: a.agentUpgradeActor(r), Doctor: doctor})
 	var pe *messages.ProductError
 	switch {
 	case errors.As(err, &pe) && pe.Code() == ErrorDiagnosticsBundleRunning:
