@@ -291,7 +291,7 @@ Some engines need to lock large amounts of host memory into RAM (for example, De
 
 - The final arguments contain at most one `memlock` entry, determined centrally by `launchDockerArgs` in `deploy/memlock.go`.
 - This entry is generated in `ResolveLaunch`, so the deployment page's "Runtime specification" preview (`docker_args` in the evaluation API) and the runtime information in instance details show the arguments that the container actually receives.
-- Removing the limit requires container permission: docker allows `--ulimit memlock=-1` by default; udocker only parses `--device` and does not apply ulimit.
+- Removing the limit requires container permission: docker allows `--ulimit memlock=-1` by default; udocker only parses `--device` and does not apply ulimit; a Kubernetes pod has no ulimits, so this entry becomes the capability `IPC_LOCK`, and any other `--ulimit` runs with the limits of the node's container runtime (the 2026-12-24 amendment of [ADR 0052](../adr/0052-kubernetes-nodes.md)).
 - The spec value is saved with the deployment's spec snapshot; later template changes do not affect existing deployments.
 
 ### Container CPU and Memory Limits
@@ -334,9 +334,12 @@ The platform's own docker arguments (RDMA) are exempt from these restrictions; t
 | `-v`, `--volume`, `--mount` | `DOCKER_ARG_USE_MOUNT_FIELD` | Mount rows |
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | Entrypoint override |
 | `--cpus`, `--cpu-quota`, `--cpu-period`, `-m`/`--memory`, `--memory-swap`, `--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | The CPU and memory limit fields (pinning with `--cpuset-cpus` is not restricted) |
+| An argument that is neither an option nor the value of one, such as a stray word or `--` | `DOCKER_ARG_NOT_AN_OPTION` | Remove it; if it is an option's value, write it after that option with `=` |
 | `--ipc=host` together with this same layer's own non-zero `shm_bytes` | `SHM_SIZE_WITH_HOST_IPC` | Clear that layer's `shm_bytes`, or remove `--ipc=host` |
 
 What is judged is the arguments the launch runs: a row that begins with an option is split into two arguments at its first space, so the `--network` of `--init --network=host` is refused too; a second half that is certainly an option's value does not count (`--ulimit memlock=-1:-1`), except `--gpus`, `--runtime` and `--device`, which the agent looks up by text. `arg` in the error is the row as written. An existing deployment that stores such an item must drop it on an edit, which is refused otherwise, and so is a clone; one written inside a row, which was not found before, still runs on restart, wake and scaling. An `--ipc=host` inside a row stored together with `shm_bytes` is treated the same way, and the launch states no shared memory size.
+
+Docker does not read an argument that is neither an option nor the value of one as an option, so it is refused (`arg` is the row as written, `argument` the argument itself). Options the platform knows are read as docker reads them: the `x` of `--init x` is refused, the `x` of `--label x` is a value. An option the platform does not know may take a value, so the one word right after it is accepted as its value and a word behind that is refused; a `--` right after it is still refused. An existing deployment that stores such an argument launches as before, must drop it on an edit, and cannot be cloned.
 
 The evaluation API reports every refused argument at once, beside the docker arguments or shared memory control in the deployment form; the creation API returns 400. The udocker runtime only parses `--device` among these arguments.
 A template spec's `docker_args` that fails this validation is rejected on import, so it is never discovered only at deployment time. A template imported earlier with such an option inside a row stays readable, and cluster members still copy it from each other.
@@ -531,13 +534,13 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: ebc0bbe8d8e2014e7059972042e4bc30016dcc3764faed0ea2e1e7639bdad8f5 ### `/dev/shm` Size -->
 
-<!-- translation-source-sha256: 48a7b71d1828df37d9707175d380a78ceddfc7234253976351bd0422b9d84871 ### Locked Memory (memlock) -->
+<!-- translation-source-sha256: 853679bdb6f12fe2ebe3587eedc72f12c2ba975875b2fcee2cea81c4d83d90a3 ### Locked Memory (memlock) -->
 
 <!-- translation-source-sha256: c8b74df74c44aa1a132de024a9094858e376bdbc5880f3a8323d531c41e9d542 ### Container CPU and Memory Limits -->
 
 <!-- translation-source-sha256: eff371b0fb65c4ff21140a51c92e187284d66a31bf159ce7c23c8b83f580eed6 ### The three-layer order of docker run arguments -->
 
-<!-- translation-source-sha256: c20a6e70966233279fff226affb72624a28c0dc208aea2b7dd81f5ddfdff2d6c ### Disallowed Docker Arguments -->
+<!-- translation-source-sha256: 7bf7402980bbb484243db30903f0f2de734a9c5c790a0cb2e8b0a029fbaa1979 ### Disallowed Docker Arguments -->
 
 <!-- translation-source-sha256: f059ac172dbdefb310fbc1b52e338f807bef018d573f61a34dab803b6aad085f ### Items That Take Host Access -->
 

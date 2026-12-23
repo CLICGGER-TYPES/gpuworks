@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // validateDockerArgs checks a spec's docker_args: an empty or whitespace-only
@@ -34,8 +35,34 @@ func validateDockerArgs(modelID string, spec *InferenceSpec) error {
 func ValidateWrittenDockerArgs(catalog FlatCatalog) error {
 	for _, model := range catalog.Models {
 		for _, spec := range model.Specs {
-			if err := deploy.ValidateDockerArgs(spec.DockerArgs, spec.ShmBytes); err != nil {
-				return fmt.Errorf("model %s spec %s docker_args: %w", model.ModelID, spec.Name, err)
+			if err := validateWrittenSpecDockerArgs(model.ModelID, spec.Name, spec.DockerArgs, spec.ShmBytes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateWrittenSpecDockerArgs(modelID, specName string, args []string, shmBytes int64) error {
+	if err := deploy.ValidateDockerArgs(args, shmBytes); err != nil {
+		return fmt.Errorf("model %s spec %s docker_args: %w", modelID, specName, err)
+	}
+	return nil
+}
+
+// validateWrittenRows is ValidateWrittenDockerArgs for specs about to be
+// written as a user's own from what was only read as stored: a template being
+// cloned, or a spec chosen from an online channel. It answers a coded refusal
+// as KindInvalid.
+func validateWrittenRows(models []store.InferenceModel) error {
+	for _, model := range models {
+		for _, spec := range model.Specs {
+			var args []string
+			if err := decodeProjectionJSON(model.ModelID+" "+spec.Name, "docker_args", spec.DockerArgs, &args); err != nil {
+				return internal(err)
+			}
+			if err := validateWrittenSpecDockerArgs(model.ModelID, spec.Name, args, spec.ShmBytes); err != nil {
+				return invalid(err)
 			}
 		}
 	}

@@ -248,6 +248,7 @@
     "MOUNT_VOLUME_TENANT_REFUSED": "The volume {{volume}} is shared by name among all containers of a node, so deployments of this tenant may not mount one. Remove the row, or mount a registered model instead.",
     "ENV_HOST_ACCESS_TENANT_REFUSED": "{{key}} hands devices of the node beyond the granted cards to the container, which deployments of this tenant may not do. Remove it.",
     "ENV_PLATFORM_OWNED_REFUSED": "{{key}} lets the container runtime change the node or what it mounts, which only the platform sets. Remove it.",
+    "DOCKER_ARG_NOT_AN_OPTION": "{{arg}} cannot be set in Docker arguments: \"{{argument}}\" is neither an option nor the value of one. Remove it, or write it after its option with =.",
     "DOCKER_ARG_PLATFORM_MANAGED": "{{arg}} cannot be set in Docker arguments: the platform sets {{option}} itself (container name and lifecycle, network and ports, and the GPUs the scheduler assigned).",
     "DOCKER_ARG_USE_SHM_FIELD": "{{arg}} cannot be set in Docker arguments. Set the size in the Shared memory (/dev/shm) field instead.",
     "DOCKER_ARG_USE_ENV_FIELD": "{{arg}} cannot be set in Docker arguments. Add the variable in the Environment variables rows instead.",

@@ -413,7 +413,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	overrides, err := deployment.RequestContainerOverrides(req.ContainerOverrides)
 	if err != nil {
-		return bad(err)
+		return bad(deployment.DockerArgErrorFor(dep.TenantID, err))
 	}
 	// An edit may keep the host access the deployment states; what it adds
 	// is judged by the security setting (ADR 0129 decision 6). Outside the

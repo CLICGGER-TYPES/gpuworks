@@ -44,6 +44,9 @@ type podOptions struct {
 	UncoveredDevices bool
 	// Group resolves a --group-add name on the node.
 	Group func(name string) (int64, error)
+	// AppArmorLoaded answers whether the node enforces the AppArmor profile
+	// of that name; nil is no.
+	AppArmorLoaded func(profile string) bool
 	// NVIDIAVisible rewrites the cards --gpus selects (NVIDIA_VISIBLE_DEVICES)
 	// into the names the node's NVIDIA runtime resolves (nvidia_cdi.go);
 	// nil keeps them.
@@ -70,6 +73,14 @@ type dockerTranslation struct {
 	CapAdd       []string
 	Groups       []int64
 	ShmBytes     int64
+	confinement  // from --security-opt (podspec_security.go)
+	// memlock is the last memlock limit of --ulimit, nil without one.
+	memlock *int64
+	// Limited says the options hold an --ulimit or --security-opt.
+	Limited bool
+	// Unstated are the --ulimit and --security-opt options a pod cannot
+	// state, as OPTION=VALUE; settle adds the ones the node decides.
+	Unstated []string
 }
 
 // dockerOptionsWithValues are the translated options that take a value.
@@ -81,6 +92,8 @@ var dockerOptionsWithValues = map[string]bool{"--gpus": true, "--device": true, 
 // pod settings. Every option the platform or a template is known to pass is
 // covered; anything else is refused rather than dropped, because a pod
 // silently missing an option would run differently from its docker twin.
+// --ulimit and --security-opt are the exception (podspec_security.go): what a
+// pod cannot state of them is left out and logged.
 func translateDockerArgs(args []string) (dockerTranslation, error) {
 	t := dockerTranslation{Env: map[string]string{}}
 	for i := 0; i < len(args); i++ {
@@ -117,17 +130,18 @@ func translateDockerArgs(args []string) (dockerTranslation, error) {
 		case "--device":
 			t.Devices = append(t.Devices, val)
 		case "--privileged":
-			t.Privileged = true
+			// A flag: only "=false" and its other spellings turn it off.
+			on, err := strconv.ParseBool(val)
+			t.Privileged = on || err != nil
 		case "--ipc":
 			t.HostIPC = val == "host"
 		case "--pid":
 			t.HostPID = val == "host"
 		case "--ulimit":
-			// Kubernetes has no per-pod ulimit; a privileged container runs
-			// with the node's limits, which is what memlock=-1 is after.
-			t.Privileged = true
+			t.Limited = true
+			t.addUlimit(val)
 		case "--cap-add":
-			t.CapAdd = append(t.CapAdd, strings.ToUpper(strings.TrimPrefix(val, "CAP_")))
+			t.addCapability(strings.TrimPrefix(strings.ToUpper(val), "CAP_"))
 		case "--shm-size":
 			n, err := parseDockerBytes(val)
 			if err != nil {
@@ -135,7 +149,8 @@ func translateDockerArgs(args []string) (dockerTranslation, error) {
 			}
 			t.ShmBytes = n
 		case "--security-opt":
-			t.Privileged = true
+			t.Limited = true
+			t.addSecurityOpt(val)
 		case "--network", "--net":
 			if val != "host" {
 				return t, fmt.Errorf("docker option --network=%s cannot be expressed in a host-network pod", val)
@@ -159,6 +174,7 @@ func translateDockerArgs(args []string) (dockerTranslation, error) {
 			return t, fmt.Errorf("docker option %s has no Kubernetes equivalent", opt)
 		}
 	}
+	t.stateMemlock()
 	return t, nil
 }
 
@@ -211,12 +227,9 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 		}
 		tr.Groups = append(tr.Groups, g)
 	}
-	if len(tr.Devices) > 0 && !tr.Privileged {
-		if o.UncoveredDevices {
-			tr.Privileged = true
-		} else if len(o.DeviceRequests) == 0 {
-			return kubeapi.Pod{}, errors.New("the workload needs device nodes and the agent's device plugin hands out none of them")
-		}
+	tr.settle(o)
+	if len(tr.Devices) > 0 && !tr.Privileged && len(o.DeviceRequests) == 0 {
+		return kubeapi.Pod{}, errors.New("the workload needs device nodes and the agent's device plugin hands out none of them")
 	}
 	env := map[string]string{}
 	for k, v := range tr.Env {
@@ -311,17 +324,7 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 		volumes = append(volumes, kubeapi.Volume{Name: "dshm", EmptyDir: &kubeapi.EmptyDir{Medium: "Memory", SizeLimit: strconv.FormatInt(shm, 10)}})
 		c.VolumeMounts = append(c.VolumeMounts, kubeapi.VolumeMount{Name: "dshm", MountPath: "/dev/shm"})
 	}
-	if tr.Privileged || len(tr.CapAdd) > 0 {
-		sc := &kubeapi.SecurityContext{}
-		if tr.Privileged {
-			yes := true
-			sc.Privileged = &yes
-		}
-		if len(tr.CapAdd) > 0 {
-			sc.Capabilities = &kubeapi.Capabilities{Add: tr.CapAdd}
-		}
-		c.SecurityContext = sc
-	}
+	c.SecurityContext = tr.securityContext()
 	grace := int64(30)
 	pod := kubeapi.Pod{
 		APIVersion: "v1", Kind: "Pod",
@@ -353,17 +356,24 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 	if o.Owner != nil {
 		pod.Metadata.OwnerReferences = []kubeapi.OwnerReference{*o.Owner}
 	}
+	annotations := map[string]string{}
 	if len(o.Cards) > 0 {
-		pod.Metadata.Annotations = map[string]string{AnnotationCards: strings.Join(o.Cards, ",")}
+		annotations[AnnotationCards] = strings.Join(o.Cards, ",")
+	}
+	if tr.AppArmor != nil {
+		annotations[appArmorAnnotation] = appArmorAnnotationValue(*tr.AppArmor)
+	}
+	if len(annotations) > 0 {
+		pod.Metadata.Annotations = annotations
 	}
 	return pod, nil
 }
 
-// workloadDevices are the device nodes a workload's pod must be given.
-func workloadDevices(spec runtime.WorkloadSpec) ([]string, error) {
-	tr, err := workloadTranslation(spec)
-	if err != nil || tr.Privileged {
-		return nil, err
+// podDevices are the device nodes the workload's pod must be given: none when
+// it is privileged and sees them all.
+func (t *dockerTranslation) podDevices() []string {
+	if t.Privileged {
+		return nil
 	}
-	return tr.Devices, nil
+	return t.Devices
 }

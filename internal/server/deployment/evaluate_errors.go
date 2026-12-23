@@ -31,7 +31,9 @@ const FieldContainerShm = "container_shm_gib"
 // Rules are not invented here - every error comes from a validation that
 // already existed on the create path; this type only carries it with a Field.
 type evaluateFieldErrors struct {
-	items []dto.FieldError
+	// tenant is the caller's, which decides how DockerArgErrorFor reads.
+	tenant store.TenantID
+	items  []dto.FieldError
 }
 
 // add maps one error onto a field. A ProductError keeps its stable code and
@@ -45,6 +47,7 @@ func (c *evaluateFieldErrors) add(field string, err error) bool {
 	if err == nil {
 		return false
 	}
+	err = DockerArgErrorFor(c.tenant, err)
 	var productErr *messages.ProductError
 	var item dto.FieldError
 	if errors.As(err, &productErr) {
@@ -98,7 +101,8 @@ func launchErrorField(fallback string, productErr *messages.ProductError) string
 			return key
 		}
 	case deploy.ErrorDockerArgPlatformManaged, deploy.ErrorDockerArgUseShmField, deploy.ErrorDockerArgUseEnvField,
-		deploy.ErrorDockerArgUseMountField, deploy.ErrorDockerArgUseEntrypointField, deploy.ErrorDockerArgUseResourceField:
+		deploy.ErrorDockerArgUseMountField, deploy.ErrorDockerArgUseEntrypointField, deploy.ErrorDockerArgUseResourceField,
+		deploy.ErrorDockerArgNotAnOption, messages.ErrorDockerArgHostAccessTenantRefused:
 		return FieldContainerDocker
 	case messages.ErrorContainerEnvSetAndUnset:
 		return FieldContainerEnv

@@ -19,6 +19,9 @@ type launchedDockerArg struct {
 	// value: docker can only read the argument as the value of the option
 	// before it, never as an option.
 	value bool
+	// maybeValue: docker may read the argument as that value, because the
+	// option before it is one not known here.
+	maybeValue bool
 }
 
 // option is the argument as a check reads it: trimmed, or "" for an inner
@@ -34,6 +37,19 @@ func (a launchedDockerArg) option() string {
 		}
 	}
 	return text
+}
+
+// notAnOption answers whether the argument is neither an option nor the value
+// of the one before it; "--" is no option. After an option not known here the argument may be that
+// option's value and is not reported, but the one behind it is. "--" is
+// reported there too: an option that really takes it as a value can be written
+// with "=".
+func (a launchedDockerArg) notAnOption() bool {
+	text := strings.TrimSpace(a.text)
+	if a.value {
+		return false
+	}
+	return text == "--" || (!a.maybeValue && (text == "-" || !strings.HasPrefix(text, "-")))
 }
 
 // agentReadDockerOptions are the options the agent looks up in the launched
@@ -71,7 +87,7 @@ func launchedDockerArgs(rows []string) []launchedDockerArg {
 	// both readings stay possible.
 	asOption, asValue := true, false
 	for i := range launched {
-		launched[i].value = !asOption
+		launched[i].value, launched[i].maybeValue = !asOption, asValue
 		nextOption, nextValue := asValue, false
 		if asOption {
 			takes, known := takesNextArgument(strings.TrimSpace(launched[i].text))
@@ -112,6 +128,9 @@ var (
 	flagDockerOptions = func() map[string]bool {
 		flags := map[string]bool{
 			"--detach": true, "--rm": true, "--publish-all": true, "--privileged": true, "--rootfs": true, "--use-api-socket": true,
+			// nerdctl's global flags, which its run command takes too
+			// (cmd/nerdctl/main.go, 1.7.6 to 2.1.6); docker run has none.
+			"--debug": true, "--debug-full": true, "--insecure-registry": true, "--experimental": true, "--kube-hide-dupe": true,
 		}
 		for option, kind := range tenantDockerOptions {
 			if kind == tenantFlag {

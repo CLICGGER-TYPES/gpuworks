@@ -62,7 +62,7 @@ var hostAccessCases = []struct {
 	{"ulimit", `{"docker_args":["--ulimit=nofile=65536"]}`, "container_docker_args", "DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED", map[string]any{"arg": "--ulimit=nofile=65536", "option": "--ulimit"}, true},
 	{"security option", `{"docker_args":["--security-opt=no-new-privileges"]}`, "container_docker_args", "DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED", map[string]any{"arg": "--security-opt=no-new-privileges", "option": "--security-opt"}, true},
 	{"host device limit", `{"docker_args":["--device-read-bps=/dev/sda:1mb"]}`, "container_docker_args", "DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED", map[string]any{"arg": "--device-read-bps=/dev/sda:1mb", "option": "--device-read-bps"}, true},
-	{"another image", `{"docker_args":["docker.io/someone/tool"]}`, "container_docker_args", "DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED", map[string]any{"arg": "docker.io/someone/tool", "option": "docker.io/someone/tool"}, true},
+	{"another image", `{"docker_args":["docker.io/someone/tool"]}`, "container_docker_args", "DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED", map[string]any{"arg": "docker.io/someone/tool", "option": "docker.io/someone/tool"}, false},
 	{"device switch", `{"env":{"NVIDIA_MOFED":"enabled"}}`, "container_env_rows", "ENV_HOST_ACCESS_TENANT_REFUSED", map[string]any{"key": "NVIDIA_MOFED"}, false},
 	{"platform-owned key", `{"env":{"ASCEND_VNPU_SPECS":"vir01"}}`, "container_env_rows", "ENV_PLATFORM_OWNED_REFUSED", map[string]any{"key": "ASCEND_VNPU_SPECS"}, false},
 }
@@ -121,7 +121,8 @@ func TestTenantContainerOptionsNameNoHostPath(t *testing.T) {
 			}
 			// The default tenant: accepted when the item is not host access
 			// to it, else as the setting says, never by a tenant code.
-			accepted := c.byDefault || (allowed && c.code != "ENV_PLATFORM_OWNED_REFUSED")
+			// An argument that is no option is refused whatever it says.
+			accepted := c.byDefault || (allowed && c.code != "ENV_PLATFORM_OWNED_REFUSED" && c.name != "another image")
 			code, got, raw := send(rig.session, "/api/v1/evaluate", request("evaluated", c.overrides))
 			if code != http.StatusOK || (len(got.Errors) == 0) != accepted || strings.Contains(raw, "TENANT_REFUSED") {
 				t.Errorf("setting %v, default tenant, %s: evaluate = %d %s, want accepted %v", allowed, c.name, code, raw, accepted)

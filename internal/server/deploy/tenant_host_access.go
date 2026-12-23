@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,6 +55,20 @@ func (h HostAccess) TenantRefusal() error {
 	}
 	return messages.NewProductError(messages.ErrorDockerArgHostAccessTenantRefused,
 		"docker arg "+h.Arg+" ("+h.Option+") uses the node or is not an option known to stay inside the container"+rule, map[string]any{"arg": h.Arg, "option": h.Option})
+}
+
+// TenantDockerArgError is an error of ValidateDockerArgs or DockerArgErrors as
+// a deployment outside the default tenant reads it: an argument that is no
+// option is refused by the code of TenantHostAccess, which lists it too. Other
+// errors are unchanged.
+func TenantDockerArgError(err error) error {
+	var refusal *messages.ProductError
+	if !errors.As(err, &refusal) || refusal.Code() != ErrorDockerArgNotAnOption {
+		return err
+	}
+	arg, _ := refusal.Params()["arg"].(string)
+	argument, _ := refusal.Params()["argument"].(string)
+	return HostAccess{Arg: arg, Option: argument}.TenantRefusal()
 }
 
 // tenantDockerOption says how an option of tenantDockerOptions reads.
