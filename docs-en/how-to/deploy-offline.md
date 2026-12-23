@@ -227,7 +227,7 @@ On a computer with internet access, obtain the signed index `<channel>/index.jso
 
 **Inference templates** Download the `catalog/templates/<sha256>.tar.gz` archive at `template_catalog.path` from the same source. Verify it against `template_catalog.sha256` before transferring it to the offline system.
 
-Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Local file** under Inference Templates.
+Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Import local template** under Inference Templates.
 
 **System image catalog** Download the file listed in the signed index at `image_catalog_v10.path` (use `image_catalog_v9.path` for schema 9, `image_catalog_v8.path` for schema 8, `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` if the server supports up to schema 4, such as v26.12.0, and `<channel>/manifest.json` if it supports up to schema 3, such as v26.11.4). Transfer the file to the offline system and select **Upload manifest** under **Settings → Version and updates**. See [Image Catalog](../reference/image-families.md#更新目录) for details.
 
@@ -307,7 +307,7 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 2b52ee21896a93065c94e0d039ec0f784fb9abc4ba4a9d37c828086bfd5e0aa9 ### Immediately Report Why an Image or Model Is Missing -->
 
-<!-- translation-source-sha256: 97995544607a512f464c946b433c6f9005cebdb0a6eaf54061557d69b24ab385 ### Update the Image Catalog and Inference Templates -->
+<!-- translation-source-sha256: 44b16ba2188263c6ec68a54430c3af681afbf41e8211aa0a0c5eeeda3a9735d4 ### Update the Image Catalog and Inference Templates -->
 
 <!-- translation-source-sha256: 6a3b9dc2131cfbae7141be65a2ff726c8ac381e5bccadfca52fc3f5ff9b92dde ### Configure the template market repository -->
 
