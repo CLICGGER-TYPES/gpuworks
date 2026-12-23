@@ -53,7 +53,7 @@ export function RemoveHCAButton({ network, hca, nodeUUID, nodeName, onChanged, l
     >
       {label
         ? <Button size="small" danger>{label}</Button>
-        : <ActionButton variant="link" size="sm" aria-label={t("rail.remove", { hca })}>
+        : <ActionButton variant="link" size="sm" className="text-fg-danger" aria-label={t("rail.remove", { hca })}>
             {t("actions.remove", { ns: "common" })}
           </ActionButton>}
     </Popconfirm>

@@ -601,6 +601,7 @@ test("UB cards have visible remove actions and cancelling leaves the network unc
   for (const { name } of hcas) {
     const action = screen.getByRole("button", { name: i18n.t("networks:rail.remove", { hca: name }) });
     assert.equal(action.textContent, i18n.t("common:actions.remove"));
+    assert.equal(action.classList.contains("text-fg-danger"), true, "match the node removal action");
   }
   await user.click(screen.getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu1" }) }));
   await screen.findByText(i18n.t("networks:rail.removeCardTitle", { hca: "npu1" }));
