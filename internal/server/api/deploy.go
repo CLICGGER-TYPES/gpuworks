@@ -61,11 +61,15 @@ func (a *apiHandlers) listInstances(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	items := a.instanceDTOs(pageRows, shown)
+	if !a.readsLaunchSecrets(r) {
+		maskInstances(items)
+	}
 	if !query.paged {
-		writeJSON(w, http.StatusOK, dto.NewList(a.instanceDTOs(pageRows, shown)))
+		writeJSON(w, http.StatusOK, dto.NewList(items))
 		return
 	}
-	page := pageOf(matched, query, func([]store.Instance) []dto.Instance { return a.instanceDTOs(pageRows, shown) })
+	page := pageOf(matched, query, func([]store.Instance) []dto.Instance { return items })
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -123,6 +127,11 @@ func (a *apiHandlers) getInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	out := a.instanceDTO(inst)
 	a.fillNextResources(tenant, &out, inst)
+	if !a.readsLaunchSecrets(r) {
+		items := []dto.Instance{out}
+		maskInstances(items)
+		out = items[0]
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

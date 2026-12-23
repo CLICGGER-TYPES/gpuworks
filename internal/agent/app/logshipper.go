@@ -324,7 +324,7 @@ func (nl *nodeLogs) shipFinalLogs(ctx context.Context, uuid string, pos logPosit
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	eng := nl.deps.engine()
-	lines, err := readLogFrom(ctx, eng.Driver(), eng.ContainerNameFor(uuid), pos, finalLogLines)
+	lines, err := readLogFrom(ctx, eng.Driver(), eng.ContainerNameFor(uuid), newInstanceMask(eng, uuid), pos, finalLogLines)
 	if err != nil {
 		nl.deps.log().Warn("read exited container's logs before removal", "instance", uuid, "err", err)
 		return
@@ -347,15 +347,16 @@ func (nl *nodeLogs) shipFinalLogs(ctx context.Context, uuid string, pos logPosit
 // instanceLogLine stamps one line of container output for shipping. Access-log
 // noise (the platform's own scraper traffic) is dropped rather than shipped:
 // on a live deployment it was 52% of all stored rows while carrying no
-// diagnostic signal. Application endpoints never match the filter.
-func (nl *nodeLogs) instanceLogLine(uuid, line string) (proto.LogLine, bool) {
-	if logline.IsNoise(line) {
+// diagnostic signal. Application endpoints never match the filter. Noise and
+// level are read from the line as it was printed; what ships is masked.
+func (nl *nodeLogs) instanceLogLine(uuid string, line containerLine) (proto.LogLine, bool) {
+	if logline.IsNoise(line.raw) {
 		if dropped := nl.noiseDropped.Add(1); dropped%10000 == 1 {
 			nl.deps.log().Info("dropping scraper access-log noise", "instance", uuid, "dropped", dropped)
 		}
 		return proto.LogLine{}, false
 	}
-	return proto.LogLine{Instance: uuid, TimeMS: time.Now().UnixMilli(), Line: line, Level: logline.Level(line), Source: "instance"}, true
+	return proto.LogLine{Instance: uuid, TimeMS: time.Now().UnixMilli(), Line: line.masked, Level: logline.Level(line.raw), Source: "instance"}, true
 }
 
 // instanceContainerExists reports whether the instance's container exists
@@ -390,7 +391,7 @@ func (nl *nodeLogs) followOne(ctx context.Context, uuid string, f *logFollower) 
 	}
 	eng := nl.deps.engine()
 	driver := eng.Driver()
-	lineCh := make(chan string, 256)
+	lineCh := make(chan containerLine, 256)
 	endCh := make(chan error, 1)
 	wake := make(chan struct{})
 	// The follow writes state until it returns; release (deferred above,
@@ -402,13 +403,13 @@ func (nl *nodeLogs) followOne(ctx context.Context, uuid string, f *logFollower) 
 		}
 	}()
 	follow := &logFollow{
-		driver: driver, container: eng.ContainerNameFor(uuid), tail: shipperTail,
+		driver: driver, container: eng.ContainerNameFor(uuid), mask: newInstanceMask(eng, uuid), tail: shipperTail,
 		// Desired state is visible before a slow image pull/create has
 		// produced the runtime log file. Keep trying so startup failures are
 		// still shipped after the file appears.
 		waitForLog: true,
 		state:      state, wait: nl.instanceLogs.readerWait, wake: wake, quickEnd: nl.instanceLogs.quickEnd,
-		deliver: func(line string) error {
+		deliver: func(line containerLine) error {
 			select {
 			case lineCh <- line:
 				return nil

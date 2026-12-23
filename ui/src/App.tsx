@@ -5,6 +5,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import AppSidebar from "./app/AppSidebar";
 import ConsoleBanners, { ConsoleTopBanners } from "./app/ConsoleBanners";
 import ChangeStreamNotice from "./app/ChangeStreamNotice";
+import LeaderChangeNotice from "./app/LeaderChangeNotice";
 import ConsoleManifestWait from "./app/ConsoleManifestWait";
 import FirstPage, { LandingCorrection } from "./app/FirstPage";
 import { lazyPage } from "./app/lazyPage";
@@ -143,6 +144,7 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
         <AppSidebar />
         <main className="app-content"><div className="app-page">
           <ChangeStreamNotice />
+          <LeaderChangeNotice />
           <ConsoleBanners />
           <LandingCorrection />
           <ConsoleManifestWait>

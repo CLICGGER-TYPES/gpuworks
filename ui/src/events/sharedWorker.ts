@@ -1,5 +1,5 @@
 import { openLiveStream, type LiveStream } from "../liveStream";
-import type { MemoryScope } from "../api/memoryScope";
+import { parseConnectedOrigin, type StreamOrigin } from "../api/memoryScope";
 import {
   CHANGE_STREAM_CONNECT_TIMEOUT_MS,
   CHANGE_STREAM_IDLE_MS,
@@ -17,23 +17,7 @@ let open = false;
 // The stream reported down and has not opened since.
 let down = false;
 // The current leader term's origin carried on the initial node connected frame.
-let origin: MemoryScope | null = null;
-
-function parseOrigin(data: string): MemoryScope | null | undefined {
-  try {
-    const parsed = JSON.parse(data) as { reason?: unknown; since?: unknown; since_reason?: unknown };
-    if (parsed.reason !== "connected") return undefined;
-    if (typeof parsed.since === "string" && parsed.since) {
-      return {
-        since: parsed.since,
-        since_reason: typeof parsed.since_reason === "string" ? parsed.since_reason : undefined,
-      };
-    }
-    return null;
-  } catch {
-    return undefined;
-  }
-}
+let origin: StreamOrigin | null = null;
 
 // A refusal without Retry-After (a proxy's 502, a lost login) is asked again
 // after a growing wait; one with Retry-After after what it says, a dropped
@@ -53,7 +37,7 @@ function tellPages(stream: "open" | "down") {
   for (const port of pages.keys()) port.postMessage({ stream });
 }
 
-function tellOrigin(next: MemoryScope | null) {
+function tellOrigin(next: StreamOrigin | null) {
   origin = next;
   for (const port of pages.keys()) port.postMessage({ origin: next });
 }
@@ -113,7 +97,7 @@ function syncTopics() {
     },
     onEvent: (topic, data) => {
       if (topic === "node") {
-        const nextOrigin = parseOrigin(data);
+        const nextOrigin = parseConnectedOrigin(data);
         if (nextOrigin !== undefined) tellOrigin(nextOrigin);
       }
       for (const [port, interests] of pages) {

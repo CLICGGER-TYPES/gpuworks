@@ -43,10 +43,18 @@ type Input struct {
 	UserEnv     map[string]string
 	// IncludeEnv names the user env keys the caller asked to keep.
 	IncludeEnv []string
+	// RedactSecrets is set for a caller who may not edit the deployment, so
+	// may not read its launch secrets: every environment value and every
+	// secret in the spec is redacted, and a spec that held one is not
+	// saveable. A secret in the command is redacted for everyone.
+	RedactSecrets bool
 	// Template is the catalog model and spec the deployment was created
 	// from, nil for a deployment made without a template.
 	Template     *inferencecatalog.InferenceModel
 	TemplateSpec *inferencecatalog.InferenceSpec
+	// CatalogSpec is that spec as the catalog holds it now; nil when the
+	// catalog no longer has it or the caller may not read the catalog.
+	CatalogSpec *inferencecatalog.InferenceSpec
 
 	// RuntimeAssets reference the original package that supplied the launch.
 	RuntimeAssets []proto.RuntimeAsset
@@ -284,7 +292,11 @@ func prepare(in Input) (draft, error) {
 	// would carry it into the catalog anyway: the value is redacted and the
 	// result is not saveable, as for a secret.
 	withheld := withholdEnv(&model.Specs[0], in.UserEnv, excluded)
-	redacted := redactCommand(&model.Specs[0]) || len(withheld) > 0
+	envHidden := in.RedactSecrets && hideEnvValues(&model.Specs[0], in)
+	redacted := redactCommand(&model.Specs[0], in.RedactSecrets) || len(withheld) > 0 || envHidden
+	if in.RedactSecrets && redactLaunch(&model.Specs[0]) {
+		redacted = true
+	}
 
 	if body == nil || redacted {
 		body, err = marshalSpec(model)

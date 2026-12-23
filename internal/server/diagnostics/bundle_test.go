@@ -56,8 +56,9 @@ func (f *fakeSources) DeploymentInstances(ids []uint) ([]string, error) {
 
 func (f *fakeSources) Snapshot(_ context.Context, scope SnapshotScope) (map[string]any, error) {
 	return map[string]any{
-		"nodes":    []map[string]any{{"UUID": "n-run", "Token": "nodetoken-0123456789", "Hostname": "gpu-01"}},
-		"settings": map[string]string{"registry_auth": `{"user":"u","password":"hunter2-long-secret"}`, "orphan_cleanup": "true"},
+		"nodes":     []map[string]any{{"UUID": "n-run", "Token": "nodetoken-0123456789", "Hostname": "gpu-01"}},
+		"settings":  map[string]string{"registry_auth": `{"user":"u","password":"hunter2-long-secret"}`, "orphan_cleanup": "true"},
+		"instances": []map[string]any{{"UUID": "inst-1", "DesiredStateJSON": `{"argv":["serve","--api-key","canary-launch-key"]}`}},
 	}, nil
 }
 
@@ -239,6 +240,9 @@ func TestBundleCollectsTheWindowRedactedAndSaysWhatItSkipped(t *testing.T) {
 	}
 	if strings.Contains(settings, "hunter2-long-secret") || !strings.Contains(settings, `hunter2-***`) || !strings.Contains(settings, `"orphan_cleanup": "true"`) {
 		t.Fatalf("settings.json = %s", settings)
+	}
+	if instances := files["db/instances.json"]; !strings.Contains(instances, "--api-key") || strings.Contains(instances, "canary-launch-key") {
+		t.Fatalf("instances.json = %s", instances)
 	}
 	var manifest Bundle
 	if json.Unmarshal([]byte(files["manifest.json"]), &manifest) != nil || manifest.Version != "v-test" || manifest.RequestedBy != "admin" || len(manifest.Items) == 0 {

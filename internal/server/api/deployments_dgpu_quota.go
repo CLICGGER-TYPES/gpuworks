@@ -30,7 +30,7 @@ func (a *apiHandlers) setDeploymentDGPUQuota(w http.ResponseWriter, r *http.Requ
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.DGPUQuotaResult{Deployment: a.deploymentDTO(change.Deployment, true), Live: change.Live, Pending: change.Pending})
+	writeJSON(w, http.StatusOK, dto.DGPUQuotaResult{Deployment: a.deploymentAnswer(r, change.Deployment), Live: change.Live, Pending: change.Pending})
 }
 
 // dgpuMemory is the last report since sinceMS of what each dGPU instance
