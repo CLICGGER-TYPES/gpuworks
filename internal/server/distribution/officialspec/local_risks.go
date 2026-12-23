@@ -1,6 +1,7 @@
 package officialspec
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,12 +21,18 @@ var (
 	trustedMirrorPrefix = regexp.MustCompile(`(?i)^(quay\.io|swr\.cn-[a-z0-9-]+\.myhuaweicloud\.com)/gpuworks/`)
 
 	remoteCodeFlag = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:--)?trust[-_]remote[-_]code`)
-	// Option names may be dotted: vLLM takes --speculative-config.model for the
-	// model key of that option's JSON value, and a trailing + to append.
-	pluginFlag       = regexp.MustCompile(`(?i)^--[a-z0-9_.-]+[-_.]plugin\+?$`)
-	repositoryFlag   = regexp.MustCompile(`(?i)^--[a-z0-9_.-]*(model|tokenizer|config|processor|draft)[a-z0-9_.-]*\+?$`)
-	repositoryID     = regexp.MustCompile(`^[A-Za-z0-9][\w.-]*/[\w.-]+$`)
-	repositoryInJSON = regexp.MustCompile(`"[A-Za-z0-9_-]*(?:model|tokenizer|draft)[A-Za-z0-9_-]*"\s*:\s*"([^"]+)"`)
+	pluginName     = regexp.MustCompile(`[-_.]plugin$`)
+	repositoryName = regexp.MustCompile(`model|tokenizer|config|processor|draft`)
+	repositoryID   = regexp.MustCompile(`^[A-Za-z0-9][\w.-]*/[\w.-]+$`)
+	jsonString     = regexp.MustCompile(`("(?:[^"\\]|\\.)*")(\s*:)?`)
+
+	// The options the engines also accept abbreviated, by their full names: an
+	// abbreviation says nothing by itself, unlike the full names the patterns
+	// above recognize.
+	remoteCodeOptions = []string{"trust-remote-code"}
+	pluginOptions     = []string{"tool-parser-plugin", "reasoning-parser-plugin", "io-processor-plugin"}
+	repositoryOptions = []string{"model", "tokenizer", "hf-config-path", "hf-overrides", "spec-model", "speculative-config",
+		"speculative-draft-model-path", "draft-model-path", "json-model-override-args"}
 
 	// Variables an interpreter, a shell or the dynamic loader reads to decide
 	// what code to run.
@@ -81,7 +88,11 @@ func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
 			add("download_source_env", "spec.env", name+"="+value)
 		}
 	}
-	remote := false
+	options := engineOptions(sp.Args)
+	remote := slices.ContainsFunc(options, func(o engineOption) bool {
+		// A file given with --config may state any option, this one included.
+		return o.name == "config" || o.abbreviates(remoteCodeOptions) || slices.ContainsFunc(o.strings, remoteCodeFlag.MatchString)
+	})
 	for _, arg := range append(slices.Clone(sp.Args), sp.DockerArgs...) {
 		remote = remote || remoteCodeFlag.MatchString(arg)
 	}
@@ -93,23 +104,21 @@ func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
 			add("trust_remote_code", "spec.components", WeightSummary(component.Weights)+remoteCodeSuffix)
 		}
 	}
-	eachFlag(sp.Args, func(name, value string) {
-		if pluginFlag.MatchString(name) {
-			add("engine_plugin", "spec.args", name+" "+value)
+	for _, option := range options {
+		if option.loadsPlugin() {
+			add("engine_plugin", "spec.args", option.written+" "+option.value)
 		}
-		if !remote || !repositoryFlag.MatchString(name) {
-			return
+		if !remote {
+			continue
 		}
-		repos := []string{value}
-		for _, m := range repositoryInJSON.FindAllStringSubmatch(value, -1) {
-			repos = append(repos, m[1])
-		}
-		for _, repo := range repos {
+		for _, value := range option.repositories() {
+			// A class reference names its repository before the "--".
+			repo, _, _ := strings.Cut(strings.TrimSpace(value), "--")
 			if repositoryID.MatchString(repo) && !trustedWeightOrg.MatchString(repo) {
-				add("trust_remote_code", "spec.args", name+" "+repo+remoteCodeSuffix)
+				add("trust_remote_code", "spec.args", option.written+" "+repo+remoteCodeSuffix)
 			}
 		}
-	})
+	}
 	slices.SortFunc(out, func(a, b Exposure) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
@@ -118,18 +127,84 @@ func untrustedWeights(source ic.WeightSource) bool {
 	return !trustedWeightOrg.MatchString(strings.TrimSpace(source.RepoID))
 }
 
-// eachFlag visits every long option with its inline or following value.
-func eachFlag(args []string, visit func(name, value string)) {
+// engineOption is one option of an engine's command line with its inline or
+// following value.
+type engineOption struct {
+	written string // the option as the arguments spell it, without the value
+	// name is in lower case, its words joined by "-", without the leading "--"
+	// and without path. A short option keeps its one dash.
+	name     string
+	path     string // what follows the first dot: vLLM's --name.key for a key of a JSON value
+	value    string
+	strings  []string // every string, keys included, of the JSON in value
+	jsonKeys []string
+}
+
+// engineOptions reads the arguments as the engines do: both spell words with
+// "-" or "_", and vLLM has short names.
+func engineOptions(args []string) []engineOption {
+	var out []engineOption
 	for i, arg := range args {
-		name, value, inline := strings.Cut(strings.TrimSpace(arg), "=")
-		if !strings.HasPrefix(name, "--") {
+		written, value, inline := strings.Cut(strings.TrimSpace(arg), "=")
+		if !strings.HasPrefix(written, "-") || strings.Trim(written, "-") == "" {
 			continue
 		}
-		if !inline && i+1 < len(args) {
+		// An argument that starts with a dash is the next option, not a value.
+		if !inline && i+1 < len(args) && !strings.HasPrefix(strings.TrimSpace(args[i+1]), "-") {
 			value = args[i+1]
 		}
-		visit(name, strings.TrimSpace(value))
+		o := engineOption{written: written, value: strings.TrimSpace(value)}
+		o.name, o.path, _ = strings.Cut(strings.TrimPrefix(written, "--"), ".")
+		o.name = strings.ReplaceAll(strings.ToLower(o.name), "_", "-")
+		// vLLM's -sc, or the start of it, is --speculative-config.
+		if o.name == "-s" || o.name == "-sc" {
+			o.name = "speculative-config"
+		}
+		// Read string by string, not as a document: Python also accepts JSON
+		// that Go does not, such as NaN.
+		for _, literal := range jsonString.FindAllStringSubmatch(o.value, -1) {
+			var text string
+			if json.Unmarshal([]byte(literal[1]), &text) != nil {
+				continue
+			}
+			o.strings = append(o.strings, text)
+			if literal[2] != "" {
+				o.jsonKeys = append(o.jsonKeys, text)
+			}
+		}
+		out = append(out, o)
 	}
+	return out
+}
+
+// abbreviates reports whether the name is the start of one of the options, or
+// one of them: argparse accepts any start that fits a single option. Which
+// other options an engine version has is not known here, so a start that fits
+// several counts too.
+func (o engineOption) abbreviates(options []string) bool {
+	return slices.ContainsFunc(options, func(full string) bool { return strings.HasPrefix(full, o.name) })
+}
+
+func (o engineOption) loadsPlugin() bool {
+	name := strings.TrimSuffix(strings.ToLower(o.name+"."+o.path), "+")
+	if pluginName.MatchString(strings.TrimSuffix(name, ".")) || slices.ContainsFunc(o.jsonKeys, pluginName.MatchString) {
+		return true
+	}
+	// --reasoning-parser is an option of its own and takes a parser's name.
+	return o.path == "" && o.name != "reasoning-parser" && o.abbreviates(pluginOptions)
+}
+
+// repositories are the values of the option that may name a repository. A
+// JSON value may hold one under any key, such as auto_map's class names.
+func (o engineOption) repositories() []string {
+	switch {
+	case strings.HasSuffix(o.path, "+"):
+		// vLLM appends each part of the list.
+		return append(strings.Split(o.value, ","), o.strings...)
+	case o.path != "" || repositoryName.MatchString(o.name) || o.abbreviates(repositoryOptions):
+		return append([]string{o.value}, o.strings...)
+	}
+	return o.strings
 }
 
 // declaredRisks accepts the references of a signed manifest that lists every

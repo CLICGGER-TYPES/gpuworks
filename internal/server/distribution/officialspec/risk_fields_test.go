@@ -157,6 +157,8 @@ func TestLocalRiskRules(t *testing.T) {
 		"dotted known model": {ic.InferenceSpec{Weights: source("qwen/x"), Args: []string{"--trust-remote-code", "--speculative-config.model", "qwen/d"}}, nil},
 		"dotted plugin": {ic.InferenceSpec{Args: []string{"--structured-outputs-config.reasoning_parser_plugin", "/opt/p.py"}}, []string{
 			"engine_plugin spec.args --structured-outputs-config.reasoning_parser_plugin /opt/p.py"}},
+		"plugin in JSON": {ic.InferenceSpec{Args: []string{"--structured-outputs-config", `{"reasoning_parser_plugin":"/opt/p.py"}`}}, []string{
+			`engine_plugin spec.args --structured-outputs-config {"reasoning_parser_plugin":"/opt/p.py"}`}},
 		"callable": {ic.InferenceSpec{Engine: engines.Callable, Args: []string{"serve", "x"}}, []string{"custom_entrypoint spec.args serve x"}},
 		"environment": {ic.InferenceSpec{Env: map[string]string{"ld_preload": "/x.so", "HF_ENDPOINT": "https://x", "INDEX": "http://x", "HTTPS_PROXY": "x:1"}}, []string{
 			"code_loading_env spec.env ld_preload=/x.so", "download_source_env spec.env HF_ENDPOINT=https://x",
@@ -165,6 +167,56 @@ func TestLocalRiskRules(t *testing.T) {
 		if got := highRisks(tc.sp); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// The engines take options abbreviated, by short names, dotted and as JSON.
+// Each spelling is judged like the full one.
+func TestEngineOptionSpellings(t *testing.T) {
+	weights := func(repo string) ic.Weights {
+		return ic.Weights{Sources: []ic.WeightSource{{Provider: "huggingface", RepoID: repo}}}
+	}
+	for _, arg := range []string{"--trust-remote", "--trust_remote", "--trust-remote-code", "--trust_remote=true", "--tr", "--config=/model/engine.yaml"} {
+		want := []string{"trust_remote_code spec.args huggingface:someone/x · --trust-remote-code"}
+		if got := highRisks(ic.InferenceSpec{Weights: weights("someone/x"), Args: []string{arg}}); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", arg, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		args []string
+		want string // the option and repository reported, "" for none
+	}{
+		{[]string{"--tok", "someone/x"}, "--tok someone/x"},
+		{[]string{"--speculative-c", `{"model":"someone/x"}`}, "--speculative-c someone/x"},
+		{[]string{"--speculative-c.model=someone/x"}, "--speculative-c.model someone/x"},
+		{[]string{"-sc", `{"model":"someone/x"}`}, "-sc someone/x"},
+		{[]string{`-sc={"model":"someone/x"}`}, "-sc someone/x"},
+		{[]string{"-sc.model", "someone/x"}, "-sc.model someone/x"},
+		{[]string{"--hf-overrides", `{"auto_map":{"AutoModel":"someone/x--modeling.Net"}}`}, "--hf-overrides someone/x"},
+		{[]string{"--hf-overrides.auto_map.AutoModel", "someone/x--modeling.Net"}, "--hf-overrides.auto_map.AutoModel someone/x"},
+		{[]string{"--hf-overrides.auto_map.AutoTokenizer+", "qwen/a--t.Slow,someone/x--t.Fast"}, "--hf-overrides.auto_map.AutoTokenizer+ someone/x"},
+		{[]string{"--json-model-override-args", `{"auto_map":{"AutoConfig":["someone/x--c.Net"]}}`}, "--json-model-override-args someone/x"},
+		{[]string{"--speculative-config", `{"model":"someone\/x"}`}, "--speculative-config someone/x"},
+		{[]string{"--speculative-config", `{"alpha":NaN,"model":"someone/x"}`}, "--speculative-config someone/x"},
+		{[]string{"-sc", `{"model":"qwen/x"}`}, ""},
+		{[]string{"-tp", "2", "--hf-overrides", `{"architectures":["Net"]}`, "--reasoning-parser", "qwen3", "-r", "0", "--kv-transfer-config", `{"kv_connector":"some-plugin"}`}, ""},
+	} {
+		var want []string
+		if tc.want != "" {
+			want = []string{"trust_remote_code spec.args " + tc.want + " · --trust-remote-code"}
+		}
+		sp := ic.InferenceSpec{Weights: weights("qwen/x"), Args: append([]string{"--trust-remote-code"}, tc.args...)}
+		if got := highRisks(sp); !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, want %q", tc.args, got, want)
+		}
+	}
+	// Remote code allowed inside a JSON value, its key written with an escape.
+	sp := ic.InferenceSpec{Weights: weights("someone/x"), Args: []string{"--speculative-config", `{"trust\u005fremote_code":true}`}}
+	if got := highRisks(sp); len(got) != 1 {
+		t.Errorf("escaped key: got %q", got)
+	}
+	if got := highRisks(ic.InferenceSpec{Args: []string{"--tool-parser", "/opt/p.py"}}); !slices.Equal(got, []string{"engine_plugin spec.args --tool-parser /opt/p.py"}) {
+		t.Errorf("abbreviated plugin option: got %q", got)
 	}
 }
 
