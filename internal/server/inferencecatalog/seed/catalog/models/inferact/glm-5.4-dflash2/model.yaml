@@ -1,0 +1,8 @@
+# DFlash2 speculative draft for GLM-5.4, mounted at /draft by the DFlash2
+# profile of zai-org/glm-5.4. A component only: no spec of its own.
+model_id: inferact/glm-5.4-dflash2
+source: upstream
+display_title: GLM-5.4 DFlash2 draft component
+release_date: '2026-12-23'
+input_modalities: [text]
+specs: []

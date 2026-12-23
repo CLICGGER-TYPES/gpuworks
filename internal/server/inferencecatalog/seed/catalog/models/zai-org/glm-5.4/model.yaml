@@ -1,0 +1,441 @@
+model_id: zai-org/glm-5.4
+source: upstream
+display_title: GLM-5.4
+parameter_count: 754B
+architecture: moe
+input_modalities:
+- text
+- image
+context_length: 1048576
+release_date: '2026-12-23'
+model_config:
+  model_type: glm_loop
+  num_hidden_layers: 78
+  hidden_size: 6144
+  num_attention_heads: 64
+  num_key_value_heads: 64
+  head_dim: 192
+  max_position_embeddings: 1048576
+  kv_lora_rank: 512
+  qk_rope_head_dim: 64
+  qk_nope_head_dim: 192
+  v_head_dim: 256
+specs:
+- name: fp8-sglang-nvidia-h200-tp8-dflash2
+  display_name_zh_cn: H200 · FP8 · 8 卡 · DFlash2
+  display_name_en: H200 · FP8 · 8 GPUs · DFlash2
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: hf-dwarez/GLM-5.4-FP8
+        revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
+  weight_bytes: 756979118747
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20|H20-3e)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /tmp/glm-5.4-dflash2
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  # The prefill graphs stop at 8192 tokens. A larger chunk runs outside them
+  # and needs memory this fit does not leave: 16 concurrent 1K prompts exit with OOM.
+  - --chunked-prefill-size
+  - '8192'
+  - --cuda-graph-max-bs-prefill
+  - '8192'
+  - --mem-fraction-static
+  - '0.86'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  env:
+    SGLANG_CACHE_DIR: '/root/.cache/sglang/srt'
+    # Compile DeepGEMM's kernels in parallel: first start 500 s -> about 230 s.
+    SGLANG_JIT_DEEPGEMM_FAST_WARMUP: '1'
+    # An 8-token verify step reduces 96 KB; keep it on the one-shot kernel.
+    SGLANG_FORCE_CUSTOM_ALL_REDUCE_V2_PUSH_SIZE_KB: '128'
+  pre_start_script: |
+    set -e
+    python3 - <<'GPUWORKS_HOPPER_KERNELS'
+    """Serve GLM-5.4's TP8 self-attention projections with SGLang's small-batch FP8 kernel on Hopper.
+
+    SGLang gates dsv3_fused_a_gemm_fp8 to SM10x. The kernel uses mma.sync, clusters and distributed
+    shared memory only, all present on SM90; on H200 it takes 7.6 / 2.8 / 4.9 us against 12.1 / 5.7 / 8.0 us
+    for quantize + DeepGEMM on the three shapes below at 4 tokens, and does not quantize activations.
+    Also split the sparse decode attention 32 ways instead of 16 and match its head block to the 8 heads
+    a TP8 rank holds: 11.5 us against 17.2 us at 4 tokens, 8.8 us against 16.6 us at 1.
+    Idempotent; exits non-zero when the source does not match."""
+    import importlib.util,pathlib,sys
+    root=pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0])
+    def sub(rel,old,new):
+        p=root/rel;s=p.read_text()
+        if new in s: print("already patched",rel);return
+        if s.count(old)!=1: sys.exit(f"{p}: expected exactly one match, found {s.count(old)}")
+        p.write_text(s.replace(old,new));print("patched",rel)
+    sub("kernels/ops/gemm/dsv3_fused_a_gemm.py","    if not current_arch().is_sm(10):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is","    if not (current_arch().is_sm(10) or current_arch().is_sm(9)):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is")
+    sub("kernels/ops/gemm/fused_a_gemm.py","_DEVICE_SM // 10 != 10 or weight_block_size","_DEVICE_SM // 10 not in (9, 10) or weight_block_size")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","_SM90_PACKED_MAX_SPLITS = 16\n","_SM90_PACKED_MAX_SPLITS = 32\n")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","    if num_heads >= 64:\n        return 64, 8, 128\n","    if num_heads <= 8:\n        return 8, 4, 256\n    if num_heads >= 64:\n        return 64, 8, 128\n")
+    GPUWORKS_HOPPER_KERNELS
+    # SGLang reads a DFlash draft in its own layout; the published one is in
+    # Speculators format. Eight GPUs also need a KV head count divisible by 8:
+    # store each of the 12 KV heads twice, which computes the same attention.
+    draft=/tmp/glm-5.4-dflash2
+    mkdir -p "$draft"
+    python3 - "$draft" <<'GPUWORKS_DRAFT_HEADS'
+    import glob, sys, torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    out = {}
+    for path in sorted(glob.glob("/draft/*.safetensors")):
+        with safe_open(path, "pt") as f:
+            for key in f.keys():
+                t = f.get_tensor(key)
+                if key.endswith(("self_attn.k_proj.weight", "self_attn.v_proj.weight")):
+                    t = t.view(12, 64, -1).repeat_interleave(2, 0).reshape(24 * 64, -1).contiguous()
+                out[key] = t
+    save_file(out, sys.argv[1] + "/model.safetensors", metadata={"format": "pt"})
+    GPUWORKS_DRAFT_HEADS
+    cat > "$draft/config.json" <<'GPUWORKS_DRAFT_CONFIG'
+    {
+     "architectures": [
+      "DFlash2DraftModel"
+     ],
+     "attention_bias": false,
+     "attention_dropout": 0.0,
+     "bos_token_id": null,
+     "eos_token_id": null,
+     "head_dim": 64,
+     "hidden_act": "silu",
+     "hidden_size": 6144,
+     "initializer_range": 0.02,
+     "intermediate_size": 12288,
+     "layer_types": [
+      "sliding_attention",
+      "sliding_attention",
+      "sliding_attention",
+      "sliding_attention",
+      "sliding_attention"
+     ],
+     "max_position_embeddings": 1048576,
+     "max_window_layers": 5,
+     "model_type": "qwen3",
+     "num_attention_heads": 96,
+     "num_hidden_layers": 5,
+     "num_key_value_heads": 24,
+     "pad_token_id": null,
+     "rms_norm_eps": 1e-05,
+     "rope_parameters": {
+      "rope_theta": 8000000.0,
+      "rope_type": "default"
+     },
+     "sliding_window": 2048,
+     "tie_word_embeddings": false,
+     "use_cache": true,
+     "use_sliding_window": true,
+     "vocab_size": 154880,
+     "dtype": "bfloat16",
+     "is_causal": false,
+     "num_target_layers": 106,
+     "dflash_config": {
+      "block_size": 8,
+      "conv_group_size": 16,
+      "conv_kernel_size": 2,
+      "mask_token_id": 154856,
+      "selector_rank": 256,
+      "selector_top_k": 16,
+      "target_layer_ids": [
+       81,
+       87,
+       93,
+       99,
+       105
+      ]
+     }
+    }
+    GPUWORKS_DRAFT_CONFIG
+    python3 - <<'GPUWORKS_PATCH'
+    """Let SGLang's GLM-5.x backbone hand DFlash the output of its last layer.
+
+    The forward loop captures "the input of layer i", so a draft trained on the final
+    layer (GLM-5.4-DFlash2 reads slots 82, 88, 94, 100 and 106 of 106) gets four of its
+    five features. Capture the fifth where the final norm completes the residual stream.
+    Idempotent; exits non-zero when the source does not match.
+    """
+    import importlib.util, pathlib, sys
+
+    path = pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0]) / "srt/models/glm5_next.py"
+    src = path.read_text()
+    MARK = "capture_final = "
+    if MARK in src:
+        print("already patched"); sys.exit(0)
+    OLD = """            if forward_batch.forward_mode.is_idle():
+                    hidden_states = residual_batch.complete_output(
+                        hidden_states, forward_batch
+                    )
+                else:
+                    hidden_states = residual_batch.final_norm(
+                        hidden_states,
+                        forward_batch,
+                        self.norm,
+                        finalize_norm=self.finalize_norm,
+                    )
+    """
+    NEW = """            capture_final = (
+                    (lambda h: aux_hidden_states.capture(self._prepare_aux_hidden_state(h)))
+                    if self.end_layer in self.layers_to_capture
+                    else None
+                )
+                if forward_batch.forward_mode.is_idle():
+                    hidden_states = residual_batch.complete_output(
+                        hidden_states, forward_batch
+                    )
+                    if capture_final is not None:
+                        capture_final(hidden_states)
+                else:
+                    hidden_states = residual_batch.final_norm(
+                        hidden_states,
+                        forward_batch,
+                        self.norm,
+                        capture=capture_final,
+                        finalize_norm=self.finalize_norm,
+                    )
+    """
+    if src.count(OLD) != 1:
+        sys.exit(f"{path}: expected exactly one match, found {src.count(OLD)}")
+    path.write_text(src.replace(OLD, NEW)); print("patched", path)
+    GPUWORKS_PATCH
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: fp8
+      sources:
+      - huggingface:
+          repo_id: hf-dwarez/GLM-5.4-FP8
+          revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
+    weight_bytes: 756979118747
+    mount_path: /model
+  - name: dflash2
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
+    weight_bytes: 3842901217
+    mount_path: /draft
+  start_timeout_sec: 5400
+  dirs:
+  # DeepGEMM and SGLang compile kernels on the first start; keep them.
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 130:
+              return reject("the FP8 weights need eight cards with 141 GB each")
+          return {"TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-nvidia-h200-tp8-mtp
+  display_name_zh_cn: H200 · FP8 · 8 卡 · MTP
+  display_name_en: H200 · FP8 · 8 GPUs · MTP
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: hf-dwarez/GLM-5.4-FP8
+        revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
+  weight_bytes: 756979118747
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20|H20-3e)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --speculative-algorithm
+  - EAGLE
+  # The prefill graphs stop at 8192 tokens. A larger chunk runs outside them
+  # and needs memory this fit does not leave; the DFlash2 recipe exits with OOM.
+  - --chunked-prefill-size
+  - '8192'
+  - --cuda-graph-max-bs-prefill
+  - '8192'
+  - --mem-fraction-static
+  - '0.86'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  env:
+    SGLANG_CACHE_DIR: '/root/.cache/sglang/srt'
+    # Compile DeepGEMM's kernels in parallel: first start 500 s -> about 230 s.
+    SGLANG_JIT_DEEPGEMM_FAST_WARMUP: '1'
+  pre_start_script: |
+    set -e
+    python3 - <<'GPUWORKS_HOPPER_KERNELS'
+    """Serve GLM-5.4's TP8 self-attention projections with SGLang's small-batch FP8 kernel on Hopper.
+
+    SGLang gates dsv3_fused_a_gemm_fp8 to SM10x. The kernel uses mma.sync, clusters and distributed
+    shared memory only, all present on SM90; on H200 it takes 7.6 / 2.8 / 4.9 us against 12.1 / 5.7 / 8.0 us
+    for quantize + DeepGEMM on the three shapes below at 4 tokens, and does not quantize activations.
+    Also split the sparse decode attention 32 ways instead of 16 and match its head block to the 8 heads
+    a TP8 rank holds: 11.5 us against 17.2 us at 4 tokens, 8.8 us against 16.6 us at 1.
+    Idempotent; exits non-zero when the source does not match."""
+    import importlib.util,pathlib,sys
+    root=pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0])
+    def sub(rel,old,new):
+        p=root/rel;s=p.read_text()
+        if new in s: print("already patched",rel);return
+        if s.count(old)!=1: sys.exit(f"{p}: expected exactly one match, found {s.count(old)}")
+        p.write_text(s.replace(old,new));print("patched",rel)
+    sub("kernels/ops/gemm/dsv3_fused_a_gemm.py","    if not current_arch().is_sm(10):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is","    if not (current_arch().is_sm(10) or current_arch().is_sm(9)):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is")
+    sub("kernels/ops/gemm/fused_a_gemm.py","_DEVICE_SM // 10 != 10 or weight_block_size","_DEVICE_SM // 10 not in (9, 10) or weight_block_size")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","_SM90_PACKED_MAX_SPLITS = 16\n","_SM90_PACKED_MAX_SPLITS = 32\n")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","    if num_heads >= 64:\n        return 64, 8, 128\n","    if num_heads <= 8:\n        return 8, 4, 256\n    if num_heads >= 64:\n        return 64, 8, 128\n")
+    GPUWORKS_HOPPER_KERNELS
+  start_timeout_sec: 5400
+  dirs:
+  # DeepGEMM and SGLang compile kernels on the first start; keep them.
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 130:
+              return reject("the FP8 weights need eight cards with 141 GB each")
+          return {"TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-nvidia-h200-dp8-ep8
+  display_name_zh_cn: H200 · FP8 · 8 卡 · 高吞吐
+  display_name_en: H200 · FP8 · 8 GPUs · High throughput
+  scenario: throughput
+  engine: sglang
+  image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: hf-dwarez/GLM-5.4-FP8
+        revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
+  weight_bytes: 756979118747
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20|H20-3e)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --attn-dp-size
+  - '8'
+  - --ep-size
+  - '8'
+  - --moe-a2a-backend
+  - deepep
+  - --moe-dense-tp-size
+  - '1'
+  - --enable-dp-lm-head
+  - --speculative-algorithm
+  - EAGLE
+  - --speculative-num-steps
+  - '5'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '6'
+  - --chunked-prefill-size
+  - '32768'
+  - --max-running-requests
+  - '160'
+  - --cuda-graph-max-bs-decode
+  - '20'
+  - --mem-fraction-static
+  - '0.86'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  env:
+    SGLANG_CACHE_DIR: '/root/.cache/sglang/srt'
+    # Compile DeepGEMM's kernels in parallel: first start 500 s -> about 230 s.
+    SGLANG_JIT_DEEPGEMM_FAST_WARMUP: '1'
+  pre_start_script: |
+    set -e
+    python3 - <<'GPUWORKS_HOPPER_KERNELS'
+    """Serve GLM-5.4's TP8 self-attention projections with SGLang's small-batch FP8 kernel on Hopper.
+
+    SGLang gates dsv3_fused_a_gemm_fp8 to SM10x. The kernel uses mma.sync, clusters and distributed
+    shared memory only, all present on SM90; on H200 it takes 7.6 / 2.8 / 4.9 us against 12.1 / 5.7 / 8.0 us
+    for quantize + DeepGEMM on the three shapes below at 4 tokens, and does not quantize activations.
+    Also split the sparse decode attention 32 ways instead of 16 and match its head block to the 8 heads
+    a TP8 rank holds: 11.5 us against 17.2 us at 4 tokens, 8.8 us against 16.6 us at 1.
+    Idempotent; exits non-zero when the source does not match."""
+    import importlib.util,pathlib,sys
+    root=pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0])
+    def sub(rel,old,new):
+        p=root/rel;s=p.read_text()
+        if new in s: print("already patched",rel);return
+        if s.count(old)!=1: sys.exit(f"{p}: expected exactly one match, found {s.count(old)}")
+        p.write_text(s.replace(old,new));print("patched",rel)
+    sub("kernels/ops/gemm/dsv3_fused_a_gemm.py","    if not current_arch().is_sm(10):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is","    if not (current_arch().is_sm(10) or current_arch().is_sm(9)):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is")
+    sub("kernels/ops/gemm/fused_a_gemm.py","_DEVICE_SM // 10 != 10 or weight_block_size","_DEVICE_SM // 10 not in (9, 10) or weight_block_size")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","_SM90_PACKED_MAX_SPLITS = 16\n","_SM90_PACKED_MAX_SPLITS = 32\n")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","    if num_heads >= 64:\n        return 64, 8, 128\n","    if num_heads <= 8:\n        return 8, 4, 256\n    if num_heads >= 64:\n        return 64, 8, 128\n")
+    GPUWORKS_HOPPER_KERNELS
+  start_timeout_sec: 5400
+  dirs:
+  # DeepGEMM and SGLang compile kernels on the first start; keep them.
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 130:
+              return reject("the FP8 weights need eight cards with 141 GB each")
+          return {"TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
