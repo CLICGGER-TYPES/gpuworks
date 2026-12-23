@@ -199,6 +199,7 @@
     "readError": "无法读取方案，请重试",
     "file": "签名文件",
     "fileTypes": "选择签名模板（.yaml、.tar.gz）或离线目录（.zip）",
+    "stale": "副本已变更并重新加载，请核对后重试。",
     "archiveHint": "安装后停止联网同步，已导入的模板会保留。可随时切换市场来源。",
     "changeSource": "切换市场来源",
     "changeSourceHint": "当前未联网同步。选择 FlitAI 或填写内网仓库地址即可恢复。",

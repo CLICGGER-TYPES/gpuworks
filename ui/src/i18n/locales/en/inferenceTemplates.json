@@ -199,6 +199,7 @@
     "readError": "Could not read the plan. Try again",
     "file": "Signed file",
     "fileTypes": "Choose a signed template (.yaml or .tar.gz) or an offline catalog (.zip).",
+    "stale": "This copy changed and was reloaded. Review it and try again.",
     "archiveHint": "Installing stops network sync and preserves imported templates. You can change the market source at any time.",
     "changeSource": "Change market source",
     "changeSourceHint": "Network sync is off. Select FlitAI or enter your internal repository URL to resume it.",

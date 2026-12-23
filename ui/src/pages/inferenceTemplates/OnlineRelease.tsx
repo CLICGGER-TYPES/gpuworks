@@ -113,7 +113,7 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
       {local}
     </div>
   </div>;
-  if (copy) return <LocalRelease copy={copy} record={!!expected} setSaving={setSaving} onRemove={() => navigate(copiesPath,{ replace: true })} />;
+  if (copy) return <LocalRelease copy={copy} record={!!expected} setSaving={setSaving} onStale={reloadDetail} onRemove={() => navigate(copiesPath,{ replace: true })} />;
   if (!detail) return <Spinner label={t("flow.loading")} />;
   const record = expected ? { detail, sectionState } : undefined;
   const details = <>

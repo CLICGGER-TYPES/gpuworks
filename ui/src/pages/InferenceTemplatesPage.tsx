@@ -351,7 +351,7 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
       <LocalRecordBar source="mine" query={catalogQuery} copy={selected} busy={saving} />
       {loading ? <Spinner label={t("flow.loading")} /> : error || !copy ?
         <Notice tone="warning" title={error || t("market.missing")} action={<Button variant="ghost" onClick={() => void reload()}>{t("flat.retry")}</Button>} /> :
-        <LocalRelease record key={copy.copy_id + ":" + copy.revision} copy={copy} spec={spec} setSaving={setSaving} onRemove={() => {
+        <LocalRelease record key={copy.copy_id + ":" + copy.revision} copy={copy} spec={spec} setSaving={setSaving} onStale={() => void reload()} onRemove={() => {
           const next = new URLSearchParams(catalogQuery);
           next.delete("copy_id");
           setURLSearch(next, { replace: true });

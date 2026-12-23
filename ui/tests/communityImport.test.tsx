@@ -15,6 +15,7 @@ const { SessionUserContext } = await import("../src/components/sessionUser.ts");
 const { default: ImportPage } = await import("../src/pages/inferenceTemplates/CommunityImportPage.tsx");
 const { default: Configuration } = await import("../src/pages/inferenceTemplates/CommunityConfiguration.tsx");
 const { DeploymentStep } = await import("../src/pages/inferenceTemplates/DeploymentDialog.tsx");
+const { FeedbackHost } = await import("../src/ui-kit/feedback/index.tsx");
 const { LocalRelease } = await import("../src/pages/inferenceTemplates/LocalRelease.tsx");
 const { default: Detail } = await import("../src/pages/InferenceTemplateDetailPage.tsx");
 const { CommunityCopies: Copies } = await import("../src/pages/inferenceTemplates/CommunityCopies.tsx");
@@ -160,6 +161,48 @@ test("copy drawer exports the selected original and retries a lost clone before 
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
   assert.ok(keys[0]);
+});
+
+for (const [action, failure] of [
+  ["clone", new APIError("REVISION_MISMATCH", undefined, "copy revision changed", 412)],
+  ["remove", new APIError("COMMUNITY_RELEASE_CONFLICT", undefined, "copy changed", 409)],
+] as const) {
+  test(`a copy another administrator changed is reloaded before ${action} can be tried again`, async t => {
+    let revision = 1;
+    const list = t.mock.method(api.community, "copies", async () => ({ total: 1, items: [{ ...copy, revision }] }));
+    const sent: [number, string][] = [];
+    const change = async (_id: string, wanted: number, key: string) => {
+      sent.push([wanted, key]);
+      if (wanted === 1) { revision = 2; throw failure; }
+    };
+    t.mock.method(api.community, "remove", change);
+    t.mock.method(api.community, "clone", async (id: string, wanted: number, key: string) => {
+      await change(id, wanted, key);
+      return { template_id: 91, spec_name: "mine" };
+    });
+    t.mock.method(api, "inferenceTemplateIndex", async () => ({ items: [{ id: 91, model_id: "qwen/mine" }] }));
+    const user = page("/community/import?copy_id=B", "admin", <><FeedbackHost /><Copies /></>);
+    const run = async () => {
+      await user.click(await screen.findByRole("button", { name: action === "clone" ? "复制为可编辑模板" : "删除副本" }));
+      if (action === "remove") await user.click(await screen.findByRole("button", { name: "确认删除" }));
+    };
+    await run();
+    await screen.findByText(/副本已变更并重新加载/);
+    await waitFor(() => assert.equal(list.mock.callCount(), 2));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    await run();
+    await waitFor(() => assert.equal(sent.length, 2));
+    assert.deepEqual(sent.map(([wanted]) => wanted), [1, 2]);
+    assert.notEqual(sent[0][1], sent[1][1]);
+  });
+}
+
+test("retrying an outdated copy asks its owner to reload it", async t => {
+  t.mock.method(api.community, "original", async () => ({ items: [{ ...copy, revision: 2 }] }));
+  const onStale = t.mock.fn();
+  const user = page("/community/import", "admin", <LocalRelease copy={copy} onRemove={() => {}} onStale={onStale} />);
+  await user.click(await screen.findByRole("button", { name: "重试" }));
+  assert.equal(onStale.mock.callCount(), 1);
 });
 
 test("delete needs confirmation and members have no mutation or download controls", async t => {
@@ -473,7 +516,7 @@ for (const allowed of [true, false, undefined]) {
   test(`local launch requires explicit permission, can_deploy=${allowed}`, async t => {
     const current = { ...copy, can_deploy: allowed, image: "verified-image:1" };
     t.mock.method(api.community, "original", async () => ({ items: [current] }));
-    page("/community/import", "admin", <LocalRelease copy={copy} onRemove={() => {}} />);
+    page("/community/import", "admin", <LocalRelease copy={copy} onRemove={() => {}} onStale={() => {}} />);
     await screen.findByText(/verified-image:1/);
     const name = i18n.t("inferenceTemplates:detail.deploy");
     assert.equal(Boolean(screen.queryByRole("button", { name })), allowed === true);

@@ -104,7 +104,7 @@ function ImportForm({ requested, online }: { requested: CommunityRelease | null;
     {selection?.error && <Notice role="alert" tone="danger" title={selection.error}
       action={<Button variant="secondary" onClick={() => void choose(selection.file)}>{t("market.recheck")}</Button>} />}
     {selection && !selection.error && !selection.review && <Spinner label={t("market.reading")} />}
-    {selection?.copy ? <LocalRelease copy={selection.copy} setSaving={setSaving} onRemove={() => setSelection(undefined)} /> : selection?.review ? <Confirmation key={selection.review.preview_token} review={selection.review} file={selection.file} setSaving={setSaving}
+    {selection?.copy ? <LocalRelease copy={selection.copy} setSaving={setSaving} onStale={() => void choose(selection.file)} onRemove={() => setSelection(undefined)} /> : selection?.review ? <Confirmation key={selection.review.preview_token} review={selection.review} file={selection.file} setSaving={setSaving}
       onCancel={() => setSelection(undefined)} recheck={() => void choose(selection.file)} /> :
       <div className="flex justify-end"><Button variant="secondary" onClick={() => navigate(copiesPath, { replace: true })}>{t("flat.cancel")}</Button></div>}
   </div>;
