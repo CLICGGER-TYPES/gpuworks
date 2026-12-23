@@ -17,7 +17,7 @@ func (s *Store) SetDeploymentStateContext(ctx context.Context, id uint, state De
 	if state != DeployDeleting {
 		query = query.Where("desired_state <> ?", string(DeployDeleting))
 	}
-	result := query.Updates(updates)
+	tenant, result := updateReturningTenant[Deployment](query, updates)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -27,7 +27,7 @@ func (s *Store) SetDeploymentStateContext(ctx context.Context, id uint, state De
 		}
 		return ErrStateChanged
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "state:"+string(state))
+	s.publishDeployment(tenant, id, "state:"+string(state))
 	return nil
 }
 

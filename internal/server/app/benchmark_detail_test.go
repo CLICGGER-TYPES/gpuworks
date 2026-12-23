@@ -432,12 +432,12 @@ type failingCommits struct {
 	failures int
 }
 
-func (f *failingCommits) SetBenchmarkPointDetail(runID uint, seq int, path string) error {
+func (f *failingCommits) SetBenchmarkPointDetail(tenant store.TenantID, runID uint, seq int, path string) error {
 	if f.failures > 0 {
 		f.failures--
 		return errors.New("database is locked")
 	}
-	return f.Store.SetBenchmarkPointDetail(runID, seq, path)
+	return f.Store.SetBenchmarkPointDetail(tenant, runID, seq, path)
 }
 
 func (f detailFixture) end(t *testing.T, sink *agentBenchmarkDetailSink) {
@@ -532,7 +532,7 @@ func TestDetailSinkReplacesAnOlderMembersFragment(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, fixed), chunks[2].DetailChunk, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.SetBenchmarkPointDetail(f.run.ID, 1, fragment); err != nil {
+	if err := f.store.SetBenchmarkPointDetail(f.run.TenantID, f.run.ID, 1, fragment); err != nil {
 		t.Fatal(err)
 	}
 	sink.NodeLeft(f.node)
@@ -543,7 +543,7 @@ func TestDetailSinkReplacesAnOlderMembersFragment(t *testing.T) {
 	}
 	// A published name is kept even when its bytes live on another member.
 	elsewhere := filepath.Join(old, fmt.Sprintf("run-%d-point-1-%s.jsonl.gz", f.run.ID, strings.Repeat("ab", 32)))
-	if err := f.store.SetBenchmarkPointDetail(f.run.ID, 1, elsewhere); err != nil {
+	if err := f.store.SetBenchmarkPointDetail(f.run.TenantID, f.run.ID, 1, elsewhere); err != nil {
 		t.Fatal(err)
 	}
 	f.send(sink, chunks[:2]...)

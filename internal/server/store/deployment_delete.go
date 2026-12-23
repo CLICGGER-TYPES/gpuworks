@@ -37,7 +37,7 @@ func deleteDeploymentsTx(tx *gorm.DB, ids []uint) (map[uint]deletedDeployment, e
 	names := map[TenantID][]DeletedDeployment{}
 	for _, dep := range deps {
 		names[dep.TenantID] = append(names[dep.TenantID], DeletedDeployment{ID: dep.ID, TenantID: dep.TenantID, Name: dep.Name, ServedName: dep.ServedName, DeletedAt: now})
-		out[dep.ID] = deletedDeployment{}
+		out[dep.ID] = deletedDeployment{tenant: dep.TenantID}
 	}
 	for tenant, rows := range names {
 		if err := markTenant(tx, tenant).Create(&rows).Error; err != nil {

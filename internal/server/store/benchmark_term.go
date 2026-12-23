@@ -47,14 +47,12 @@ func (w BenchmarkExecutionWrites) PendingServerRuns() ([]BenchmarkRun, error) {
 // cancellation or the end of the term got there first; nothing may be sent.
 func (w BenchmarkExecutionWrites) Claim(id uint) (bool, error) {
 	now := time.Now().UTC()
-	result := acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", id, "pending").
-		Updates(map[string]any{"state": "running", "started_at": now, "updated_at": now})
+	tenant, result := updateReturningTenant[BenchmarkRun](acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", id, "pending"),
+		map[string]any{"state": "running", "started_at": now, "updated_at": now})
 	if result.Error != nil || result.RowsAffected == 0 {
 		return false, result.Error
 	}
-	if w.s.Bus != nil {
-		w.s.Bus.PublishChange("benchmark", fmt.Sprint(id), "status")
-	}
+	w.s.publishOwned(tenant, "benchmark", fmt.Sprint(id), "status")
 	return true, nil
 }
 
@@ -100,8 +98,9 @@ func (w BenchmarkExecutionWrites) FailInterrupted(executing []uint, unadmittedPe
 	}
 	now := time.Now().UTC()
 	var failed []uint
+	var announce []interruptedRun
 	if err := w.s.db.Transaction(func(tx *gorm.DB) error {
-		failed = failed[:0]
+		failed, announce = failed[:0], announce[:0]
 		for _, run := range runs {
 			id := run.ID
 			// The selection is repeated as the update's condition, so a run
@@ -117,17 +116,15 @@ func (w BenchmarkExecutionWrites) FailInterrupted(executing []uint, unadmittedPe
 				if err := closeBenchmarkProgress(tx, run.TenantID, id, "failed", "", BenchmarkErrorServerRestarted); err != nil {
 					return err
 				}
-				failed = append(failed, id)
+				failed, announce = append(failed, id), append(announce, run)
 			}
 		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if w.s.Bus != nil {
-		for _, id := range failed {
-			w.s.Bus.PublishChange("benchmark", fmt.Sprint(id), "status")
-		}
+	for _, run := range announce {
+		w.s.publishOwned(run.TenantID, "benchmark", fmt.Sprint(run.ID), "status")
 	}
 	return failed, nil
 }

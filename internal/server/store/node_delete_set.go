@@ -59,7 +59,7 @@ type nodeDeletion struct {
 	nodes       []Node
 	deployments map[uint]deletedDeployment
 	removals    []InstanceEvent
-	leftWith    []string
+	leftWith    []Instance
 }
 
 // deleteNodesTx removes the nodes uuids in tx and clears the records that
@@ -134,9 +134,7 @@ func deleteNodesTx(tx *gorm.DB, uuids []string, opt nodeDeleteOptions) (nodeDele
 		return out, err
 	}
 	out.removals = removed
-	for _, inst := range leaving {
-		out.leftWith = append(out.leftWith, inst.UUID)
-	}
+	out.leftWith = leaving
 	if err := deleteNodeRows(tx, doomed); err != nil {
 		return out, err
 	}
@@ -338,7 +336,7 @@ func (s *Store) publishNodeDeletion(gone nodeDeletion) {
 	// other: what is cached by the instance generation (the gateway's
 	// routes, wake leases) is stale without them (GWKS-599).
 	for _, inst := range gone.leftWith {
-		s.Bus.PublishChange("instance", inst, "deleted")
+		s.publishOwned(inst.TenantID, "instance", inst.UUID, "deleted")
 	}
 	for _, n := range gone.nodes {
 		s.clearCrossSourceConflictNode(n.ID)

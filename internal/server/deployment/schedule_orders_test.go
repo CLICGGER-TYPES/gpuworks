@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -79,8 +80,11 @@ func (f *scheduleFake) CreateLifecycleSchedule(order *store.LifecycleSchedule) e
 	return nil
 }
 
-func (f *scheduleFake) UpdateLifecycleSchedule(order *store.LifecycleSchedule) error {
+func (f *scheduleFake) UpdateLifecycleSchedule(tenant store.TenantID, order *store.LifecycleSchedule) error {
 	f.writes = append(f.writes, "update")
+	if tenant != f.dep.TenantID {
+		return fmt.Errorf("update names tenant %d, the deployment is tenant %d's", tenant, f.dep.TenantID)
+	}
 	if f.writeErr != nil {
 		return f.writeErr
 	}
@@ -92,8 +96,11 @@ func (f *scheduleFake) UpdateLifecycleSchedule(order *store.LifecycleSchedule) e
 	return nil
 }
 
-func (f *scheduleFake) DeleteLifecycleSchedule(deploymentID, id uint) error {
+func (f *scheduleFake) DeleteLifecycleSchedule(tenant store.TenantID, deploymentID, id uint) error {
 	f.writes = append(f.writes, "delete")
+	if tenant != f.dep.TenantID {
+		return fmt.Errorf("delete names tenant %d, the deployment is tenant %d's", tenant, f.dep.TenantID)
+	}
 	if f.writeErr != nil {
 		return f.writeErr
 	}
@@ -112,6 +119,7 @@ func scheduleInt(v int) *int { return &v }
 // newScheduleFake is dep as deployment 7 with one stored wake order, 1.
 func newScheduleFake(dep store.Deployment) *scheduleFake {
 	dep.ID = 7
+	dep.TenantID = 2
 	return &scheduleFake{dep: dep, orders: []store.LifecycleSchedule{
 		{ID: 1, DeploymentID: 7, Action: store.ScheduleActionWake, Weekdays: 1 << 2, Minute: 360, Enabled: true},
 	}}

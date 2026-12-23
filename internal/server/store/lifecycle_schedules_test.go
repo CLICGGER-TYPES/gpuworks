@@ -39,14 +39,14 @@ func TestLifecycleScheduleFiredMarkStartsAtWriteAndOnlyMovesForward(t *testing.T
 		t.Fatalf("fired mark = %v, want %v (never moved back)", got.LastFiredAt, later)
 	}
 	sc.Minute = 22 * 60
-	if err := st.UpdateLifecycleSchedule(sc); err != nil {
+	if err := st.UpdateLifecycleSchedule(DefaultTenantID, sc); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = st.InTenant(DefaultTenantID).LifecycleSchedule(dep.ID, sc.ID)
 	if got.Minute != 22*60 || got.LastFiredAt.After(later) {
 		t.Fatalf("edited order = %+v", got)
 	}
-	if err := st.UpdateLifecycleSchedule(&LifecycleSchedule{ID: sc.ID, DeploymentID: dep.ID + 1}); !errors.Is(err, ErrNotFound) {
+	if err := st.UpdateLifecycleSchedule(DefaultTenantID, &LifecycleSchedule{ID: sc.ID, DeploymentID: dep.ID + 1}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("edit through another deployment = %v", err)
 	}
 }

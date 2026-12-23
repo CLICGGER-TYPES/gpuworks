@@ -98,7 +98,7 @@ func TestLifecycleScheduleRoleRoundTrip(t *testing.T) {
 		t.Fatalf("stored = %+v err=%v", got, err)
 	}
 	sc.Role = "prefill"
-	if err := st.UpdateLifecycleSchedule(sc); err != nil {
+	if err := st.UpdateLifecycleSchedule(DefaultTenantID, sc); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ = st.InTenant(DefaultTenantID).LifecycleSchedule(dep.ID, sc.ID); got.Role != "prefill" {

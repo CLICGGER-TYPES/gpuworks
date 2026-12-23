@@ -69,7 +69,7 @@ func (t *TenantStore) CreateScopedAPIKey(name string, userID uint, scope APIKeyS
 		return "", err
 	}
 	t.s.apiKeys.changed()
-	t.s.Bus.PublishChange("apikey", prefix, "created")
+	t.s.publishOwned(t.id, "apikey", prefix, "created")
 	return full, nil
 }
 
@@ -130,7 +130,7 @@ func (t *TenantStore) RevokeAPIKey(prefix string) error {
 	// database is always safe, trusting a possibly revoked key is not.
 	t.s.apiKeys.forget(prefix)
 	if err == nil && changed {
-		t.s.Bus.PublishChange("apikey", prefix, "revoked")
+		t.s.publishOwned(t.id, "apikey", prefix, "revoked")
 	}
 	return err
 }
@@ -163,7 +163,7 @@ func (t *TenantStore) SetAPIKeyScope(prefix string, scope APIKeyScope) error {
 	// always safe, trusting a possibly widened one is not.
 	t.s.apiKeys.forget(prefix)
 	if err == nil {
-		t.s.Bus.PublishChange("apikey", prefix, "updated")
+		t.s.publishOwned(t.id, "apikey", prefix, "updated")
 	}
 	return err
 }

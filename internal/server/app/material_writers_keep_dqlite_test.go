@@ -141,7 +141,7 @@ func TestNativeDataTierWritersKeepFilesForImmediateFetchByAnotherMember(t *testi
 		if !benchexec.IsPublishedDetailName(ref) || strings.HasPrefix(ref, memberdata.RefScheme) || filepath.Base(ref) != ref {
 			t.Fatalf("detail ref = %q, want plain published filename", ref)
 		}
-		if err := b.stores[0].SetBenchmarkPointDetail(run.ID, 1, ref); err != nil {
+		if err := b.stores[0].SetBenchmarkPointDetail(run.TenantID, run.ID, 1, ref); err != nil {
 			t.Fatal(err)
 		}
 		digest, ok := benchexec.PublishedDetailDigest(ref)

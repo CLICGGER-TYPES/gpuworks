@@ -402,7 +402,7 @@ func (t *TenantStore) SetAPIKeyPriority(prefix string, binding APIKeyPriority) e
 	})
 	t.s.apiKeys.forget(prefix)
 	if err == nil {
-		t.s.Bus.PublishChange("apikey", prefix, "updated")
+		t.s.publishOwned(t.id, "apikey", prefix, "updated")
 	}
 	return err
 }

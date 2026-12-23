@@ -88,6 +88,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Bus.Generation":                           memberNone,
 	"Bus.Publish":                              memberNone,
 	"Bus.PublishChange":                        memberNone,
+	"Bus.PublishTenantChange":                  memberNone,
 	"Bus.Subscribe":                            memberNone,
 	"CallNode":                                 memberCall,
 	"CardHealth.Detail":                        memberCall,

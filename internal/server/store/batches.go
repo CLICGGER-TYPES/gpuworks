@@ -69,13 +69,13 @@ func (s *Store) UnfinishedBatches() ([]Batch, error) {
 // StartBatch moves a validated batch to in_progress; false when it was
 // already past validating (a resumed batch, or one cancelled meanwhile).
 func (s *Store) StartBatch(id string, at time.Time) (bool, error) {
-	res := acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchValidating).
-		Updates(map[string]any{"status": BatchInProgress, "in_progress_at": at.UTC()})
+	tenant, res := updateReturningTenant[Batch](acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchValidating),
+		map[string]any{"status": BatchInProgress, "in_progress_at": at.UTC()})
 	if res.Error != nil {
 		return false, res.Error
 	}
 	if res.RowsAffected > 0 {
-		s.Bus.PublishChange("batch", id, BatchInProgress)
+		s.publishOwned(tenant, "batch", id, BatchInProgress)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -138,10 +138,10 @@ func (s *Store) AppendBatchResultSegment(ctx context.Context, id string, seg Bat
 // BeginBatchFinalize moves an in_progress batch to finalizing, when the
 // executor starts assembling its files; a cancelling batch keeps its status.
 func (s *Store) BeginBatchFinalize(id string, at time.Time) error {
-	res := acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchInProgress).
-		Updates(map[string]any{"status": BatchFinalizing, "finalizing_at": at.UTC()})
+	tenant, res := updateReturningTenant[Batch](acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchInProgress),
+		map[string]any{"status": BatchFinalizing, "finalizing_at": at.UTC()})
 	if res.Error == nil && res.RowsAffected > 0 {
-		s.Bus.PublishChange("batch", id, BatchFinalizing)
+		s.publishOwned(tenant, "batch", id, BatchFinalizing)
 	}
 	return res.Error
 }
@@ -150,14 +150,14 @@ func (s *Store) BeginBatchFinalize(id string, at time.Time) error {
 // code and message), or clears it with empty ones. A finished batch keeps
 // the error it finished with; HoldBatch leaves it as it is.
 func (s *Store) HoldBatch(id, code, message string) error {
-	res := acrossTenants(s.db).db.Model(&Batch{}).
-		Where("id = ? AND status NOT IN ?", id, []string{BatchFailed, BatchCompleted, BatchExpired, BatchCancelled}).
-		Updates(map[string]any{"error_code": code, "error_message": message})
+	tenant, res := updateReturningTenant[Batch](acrossTenants(s.db).db.Model(&Batch{}).
+		Where("id = ? AND status NOT IN ?", id, []string{BatchFailed, BatchCompleted, BatchExpired, BatchCancelled}),
+		map[string]any{"error_code": code, "error_message": message})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected > 0 {
-		s.Bus.PublishChange("batch", id, "held")
+		s.publishOwned(tenant, "batch", id, "held")
 	}
 	return nil
 }
@@ -189,6 +189,7 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 	if column == "" {
 		return errors.New("not a terminal batch status: " + f.Status)
 	}
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var b Batch
 		if err := acrossTenants(tx).db.Model(&Batch{}).Where("id = ?", id).First(&b).Error; err != nil {
@@ -200,6 +201,7 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 		if BatchTerminal(b.Status) {
 			return ErrBatchTerminal
 		}
+		tenant = b.TenantID
 		update := map[string]any{
 			"status": f.Status, column: at, "completed": f.Completed, "failed": f.Failed,
 			"error_code": f.ErrorCode, "error_message": f.ErrorMessage,
@@ -232,7 +234,7 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 	if err != nil {
 		return err
 	}
-	s.Bus.PublishChange("batch", id, f.Status)
+	s.publishOwned(tenant, "batch", id, f.Status)
 	return nil
 }
 

@@ -44,6 +44,7 @@ func (s *Store) UpdateDeploymentLaunchConfigsOnLeader(ctx context.Context, updat
 	if err := s.rejectKnownRemoteSchedulingLeader(ctx); err != nil {
 		return err
 	}
+	tenants := make(map[uint]TenantID, len(updates))
 	err := s.schedulingWriteTransaction(ctx, func(tx *gorm.DB) error {
 		if requiredPhase != "" {
 			var phase string
@@ -58,10 +59,10 @@ func (s *Store) UpdateDeploymentLaunchConfigsOnLeader(ctx context.Context, updat
 			}
 		}
 		for _, u := range updates {
-			result := acrossTenants(tx).db.Model(&Deployment{}).
+			tenant, result := updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).
 				Where("id = ? AND COALESCE(quick_params, '') = ? AND COALESCE(extra_args, '') = ? AND COALESCE(template_snapshot, '') = ?",
-					u.ID, u.ExpectedQuickParamsJSON, u.ExpectedExtraArgs, u.ExpectedSnapshotJSON).
-				Updates(map[string]any{
+					u.ID, u.ExpectedQuickParamsJSON, u.ExpectedExtraArgs, u.ExpectedSnapshotJSON),
+				map[string]any{
 					"quick_params": u.QuickParamsJSON,
 					"extra_args":   u.ExtraArgs,
 					// The snapshot's physical column keeps its historical name.
@@ -73,12 +74,13 @@ func (s *Store) UpdateDeploymentLaunchConfigsOnLeader(ctx context.Context, updat
 			if result.RowsAffected == 0 {
 				return fmt.Errorf("%w: deployment %d", ErrDeploymentLaunchConfigChanged, u.ID)
 			}
+			tenants[u.ID] = tenant
 		}
 		return nil
 	})
-	if err == nil && s.Bus != nil {
+	if err == nil {
 		for _, u := range updates {
-			s.Bus.PublishChange("deployment", uintKey(u.ID), "launch_config")
+			s.publishDeployment(tenants[u.ID], u.ID, "launch_config")
 		}
 	}
 	return err

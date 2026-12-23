@@ -21,13 +21,13 @@ func (s *Store) SetDeploymentUnitsAuto(id uint, auto bool, placement string) err
 	if placement != "" {
 		updates["placement"] = placement
 	}
-	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Updates(updates)
+	tenant, res := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id), updates)
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "placement")
+	s.publishDeployment(tenant, id, "placement")
 	return nil
 }

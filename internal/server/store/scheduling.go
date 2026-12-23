@@ -17,8 +17,15 @@ import (
 type SchedulingTx struct {
 	store         *Store
 	err           error
-	created       []string
+	created       []createdInstance
 	updatedModels []uint
+}
+
+// createdInstance is an instance a placement decision created, and its
+// deployment's tenant.
+type createdInstance struct {
+	uuid   string
+	tenant TenantID
 }
 
 // schedulingTransactionTimeout bounds database work and lock ownership. The
@@ -57,11 +64,11 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 		return err
 	}
 	if s.Bus != nil && decision != nil {
-		for _, uuid := range decision.created {
-			if uuid == "" {
+		for _, inst := range decision.created {
+			if inst.uuid == "" {
 				continue
 			}
-			_ = s.publishCommittedNotification(instanceNotifyKey(uuid))
+			_ = s.publishOwnedNotification(instanceNotifyKey(inst.uuid), inst.tenant)
 		}
 		for _, id := range decision.updatedModels {
 			s.publishModelWeight(id)
@@ -202,6 +209,6 @@ func (t *SchedulingTx) CreateInstance(i *Instance) error {
 			return e
 		}
 	}
-	t.created = append(t.created, i.UUID)
+	t.created = append(t.created, createdInstance{uuid: i.UUID, tenant: tenant})
 	return nil
 }

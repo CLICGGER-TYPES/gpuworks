@@ -173,12 +173,13 @@ func (s *Store) observePreparedEvents(prepared []preparedEvent) {
 // alone.
 func (s *Store) WriteSleepOrder(dep *Deployment, uuids []string, level int, mode string, held bool, rec EventRecord) error {
 	prepared := s.prepareDeploymentEvents([]EventRecord{rec})
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var err error
 		if uuids == nil {
-			err = orderDeploymentSleep(tx, dep.ID, level, mode)
+			tenant, err = orderDeploymentSleep(tx, dep.ID, level, mode)
 		} else {
-			err = orderInstancesSleep(tx, dep.ID, uuids, level, mode, held, false)
+			tenant, err = orderInstancesSleep(tx, dep.ID, uuids, level, mode, held, false)
 		}
 		if err != nil {
 			return err
@@ -189,9 +190,9 @@ func (s *Store) WriteSleepOrder(dep *Deployment, uuids []string, level int, mode
 		return err
 	}
 	if uuids == nil {
-		s.Bus.PublishChange("deployment", uintKey(dep.ID), "sleep")
+		s.publishDeployment(tenant, dep.ID, "sleep")
 	} else {
-		s.publishInstancesSleep(dep.ID, uuids)
+		s.publishInstancesSleep(tenant, dep.ID, uuids)
 	}
 	s.observePreparedEvents(prepared)
 	return nil

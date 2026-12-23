@@ -62,14 +62,16 @@ func placementCommitError(err error, written bool) error {
 // NODE_REPLACE_REVERTED) are written in the same fenced transaction.
 func (s *Store) ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, patch ReplicaUnitsPatch, events ...EventRecord) error {
 	prepared := s.prepareDeploymentEvents(events)
+	var tenant TenantID
 	err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
-		if err := setDeploymentReplicaUnits(tx, id, patch); err != nil {
+		var err error
+		if tenant, err = setDeploymentReplicaUnits(tx, id, patch); err != nil {
 			return err
 		}
-		return writePreparedEvents(tx, 0, id, prepared)
+		return writePreparedEvents(tx, tenant, id, prepared)
 	})
 	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "replicas")
+		s.publishDeployment(tenant, id, "replicas")
 		s.observePreparedEvents(prepared)
 	}
 	return err
@@ -81,19 +83,25 @@ func (s *Store) ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, pat
 // fenced transaction.
 func (s *Store) ScheduleDeploymentPlacement(ctx context.Context, id uint, placement, nodeIDs string, nodeID uint, events ...EventRecord) error {
 	prepared := s.prepareDeploymentEvents(events)
+	var tenant TenantID
 	err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
-		if err := setDeploymentPlacement(tx, id, placement, nodeIDs, nodeID); err != nil {
+		var err error
+		if tenant, err = setDeploymentPlacement(tx, id, placement, nodeIDs, nodeID); err != nil {
 			return err
 		}
-		return writePreparedEvents(tx, 0, id, prepared)
+		return writePreparedEvents(tx, tenant, id, prepared)
 	})
 	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "placement")
+		s.publishDeployment(tenant, id, "placement")
 		s.observePreparedEvents(prepared)
 	}
 	return err
 }
 
-func setDeploymentPlacement(tx *gorm.DB, id uint, placement, nodeIDs string, nodeID uint) error {
-	return acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID}).Error
+// setDeploymentPlacement writes the placement in tx and answers the
+// deployment's tenant.
+func setDeploymentPlacement(tx *gorm.DB, id uint, placement, nodeIDs string, nodeID uint) (TenantID, error) {
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id),
+		map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID})
+	return tenant, result.Error
 }

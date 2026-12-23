@@ -327,7 +327,7 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 	if modelChanged {
 		t.s.Bus.PublishChange("model", uintKey(config.modelID), "inference_config")
 	}
-	t.s.Bus.PublishChange("deployment", uintKey(d.ID), "created")
+	t.s.publishOwned(t.id, "deployment", uintKey(d.ID), "created")
 	return d, nil
 }
 

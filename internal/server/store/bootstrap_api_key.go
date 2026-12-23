@@ -62,7 +62,7 @@ func (s *Store) EnsureDefaultAPIKey() (bool, error) {
 		return false, err
 	}
 	if created && s.Bus != nil {
-		_ = s.publishCommittedNotification(apiKeyNotifyKey(k.Prefix))
+		_ = s.publishOwnedNotification(apiKeyNotifyKey(k.Prefix), k.TenantID)
 	}
 	return created, nil
 }

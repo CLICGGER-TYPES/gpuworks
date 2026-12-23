@@ -303,3 +303,39 @@ func TestCoalescedDeliveryKeepsPerKeyPublishOrder(t *testing.T) {
 		}
 	}
 }
+
+// A backlog merges a row's events only when they name the same tenant: the
+// stream decides by the tenant who may read the key, so an event that names
+// none, or another tenant's, must not take the place of one that does.
+func TestCoalescingKeepsEachTenantsEvent(t *testing.T) {
+	b := New()
+	sub := b.Subscribe(1)
+	defer sub.Close()
+
+	b.PublishChange("filler", "", "") // occupies the buffer
+	b.PublishChange("filler", "", "") // and what the pump may have claimed
+	for i := 0; i < 3; i++ {
+		b.PublishTenantChange(1, "deployment", "7", "edit")
+		b.PublishTenantChange(2, "deployment", "7", "edit")
+		b.PublishChange("deployment", "7", "edit")
+	}
+	b.PublishTenantChange(2, "deployment", "7", ReasonProgress)
+
+	got := map[Event]int{}
+	timeout := time.After(5 * time.Second)
+	for len(got) < 3 {
+		select {
+		case ev := <-sub.C():
+			if ev.Topic == "deployment" {
+				got[ev]++
+			}
+		case <-timeout:
+			t.Fatalf("delivered %v, want one edit per tenant", got)
+		}
+	}
+	for _, tenant := range []uint{0, 1, 2} {
+		if got[Event{Topic: "deployment", Key: "7", Reason: "edit", Tenant: tenant}] == 0 {
+			t.Errorf("tenant %d's change was not delivered: %v", tenant, got)
+		}
+	}
+}

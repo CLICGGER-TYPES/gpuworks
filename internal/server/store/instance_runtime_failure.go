@@ -175,7 +175,7 @@ func (s *Store) setInstanceState(uuid, state, message string, failure *proto.Run
 		s.addPhaseSummary(params, inst, inst.State, inst.Phase)
 	}
 	s.AddInstanceEventCode(inst, "state", instanceEventStateChanged, params)
-	s.Bus.PublishChange("instance", uuid, state)
+	s.publishOwned(inst.TenantID, "instance", uuid, state)
 	return nil
 }
 
@@ -208,6 +208,6 @@ func (s *Store) AddFailurePeers(uuid string, peers []proto.PeerOutput) (bool, er
 	}
 	s.Bus.Advance("instance") // announced after the event row; see Bus.Advance
 	s.AddInstanceEventCode(inst, "state", instanceEventStateChanged, failedTransitionParams(inst.State, inst.Message, failure))
-	s.Bus.PublishChange("instance", uuid, proto.InstFailed)
+	s.publishOwned(inst.TenantID, "instance", uuid, proto.InstFailed)
 	return true, nil
 }

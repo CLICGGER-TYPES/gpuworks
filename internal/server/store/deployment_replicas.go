@@ -20,17 +20,18 @@ const replicaRemovedMessage = "replica removed"
 // on since the caller read them (nothing is written). The events are
 // published after the commit.
 func (s *Store) ScaleDeploymentReplicas(id uint, from, replicas int, drain []string) error {
+	var tenant TenantID
 	var drained []Instance
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		drained, err = scaleDeploymentReplicas(tx, id, from, replicas, drain)
+		tenant, drained, err = scaleDeploymentReplicas(tx, id, from, replicas, drain)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	s.announceTransition(drained, proto.InstDraining, replicaRemovedMessage)
-	s.Bus.PublishChange("deployment", uintKey(id), "replicas")
+	s.publishDeployment(tenant, id, "replicas")
 	return nil
 }
 
@@ -41,40 +42,45 @@ func (s *Store) ScaleDeploymentReplicas(id uint, from, replicas int, drain []str
 // multi-node deployment's order picks. A term another member's has
 // superseded gets ErrStaleSchedulingGeneration and changes nothing.
 func (s *Store) ScheduleDeploymentReplicas(ctx context.Context, id uint, from, replicas int) error {
+	var tenant TenantID
 	err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
-		_, err := scaleDeploymentReplicas(tx, id, from, replicas, nil)
+		var err error
+		tenant, _, err = scaleDeploymentReplicas(tx, id, from, replicas, nil)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "replicas")
+	s.publishDeployment(tenant, id, "replicas")
 	return nil
 }
 
-func scaleDeploymentReplicas(tx *gorm.DB, id uint, from, replicas int, drain []string) ([]Instance, error) {
+// scaleDeploymentReplicas is ScaleDeploymentReplicas' write in tx; it answers
+// the deployment's tenant and the drained instances.
+func scaleDeploymentReplicas(tx *gorm.DB, id uint, from, replicas int, drain []string) (TenantID, []Instance, error) {
 	// More replicas are new work, refused while the tenant is disabled
 	// (ADR 0100 decision 5); fewer never are.
 	if replicas > max(from, 1) {
 		if err := deploymentTenantRefusalTx(tx, id); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 	}
-	result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND replicas = ?", id, from).Update("replicas", replicas)
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND replicas = ?", id, from), map[string]any{"replicas": replicas})
 	if result.Error != nil {
-		return nil, result.Error
+		return 0, nil, result.Error
 	}
 	if result.RowsAffected == 0 {
 		var count int64
 		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Count(&count).Error; err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		if count == 0 {
-			return nil, ErrNotFound
+			return 0, nil, ErrNotFound
 		}
-		return nil, ErrStateChanged
+		return 0, nil, ErrStateChanged
 	}
-	return transitionInstances(tx, id, drain, ReplicaFillingStates(), proto.InstDraining, replicaRemovedMessage)
+	drained, err := transitionInstances(tx, id, drain, ReplicaFillingStates(), proto.InstDraining, replicaRemovedMessage)
+	return tenant, drained, err
 }
 
 // ReplicaUnitsPatch is what listing an ordinary multi-node deployment's
@@ -94,22 +100,27 @@ type ReplicaUnitsPatch struct {
 // another node it is cleared, so every replica rendezvous on its own leader.
 // A replica left out of the list drains by the controller's hand.
 func (s *Store) SetDeploymentReplicaUnits(id uint, patch ReplicaUnitsPatch) error {
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		return setDeploymentReplicaUnits(tx, id, patch)
+		var err error
+		tenant, err = setDeploymentReplicaUnits(tx, id, patch)
+		return err
 	})
 	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "replicas")
+		s.publishDeployment(tenant, id, "replicas")
 	}
 	return err
 }
 
-func setDeploymentReplicaUnits(tx *gorm.DB, id uint, patch ReplicaUnitsPatch) error {
+// setDeploymentReplicaUnits is SetDeploymentReplicaUnits' write in tx; it
+// answers the deployment's tenant.
+func setDeploymentReplicaUnits(tx *gorm.DB, id uint, patch ReplicaUnitsPatch) (TenantID, error) {
 	var dep Deployment
-	if err := acrossTenants(tx).db.Select("id", "node_id", "replicas", "placement").First(&dep, id).Error; err != nil {
+	if err := acrossTenants(tx).db.Select("id", "tenant_id", "node_id", "replicas", "placement").First(&dep, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
+			return 0, ErrNotFound
 		}
-		return err
+		return 0, err
 	}
 	// More replicas, or a unit the list did not have (a moved one drains its
 	// running replica, and the new one would wait), are new work, refused
@@ -117,12 +128,12 @@ func setDeploymentReplicaUnits(tx *gorm.DB, id uint, patch ReplicaUnitsPatch) er
 	// units never are.
 	if patch.Replicas > max(dep.Replicas, 1) || unitsAdded(dep.Placement, patch.Placement) {
 		if err := deploymentTenantRefusalTx(tx, id); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	updates := map[string]any{"placement": patch.Placement, "node_ids": patch.NodeIDs, "node_id": patch.NodeID, "replicas": patch.Replicas}
 	if dep.NodeID != patch.NodeID {
 		updates["master_addr"] = ""
 	}
-	return acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Updates(updates).Error
+	return dep.TenantID, acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Updates(updates).Error
 }
