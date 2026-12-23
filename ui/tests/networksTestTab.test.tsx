@@ -472,6 +472,25 @@ test("an accelerator network offers card tests and shows the server's estimate",
   assert.equal(asked.length, before);
 });
 
+test("a card test waits for a usable estimate and cannot submit zero probes", async () => {
+  let starts = 0;
+  stub("network", async () => ({ ...cardNetwork(2, 0), type: "accelerator_hccs" }));
+  // Before the server-side guard, two nodes with no cards returned this estimate.
+  stub("estimateNetworkTest", async () => estimateOf(2, 1, 0, 0) as never);
+  stub("startNetworkTest", async () => { starts++; return {} as never; });
+  const user = userEvent.setup();
+  renderAt("/networks/1", <NetworkDetailPage />, "/networks/:id");
+  await user.click(await screen.findByRole("tab", { name: n.tabs.test }));
+  const start = (await screen.findByRole("button", { name: n.test.start })) as HTMLButtonElement;
+  assert.equal(start.disabled, true, "estimate pending");
+  await screen.findByText(/No card pairs can be probed/);
+  assert.equal(start.disabled, true, "empty estimate");
+  fireEvent.submit(start.form!);
+  await choose(user, n.test.kind, n.test.kindTcp);
+  assert.equal(starts, 0, "keyboard submission is also blocked");
+  assert.equal(start.disabled, false, "TCP does not need card probes");
+});
+
 test("a card test the server refuses cannot be started and says why", async () => {
   let resolveRing!: (value: ReturnType<typeof estimateOf>) => void;
   const ringEstimate = new Promise<ReturnType<typeof estimateOf>>((resolve) => { resolveRing = resolve; });
@@ -509,7 +528,9 @@ test("a card test the server refuses cannot be started and says why", async () =
   // A label's nodes are the server's to resolve: nothing is asked until a key is given.
   await choose(user, n.test.pattern, n.test.patternName.ring);
   await choose(user, n.test.scope, n.test.scopeLabel);
-  assert.ok(await screen.findByText(n.test.cardEstimating));
+  assert.equal(screen.queryAllByText(n.attach.labelKeyRequired).length, 1, "missing label key");
+  assert.equal(screen.queryAllByText(n.test.cardEstimating).length, 0, "no pending request");
+  assert.equal(start.disabled, true);
   await user.type(screen.getByRole("textbox", { name: /Label key/ }), "rack");
   assert.ok(await screen.findByText(/^12 nodes, 12 pairs: 768 probes in 8 rounds, at most 24 s\./));
   assert.equal(start.disabled, false);
@@ -658,3 +679,50 @@ for (const kind of ["matrix", "ping"] as const) {
     }
   });
 }
+
+test("incomplete card scopes explain missing inputs without waiting for an estimate", async () => {
+  const { default: NetworkTestPanel } = await import("../src/pages/networks/NetworkTestPanel.tsx");
+  let estimates = 0;
+  stub("estimateNetworkTest", async () => { estimates++; return estimateOf(3, 3, 1, 6) as never; });
+  const user = userEvent.setup();
+  render(<I18nextProvider i18n={i18n}><MemoryRouter>
+    <NetworkTestPanel network={cardNetwork(3, 2)} onStarted={() => {}} onChanged={() => {}} />
+  </MemoryRouter></I18nextProvider>);
+  await screen.findByText(/^3 nodes, 3 pairs: 6 probes/);
+  await choose(user, n.test.scope, n.test.scopeNodes);
+  assert.equal(screen.queryAllByText(n.test.nodesRequired).length, 1, "minimum node count");
+  assert.equal(screen.queryAllByText(n.test.cardEstimating).length, 0, "no pending request");
+  const start = screen.getByRole("button", { name: n.test.start }) as HTMLButtonElement;
+  assert.equal(start.disabled, true);
+  await new Promise(resolve => setTimeout(resolve, 300)); // Beyond the estimate debounce.
+  assert.equal(estimates, 1);
+});
+
+test("a changed card inventory invalidates both an empty and a successful estimate", async () => {
+  const { default: NetworkTestPanel } = await import("../src/pages/networks/NetworkTestPanel.tsx");
+  let requests = 0;
+  let cards = 0;
+  stub("estimateNetworkTest", async () => {
+    requests++;
+    if (requests === 3) throw new Error("No matching ports");
+    return estimateOf(2, 1, cards, cards) as never;
+  });
+  const panel = () => <I18nextProvider i18n={i18n}><MemoryRouter>
+    <NetworkTestPanel network={cardNetwork(2, cards)} onStarted={() => {}} onChanged={() => {}} />
+  </MemoryRouter></I18nextProvider>;
+  const view = render(panel());
+  const disabled = () => (screen.getByRole("button", { name: n.test.start }) as HTMLButtonElement).disabled;
+  await screen.findByText(/No card pairs can be probed/);
+  assert.equal(disabled(), true);
+  cards = 1;
+  view.rerender(panel());
+  await waitFor(() => assert.equal(disabled(), false, "ports recovered"));
+  cards = 0;
+  view.rerender(panel());
+  assert.equal(disabled(), true, "previous positive estimate expired");
+  await screen.findByText(/No matching ports/);
+  cards = 1;
+  view.rerender(panel());
+  await waitFor(() => assert.equal(disabled(), false, "server refusal expired"));
+  assert.equal(requests, 4);
+});

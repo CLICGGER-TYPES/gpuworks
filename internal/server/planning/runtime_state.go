@@ -31,7 +31,7 @@ func modelsReady(modelStates []string) bool {
 // It reads nothing: the deployment list, the monitor and the batches derive
 // the same state from the same facts.
 func DeriveRuntimeState(desired store.DeploymentState, instances []store.Instance, modelStates []string, scheduleStalled bool) string {
-	if desired == store.DeployStopped || desired == store.DeployDeleting {
+	if desired.StopsInstances() {
 		return "stopped"
 	}
 	if len(instances) == 0 {

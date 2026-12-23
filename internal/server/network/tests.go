@@ -1,14 +1,17 @@
 package network
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 
 	"gpuworks.ai/gpuworks/internal/server/nettest"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // A network's internal test is run by nettest. Its vocabulary and sizes are
@@ -59,6 +62,14 @@ const CardTestMaxSeconds = 600
 
 // CardTest reports whether kind is a card test kind.
 func CardTest(kind string) bool { return nettest.CardMode(kind) }
+
+// OrderRing puts the UUIDs in execution order. The estimate must use the
+// same neighbours as the run, including when names repeat.
+func OrderRing(uuids []string, nodes map[string]store.Node) {
+	slices.SortFunc(uuids, func(a, b string) int {
+		return cmp.Or(cmp.Compare(nodes[a].DisplayName(), nodes[b].DisplayName()), cmp.Compare(a, b))
+	})
+}
 
 // TestPairCount is how many pairs a run of n nodes with the kind and pattern
 // probes.

@@ -201,9 +201,9 @@ type collected struct {
 	lines []string
 }
 
-func (c *collected) deliver(line string) error {
+func (c *collected) deliver(line containerLine) error {
 	c.mu.Lock()
-	c.lines = append(c.lines, line)
+	c.lines = append(c.lines, line.masked)
 	c.mu.Unlock()
 	return nil
 }
@@ -409,7 +409,7 @@ func TestFollowReturnsTheDeliveryError(t *testing.T) {
 	d := newStampedLogDriver()
 	d.add(time.Now(), "x")
 	boom := errors.New("server gone")
-	err := (&logFollow{driver: d, container: "c", tail: 200, state: &logFollowState{}, deliver: func(string) error { return boom }}).run(t.Context())
+	err := (&logFollow{driver: d, container: "c", tail: 200, state: &logFollowState{}, deliver: func(containerLine) error { return boom }}).run(t.Context())
 	if !errors.Is(err, boom) {
 		t.Fatalf("run = %v", err)
 	}

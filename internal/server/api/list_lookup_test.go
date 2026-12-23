@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -170,8 +172,14 @@ func TestDeploymentListMatchesTheSingleDeploymentPath(t *testing.T) {
 
 func TestInstanceListMatchesTheSingleInstancePath(t *testing.T) {
 	f := newListFixture(t, 0)
+	// The list hides environment values from a caller who cannot edit, so it is
+	// read as an administrator to be compared with the record as it is stored.
+	listInstances := func(w http.ResponseWriter, r *http.Request) {
+		claims := auth.Claims{Role: auth.RoleAdmin, TenantID: auth.DefaultTenantID}
+		f.handler.listInstances(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, identity{claims: claims})))
+	}
 	var listed []json.RawMessage
-	if err := unmarshalList(f.get(t, f.handler.listInstances, "/api/v1/instances"), &listed); err != nil {
+	if err := unmarshalList(f.get(t, listInstances, "/api/v1/instances"), &listed); err != nil {
 		t.Fatal(err)
 	}
 	insts, err := f.st.ListInstances()

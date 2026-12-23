@@ -12,9 +12,9 @@
 解析器（`ParseYAML`）的行为约定适用于全文档：
 
 > [!IMPORTANT]
-> **严格模式与小写归一**：`ParseYAML` 启用 `KnownFields(true)`，任何拼错或已退役的未知键都会直接拒绝导入；`model_id`、`source`、`engine`、`quantization`、`vendor` 等大小写不敏感字段统一转小写存储并在各自作用域内唯一。
+> **严格模式与小写归一**：`ParseYAML` 启用 `KnownFields(true)`，任何拼错或已退役的未知键都会直接拒绝导入（`model_config` 内的除外，见下）；`model_id`、`source`、`engine`、`quantization`、`vendor` 等大小写不敏感字段统一转小写存储并在各自作用域内唯一。
 
-- **未知键直接拒绝**（`KnownFields(true)`），退役字段不可能静默存活于导入；
+- **未知键直接拒绝**（`KnownFields(true)`），退役字段不可能静默存活于导入；唯一例外是 `model_config`，其中不认识的字段会被忽略并给出警告；
 - 一个文件恰好一个 YAML 文档；
 - 导出（`MarshalYAML`）同样先过校验，写出的文档一定能再导入；
 - 大小写不敏感的字段（model_id、source、engine、quantization、vendor 等）一律
@@ -123,7 +123,7 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `source` | `upstream` \| `user`，默认 `upstream` | 来源分类 |
 | `display_title` / `parameter_count` / `architecture` | 自由文本，trim | 展示用 |
 | `input_modalities` | 每项 ∈ `text/image/audio/video` | 去重后保序；驱动 UI 输入模态展示 |
-| `model_config` | `modelconfig.Config` 形状 | config.json 估算子集 + 目录专属 `kv_cache: false`，详见包文档 |
+| `model_config` | `modelconfig.Config` 形状 | config.json 估算子集 + 目录专属 `kv_cache: false`，详见包文档；不认识的字段被忽略，导入时给出警告 |
 | `readme_zh_cn` / `readme_en` | 只允许 `README.zh-CN.md` / `README.en.md` | 声明"包内携带该 README" |
 | `kv_bytes_per_token` | map：engine 名 → 非负整数 | **引擎自己的实测数**，不是推导值；键缺失表示该引擎无值，部署表单显示"无 token 容量"而不是错值 |
 | `context_length` | 非负 | 模型声明上下文长度 |
@@ -911,6 +911,7 @@ performance_tradeoffs:
 | `CATALOG_HEALTH_ENDPOINT_UNDECLARED` | `engine: callable` 且既没有 `api.health_endpoint` 也没有 `api.health_probe` | 就绪探测用默认的 `/health`；`vllm` / `sglang` 的 `/health` 是引擎自带的，不提示 |
 | `CATALOG_ARG_PASSED_THROUGH` | `args` 里某个字典参数的值字典读不出来（`params.flag` / `value` / `key`） | 原样传给引擎；部署表单和显存估算看不到这个值 |
 | `CATALOG_DISPLAY_PROFILE_RETIRED` | spec 还写着 `display_profile` 或 `gpus.display_target` | 这两个字段已被忽略，界面显示的是 `display_name_zh_cn` / `display_name_en`（都没有时显示 `name`） |
+| `CATALOG_MODEL_CONFIG_KEYS_IGNORED` | `model_config` 里有当前版本不使用的字段（`params.keys`，逗号分隔）；它属于模型，`params` 没有 `spec` | 这些字段被忽略，显存估算可能不够准确 |
 | `CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT` | spec 写了 `performance_tradeoffs` | 已校验但不保留：平台只读取内置目录里的理由（见 [performance_tradeoffs](#performance_tradeoffs降速参数的理由)） |
 | `CATALOG_CALLABLE_SERVED_NAME_FIXED` | `engine: callable` 的 `args` / `entrypoint` 里 `--served-model-name` 的值没有用 `${SERVED_MODEL_NAME}`（`params.name` 是写死的值） | 会校验模型名的引擎只认这个写死的名字，部署的服务名与它不同时请求和健康检查都会 404；adapter 不看模型名或作者有意固定时可以忽略 |
 

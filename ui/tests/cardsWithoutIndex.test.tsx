@@ -118,6 +118,15 @@ test("the GPU list keys cards without an index apart, never says GPU -1, and ope
   await waitFor(() => assert.ok(screen.queryByRole("dialog", { name: /GPU 0/ })));
 });
 
+test("links to an index-based UUID identify its node", async () => {
+  api.metricsQuery = (async () => ({ items: [] })) as never;
+  const gpu = { ...served, name: "Ascend 950DT", vendor: "ascend", index: 0, uuid: "ascend-0", pcie_bdf: "" };
+  const node = { uuid: "n2", hostname: "gpu-b", state: "online", os: "linux", gpu_count: 1, gpus: [gpu] } as unknown as NodeT;
+  render(<I18nextProvider i18n={i18n}><MemoryRouter><NodeGpuTab node={node} onUpdated={() => {}} /></MemoryRouter></I18nextProvider>);
+  const href = (await screen.findByRole("link", { name: gpu.name })).getAttribute("href");
+  assert.equal(href, "/gpus?gpu=" + encodeURIComponent("n2/uuid:ascend-0"));
+});
+
 test("the node's GPU list keys cards apart, reads no metrics for them, and tags them like the card table", async () => {
   api.metricsQuery = (async () => ({
     items: [

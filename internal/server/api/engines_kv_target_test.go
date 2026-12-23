@@ -6,6 +6,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 )
 
 // GWKS-546 (reopened): GET /engines for an Ascend target went on publishing
@@ -71,6 +74,55 @@ func TestEnginesPublishKVOffloadKeysOnlyForTargetsThatRunThem(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("engines%s lists no vLLM profile", query)
+		}
+	}
+}
+
+// The dictionary itself is available to every signed-in caller (ADR 0101).
+// Only a lookup that reads the image catalog needs images.read.
+func TestEnginesKVImageLookupRequiresCatalogRead(t *testing.T) {
+	h := &apiHandlers{}
+	claims := auth.Claims{UserID: 7, Role: "user", TenantID: auth.DefaultTenantID,
+		Restrictions: auth.NewActionRestrictions([]auth.RestrictionRow{
+			{TenantID: auth.DefaultTenantID, UserID: 7, Allow: []string{"deployments.create"}},
+		})}
+	for _, tc := range []struct {
+		query     string
+		want      int
+		dependent bool
+	}{
+		{"target_vendor=ascend", http.StatusOK, true},
+		{"target_vendor=ascend&image=runner", http.StatusForbidden, false},
+		{"target_vendor=ascend&image=runner&pd=true", http.StatusOK, false},
+		{"target_vendor=nvidia&image=runner", http.StatusOK, false},
+		{"image=runner", http.StatusOK, false},
+	} {
+		req := requestAs(http.MethodGet, claims)
+		req.URL.Path, req.URL.RawQuery = "/api/v1/engines", tc.query
+		rec := httptest.NewRecorder()
+		h.engines(rec, req)
+		var response struct {
+			Items  []deploy.Profile `json:"items"`
+			Code   string           `json:"code"`
+			Params map[string]any   `json:"params"`
+		}
+		if rec.Code != tc.want || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
+			t.Errorf("%s: status=%d, want %d", tc.query, rec.Code, tc.want)
+			continue
+		}
+		if tc.want == http.StatusForbidden {
+			if response.Code != "ACTION_NOT_ALLOWED" || response.Params["action"] != "images.read" || len(response.Items) != 0 {
+				t.Errorf("unexpected refusal %s", rec.Body)
+			}
+			continue
+		}
+		if !slices.ContainsFunc(response.Items, func(item deploy.Profile) bool { return item.Name == "vllm" }) {
+			t.Fatal("missing vLLM profile")
+		}
+		for _, profile := range response.Items {
+			if profile.ImageDependent != (tc.dependent && profile.Name == "vllm") {
+				t.Errorf("%s: %s image_dependent=%v", tc.query, profile.Name, profile.ImageDependent)
+			}
 		}
 	}
 }

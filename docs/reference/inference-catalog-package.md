@@ -118,11 +118,12 @@ DELETE /api/v1/inference-templates/spec?model_id=…&spec=…
 官方目录按最新的 server 编写。「检查更新」或上传官方目录包时，旧 server 读不懂的部分被跳过，其余照常应用（设计依据见 [ADR 0065](../adr/0065-official-catalog-read-tolerantly.md)）：
 
 - 某个 spec 解析不了或校验不过：跳过这个 spec。
-- 模型自己的字段读不懂：跳过整个模型。引用了它作为组件的 spec 也一并跳过。
+- `model_config` 里有不认识的字段：只忽略这些字段，模型和 spec 照常应用。
+- 模型自己的其他字段读不懂：跳过整个模型。引用了它作为组件的 spec 也一并跳过。
 - 被跳过的模型或 spec 如果以前已经导入过，保持原样、仍可部署；新增的在这台 server 上暂不可见。
 - 响应的 `skipped` 列出每一项的 `model_id`、`spec`（跳过整个模型时省略）和 `reason`，设置页会一直显示这份列表。升级 server 后再更新一次即可读全。
 
-包本身的校验不放宽：文件布局、清单里的模型与 spec 数、保留下来的 spec 的 assets 摘要有任何不符，整包拒绝。这种容错只用于官方目录包；通过「导入模板」导入时，未知字段照旧报错。
+包本身的校验不放宽：文件布局、清单里的模型与 spec 数、保留下来的 spec 的 assets 摘要有任何不符，整包拒绝。这种容错只用于官方目录包；通过「导入模板」导入时，未知字段照旧报错；只有 `model_config` 里的未知字段是忽略并给出 `CATALOG_MODEL_CONFIG_KEYS_IGNORED` 警告。
 
 ## 辅助文件如何交付和使用
 

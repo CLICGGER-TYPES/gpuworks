@@ -57,7 +57,7 @@ const (
 	ErrorPasswordGuessable                      = "PASSWORD_GUESSABLE"
 	ErrorPasswordUnchanged                      = "PASSWORD_UNCHANGED"
 	ErrorCurrentPasswordInvalid                 = "CURRENT_PASSWORD_INVALID"
-	ErrorAuthenticationRequired                 = "AUTHENTICATION_REQUIRED"
+	ErrorAuthenticationRequired                 = messages.ErrorAuthenticationRequired
 	ErrorManagementOriginRejected               = "MANAGEMENT_ORIGIN_REJECTED"
 	ErrorAdministratorRequired                  = "ADMINISTRATOR_REQUIRED"
 	ErrorUserNotFound                           = "USER_NOT_FOUND"
@@ -116,6 +116,7 @@ const (
 	ErrorPlatformTokenExpiryInvalid             = "PLATFORM_TOKEN_EXPIRY_INVALID"
 	ErrorPlatformTokenIDInvalid                 = "PLATFORM_TOKEN_ID_INVALID"
 	ErrorMCPDisabled                            = "MCP_DISABLED"
+	ErrorAssistantLaunchSecretsRefused          = "ASSISTANT_LAUNCH_SECRETS_REFUSED" // the assistant or an MCP tool asked for environment values
 	ErrorMetricRequired                         = "METRIC_REQUIRED"
 	ErrorMetricUnknown                          = "METRIC_UNKNOWN"
 	ErrorLogsFilterInvalid                      = "LOGS_FILTER_INVALID"
@@ -228,7 +229,7 @@ const (
 	ErrorNetworkHCANotRDMA                = "NETWORK_HCA_NOT_RDMA"
 	ErrorNetworkHCANodeInvalid            = "NETWORK_HCA_NODE_INVALID"
 	ErrorNetworkHCAInvalid                = "NETWORK_HCA_INVALID"
-	ErrorBenchmarkServerOriginUnavailable = "BENCHMARK_SERVER_ORIGIN_UNAVAILABLE"
+	ErrorBenchmarkServerOriginUnavailable = messages.ErrorBenchmarkServerOriginUnavailable
 	ErrorServerURLRequired                = messages.ErrorServerURLRequired
 	ErrorServerURLInvalid                 = messages.ErrorServerURLInvalid
 	ErrorServerURLNotApplicable           = "SERVER_URL_NOT_APPLICABLE"
@@ -249,6 +250,7 @@ const (
 	ErrorNetworkTestKindInvalid           = messages.ErrorNetworkTestKindInvalid
 	ErrorNetworkTestPatternInvalid        = messages.ErrorNetworkTestPatternInvalid
 	ErrorNetworkTestTooLong               = messages.ErrorNetworkTestTooLong
+	ErrorNetworkTestNoProbes              = messages.ErrorNetworkTestNoProbes
 	ErrorLocalStorageDisabled             = "LOCAL_STORAGE_DISABLED"
 	ErrorLocalModelFieldsRequired         = "LOCAL_MODEL_FIELDS_REQUIRED"
 	ErrorModelPathRequired                = "MODEL_PATH_REQUIRED"
@@ -319,23 +321,20 @@ const (
 	ErrorStorageSharedByOtherControlPlanes = "STORAGE_SHARED_BY_OTHER_CONTROL_PLANES"
 	ErrorBenchmarkGPUCountNegative         = "BENCHMARK_GPU_COUNT_NEGATIVE"
 	ErrorBenchmarkDetailCapTooLarge        = "BENCHMARK_DETAIL_CAP_TOO_LARGE"
-	ErrorBenchmarkTargetInactive           = "BENCHMARK_TARGET_INACTIVE"
-	ErrorBenchmarkChatRequired             = "BENCHMARK_CHAT_REQUIRED"
-	ErrorBenchmarkLeaderNotRunning         = "BENCHMARK_LEADER_NOT_RUNNING"
-	ErrorBenchmarkInstanceOrigin           = "BENCHMARK_INSTANCE_ORIGIN"
-	// ErrorBenchmarkPriorityClassGateway: a run names a request priority
-	// class but its requests do not go through the gateway (an external
-	// target, a node origin or a single instance), so no class applies.
-	ErrorBenchmarkPriorityClassGateway    = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
-	ErrorBenchmarkExternalURLRequired     = "BENCHMARK_EXTERNAL_URL_REQUIRED"
-	ErrorBenchmarkServerActive            = "BENCHMARK_SERVER_ACTIVE"
-	ErrorBenchmarkRunConflict             = "BENCHMARK_RUN_CONFLICT"
-	ErrorBenchmarkConflictPolicyAmbiguous = messages.ErrorBenchmarkConflictPolicyAmbiguous
-	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
-	ErrorBenchmarkCancelUnconfirmed       = messages.ErrorBenchmarkCancelUnconfirmed
-	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
-	ErrorBenchmarkModelsEmpty             = "BENCHMARK_MODELS_EMPTY"
-	ErrorBenchmarkDatasetEmpty            = "BENCHMARK_DATASET_EMPTY"
+	ErrorBenchmarkTargetInactive           = messages.ErrorBenchmarkTargetInactive
+	ErrorBenchmarkChatRequired             = messages.ErrorBenchmarkChatRequired
+	ErrorBenchmarkLeaderNotRunning         = messages.ErrorBenchmarkLeaderNotRunning
+	ErrorBenchmarkInstanceOrigin           = messages.ErrorBenchmarkInstanceOrigin
+	ErrorBenchmarkPriorityClassGateway     = messages.ErrorBenchmarkPriorityClassGateway
+	ErrorBenchmarkExternalURLRequired      = "BENCHMARK_EXTERNAL_URL_REQUIRED"
+	ErrorBenchmarkServerActive             = "BENCHMARK_SERVER_ACTIVE"
+	ErrorBenchmarkRunConflict              = "BENCHMARK_RUN_CONFLICT"
+	ErrorBenchmarkConflictPolicyAmbiguous  = messages.ErrorBenchmarkConflictPolicyAmbiguous
+	ErrorBenchmarkAgentRPCUnavailable      = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
+	ErrorBenchmarkCancelUnconfirmed        = messages.ErrorBenchmarkCancelUnconfirmed
+	ErrorBenchmarkURLRequired              = "BENCHMARK_URL_REQUIRED"
+	ErrorBenchmarkModelsEmpty              = "BENCHMARK_MODELS_EMPTY"
+	ErrorBenchmarkDatasetEmpty             = "BENCHMARK_DATASET_EMPTY"
 	// ErrorBenchmarkDatasetTooLarge: the imported dataset, answered as the
 	// create carries it, is {bytes} bytes, over the {limit} a create takes;
 	// {samples} is how many samples it holds.

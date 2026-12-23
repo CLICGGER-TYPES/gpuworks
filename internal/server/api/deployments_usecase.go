@@ -99,7 +99,7 @@ func (a *apiHandlers) createDeployment(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	result := a.deploymentDTO(created.Deployment, true)
+	result := a.deploymentAnswer(r, created.Deployment)
 	result.Warnings = created.Warnings
 	writeJSON(w, http.StatusCreated, result)
 }

@@ -239,7 +239,7 @@ so rebuilding only the server does not incorporate updates to them. Validate or 
 
 | Asset | File | Platform | Validation/Rebuild |
 |---|---|---|---|
-| NVIDIA HAMi | `internal/assets/bin/libvgpu.so` | One copy, compiled against the oldest supported glibc baseline | `make check-libvgpu` (`scripts/check_libvgpu_compat.sh`) |
+| NVIDIA HAMi | `internal/assets/bin/libvgpu.so` (amd64) and `internal/assets/bin/libvgpu-arm64.so` (arm64) | Two builds on the GLIBC_2.17 baseline; arm64 comes from the official HAMi v2.11.0 arm64 image, with provenance and extraction in `build/runtime-assets/libvgpu/README.md` | `make check-libvgpu` (`scripts/check_libvgpu_compat.sh`, once per file; also run in CI) |
 | RDMA bandwidth test tool | `internal/assets/bin/ib_write_bw-{x86_64,arm64}` | x86_64 + arm64; uses the host's RDMA userspace libraries at runtime | `make check-perftest` (`scripts/check_perftest_compat.sh`); see `build/runtime-assets/perftest/README.md` for build instructions |
 | Ascend vcann-rt | `internal/assets/bin/runtime-assets/ascend/linux-{amd64,arm64}/libvruntime.so` | One copy each for amd64 + arm64 | `make runtime-assets-verify`; rebuild with `make runtime-assets` |
 | PPU ppu-slicing-shim | `internal/assets/bin/runtime-assets/ppu/linux-amd64/hggc-13.0/{hggc_quota.so,hgml_dlsym_hook.so}` | Currently amd64 only | Same as above |
@@ -297,7 +297,7 @@ The tool checks the index against the embedded public keys, verifies the version
 
 <!-- translation-source-sha256: 32a0c93ed7537847e5c6869de4228919ff01e969e898cef1f5f3a268150adfcd ### Kubernetes Agent Image -->
 
-<!-- translation-source-sha256: 28162a8691fe3e14460cdf3b97b977de5713069ca949be433af79bd0c0473b36 ## Embedded Native Assets -->
+<!-- translation-source-sha256: 282ebf6cfe0516eb27941c59209e0b6d7483a13413b553f80f67e2623f2a351f ## Embedded Native Assets -->
 
 <!-- translation-source-sha256: a6733565856202d23003d644b735bd8ce7dce418fb278199d5e2dd49c202561d ## Database and Catalog Packages -->
 

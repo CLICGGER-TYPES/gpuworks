@@ -120,7 +120,7 @@
   },
   "updates": {
     "updateGroup": "更新版本",
-    "buildFields": {"channel": "构建渠道", "builtAt": "构建时间", "matched": "匹配发布版本"},
+    "buildFields": {"channel": "构建渠道", "builtAt": "构建时间", "matched": "匹配发布版本", "leaderSince": "当前 leader 接管时间", "leaderSinceHelp": "控制面集群由一个成员担任 leader，其他成员随时可以接替。这里显示当前 leader 从什么时候开始担任，以及换主的原因。"},
     "updateItem": "更新项目",
     "channelLatest": "渠道最新",
     "title": "版本与更新",

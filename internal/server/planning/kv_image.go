@@ -98,6 +98,8 @@ func (l *catalogImageLookup) kvOffload() deploy.ImageKVOffload {
 	image := l.declarationRow()
 	return deploy.ImageKVOffload{
 		Image:         l.ref,
+		Engine:        image.Engine,
+		Vendor:        accelerator.FrameworkVendor(image.Framework),
 		MemoryTier:    enginenames.KVTierSupport(image.KVMemoryTier),
 		DiskTier:      enginenames.KVTierSupport(image.KVDiskTier),
 		NeedsHMAOff:   image.KVNeedsHMAOff,

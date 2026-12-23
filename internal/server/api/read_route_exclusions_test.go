@@ -44,7 +44,6 @@ var readRouteExclusions = map[string]string{
 	"GET /api/v1/data-retention":                              exDependency,
 	"GET /api/v1/data-retention/status":                       exDependency,
 	"GET /api/v1/diagnostics/bundles/{id}":                    exDependency,
-	"GET /api/v1/diagnostics/bundles/{id}/download":           exDependency,
 	"GET /api/v1/experience":                                  exDependency,
 	"GET /api/v1/images/community/browse":                     exOutbound,
 	"GET /api/v1/images/nodes/{uuid}/runtime-images":          exAgent,

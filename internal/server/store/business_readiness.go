@@ -129,6 +129,9 @@ func (s *Store) ClusterMembershipNode() (cluster.MembershipNode, bool) {
 	return *s.membershipNode, true
 }
 
+// SetDatabaseHandoverNode installs the node DatabaseHandoverNode returns.
+func (s *Store) SetDatabaseHandoverNode(node cluster.HandoverNode) { s.handoverNode = &node }
+
 // DatabaseHandoverNode is this member's own database node for a handover of
 // the leadership (ADR 0125 decision 9); false on a store without one.
 func (s *Store) DatabaseHandoverNode() (cluster.HandoverNode, bool) {

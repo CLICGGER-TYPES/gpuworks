@@ -41,7 +41,7 @@ func (a *apiHandlers) listBenchmarks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.ListPage[benchmarkDTO]{Items: out, Page: query.page, PageSize: query.pageSize, Total: int(total)})
+	writeJSON(w, http.StatusOK, dto.ListPage[benchmarkDTO]{Items: a.benchmarkAnswers(r, out), Page: query.page, PageSize: query.pageSize, Total: int(total)})
 }
 
 // benchmarkRunStates are the states a run can be in, the values the list's

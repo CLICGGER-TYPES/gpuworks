@@ -234,7 +234,7 @@ func (c *Collector) gpuSamples(ctx context.Context, now int64) []proto.MetricSam
 	// A slow driver may answer from an earlier query; the samples then carry
 	// that query's time, not this tick's.
 	ctx, answered := gpu.WithResultTime(ctx)
-	metrics, err := c.prober.Metrics(ctx)
+	metrics, err := gpu.CollectMetrics(ctx, c.prober)
 	if err != nil {
 		c.log.Debug("gpu metrics failed", "vendor", c.prober.Vendor(), "err", err)
 		return nil

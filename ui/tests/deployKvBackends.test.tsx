@@ -146,3 +146,38 @@ test("the instance panel names the backend that keeps the cache", async () => {
   render(<I18nextProvider i18n={i18n}><KVTierPanel params={{}} instanceUuid="i" /></I18nextProvider>);
   assert.equal(screen.getAllByText(locale.deployments.kvTier.disabled, { exact: true }).length, 2);
 });
+
+test("a memory-only image offers CPU capacity and omits stale disk and backend values", () => {
+  const values = { engine: "engine-x", kv_offloading_size: 8, kv_disk_offload: true, shared_kv_dir: "/cache", kv_offload_backend: synthetic.id };
+  render(<I18nextProvider i18n={i18n}>
+    <Form initialValues={values}>
+      <DeployKvOffloadSection kvMemorySpec={memorySpec} kvDiskCompanionSpecs={[]} manualCommand={false} />
+    </Form>
+  </I18nextProvider>);
+  assert.equal(card(locale.deploy.workbench.kv.memory).disabled, false);
+  assert.equal(active(locale.deploy.workbench.kv.memory), true);
+  assert.equal(card(locale.deploy.workbench.kv.disk).disabled, true);
+  const memoryOnly = { ...profile, param_specs: [memorySpec], kv_backends: [] };
+  assert.deepEqual(buildPayload(values, memoryOnly).payload.quick_params, { kv_offloading_size: 8 });
+  const unavailable = { ...memoryOnly, param_specs: [spec("max_model_len")] };
+  assert.deepEqual(buildPayload(values, unavailable).payload.quick_params ?? {}, {});
+});
+
+test("engine profile requests carry the image and PD mode and keep the vendor-only URL", async (t) => {
+  const paths: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    paths.push(path);
+    return Response.json(list([]));
+  });
+  const image = "registry.example:5000/team/runner:verified";
+  await api.engines("vendor-x");
+  await api.engines("vendor-x", undefined, true);
+  await api.engines("vendor-x", image);
+  await api.engines("vendor-x", image, true);
+  assert.deepEqual(paths, [
+    "/api/v1/engines?target_vendor=vendor-x",
+    "/api/v1/engines?target_vendor=vendor-x&pd=true",
+    `/api/v1/engines?target_vendor=vendor-x&image=${encodeURIComponent(image)}`,
+    `/api/v1/engines?target_vendor=vendor-x&image=${encodeURIComponent(image)}&pd=true`,
+  ]);
+});

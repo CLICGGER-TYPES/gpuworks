@@ -23,13 +23,18 @@ func (a *apiHandlers) setHealthCheck(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, dep))
 }
 
 // deploymentHealth is a deployment's health check on the wire; ready is
 // the deployment's ready_replicas, nil when it could not be counted.
 func (a *apiHandlers) deploymentHealth(d *store.Deployment, ready *int) dto.DeploymentHealth {
 	if a.d.Monitor != nil {
+		// Keep the rank counts and probe history intact. Like the monitor,
+		// health describes what can serve now, not a late running report.
+		if d.State.StopsInstances() {
+			ready = new(int)
+		}
 		return a.d.Monitor.Health(d.ID, d.HealthCheck, d.HealthCheckThresholdSec, ready)
 	}
 	status := "off"

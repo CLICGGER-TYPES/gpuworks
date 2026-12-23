@@ -547,6 +547,7 @@
     "numaUnknown": "NUMA unknown",
     "acceleratorCount": "{{count}} accelerators",
     "empty": "No topology information collected",
+    "clique": "{{count}}-GPU clique",
     "fastLinkCount": "High-speed links {{count}}",
     "scheduleHighlight": "Schedule selection highlighted",
     "view": "Topology view",

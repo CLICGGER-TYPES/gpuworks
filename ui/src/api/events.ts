@@ -2,7 +2,7 @@ import { openChangeStream, type ChangeStreamState } from "../events/changeStream
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { apiResponseError } from "../apiError";
 import { isSessionExpired, subscribeSessionChanges } from "../session";
-import type { MemoryScope } from "./memoryScope";
+import type { MemoryScope, StreamOrigin } from "./memoryScope";
 
 // All hooks share one EventSource. Opening one connection per hook exhausts the
 // browser's per-origin HTTP/1.1 connection pool and leaves ordinary API
@@ -11,8 +11,8 @@ let sharedEventSource: ReturnType<typeof openChangeStream> | null = null;
 let sharedEventSubscribers = 0;
 let eventSessionCheck: Promise<void> | null = null;
 // Whether the shared stream is reconnecting and the current leader term origin,
-// for the console's notice.
-let streamSnapshot: { state: ChangeStreamState; origin: MemoryScope | null } = { state: "open", origin: null };
+// for the console's notice and the settings.
+let streamSnapshot: { state: ChangeStreamState; origin: StreamOrigin | null } = { state: "open", origin: null };
 const streamStateListeners = new Set<() => void>();
 function notifyStreamListeners() {
   for (const listener of streamStateListeners) listener();
@@ -22,8 +22,10 @@ function setStreamState(next: ChangeStreamState) {
   streamSnapshot = { ...streamSnapshot, state: next };
   notifyStreamListeners();
 }
-function setStreamOrigin(next: MemoryScope | null) {
-  if (next?.since === streamSnapshot.origin?.since && next?.since_reason === streamSnapshot.origin?.since_reason) return;
+function setStreamOrigin(next: StreamOrigin | null) {
+  const last = streamSnapshot.origin;
+  if (next?.since === last?.since && next?.since_reason === last?.since_reason &&
+    next?.leader_change?.at === last?.leader_change?.at && next?.leader_change?.code === last?.leader_change?.code) return;
   streamSnapshot = { ...streamSnapshot, origin: next };
   notifyStreamListeners();
 }
@@ -58,10 +60,10 @@ function releaseEventSource(source: ReturnType<typeof openChangeStream>) {
 /**
  * useChangeStreamState is "down" while the console's change stream is
  * reconnecting (pages then show data that no longer updates by itself), else
- * "open", together with the leader-change origin when the server sends one.
+ * "open", together with the origin and the leader change the server sends.
  * retryNow asks it to reconnect at once.
  */
-export function useChangeStreamState(): { state: ChangeStreamState; origin: MemoryScope | null; retryNow: () => void } {
+export function useChangeStreamState(): { state: ChangeStreamState; origin: StreamOrigin | null; retryNow: () => void } {
   const snapshot = useSyncExternalStore(
     (listener) => { streamStateListeners.add(listener); return () => { streamStateListeners.delete(listener); }; },
     () => streamSnapshot,

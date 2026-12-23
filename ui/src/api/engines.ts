@@ -69,6 +69,8 @@ export interface EngineParamSpec {
 
 export interface EngineProfile {
   name: string;
+  // The selected image can change this target's parameter dictionary.
+  image_dependent?: boolean;
   default_image: string;
   health_path: string;
   shm_bytes: number;

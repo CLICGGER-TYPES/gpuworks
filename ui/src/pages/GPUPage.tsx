@@ -28,7 +28,7 @@ import { CardSchedulingTag } from "./nodes/CardScheduling";
 import ResourceTable, { storedPageSize, type ResourceColumn, type ServerSort } from "../components/resourceTable/ResourceTable";
 import DGPUQuotaModal from "./DGPUQuotaModal";
 import { DGPUDetail, PhysicalGPUDetail, SliceReadingAbsent } from "./gpus/GPUDetailDrawers";
-import { allocationLabels, dash, fmtGiB, fmtRate, gpuHeading, optionalPercent, shortID, vendorLabel } from "./gpus/gpuFormat";
+import { allocationLabels, fmtGiB, fmtPCIeRates, fmtPower, gpuHeading, optionalPercent, shortID, vendorLabel } from "./gpus/gpuFormat";
 
 
 
@@ -73,15 +73,20 @@ export default function GPUPage() {
   useEffect(() => {
     if (!target) return;
     let alive = true;
-    // Either a card's UUID, or its node and its own key for a card that
-    // has no UUID: "<node uuid>/<cardKey>".
+    // A node-scoped card key, or a legacy link with only the driver's UUID.
     const sep = target.indexOf("/");
     api.gpusPage({ page: 1, page_size: 200, q: sep >= 0 ? target.slice(0, sep) : target })
       .then((page) => {
-        const found = page.items.find((gpu) => cardHasDetail(gpu) && (gpu.uuid === target || physicalCardKey(gpu) === target));
-        if (alive && found) {
+        if (!alive) return;
+        const matches = page.items.filter((gpu) => cardHasDetail(gpu) && (sep >= 0 ? physicalCardKey(gpu) === target : gpu.uuid === target));
+        if (sep < 0 && (matches.length > 1 || page.total > page.items.length)) {
+          // An old link can name multiple nodes. Show the choices, never an arbitrary host.
           setActiveTab("physical");
-          setDetail(found);
+          setDetail(null);
+          setQuery(target);
+        } else if (matches.length === 1) {
+          setActiveTab("physical");
+          setDetail(matches[0]);
         }
       })
       .catch(() => {});
@@ -231,14 +236,14 @@ function PhysicalGPUView({ page, loading, error, pagination, query, onQuery, fil
     },
     {
       key: "power", title: t("column.powerLimit"), width: 125, serverSort: true,
-      render: (_, gpu) => gpu.load.power_watts == null ? "-" : `${gpu.load.power_watts.toFixed(0)} / ${gpu.power_limit_watts?.toFixed(0) ?? "-"} W`,
+      render: (_, gpu) => fmtPower(gpu.load.power_watts, gpu.power_limit_watts),
     },
     { key: "fan", title: t("metric.fan"), width: 90, defaultHidden: true, serverSort: true, render: (_, gpu) => optionalPercent(gpu.load.fan_speed_pct) },
     {
       key: "pcie", title: "PCIe RX / TX", width: 160, defaultHidden: true,
-      render: (_, gpu) => gpu.load.pcie_rx_bytes_per_sec == null && gpu.load.pcie_tx_bytes_per_sec == null ? "-" : `${fmtRate(gpu.load.pcie_rx_bytes_per_sec)} / ${fmtRate(gpu.load.pcie_tx_bytes_per_sec)}`,
+      render: (_, gpu) => fmtPCIeRates(gpu.load) ?? t("metric.notReported"),
     },
-    { key: "bdf", title: "BDF", width: 135, defaultHidden: true, serverSort: true, render: (_, gpu) => dash(gpu.pcie_bdf) },
+    { key: "bdf", title: "BDF", width: 135, defaultHidden: true, serverSort: true, render: (_, gpu) => gpu.pcie_bdf || t("metric.notReported") },
     { key: "numa", title: "NUMA", width: 80, defaultHidden: true, serverSort: true, render: (_, gpu) => gpu.numa_node < 0 ? "-" : gpu.numa_node },
     {
       key: "actions", role: "actions", width: 100,

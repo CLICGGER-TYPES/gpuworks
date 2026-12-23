@@ -221,7 +221,6 @@ type Deps struct {
 	// MetricsLatest accepts an optional inclusive upper bound, applied before
 	// selecting the latest sample for each series.
 	MetricsLatest func(metric string, matchers map[string]string, sinceMS int64, asOfMS ...int64) ([]MetricLatest, error)
-	MetricsIngest func(node string, samples []proto.MetricSample)
 	LogsSearch    func(ctx context.Context, filter LogsFilter) (LogsPage, error)
 	LogsContext   func(ctx context.Context, anchor LogsAnchor) (LogsWindow, error)
 	LogsHistogram func(ctx context.Context, filter LogsFilter, bucketMS int64) (LogsBuckets, error)

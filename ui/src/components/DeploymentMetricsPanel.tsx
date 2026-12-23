@@ -104,7 +104,7 @@ export default function DeploymentMetricsPanel({ instances, deploymentId, onSele
       )}
       {gatewayOnly && <EngineMetricsNotice deploymentId={deploymentId} kind="gatewayOnly" />}
       <div className="deployment-metrics-summary" role="region" aria-label={t("detail.metrics")} tabIndex={0}>
-        <MetricStat title={t("metrics.runningInstances")} value={liveInstances.length} />
+        <MetricStat title={t("metrics.runningInstances")} value={liveInstances.filter((inst) => inst.state === "running").length} />
         <MetricStat title={t("metrics.runningRequests")} value={runningNow} />
         <MetricStat title={t("metrics.waitingRequests")} value={waitingNow} />
         <MetricStat title={t("metrics.peakCache")} value={cachePeak} suffix="%" />

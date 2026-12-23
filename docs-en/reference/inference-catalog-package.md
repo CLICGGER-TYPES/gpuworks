@@ -118,11 +118,12 @@ Deletion is rejected while any deployment still references the spec. Therefore, 
 The official catalog is written for the newest server. On "check for updates" or an official package upload, the parts an older server cannot read are skipped and everything else is applied as usual (see [ADR 0065](../adr/0065-official-catalog-read-tolerantly.md) for the rationale):
 
 - A spec that cannot be parsed or validated: that spec is skipped.
-- A model whose own fields cannot be read: the whole model is skipped, and so are the specs that reference it as a component.
+- `model_config` keys that are not known: only those keys are ignored; the model and its specs are applied as usual.
+- A model whose other fields cannot be read: the whole model is skipped, and so are the specs that reference it as a component.
 - A skipped model or spec that was imported before stays as it is and can still be deployed; a new one is not shown on this server yet.
 - `skipped` in the response lists the `model_id`, `spec` (omitted when the whole model is skipped) and `reason` of each, and the settings page keeps the list on screen. After a server upgrade, updating once more reads everything.
 
-The checks on the package itself are not relaxed: any mismatch in the file layout, the model and spec counts in the manifest, or the asset digests of the specs that are kept refuses the whole package. This tolerance applies to official catalog packages only; through "Import templates" an unknown field is still an error.
+The checks on the package itself are not relaxed: any mismatch in the file layout, the model and spec counts in the manifest, or the asset digests of the specs that are kept refuses the whole package. This tolerance applies to official catalog packages only; through "Import templates" an unknown field is still an error, except inside `model_config`, where unknown keys are ignored with the warning `CATALOG_MODEL_CONFIG_KEYS_IGNORED`.
 
 ## Delivering and Using Auxiliary Files
 
@@ -217,7 +218,7 @@ When checking weight indexes, also account for these differences:
 
 <!-- translation-source-sha256: 291eb07adc06e06bd9f1e1f20caf11507a5f85380140d9cb57240a658fe23ce9 ### What an Overwrite Import Preserves -->
 
-<!-- translation-source-sha256: 20e6e6b916f3eb09327ff4e7530560527e622bedc696fe805291713523aa351c ### What an Official Package Carries That This Server Cannot Read -->
+<!-- translation-source-sha256: 1f8ebe39a303db25cef28444baa0ac5c17af8285fbf16e087c98b1f53bd5fa5f ### What an Official Package Carries That This Server Cannot Read -->
 
 <!-- translation-source-sha256: 033b36a2a34f4a42f29cc26862b313ddd670dc1af259d462c77e23cc34adbfe9 ## Delivering and Using Auxiliary Files -->
 

@@ -262,6 +262,8 @@ Tests stagger nodes and cards across rounds, with each card sending only one pin
 | All pairs + same-named cards | 2208 | 12 | 36 seconds |
 | All pairs + full card matrix | 17664 | 96 | 4.8 minutes |
 
+When the selected nodes have no card pairs to probe, both estimation and start return `NETWORK_TEST_NO_PROBES`. No run is created. Check the accelerator ports and network attachments. If card names do not match, try the full card matrix.
+
 The form shows the node count, probe count, round count, and estimated maximum duration. A combination cannot start if rounds × 3 seconds exceeds 10 minutes (`NETWORK_TEST_TOO_LONG`). Reduce the scope or switch to Ring or same-named cards.
 
 ### Start a Test
@@ -331,7 +333,7 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: 2fc0ec62b4c6a3be0ed677ccb932ec77b792f2a7acd690bd1242bee457a2641f ### Prepare TCP or Host RDMA Tests -->
 
-<!-- translation-source-sha256: 85775a5c962731b7b8dacfce1dea5e1055cb2754f7ee9a859bdb4405a2ecf23c ### Prepare Accelerator RDMA Tests -->
+<!-- translation-source-sha256: b11a758a7e4dbf2ba80059bc8173641ac1c58e3a84956091027f2723876412ae ### Prepare Accelerator RDMA Tests -->
 
 <!-- translation-source-sha256: 6e819baf37cc033ab44953d750e83cbb810249809470476402dae3eb094ec5b1 ### Start a Test -->
 

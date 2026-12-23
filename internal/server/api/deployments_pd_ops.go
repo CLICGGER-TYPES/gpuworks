@@ -38,5 +38,5 @@ func (a *apiHandlers) updatePD(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, updated))
 }

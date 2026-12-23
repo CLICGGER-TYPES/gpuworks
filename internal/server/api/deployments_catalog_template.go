@@ -21,13 +21,18 @@ import (
 type CatalogTemplates interface {
 	// Export answers store.ErrNotFound for an unknown deployment and a
 	// messages.ErrorTemplateExportUnavailable or deploy.ErrorLaunchNotExportable
-	// product error for one a spec cannot describe.
-	Export(ctx context.Context, deploymentID uint, includeEnv []string) (dto.CatalogTemplateExport, error)
+	// product error for one a spec cannot describe. redactSecrets redacts
+	// the secrets of the launch arguments, for a caller who may not read
+	// them, and readsTemplates says whether the caller may read the template
+	// catalog: only then does a redacted export keep a value it shows.
+	Export(ctx context.Context, deploymentID uint, includeEnv []string, redactSecrets, readsTemplates bool) (dto.CatalogTemplateExport, error)
 }
 
 // exportCatalogTemplate answers POST /deployments/{id}/catalog-template. Anyone
 // who can see the deployment may export it; saving the result into the
-// catalog is the import, which stays an administrator's.
+// catalog is the import, which stays an administrator's. Naming env keys to
+// keep asks for their values, which only a caller who may edit the deployment
+// reads (requireLaunchSecrets).
 func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Request) {
 	if a.d.CatalogTemplates == nil {
 		http.NotFound(w, r)
@@ -35,6 +40,9 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 	}
 	var body dto.CatalogTemplateExportRequest
 	if !decodeJSONBodyAs(w, r, &body, jsonBody{Limit: 64 << 10, Optional: true}) {
+		return
+	}
+	if len(body.IncludeEnv) > 0 && !a.requireLaunchSecrets(w, r) {
 		return
 	}
 	// The export reads the deployment by id across tenants, so it is read in
@@ -63,7 +71,10 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	out, err := a.d.CatalogTemplates.Export(r.Context(), id, body.IncludeEnv)
+	// Not canRequest: the assistant reads the template catalog as well.
+	claims, ok := a.claimsFromRequest(r)
+	readsTemplates := ok && claims.Offers(auth.ActionTemplatesRead)
+	out, err := a.d.CatalogTemplates.Export(r.Context(), id, body.IncludeEnv, !a.readsLaunchSecrets(r), readsTemplates)
 	if err != nil {
 		writeCatalogTemplateError(w, err)
 		return

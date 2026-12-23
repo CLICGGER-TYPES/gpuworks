@@ -2,7 +2,7 @@ import type { Instance } from "../../api";
 import { instanceSleepLevel, isFollower } from "../instanceGroups";
 
 // A managed node origin calls one local instance directly. Match the serving
-// leader checks in resolveManagedBenchmarkTarget; a PD target uses decode.
+// leader checks of benchexec.Targets; a PD target uses decode.
 // Pending sleep orders also exclude a leader, as they do for gateway routing.
 export function benchmarkOriginNodes(instances: Instance[]): string[] {
   return [...new Set(instances.filter((instance) =>

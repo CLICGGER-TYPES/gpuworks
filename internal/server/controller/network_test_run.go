@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -117,12 +116,13 @@ func (c *Controller) networkTestEndpoints(run *store.NetworkTestRun) ([]nettest.
 	for _, n := range nodes {
 		byUUID[n.UUID] = n
 	}
+	if run.Pattern == nettest.PatternRing {
+		network.OrderRing(uuids, byUUID)
+	}
 	out := make([]nettest.Endpoint, 0, len(uuids))
-	names := map[string]string{}
 	for _, uuid := range uuids {
 		ep := nettest.Endpoint{NodeUUID: uuid}
 		node, ok := byUUID[uuid]
-		names[uuid] = node.DisplayName()
 		switch {
 		case !ok:
 			ep.Unavailable = nettest.CodeDeleted
@@ -139,14 +139,6 @@ func (c *Controller) networkTestEndpoints(run *store.NetworkTestRun) ([]nettest.
 			}
 		}
 		out = append(out, ep)
-	}
-	if run.Pattern == nettest.PatternRing {
-		sort.SliceStable(out, func(i, j int) bool {
-			if names[out[i].NodeUUID] != names[out[j].NodeUUID] {
-				return names[out[i].NodeUUID] < names[out[j].NodeUUID]
-			}
-			return out[i].NodeUUID < out[j].NodeUUID
-		})
 	}
 	return out, nil
 }

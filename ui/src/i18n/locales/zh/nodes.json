@@ -547,6 +547,7 @@
     "numaUnknown": "NUMA 未知",
     "acceleratorCount": "{{count}} 张加速卡",
     "empty": "未采集拓扑信息",
+    "clique": "{{count}} 卡互联组",
     "fastLinkCount": "高速互联 {{count}}",
     "scheduleHighlight": "调度选择已高亮",
     "view": "拓扑视图",

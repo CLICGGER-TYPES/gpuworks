@@ -193,7 +193,7 @@ test("card occupancy shows all six states in two columns with zero greyed", asyn
   stub(); renderPage();
   const usage = await waitFor(() => { const element = panel("Usage"); ok(element?.querySelector(".dashboard-ring-legend")); return element; });
   const rows = [...usage.querySelectorAll(".dashboard-ring-row")].map((row) => [row.querySelector("span")?.textContent, row.querySelector("b")?.textContent, row.classList.contains("is-zero")]);
-  assert.deepEqual(rows, [["Serving", "13", false], ["Asleep", "4", false], ["Free", "5", false], ["Held outside the platform", "1", false], ["Faulty", "1", false], ["Node offline", "0", true]]);
+  assert.deepEqual(rows, [["In use", "13", false], ["Asleep", "4", false], ["Free", "5", false], ["Held outside the platform", "1", false], ["Faulty", "1", false], ["Node offline", "0", true]]);
   assert.equal(usage.querySelector(".dashboard-ring-center strong")?.textContent, "24");
   assert.equal(usage.querySelectorAll(".dashboard-ring-arc").length, 5);
   assert.equal(usage.querySelector(".dashboard-ring svg")?.getAttribute("aria-label"), "24 cards by state");

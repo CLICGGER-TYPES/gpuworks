@@ -274,7 +274,7 @@ test("history includes replaced replicas while the summary reflects the active r
   const titles = [...summary.querySelectorAll("[data-slot='metric-card-label']")].map(el => el.textContent);
   assert.deepEqual(titles, ["Running Instances", "Running Requests", "Waiting Requests", "Peak GPU Cache", "Generation Throughput"]);
   const values = [...summary.querySelectorAll("[data-slot='metric-card-value-row'] > span:first-child")].map(el => el.textContent);
-  assert.deepEqual(values, ["3", "—", "7", "—", "25.0tok/s"], "count an active replica before its first sample, and combine each active replica’s own latest reading");
+  assert.deepEqual(values, ["1", "—", "7", "—", "25.0tok/s"], "count only running instances but retain samples from all active instances");
   assert.ok(screen.getByText(i18n.t("metrics.instanceCache")));
   fireEvent.click(chooser);
   assert.ok(screen.getByRole("option", { name: /live-2/ }));

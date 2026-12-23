@@ -231,7 +231,7 @@ tag 是运行环境版本（`build/agent-image/REVISION`，如 `r1`），也就�
 
 | 资产 | 文件 | 平台 | 校验/重建 |
 |---|---|---|---|
-| NVIDIA HAMi | `internal/assets/bin/libvgpu.so` | 单份，最老受支持 glibc 基线编译 | `make check-libvgpu`（`scripts/check_libvgpu_compat.sh`） |
+| NVIDIA HAMi | `internal/assets/bin/libvgpu.so`（amd64）与 `internal/assets/bin/libvgpu-arm64.so`（arm64） | 两份，GLIBC_2.17 基线；arm64 取自 HAMi v2.11.0 官方 arm64 镜像，出处与提取方式见 `build/runtime-assets/libvgpu/README.md` | `make check-libvgpu`（`scripts/check_libvgpu_compat.sh` 逐个校验，CI 同步执行） |
 | RDMA 带宽测试工具 | `internal/assets/bin/ib_write_bw-{x86_64,arm64}` | x86_64 + arm64，运行时使用宿主机 RDMA 用户态库 | `make check-perftest`（`scripts/check_perftest_compat.sh`）；构建说明见 `build/runtime-assets/perftest/README.md` |
 | 昇腾 vcann-rt | `internal/assets/bin/runtime-assets/ascend/linux-{amd64,arm64}/libvruntime.so` | amd64 + arm64 各一份 | `make runtime-assets-verify`；重建用 `make runtime-assets` |
 | PPU ppu-slicing-shim | `internal/assets/bin/runtime-assets/ppu/linux-amd64/hggc-13.0/{hggc_quota.so,hgml_dlsym_hook.so}` | 目前仅 amd64 | 同上 |

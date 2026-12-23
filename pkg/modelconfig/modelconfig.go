@@ -70,6 +70,8 @@ type Config struct {
 	// treating every parseable multimodal config as a plain text model.
 	VisionConfig *TowerConfig `json:"vision_config" yaml:"vision_config,omitempty"`
 	AudioConfig  *TowerConfig `json:"audio_config" yaml:"audio_config,omitempty"`
+	// unknown is what UnknownKeys returns.
+	unknown []string
 }
 
 // TowerConfig captures the cross-family dimensions used to estimate vision and

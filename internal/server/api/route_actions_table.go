@@ -271,7 +271,7 @@ var coreRouteActions = map[string]auth.Action{
 	"POST /api/v1/deployments":                       auth.ActionDeploymentsCreate,
 	"GET /api/v1/deployments/{id}":                   auth.ActionDeploymentsRead,
 	"GET /api/v1/deployments/{id}/candidates":        auth.ActionDeploymentsRead,
-	"GET /api/v1/deployments/{id}/draft":             auth.ActionDeploymentsRead,
+	"GET /api/v1/deployments/{id}/draft":             auth.ActionDeploymentsUpdate,
 	"GET /api/v1/deployments/{id}/example":           auth.ActionDeploymentsRead,
 	"PUT /api/v1/deployments/{id}":                   auth.ActionDeploymentsUpdate,
 	"PUT /api/v1/deployments/{id}/requirements":      auth.ActionDeploymentsUpdate,

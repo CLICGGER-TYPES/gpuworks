@@ -11,7 +11,7 @@ import PartitionCapability from "../../components/PartitionCapability";
 import TopologyGraph from "../../components/TopologyGraph";
 import TopologyMatrix, { TopologySpreadNotice } from "../../components/TopologyMatrix";
 import { formatTime } from "../../i18n/datetime";
-import { cardHasDetail, cardKey } from "../../nodes/cardIdentity";
+import { cardHasDetail, cardKey, physicalCardKey } from "../../nodes/cardIdentity";
 import { useGpuTelemetry, type GpuSnapshot } from "../../nodes/useGpuTelemetry";
 import { colors } from "../../theme/tokens";
 import { formatFramework, formatGPUDriver } from "./nodeColumns";
@@ -91,7 +91,7 @@ export default function NodeGpuTab({
               pagination={false}
               scroll={{ x: "max-content" }}
               dataSource={gpus}
-              columns={gpuColumns(t, telemetry.snapshotOf)}
+              columns={gpuColumns(t, node.uuid, telemetry.snapshotOf)}
               expandable={detailExpandable<GPU>(
                 (gpu) => <GpuExtra node={node} gpu={gpu} snapshot={telemetry.snapshotOf(gpu)} onUpdated={onUpdated} />,
                 { expand: t("accelerators.expand"), collapse: t("accelerators.collapse") },
@@ -112,7 +112,7 @@ export default function NodeGpuTab({
   );
 }
 
-function gpuColumns(t: TFunction<"nodes">, snapshotOf: (gpu: GPU) => GpuSnapshot) {
+function gpuColumns(t: TFunction<"nodes">, nodeUUID: string, snapshotOf: (gpu: GPU) => GpuSnapshot) {
   return [
     {
       // A card the vendor CLI does not list has no index of its own; its
@@ -127,7 +127,7 @@ function gpuColumns(t: TFunction<"nodes">, snapshotOf: (gpu: GPU) => GpuSnapshot
       dataIndex: "name",
       render: (name: string, gpu: GPU) =>
         cardHasDetail(gpu) ? (
-          <Link to={`/gpus?gpu=${encodeURIComponent(gpu.uuid)}`} onClick={(event) => event.stopPropagation()}>
+          <Link to={`/gpus?gpu=${encodeURIComponent(physicalCardKey({ ...gpu, node_uuid: nodeUUID }))}`} onClick={(event) => event.stopPropagation()}>
             {name}
           </Link>
         ) : (

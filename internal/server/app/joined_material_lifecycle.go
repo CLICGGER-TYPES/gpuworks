@@ -86,12 +86,15 @@ func (a *App) runClosedJoinedWithMaterialInterval(ctx context.Context, materialI
 	// proof's worker, the generation's drain and this Run's own select all
 	// follow ctx, which ends only once the hub of the business generation is
 	// marked (markServerStopping).
-	ctx, cancel := cancelAfter(ctx, a.markServerStopping)
+	ctx, cancel := cancelAfter(ctx, func() {
+		if runtime, ok := a.ha.(*memberRuntime); ok {
+			// Not in the mark: a member that fails did not stop as planned.
+			runtime.changes.Load().AnnounceStop()
+		}
+		a.markServerStopping()
+	})
 	defer cancel()
-	log := a.log
-	if log == nil {
-		log = slog.Default()
-	}
+	log := a.logger()
 	tlsConfig, err := a.cfg.listenerTLS()
 	if err != nil {
 		return err

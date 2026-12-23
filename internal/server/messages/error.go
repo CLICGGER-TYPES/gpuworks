@@ -223,6 +223,11 @@ const (
 	// display_profile or gpus.display_target keys; they were ignored, and
 	// the spec should carry display_name_zh_cn / display_name_en instead.
 	WarningCatalogDisplayProfileRetired = "CATALOG_DISPLAY_PROFILE_RETIRED"
+	// WarningCatalogModelConfigKeysIgnored: a model's model_config states
+	// config.json keys this version does not use, a newer template's or
+	// misspelt ones; they were ignored. Params carry model_id and keys (comma
+	// separated), and no spec: the declaration belongs to the model.
+	WarningCatalogModelConfigKeysIgnored = "CATALOG_MODEL_CONFIG_KEYS_IGNORED"
 	// WarningCatalogPerformanceTradeoffsNotKept: a spec states
 	// performance_tradeoffs. They were validated, but the platform reads these
 	// reasons only from its built-in catalog, so the imported spec does not

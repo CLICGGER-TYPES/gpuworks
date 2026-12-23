@@ -99,7 +99,7 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 			lastResult = fmt.Sprintf("HTTP %d", resp.StatusCode)
 			readiness, decodeErr := readEngineReadiness(resp)
 			if spec.Engine == engines.Callable && decodeErr == nil {
-				if failure, message := callableStartupFailure(resp, readiness); message != "" {
+				if failure, message := callableStartupFailure(resp, readiness, e.outputMask(spec)); message != "" {
 					if ctx.Err() == nil {
 						e.failAfterContainer(ctx, spec, failure, message)
 					}
@@ -462,7 +462,7 @@ func (e *Engine) failHealthTimeout(ctx context.Context, spec proto.InstanceDesir
 		elapsed := time.Since(healthStarted).Seconds()
 		measured, _ = json.Marshal(enginelog.Measured{StartupTimeoutSeconds: &elapsed})
 	}
-	e.attachOutput(ctx, id, spec.VRAMLimitBytes, &failure, true)
+	e.attachOutput(ctx, id, spec, &failure, true)
 	e.failAfterContainer(ctx, spec, failure, message, measured)
 }
 
@@ -501,7 +501,7 @@ func (e *Engine) probeHeadlessAndReport(ctx context.Context, spec proto.Instance
 				var msg string
 				if st.Running && st.Health == "unhealthy" && !e.detectOOM(ctx, id, st) {
 					failure, msg = proto.RuntimeFailure{Code: proto.ErrorContainerUnhealthy, Phase: proto.PhaseHealthCheck}, "headless worker is unhealthy"
-					e.attachOutput(ctx, id, spec.VRAMLimitBytes, &failure, false)
+					e.attachOutput(ctx, id, spec, &failure, false)
 				} else {
 					failure, msg = e.exitedFailure(ctx, id, st, spec, proto.PhaseHealthCheck, "headless worker OOM-killed", fmt.Sprintf("headless worker exited (code %d)", st.ExitCode))
 				}
@@ -527,7 +527,7 @@ func (e *Engine) probeHeadlessAndReport(ctx context.Context, spec proto.Instance
 		}
 	}
 	failure := proto.RuntimeFailure{Code: proto.ErrorWorkerReadinessTimeout, Phase: proto.PhaseHealthCheck}
-	e.attachOutput(ctx, id, spec.VRAMLimitBytes, &failure, true)
+	e.attachOutput(ctx, id, spec, &failure, true)
 	e.failAfterContainer(ctx, spec, failure, "headless worker readiness timed out")
 	return false
 }

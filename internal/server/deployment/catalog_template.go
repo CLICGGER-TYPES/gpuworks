@@ -62,6 +62,8 @@ func (s *Service) TemplateSource(id uint, includeEnv []string) (templateexport.S
 	replay := templateReplay{
 		dep: dep, requirements: requirements, model: model, image: in.Image, command: in.Command, multiNode: in.MultiNode,
 		site: planning.SiteResourceDefault(st.ContainerResourcePolicy()),
+
+		imageKV: planning.ImageKVOffloadOf(st, in.Image),
 	}
 	members := make(map[string]string, len(ranks))
 	for _, rank := range ranks {
@@ -199,9 +201,10 @@ func loadTemplateSpec(st *store.Store, dep *store.Deployment, selection deploy.C
 	in.TemplateEnv = selection.Env
 	// The snapshot records no manual command: the deployment's own command
 	// override holds the script it started on (applySpecManualCommand).
-	for _, stored := range row.Specs {
+	for i, stored := range row.Specs {
 		if stored.Name == selection.SpecName && (selection.SpecSource == "" || stored.Source == selection.SpecSource) {
 			in.SourceManualCommand = stored.ManualCommand
+			in.CatalogSpec = &template.Specs[i]
 		}
 	}
 	return nil
