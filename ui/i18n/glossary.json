@@ -1675,6 +1675,12 @@
       }
     },
     {
+      "term_en": "Audit Storage Capability",
+      "translations": {
+        "zh": "审计存储能力"
+      }
+    },
+    {
       "term_en": "Actor",
       "translations": {
         "zh": "操作者"
