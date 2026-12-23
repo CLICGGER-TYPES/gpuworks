@@ -58,6 +58,7 @@ AI service/cloud provider credentials (AI/provider) are encrypted with the serve
 The docker arguments and mounts written by anyone who can create a deployment (a member is enough) cannot, by default, give the container access to the node itself: `--privileged`, host namespaces, capabilities beyond docker's defaults, loosened security profiles, host devices, and mounts of host system directories such as `/etc`, `/var/run` and `/var/lib` are all refused. The full list is in [Items That Take Host Access](deployment-launch-sources.md#取得宿主访问的项), and the rationale in [ADR 0129](../adr/0129-container-host-access-refused-by-default.md).
 
 - A platform administrator can allow them by turning on `container_host_access` in the security settings (off by default; "Settings → Security" in the console, or `PATCH /api/v1/security/settings`); once it is on, anyone who can create a deployment can give its container root on the node.
+- The switch allows nothing for deployments outside the default tenant: any host path, named volume or host access item is refused, and an edit does not keep an existing one. Accounts of those tenants also start evaluations from the server only, not from a node (403 `BENCHMARK_NODE_ORIGIN_NOT_ALLOWED`).
 - Such arguments a template brings still apply and are only warned about in evaluation: only a platform administrator can write templates.
 - Deployments that already carry these items are not affected by the switch and keep running; members may keep them when editing but cannot add new ones, and a clone is refused.
 - Mounts are judged by the path as written; a symlink on the node pointing at a protected directory is not caught.
@@ -106,7 +107,7 @@ For security model tradeoffs (reliance on reverse proxy TLS, token visibility in
 
 <!-- translation-source-sha256: c23bee76d4b2a5e61d30b0d9679be219be185065ea8282b6f65d85fd17c15bc3 ### Control Plane Installation and Upgrades -->
 
-<!-- translation-source-sha256: 1f975bcab6fcf09a56e72f4ff68bfc2e7a2c16c7504bc9f64de7ecb2492c249e ## Host Access from Inference Containers -->
+<!-- translation-source-sha256: eac223649b64f9d82f6d754110e5136f0466783c090c1816000017d693183924 ## Host Access from Inference Containers -->
 
 <!-- translation-source-sha256: fd0c5424e439da2be0e3d92acedded1073cc6c0326c12004f973de495eab8d24 ## Directory Permissions for udocker/runveil -->
 

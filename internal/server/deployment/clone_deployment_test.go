@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -145,5 +146,45 @@ func TestCloneIsOwnedByTheCallerInTheCallersTenant(t *testing.T) {
 		if _, err := svc.Clone(nobody, original.ID); err == nil || KindOf(err) != KindInternal {
 			t.Fatalf("a clone for %+v = %v, want the server's refusal", nobody, err)
 		}
+	}
+}
+
+// A clone is a new deployment, so a shared memory size beside the template's
+// --ipc=host is refused however the template writes it, as a create refuses
+// it; without a size of its own the original can be copied.
+func TestCloneRefusesASharedMemorySizeTheTemplateGivesNoEffect(t *testing.T) {
+	for _, test := range []struct {
+		name, args, overrides string
+		refused               bool
+	}{
+		{"inside a row", `["--init --ipc=host"]`, `{"shm_bytes":34359738368}`, true},
+		{"on its own row", `["--ipc=host"]`, `{"shm_bytes":34359738368}`, true},
+		{"no size", `["--init --ipc=host"]`, ``, false},
+		{"another option", `["--init"]`, `{"shm_bytes":34359738368}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			svc, st, _ := cloneFixture(t)
+			original, err := createDeploymentWithRequirements(st, &store.Deployment{
+				Name: "shm", ServedName: "shm", Engine: "vllm", Replicas: 1, State: store.DeployStopped,
+				ContainerOverrides: test.overrides, CatalogSelectionSnapshot: `{"docker_args":` + test.args + `}`,
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cloning, err := svc.Clone(testCaller, original.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = cloning.Create("copy")
+			if !test.refused {
+				if err != nil {
+					t.Fatalf("clone refused: %v", err)
+				}
+				return
+			}
+			if KindOf(err) != KindInvalid || !containsProductCode(err, deploy.ErrorShmSizeWithHostIPC) {
+				t.Fatalf("clone = %v, want %s", err, deploy.ErrorShmSizeWithHostIPC)
+			}
+		})
 	}
 }

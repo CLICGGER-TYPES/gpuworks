@@ -157,6 +157,7 @@ var clientInventory = map[string]string{
 	"accessaddress/checker.go:Checker.fetchOneProof":                        "reads: GET of /api/v1/entry-proof through the candidate access address",
 	"aihelper/client.go:NewClient":                                          "marked: over Transport or TransportWithPrivateHosts",
 	"aihelper/client.go:NewClientRouted":                                    "marked: over TransportWithRoute",
+	"api/benchmark_origin.go:apiHandlers.probeBenchmarkFromServer":          "marked: over the handlers' outboundTransport",
 	"api/benchmarks.go:apiHandlers.listBenchmarkModels":                     "marked: over the handlers' outboundTransport",
 	"api/benchmarks.go:apiHandlers.probeExternalBenchmark":                  "marked: over the handlers' outboundTransport",
 	"api/deployments_usecase.go:apiHandlers.storeDeploymentDeps":            "marked: over the handlers' outboundTransport",

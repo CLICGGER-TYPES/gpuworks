@@ -63,7 +63,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/benchmarks": "评测任务列表，最新优先，总是返回分页结构 `{items,page,page_size,total}`：不带 `page`、`page_size` 时是第 1 页、每页 50 条（`page_size` 为 1–200），`total` 是符合筛选的全部任务数，读全部历史要逐页读。`state` 为评测字典 `statuses` 里的状态之一，多个值以逗号分隔；非法值返回 400 `LIST_FILTER_INVALID`，分页参数不合法返回 400 `LIST_PAGE_INVALID`；不支持 `q`，带 `q` 同样返回 400 `LIST_FILTER_INVALID`。列表项不含 `points`。排队、准入与可执行的操作见[评测冲突与排队](#评测冲突与排队)",
 
-	"/api/v1/benchmarks/meta": "评测字典（数据集/指标元信息）；另含 `queue_max_wait_s`（站点允许的最长排队秒数）与 `conflict_kinds`（冲突种类及各语言的名称与说明），`statuses` 含 `queued`",
+	"/api/v1/benchmarks/meta": "评测字典（数据集/指标元信息）；另含 `queue_max_wait_s`（站点允许的最长排队秒数）与 `conflict_kinds`（冲突种类及各语言的名称与说明），`statuses` 含 `queued`；调用方只能从服务端发起评测时带 `server_origin_only: true`",
 
 	"/api/v1/benchmarks/{}": "评测任务详情",
 

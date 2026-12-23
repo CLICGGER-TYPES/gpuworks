@@ -97,32 +97,74 @@ func ValidateDockerArgs(args []string, shmBytes int64) error {
 
 // DockerArgErrors answers every docker arg ValidateDockerArgs refuses, in
 // argument order, so a form shows all of them at once instead of one per
-// correction.
+// correction. It judges the arguments the launch runs (launchedDockerArgs);
+// each error names the row as written.
 func DockerArgErrors(args []string, shmBytes int64) []error {
 	var errs []error
-	for index, arg := range args {
-		token := strings.TrimSpace(arg)
-		option := dockerOptionName(token)
+	for _, refusal := range dockerArgRefusals(args, shmBytes) {
+		errs = append(errs, refusal.err)
+	}
+	return errs
+}
+
+// ValidateStoredDockerArgs is ValidateDockerArgs for a launch and for reading
+// a stored template: only an option that begins its row, with an unquoted
+// value, is judged. Rows stored before the checks read the rest of a row still
+// launch (ADR 0129 decision 6); every write goes through ValidateDockerArgs.
+func ValidateStoredDockerArgs(args []string, shmBytes int64) error {
+	for _, refusal := range dockerArgRefusals(args, shmBytes) {
+		if !refusal.late {
+			return refusal.err
+		}
+	}
+	return nil
+}
+
+// dockerArgRefusal is one error of DockerArgErrors; late: a row stored before
+// the checks read the launched arguments may state it, because the option is
+// not the one its row begins with or its value is quoted.
+type dockerArgRefusal struct {
+	err  error
+	late bool
+}
+
+func dockerArgRefusals(args []string, shmBytes int64) []dockerArgRefusal {
+	var refusals []dockerArgRefusal
+	launched := launchedDockerArgs(args)
+	for index, arg := range launched {
+		option := dockerOptionName(arg.option())
 		if option == "" {
 			continue
 		}
+		written := strings.TrimSpace(args[arg.row])
 		if code, managed := managedDockerOptions[option]; managed {
-			errs = append(errs, messages.NewProductError(code, "docker arg "+token+" restates "+option+", which the deployment does not take from docker args", map[string]any{"arg": token, "option": option}))
+			refusals = append(refusals, dockerArgRefusal{messages.NewProductError(code, "docker arg "+written+" restates "+option+", which the deployment does not take from docker args", map[string]any{"arg": written, "option": option}), arg.inner})
 			continue
 		}
-		if option == "--ipc" && shmBytes > 0 && dockerOptionValue(args, index) == "host" {
-			errs = append(errs, messages.NewProductError(ErrorShmSizeWithHostIPC, "a shared memory size has no effect with --ipc=host", map[string]any{"arg": token}))
+		if shares, late := sharesHostIPC(launched, index); shares && shmBytes > 0 {
+			refusals = append(refusals, dockerArgRefusal{messages.NewProductError(ErrorShmSizeWithHostIPC, "a shared memory size has no effect with --ipc=host", map[string]any{"arg": written}), late})
 		}
 	}
-	return errs
+	return refusals
+}
+
+// sharesHostIPC answers whether launched[index] is an --ipc of the host, and
+// late as dockerArgRefusal has it. The value is read without quotes, as
+// hostAccessValue reads it.
+func sharesHostIPC(launched []launchedDockerArg, index int) (shares, late bool) {
+	if dockerOptionName(launched[index].option()) != "--ipc" {
+		return false, false
+	}
+	value, _ := launchedOptionValue(launched, index)
+	return strings.Trim(value, `"'`) == "host", launched[index].inner || value != "host"
 }
 
 // DockerArgsStateResourceLimits reports whether args state a CPU or memory
 // limit option. A launch resolved before limits became typed fields carried
 // them this way, and its record still does.
 func DockerArgsStateResourceLimits(args []string) bool {
-	for _, arg := range args {
-		if managedDockerOptions[dockerOptionName(strings.TrimSpace(arg))] == ErrorDockerArgUseResourceField {
+	for _, arg := range launchedDockerArgs(args) {
+		if managedDockerOptions[dockerOptionName(arg.option())] == ErrorDockerArgUseResourceField {
 			return true
 		}
 	}
@@ -132,12 +174,34 @@ func DockerArgsStateResourceLimits(args []string) bool {
 // DockerArgsShareHostIPC answers whether docker args put the container in the
 // host's IPC namespace, where /dev/shm is the host's own and no size applies.
 func DockerArgsShareHostIPC(args []string) bool {
-	for index, arg := range args {
-		if dockerOptionName(strings.TrimSpace(arg)) == "--ipc" && dockerOptionValue(args, index) == "host" {
-			return true
+	shares, _ := dockerArgsHostIPC(args)
+	return shares
+}
+
+// dockerArgsHostIPC is DockerArgsShareHostIPC; late: only an --ipc=host that
+// is late (dockerArgRefusal) does it.
+func dockerArgsHostIPC(args []string) (shares, late bool) {
+	launched := launchedDockerArgs(args)
+	for index := range launched {
+		if found, foundLate := sharesHostIPC(launched, index); found {
+			if !foundLate {
+				return true, false
+			}
+			shares, late = true, true
 		}
 	}
-	return false
+	return shares, late
+}
+
+// ValidateShmWithTemplate refuses a deployment's own shm_bytes beside a
+// template whose docker_args share the host's IPC namespace, however the row
+// is written: what the launch of a written deployment refuses, for a write
+// that resolves no launch.
+func ValidateShmWithTemplate(shmBytes int64, templateDockerArgs []string) error {
+	if shmBytes > 0 && DockerArgsShareHostIPC(templateDockerArgs) {
+		return shmSizeWithTemplateHostIPC()
+	}
+	return nil
 }
 
 // shmSizeWithTemplateHostIPC reports the cross-layer form of
@@ -177,29 +241,6 @@ func dockerOptionName(token string) string {
 		}
 	}
 	return ""
-}
-
-// splitDockerArgRows turns each "option value" row the deploy form's editor
-// allows into the two arguments docker run reads, so the launch runs what the
-// checks above judged: they trim a row, so an option's row loses the spaces
-// around it here. A space after "=" belongs to the value, and a row that
-// names no option is passed as written. Nothing is unquoted.
-func splitDockerArgRows(args []string) []string {
-	var out []string // nil for no args, as the launch had before
-	for _, arg := range args {
-		token := strings.TrimSpace(arg)
-		at := strings.IndexAny(token, " =")
-		switch {
-		case !strings.HasPrefix(token, "-"):
-			out = append(out, arg)
-			continue
-		case at < 0 || token[at] == '=':
-			out = append(out, token)
-			continue
-		}
-		out = append(out, token[:at], strings.TrimSpace(token[at+1:]))
-	}
-	return out
 }
 
 // dockerOptionValue answers the value of the option at args[index], in any of

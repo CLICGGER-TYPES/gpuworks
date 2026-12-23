@@ -58,6 +58,7 @@ AI 服务/云厂商凭证（AI/provider）使用 server 的 AES-GCM secretbox �
 能创建部署的人（成员级别即可）写的 docker 参数与挂载，默认不能让容器取得节点本身的访问权限：`--privileged`、宿主命名空间、docker 默认之外的能力、放宽的安全配置、宿主设备，以及挂载 `/etc`、`/var/run`、`/var/lib` 这类宿主系统目录，都会被拒绝。完整的清单见[取得宿主访问的项](deployment-launch-sources.md#取得宿主访问的项)，依据见 [ADR 0129](../adr/0129-container-host-access-refused-by-default.md)。
 
 - 平台管理员可以打开安全设置里的 `container_host_access`（默认关闭，控制台「设置 → 安全」，或 `PATCH /api/v1/security/settings`）放行；打开后能创建部署的人都能让容器拿到节点的 root 权限。
+- 默认租户之外的部署不受这个开关放行：任何宿主路径、命名卷和宿主访问项都拒绝，编辑时也不沿用已有的。这些租户的账号也只能从服务端发起评测，不能从节点发起（403 `BENCHMARK_NODE_ORIGIN_NOT_ALLOWED`）。
 - 模板自带的这些参数照常生效，只在评估时警告：模板只有平台管理员能写。
 - 已经带着这些项的部署不受开关影响，照常运行；成员可以编辑时保留它们，但不能新加，克隆也会被拒绝。
 - 挂载只按路径字面判断，节点上指向受保护目录的符号链接拦不住。

@@ -329,7 +329,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	// The CPU KV tier lives in /dev/shm, so the size follows the tier the
 	// command was built with; see launchShmBytes for the rule.
 	kvCPUTier := launchKVCPUTierBytes(input.Engine, params.Quick, command, overrides)
-	launch.ShmBytes, err = launchShmBytes(shmDefault, input.TemplateShmBytes, input.TemplateDockerArgs, overrides, kvCPUTier)
+	launch.ShmBytes, err = launchShmBytes(shmDefault, input.TemplateShmBytes, input.TemplateDockerArgs, overrides, kvCPUTier, input.StoredLaunch)
 	if err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
