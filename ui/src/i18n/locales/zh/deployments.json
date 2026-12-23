@@ -481,13 +481,22 @@
   },
   "logExport": {
     "action": "导出日志",
-    "contents": "打包这次启动以来的实例、节点和服务端日志，以及相关记录，最长 7 天",
+    "contents": "打包整个服务的实例、节点和服务端日志，以及相关记录",
+    "sinceStartup": "这次启动以来（最长 {{days}} 天）",
+    "last": "最近 {{range}}",
+    "custom": "自定义时间",
+    "customTitle": "自定义时间（最长 {{days}} 天）",
+    "start": "导出",
     "adminOnly": "仅管理员可导出",
     "wait": "正在收集日志，完成后自动下载，也可稍后在「设置 → 诊断」下载",
     "ready": "日志已导出",
     "missing": "{{count}} 项未收集到，见 manifest.json",
     "again": "重新下载",
-    "failed": "日志导出失败"
+    "failed": "日志导出失败",
+    "gap": {
+      "empty": "这段时间没有实例日志，可改选「这次启动以来」",
+      "expired": "实例日志只保留 {{hours}} 小时，更早的已清理"
+    }
   },
   "instance": {
     "field": {

@@ -1207,7 +1207,7 @@ For estimation principles, see [Scheduling and GPU Memory Estimation](../explana
 
 2. View live logs in the instance details (`GET /api/v1/instances/{uuid}/logs`, SSE), or search for `CUDA out of memory` or `Error` on the logs page.
    If the container still exists, you can also use `docker logs` or `gpuworks-agent runveil logs` on the node. If the container has been cleaned up, use previously collected historical logs and events.
-3. If the page does not show the cause, click **Export logs** at the instance's log (administrators) to download the [diagnostics archive](#无法登录现场时调试采集与收集诊断信息) of this startup, and read it by the step the startup reached:
+3. If the page does not show the cause, click **Export logs** at the instance's log (administrators) and choose **Since this startup** to download the [diagnostics archive](#无法登录现场时调试采集与收集诊断信息), and read it by the step the startup reached:
 
    | Stopped at | Look first at |
    |---|---|
@@ -1216,7 +1216,7 @@ For estimation principles, see [Scheduling and GPU Memory Estimation](../explana
    | Image pull, container creation | `db/image_nodes.json`, and the related nodes' `agent.log` and `doctor.json` |
    | Engine startup, health check | `instances/<uuid>.log`; a multi-node replica has one per rank, removed instances included |
 
-   The server chooses the time range: from 10 minutes before the oldest instance that is not running was created (or the deployment, when it has no instance) until now, at least 1 hour and at most 7 days.
+   **Since this startup** begins 10 minutes before the oldest instance the deployment has now was created (or the deployment, when it has no instance) and reaches until now, at least 1 hour and at most 7 days. A restart replaces every instance: for a failure before it, choose the last day or week.
 4. Resolve the error as described below, then retry and confirm that the instance enters `running`.
 
 ### Insufficient GPU Memory or an Incorrect Startup Command
@@ -1799,7 +1799,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: b6d85798c7347370b799710bd36ca3bd36fc4830973089961d74d506bc75980b ## Instance Startup Failure, Repeated Restarts, or OOM -->
 
-<!-- translation-source-sha256: 7632862d69591289f620cf96d50a8f66118522e49cc93982c26e47bb82b86bd2 ### Find the Cause of This Failure -->
+<!-- translation-source-sha256: 1c69e3a8c3a65a5247839b186be575fa0de61df768f76c163a196f6a41f8478b ### Find the Cause of This Failure -->
 
 <!-- translation-source-sha256: e1d5d8802656ff8ba1315b1c00583c96ddad43bc3cc3b74b55dc91d2379525db ### Insufficient GPU Memory or an Incorrect Startup Command -->
 

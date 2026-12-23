@@ -71,6 +71,25 @@ test("Escape closes an open menu, then full screen, then the drawer", async () =
   await waitFor(() => assert.ok(screen.queryByRole("dialog") === null, "the drawer closes"));
 });
 
+test("Escape closes the export's menu and its custom time before full screen", async () => {
+  supportPopovers(true);
+  stub("me", async () => ({ username: "admin", role: "admin" }));
+  const logs = await openLogs();
+  fireEvent.click(screen.getByRole("button", { name: locale.instance.fullscreen }));
+  const button = () => within(logs).getByRole("button", { name: locale.logExport.action }) as HTMLButtonElement;
+  await waitFor(() => assert.equal(button().disabled, false));
+  fireEvent.click(button());
+  fireEvent.keyDown(await within(logs).findByRole("menuitem", { name: locale.logExport.custom }), { key: "Escape" });
+  await waitFor(() => assert.ok(within(logs).queryByRole("menuitem") === null, "the menu closes"));
+  assert.ok(filling() === logs, "the log still fills the page");
+
+  fireEvent.click(button());
+  fireEvent.click(await within(logs).findByRole("menuitem", { name: locale.logExport.custom }));
+  fireEvent.keyDown(await within(logs).findByRole("dialog"), { key: "Escape" });
+  await waitFor(() => assert.ok(within(logs).queryByRole("dialog") === null, "the panel closes"));
+  assert.ok(filling() === logs, "the log still fills the page");
+});
+
 test("a change of height keeps the end of the log in view, or the place being read", async () => {
   const pre = (await openLogs()).querySelector("pre")!;
   let height = 744;

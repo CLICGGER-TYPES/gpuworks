@@ -8,9 +8,9 @@ import { PortalContainerProvider, usePortalContainer } from "../lib/portal-conta
 import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { Checkbox } from "./DeploymentControls";
 import { LogStream } from "./InstanceLogStream";
-import { StartupLogExportButton, StartupLogExportStatus } from "./StartupLogExport";
+import { DeploymentLogExportButton, DeploymentLogExportStatus } from "./DeploymentLogExport";
 import type { useInstanceEvents } from "./useInstanceEvents";
-import type { StartupLogExport } from "./useStartupLogExport";
+import type { DeploymentLogExport } from "./useDeploymentLogExport";
 
 // Wrapping is a per-browser preference, like the collapsed menu, so that it holds
 // for the next instance too.
@@ -34,7 +34,7 @@ function writeWrapLogs(wrap: boolean) {
 
 /** An instance's log with its controls, which can fill the page. */
 export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExport }: {
-  inst: Instance; live: boolean; timeline: ReturnType<typeof useInstanceEvents>; runtimeLine?: string; logExport?: StartupLogExport;
+  inst: Instance; live: boolean; timeline: ReturnType<typeof useInstanceEvents>; runtimeLine?: string; logExport?: DeploymentLogExport;
 }) {
   const { t } = useTranslation("deployments");
   const [follow, setFollow] = useState(true);
@@ -47,11 +47,11 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
   // stays connected and the log keeps its place. The desktop is left alone.
   useLayoutEffect(() => { fullscreen?.showPopover(); }, [fullscreen]);
   // Escape leaves full screen and nothing else: the drawer the log is in, which
-  // also closes on it, stays open. An open menu closes first.
+  // also closes on it, stays open. An open menu or panel closes first.
   useEffect(() => {
     if (!fullscreen) return;
     const leave = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || fullscreen.querySelector('[role="combobox"][aria-expanded="true"]')) return;
+      if (event.key !== "Escape" || fullscreen.querySelector('[aria-haspopup][aria-expanded="true"], [role="dialog"]')) return;
       event.stopPropagation();
       setFullscreen(null);
     };
@@ -72,7 +72,7 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
             </Checkbox>
             <Switch className="p-0" label={t("instance.wrapLogs")} checked={wrap}
               onCheckedChange={(on) => { setWrap(on); writeWrapLogs(on); }} />
-            {logExport && <StartupLogExportButton logExport={logExport} />}
+            {logExport && <DeploymentLogExportButton logExport={logExport} />}
             {"showPopover" in HTMLElement.prototype && (
               <Button size="sm" variant="ghost" iconOnly onClick={() => setFullscreen(fullscreen ? null : section.current)}
                 aria-label={t(fullscreen ? "instance.exitFullscreen" : "instance.fullscreen")}
@@ -82,7 +82,7 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
             )}
           </div>
         </header>
-        {logExport && <StartupLogExportStatus logExport={logExport} />}
+        {logExport && <DeploymentLogExportStatus logExport={logExport} />}
         <LogStream uuid={inst.uuid} live={live} follow={follow} wrap={wrap} range={range} timeline={timeline} runtimeLine={runtimeLine} />
       </section>
     </PortalContainerProvider>

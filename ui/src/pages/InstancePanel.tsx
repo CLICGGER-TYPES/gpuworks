@@ -33,7 +33,7 @@ import InstanceComputeNetworkView from "./InstanceComputeNetwork";
 import type { DistRank } from "./instanceGroups";
 import { shortImageID } from "./instanceImage";
 import { storageTypeLabel } from "../storageDisplay";
-import type { StartupLogExport } from "./useStartupLogExport";
+import type { DeploymentLogExport } from "./useDeploymentLogExport";
 
 // knownPhases are the instance phases with a label of their own.
 const knownPhases = new Set(["image_verify", "image_pull", "image_pull_retry", "image_extract", "container_unpack", "container_prepare",
@@ -50,7 +50,7 @@ type ReadyModel = { name: string; node?: string };
 
 export type InstanceView = "details" | "metrics";
 
-export default function InstancePanel({ inst, readyModel, sleepable, params, rank, imageDiffers, previousAttempt, nodeName, showNode, metricsRef, logExport }: { inst: Instance; logExport?: StartupLogExport; readyModel?: ReadyModel; previousAttempt?: boolean; nodeName?: string; showNode?: boolean; metricsRef?: Ref<HTMLDivElement>; sleepable?: boolean; params?: Record<string, unknown>; rank?: DistRank; imageDiffers?: boolean }) {
+export default function InstancePanel({ inst, readyModel, sleepable, params, rank, imageDiffers, previousAttempt, nodeName, showNode, metricsRef, logExport }: { inst: Instance; logExport?: DeploymentLogExport; readyModel?: ReadyModel; previousAttempt?: boolean; nodeName?: string; showNode?: boolean; metricsRef?: Ref<HTMLDivElement>; sleepable?: boolean; params?: Record<string, unknown>; rank?: DistRank; imageDiffers?: boolean }) {
   const { t } = useTranslation("deployments");
   const { t: tCommon } = useTranslation(["common", "ai"]);
   const ChevronDown = useIcon("chevron-down");
