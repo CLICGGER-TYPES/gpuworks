@@ -30,6 +30,7 @@ const tabKeys = ["overview", "monitor", "test"] as const;
 type Props = {
   // The network whose detail is open, if any (the list page's ?network=).
   id: number | null;
+  managementRevision?: number;
   tab?: string;
   onTab: (key: string) => void;
   onClose: () => void;
@@ -56,7 +57,7 @@ export default function NetworkDetailDrawer(props: Props) {
   return <OpenNetworkDetail key={id} {...props} id={id} open={props.id != null} />;
 }
 
-function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged }: Omit<Props, "id"> & { id: number; open: boolean }) {
+function OpenNetworkDetail({ id, open, managementRevision, tab: requested, onTab, onClose, onChanged }: Omit<Props, "id"> & { id: number; open: boolean }) {
   const { t } = useTranslation("networks");
   const [detail, setDetail] = useState<NetworkDetail | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -66,21 +67,28 @@ function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged
   const tab = tabKeys.find((key) => key === requested) ?? "overview";
 
   const pendingRead = useRef<Promise<NetworkDetail> | null>(null);
-  const load = useCallback(() => {
+  const refreshPending = useRef(false);
+  const load = useCallback(function read() {
+    refreshPending.current = false;
     const request = api.network(id);
     pendingRead.current = request;
-    request.then((next) => {
+    const finish = (next: NetworkDetail | null, cause: Error | null) => {
       if (pendingRead.current !== request) return;
       pendingRead.current = null;
-      setDetail(next);
-      setError(null);
-    }, (cause: Error) => {
-      if (pendingRead.current !== request) return;
-      pendingRead.current = null;
+      // A batch emits one event per node. Discard the superseded snapshot
+      // and read once more for all changes received during this request.
+      if (refreshPending.current) return read();
+      if (next) setDetail(next);
       setError(cause);
-    });
+    };
+    request.then(next => finish(next, null), (cause: Error) => finish(null, cause));
   }, [id]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (!open) return;
+    if (pendingRead.current) refreshPending.current = true;
+    else load();
+    return () => { refreshPending.current = false; };
+  }, [load, open, managementRevision]);
   // A running test finishes on the server; poll until its result arrives.
   const testRunning = detail?.latest_test?.status === "running";
   useEffect(() => {
@@ -90,10 +98,15 @@ function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged
   }, [testRunning, load]);
 
   const current = detail?.id === id ? detail : null;
+  const staleRoles = current?.builtin && error !== null;
+  const readError = error && (
+    <Notice role="alert" tone="danger" title={staleRoles ? t("management.refreshFailed") : error.message}
+      action={<Button variant="secondary" size="sm" onClick={load}>{t("detail.retry")}</Button>} />
+  );
   if (!current) {
     return (
       <DetailDrawer open={open} onClose={onClose} title={t("detail.title")}>
-        {error ? <Notice tone="danger" title={error.message} action={<Button variant="secondary" size="sm" onClick={load}>{t("detail.retry")}</Button>} /> : <Spinner label={t("detail.title")} />}
+        {readError ?? <Spinner label={t("detail.title")} />}
       </DetailDrawer>
     );
   }
@@ -126,7 +139,8 @@ function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged
       open={open}
       onClose={onClose}
       title={name}
-      subtitle={<span className="inline-flex flex-wrap gap-1"><RoleTags roles={current.carried_roles ?? current.roles} /><TypeTag type={current.type} /></span>}
+      subtitle={<span className="inline-flex flex-wrap gap-1">{!staleRoles && <RoleTags roles={current.carried_roles ?? current.roles} />}<TypeTag type={current.type} /></span>}
+      banner={staleRoles ? readError : undefined}
       // The management network cannot be edited or deleted; what changes is
       // which roles it carries on each node (its node table).
       extra={
@@ -147,9 +161,9 @@ function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged
             <>
               {/* What the network is, point by point; what its switches do is said beside them (ManagementNodesTable). */}
               <Notice className="mb-4" title={t("management.intro.title")}><ul className="detail-points">{(["source", "fixed", "roles"] as const).map((key) => <li key={key}>{t(`management.intro.${key}`)}</li>)}</ul></Notice>
-              <DetailSection title={t("detail.resolved", { count: current.nodes.length })}>
+              {!staleRoles && <DetailSection title={t("detail.resolved", { count: current.nodes.length })}>
                 <ManagementNodesTable nodes={current.nodes} onChanged={() => { load(); onChanged(); }} />
-              </DetailSection>
+              </DetailSection>}
             </>
           ) : (
             <NetworkOverview

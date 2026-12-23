@@ -6,6 +6,7 @@ import React from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
+import type { Network, NetworkList, NetworkRole } from "../src/networkTypes";
 
 const closeChannels = trackMessageChannels();
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
@@ -54,7 +55,7 @@ const NodeNetworksCard = (await import("../src/components/NodeNetworksCard.tsx")
 const NetworkTestResult = (await import("../src/pages/networks/NetworkTestResult.tsx")).default;
 
 const detailFixture = JSON.parse(fs.readFileSync(new URL("./fixtures/network-detail.json", import.meta.url), "utf8"));
-const typeRoles = {
+const typeRoles: NetworkList["type_roles"] = {
   host_ethernet: ["storage_sync", "compute", "serving"],
   host_rdma: ["storage_sync", "compute", "serving"],
   accelerator_rdma: ["compute"],
@@ -85,7 +86,7 @@ function wrap(element: React.ReactElement, path = "/", pattern = "/") {
 }
 
 // The management network exactly as GET /api/v1/networks lists it.
-const managementItem = {
+const managementItem: Network = {
   id: 0, name: "management", description: "", roles: ["storage_sync", "compute", "serving"], type: "host_ethernet",
   cidr: "", interface: "", builtin: true, attachments: [], resolved_node_count: 2, warning_node_count: 0,
   created_at: "0001-01-01T00:00:00Z", updated_at: "0001-01-01T00:00:00Z",
@@ -312,6 +313,55 @@ test("management badges in the list and drawer follow successful changes, includ
     assert.equal(roleSwitch("gpu-a", "compute").getAttribute("aria-checked"), String(enabled));
   }
 });
+
+for (const mode of ["single", "bulk"]) {
+  test(`a saved ${mode} change with a failed detail refresh can be retried without another write`, async () => {
+    // PATCH /nodes/management-roles returns a count. GET /networks/0 alone fails
+    // after the last compute role is disabled; GET /networks already sees the change.
+    const writes: unknown[][] = [];
+    let reads = 0;
+    const item = (): Network => ({ ...managementItem, carried_roles: writes.length ? [] : ["compute"] });
+    stub("me", async () => ({ id: 1, username: "admin", role: "admin" }));
+    stub("networks", async () => ({ items: [item()], roles: managementItem.roles, types: detailFixture.type_options, type_roles: typeRoles }));
+    stub("network", async () => {
+      if (++reads === 2) throw new Error("Detail temporarily unavailable");
+      const off: NetworkRole[] = writes.length ? managementItem.roles : ["storage_sync", "serving"];
+      return {
+        ...detailFixture, ...item(), latest_test: null,
+        nodes: [{ ...mgmtNodes[0], roles: item().carried_roles, roles_off: off }, mgmtNodes[1]],
+      };
+    });
+    stub("updateManagementRoles", async (ids, allow, deny) => {
+      writes.push([ids, allow, deny]);
+      return { updated: ids.length };
+    });
+    wrap(<NetworksPage />, "/networks?network=0", "/networks");
+    const badges = () => screen.queryAllByText(n.role.compute, { selector: '[data-slot="badge-label"]' }).length;
+    await waitFor(() => assert.equal(badges(), 2));
+    await waitFor(() => assert.equal(roleSwitch("gpu-a", "compute").hasAttribute("disabled"), false));
+    if (mode === "single") {
+      await userEvent.click(roleSwitch("gpu-a", "compute"));
+    } else {
+      await userEvent.click(screen.getByRole("button", { name: "Select filtered (2)" }));
+      await userEvent.click(screen.getByRole("combobox", { name: `${n.management.bulk.title} ${n.role.compute}` }));
+      await userEvent.click(await screen.findByRole("option", { name: n.management.bulk.deny }));
+      const apply = { name: n.management.bulk.apply };
+      await userEvent.click(screen.getByRole("button", apply));
+      await waitFor(() => assert.equal(screen.getAllByRole("button", apply).length, 2));
+      await userEvent.click(screen.getAllByRole("button", apply)[1]);
+    }
+    const retry = await screen.findByRole("button", { name: n.detail.retry });
+    assert.equal(screen.queryAllByText(n.management.refreshFailed).length, 1);
+    assert.equal(badges(), 0, "do not present stale role labels as current");
+    assert.equal(screen.queryAllByRole("switch").length, 0, "stale switches are unavailable");
+    await userEvent.click(retry);
+    await waitFor(() => assert.equal(roleSwitch("gpu-a", "compute").getAttribute("aria-checked"), "false"));
+    assert.equal(badges(), 0);
+    assert.equal(screen.queryAllByRole("button", { name: n.detail.retry }).length, 0);
+    assert.equal(reads, 3);
+    assert.deepEqual(writes, [[mode === "single" ? ["a"] : ["a", "b"], [], ["compute"]]]);
+  });
+}
 
 test("an administrator flips one node's role in place", async () => {
   const loads = stubManagement("admin");

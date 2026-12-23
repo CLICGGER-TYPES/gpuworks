@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import React from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
-import type { NetworkNode } from "../src/networkTypes";
+import type { NetworkList, NetworkNode, NetworkRole } from "../src/networkTypes";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 import { closeNodePicker, findNodeOption, unavailable } from "./helpers/nodePicker.ts";
 
@@ -69,7 +69,7 @@ function NetworkDetailPage() {
 const NodeNetworksCard = (await import("../src/components/NodeNetworksCard.tsx")).default;
 
 const detailFixture = JSON.parse(fs.readFileSync(new URL("./fixtures/network-detail.json", import.meta.url), "utf8"));
-const typeRoles = {
+const typeRoles: NetworkList["type_roles"] = {
   host_ethernet: ["storage_sync", "compute", "serving"],
   host_rdma: ["storage_sync", "compute", "serving"],
   accelerator_rdma: ["compute"],
@@ -379,6 +379,53 @@ test("the list reads again on network and node changes but not on a node's routi
   await waitFor(() => assert.equal(listReads, 3, "a network change reads the list"));
 });
 
+test("an open management drawer follows other sessions, even when the role union stays the same", async () => {
+  // The store publishes one node event per changed node after a management role batch.
+  // GET /networks/0 contains the switches; the list only carries their resolved union.
+  let enabled = 2;
+  let reads = 0;
+  let finishRead: (() => void) | undefined;
+  const roles: NetworkRole[] = ["storage_sync", "compute", "serving"];
+  const item = () => listItem({ id: 0, builtin: true, name: "management", type: "host_ethernet",
+    attachments: [], roles, carried_roles: enabled ? ["compute"] : [], resolved_node_count: 2 });
+  stub("networks", async () => ({ items: [item()], roles, types: detailFixture.type_options, type_roles: typeRoles }));
+  stub("me", async () => ({ id: 2, username: "reader", role: "member" }));
+  stub("network", async () => {
+    reads++;
+    const nodes: NetworkNode[] = ["a", "b"].map((key, index) => ({
+      ...detailFixture.nodes[index], node_uuid: key, node_name: key, source: "management", attachment_id: 0,
+      roles: index < enabled ? ["compute"] : [], roles_off: index < enabled ? ["storage_sync", "serving"] : roles,
+    }));
+    const snapshot = { ...detailFixture, ...item(), nodes, latest_test: null };
+    if (reads === 3) await new Promise<void>(resolve => { finishRead = resolve; });
+    return snapshot;
+  });
+  renderAt("/networks?network=0", <NetworksPage />, "/networks");
+  const checked = (key: string) => screen.getByRole("switch", { name: key + " " + n.management.roleSwitch.compute }).getAttribute("aria-checked");
+  const badges = () => screen.queryAllByText(n.role.compute, { selector: '[data-slot="badge-label"]' }).length;
+  await waitFor(() => assert.equal(badges(), 2));
+  await act(async () => Events.emit("node", { key: "b", reason: "status" }));
+  assert.equal(reads, 1, "routine status reports leave the drawer alone");
+  enabled = 1;
+  Events.emit("node", { key: "b", reason: "management_roles" });
+  await waitFor(() => assert.equal(checked("b"), "false"));
+  assert.equal(checked("a"), "true");
+  assert.equal(badges(), 2);
+  assert.equal(reads, 2);
+
+  Events.emit("network", { key: "1", reason: "attached" });
+  await waitFor(() => assert.equal(typeof finishRead, "function"));
+  enabled = 0;
+  for (const key of ["a", "b"]) {
+    await act(async () => Events.emit("node", { key, reason: "management_roles" }));
+  }
+  assert.equal(reads, 3, "only one detail read is in flight");
+  finishRead!();
+  await waitFor(() => assert.equal(badges(), 0));
+  assert.equal(checked("a"), "false");
+  assert.equal(reads, 4, "events during one pending read share a single subsequent read");
+});
+
 test("network list surfaces load errors", async () => {
   stub("networks", async () => { throw new Error("boom 500"); });
   renderAt("/networks", <NetworksPage />);
@@ -484,8 +531,9 @@ test("network type choices expose every label and support keyboard selection", a
   assert.deepEqual(choices.map(choice => choice.textContent), types.map(type => n.type[type]));
   choices[0].focus();
   await user.keyboard("{End}");
-  assert.equal(choices.at(-1)?.getAttribute("aria-checked"), "true");
-  assert.equal(document.activeElement === choices.at(-1), true, "focus follows the selected type");
+  const last = choices[choices.length - 1];
+  assert.equal(last.getAttribute("aria-checked"), "true");
+  assert.equal(document.activeElement === last, true, "focus follows the selected type");
 });
 
 for (const networkType of ["accelerator_rdma", "accelerator_hccs", "accelerator_ub"] as const) {
