@@ -112,7 +112,11 @@ Ascend does not offer vLLM's CPU weight offload (`cpu_offload_gb` / `--cpu-offlo
 
 Nodes with host CANN check each die by creating an ACL context and allocating 4 KiB. Only failure explicitly attributable to that die marks it `RUNTIME_UNUSABLE`. A driver-only node without `libascendcl.so` skips the check rather than treating a missing tool as a hardware fault. See [Runtime-Unusable Cards](../how-to/troubleshooting.md#某张卡运行时不可用或驱动初始化失败) for failure classification, backoff and diagnosis.
 
-Ascend does not offer the LMCache KV offload backend. Its connector is imported from the lmcache package in the inference image, no Ascend runner image ships that package, and an instance that selected it exits at start with `ModuleNotFoundError`. The deploy form does not list LMCache on Ascend cards, and evaluate, create and launch return `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET` (`backend` is `lmcache`). vLLM's native memory and disk tiers are not offered on Ascend either, so Ascend has no KV offload to choose today ([ADR 0069](../adr/0069-kv-offload-backends.md), "Amendment (2026-12-07)").
+Ascend does not offer the LMCache KV offload backend. Its connector is imported from the lmcache package in the inference image, no Ascend runner image ships that package, and an instance that selected it exits at start with `ModuleNotFoundError`. The deploy form does not list LMCache on Ascend cards, and evaluate, create and launch return `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET` (`backend` is `lmcache`, see [ADR 0069](../adr/0069-kv-offload-backends.md)).
+
+Native vLLM CPU KV offload requires a CANN vLLM image whose system catalog entry explicitly declares `memory_tier: supported`.
+The bundled catalog currently has no such Ascend declaration. Images without a declaration, custom images, the disk tier and offload combined with PD remain blocked.
+An image version alone cannot establish support. See [image declarations for native tiers](../dev/kv-offload-backends.md#镜像对原生层的声明).
 
 ## Coverage Levels
 
@@ -209,7 +213,7 @@ For 910B, NPU ID equals Phy-ID, so single-chip cards continue to use NPU ID.
 
 <!-- translation-source-sha256: 1f41f0b04d1e8462b5e9a7d1ca5faa3fc3342f91148bc64ef93c7fda13694d6a ### Frontier Model Catalog and Real-Hardware Status -->
 
-<!-- translation-source-sha256: 523da42eba041f238df74ce2cd39be447447ea2a3be5772f2aba6e8fe2b861d3 ### Startup and Runtime Boundaries -->
+<!-- translation-source-sha256: c5060cd1e4e81139316631c5a5206e98fc8b5e888b35cdcb52d1008ce67c60d5 ### Startup and Runtime Boundaries -->
 
 <!-- translation-source-sha256: 80af016178533396533c80c1b86f6b843bd8223c2b71de645111efe1e8fb2f8c ## Coverage Levels -->
 

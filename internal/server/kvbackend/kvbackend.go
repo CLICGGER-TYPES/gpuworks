@@ -45,6 +45,9 @@ type Backend struct {
 	// Vendors is an allow-list of accelerator vendors; empty allows every
 	// vendor the engine runs on.
 	Vendors []string
+	// ImageMemoryVendors additionally allow standalone native CPU offload
+	// when the launch image explicitly declares memory tier support.
+	ImageMemoryVendors []string
 	// External: the KV cache is kept by a component outside the engine
 	// (RequestedFeatures.ExternalKVCache).
 	External bool
@@ -60,8 +63,7 @@ type Backend struct {
 // KeptOn reports whether a PD instance of this role keeps the backend.
 func (b Backend) KeptOn(role string) bool { return slices.Contains(b.PDRoles, role) }
 
-// Supports reports whether the backend runs on the vendor. It is the one
-// predicate both the deploy form's card list and the launch gate read.
+// Supports reports whether the backend runs without an image opt-in.
 func (b Backend) Supports(vendor string) bool {
 	if len(b.Vendors) == 0 {
 		return true
@@ -80,6 +82,7 @@ func (b Backend) TopologyAllows(nNodes int, pp, dp bool) bool {
 
 func (b Backend) clone() Backend {
 	b.Vendors = slices.Clone(b.Vendors)
+	b.ImageMemoryVendors = slices.Clone(b.ImageMemoryVendors)
 	b.Replaces = slices.Clone(b.Replaces)
 	b.PDRoles = slices.Clone(b.PDRoles)
 	return b
@@ -97,6 +100,10 @@ func Builtin() Registry {
 			Vendors:  []string{accelerator.VendorNVIDIA, accelerator.VendorAMD, accelerator.VendorPPU, accelerator.VendorHygon, accelerator.VendorApple, accelerator.VendorKunlunxin},
 			PDRoles:  []string{pdmode.RolePrefill},
 			Topology: Topology{PP: true, DP: true},
+
+			// Older runners cannot offload. Only the image catalog can
+			// enable the native CPU tier for a verified build (ADR 0098).
+			ImageMemoryVendors: []string{accelerator.VendorAscend},
 		},
 		Backend{
 			ID: LMCache, Engine: engines.VLLM, Label: "LMCache", External: true,
@@ -149,6 +156,11 @@ func New(rows ...Backend) (Registry, error) {
 		for _, vendor := range row.Vendors {
 			if !slices.Contains(accelerator.KnownVendors(), vendor) {
 				return Registry{}, fmt.Errorf("kv backend %s/%s: vendor %q is not a canonical vendor", row.Engine, row.ID, vendor)
+			}
+		}
+		for _, vendor := range row.ImageMemoryVendors {
+			if !row.Default || row.Supports(vendor) || !slices.Contains(accelerator.KnownVendors(), vendor) {
+				return Registry{}, fmt.Errorf("kv backend %s/%s: invalid image-conditional memory vendor %q", row.Engine, row.ID, vendor)
 			}
 		}
 		for _, role := range row.PDRoles {

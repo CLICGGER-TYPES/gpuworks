@@ -2277,6 +2277,7 @@
     "trust_remote_code",
     "enforce_eager"
   ],
+  "image_dependent": true,
   "kv_disk_min_kernel": "5.14",
   "pd_modes": [
     {

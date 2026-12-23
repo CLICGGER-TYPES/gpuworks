@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { message } from "antd";
 import type { FormInstance } from "antd";
 import { useTranslation } from "react-i18next";
@@ -66,6 +66,10 @@ export default function useDeploySubmit({
     if (evalResult && !evalResult.ok) return t("action.evaluationFailed");
     return t("catalog.noMatchingNode");
   };
+  // Field validation is asynchronous. A new draft or dictionary may have
+  // invalidated the preview that was ready when the user clicked.
+  const currentPreview = useRef(evalResult);
+  currentPreview.current = evaluating || evalErr ? null : evalResult;
   const submit = async () => {
     try {
       await form.validateFields();
@@ -80,7 +84,7 @@ export default function useDeploySubmit({
       ) return;
       throw error;
     }
-    if (evaluating || evalErr || !evalResult) {
+    if (evaluating || evalErr || !evalResult || currentPreview.current !== evalResult) {
       message.error(
         t(evaluating ? "action.evaluationPending" : "action.evaluationFailed"),
       );

@@ -31,7 +31,7 @@ func ResolveAllocatedLaunch(req LaunchRequest, indexes []int, assigned int, para
 	if vendor == "" {
 		vendor = req.Node.GPUVendor
 	}
-	plan.Profile, err = deploy.ProfileForTarget(req.Engine, vendor)
+	plan.Profile, err = deploy.ProfileForTargetImage(req.Engine, vendor, req.ImageKV, req.PD != nil)
 	if err != nil {
 		return plan, err
 	}
