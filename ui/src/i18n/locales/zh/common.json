@@ -1466,7 +1466,7 @@
     "EXTERNAL_IDENTITY_TAKEN": "这个外部身份已经链接到一个账号。",
     "EXTERNAL_IDENTITY_NOT_FOUND": "没有账号链接到这个外部身份，或这条链接不属于该账号。",
     "IDENTITY_SOURCES_UNAVAILABLE": "现在无法通过本站的身份源登录，只有本地管理员能用密码登录。请稍后再试，或联系管理员。",
-    "IDENTITY_SOURCES_NOT_CONFIGURED": "本服务端没有可用于登录的身份源，只有本地管理员能用密码登录。请联系管理员配置。",
+    "IDENTITY_SOURCES_NOT_CONFIGURED": "这个登录页没有可用于登录的身份源，只有本地管理员能用密码登录。请联系管理员配置。",
     "ACCOUNTS_PAGE_LIMIT_INVALID": "一页账号只能有 1 到 {{max}} 个，这次要了 {{limit}} 个。",
     "IDENTITY_TICKET_INVALID": "这次登录未能完成，可能已过期，或是在另一个浏览器里开始的。请重新登录。",
     "IDENTITY_PROTECTED_USER": "身份连接器不能停用、启用、锁定、解锁、改名、改显示名或强制登出管理员，管理员账号由管理员管理。",

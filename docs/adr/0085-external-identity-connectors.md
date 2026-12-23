@@ -1,6 +1,6 @@
 # ADR 0085: 外部身份：插件做身份连接器，核心建立账号与签发会话
 
-日期：2026-11-27 · 状态：已接受，第 1、2 步已实施，其余未实施；决策 2 的唯一键由 [ADR 0094](0094-tenant-as-ownership-scope.md) 改为租户内（其第 1 步已实施）（补充 [ADR 0071](0071-installable-extensions.md) 决策 3、11、19 与 [ADR 0081](0081-role-gated-plugin-routes.md)；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）；决策 4 里的「管理员」由提议中的 [ADR 0101](0101-action-authorization.md) 定为平台管理员
+日期：2026-11-27 · 状态：已接受，第 1、2 步已实施，其余未实施；决策 2 的唯一键由 [ADR 0094](0094-tenant-as-ownership-scope.md) 改为租户内（其第 1 步已实施）（补充 [ADR 0071](0071-installable-extensions.md) 决策 3、11、19 与 [ADR 0081](0081-role-gated-plugin-routes.md)；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）；登录怎样带租户、`password_form` 的 `hidden` 与 `return_path` 由 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 4 与 6 补充（2026-12-23）；决策 4 里的「管理员」由提议中的 [ADR 0101](0101-action-authorization.md) 定为平台管理员
 
 ## 背景
 
@@ -50,8 +50,11 @@
    - 外部身份永远不能让一个用户成为平台管理员或本地管理员：`profile` 不带角色，核心角色只能由管理员修改；额外的角色经 ADR 0081 的 `roles.bindings` 推送，同样不能产生 `admin`。
 
 6. **登录页入口由连接器声明，核心下发。** 插件包在清单的 `sign_in` 里声明 `{source, label, icon, start}`（`start` 必须是本包一条 `public` 的 `GET` 路由），编译模块经 `app.Host` 声明同样的内容。核心在不认证的 `GET /api/v1/auth/sign-in-options` 里返回当前可用的入口，入口的链接是核心的 `/api/v1/auth/sign-in/start?source=…`（决策 3），不是连接器的路由；连接器所在插件掉线或功能被锁定、隐藏时不列出。它还返回：
-   - `password_form`：密码表单是 `shown` 还是 `folded`，由核心按本地密码策略（决策 8）与有没有可用的入口算出；
-   - `refusal`：这个浏览器上一次经连接器登录被拒的原因（`{code, params, message}`）。拒绝不放进 URL（任何人都能发一个让登录页显示「账号已停用」的链接，也带不了参数），而是写进一次性的拒绝 Cookie：属性同绑定 Cookie，60 秒，内容是码与参数，用 master key 为此单独派生的密钥签名。读取不清除它（一个页面可能读两次选项），下一次开始登录或任何一次登录成功时清除；签名不对、过期或码不在集合里的当作没有。
+   - `password_form`：密码表单是 `shown` 还是 `folded`，由核心按本地密码策略（决策 8）与这一页有没有可用的入口算出；2026-12-23 补充第三个值 `hidden`：策略为 `local_admin` 时，非默认租户的登录页不放密码表单，因为本地管理员只在默认租户里，那一页上没有人能用它；
+   - `refusal`：这个浏览器上一次经连接器登录被拒的原因（`{code, params, message}`）。拒绝不放进 URL（任何人都能发一个让登录页显示「账号已停用」的链接，也带不了参数），而是写进一次性的拒绝 Cookie：属性同绑定 Cookie，60 秒，内容是码与参数，用 master key 为此单独派生的密钥签名。读取不清除它（一个页面可能读两次选项），下一次开始登录或任何一次登录成功时清除；签名不对、过期或码不在集合里的当作没有；
+   - `return_path`（2026-12-23 补充）：`refusal` 来自连接器的回调、而那次登录是从某个租户的登录页开始时，那一页的路径。登录页转到那里显示拒绝；其他时候不出现（ADR 0136 决策 4.3）。
+
+   入口按登录页列出：连接器的入口默认出现在每个租户的登录页上，编译模块可以用 `Host.SetSignInTenants` 收窄（ADR 0136 决策 4.4，2026-12-23 补充）。
 
    登录页能显示的拒绝是核心定的一个封闭集合：`IDENTITY_TICKET_INVALID`、`IDENTITY_SOURCE_UNAVAILABLE`、`USER_DISABLED`、`IDENTITY_NOT_PROVISIONED`、`IDENTITY_USERNAME_TAKEN{username}`、`IDENTITY_SIGN_IN_FAILED{source, label}`、`SERVICE_UNAVAILABLE`；其他原因记日志，显示为 `SERVICE_UNAVAILABLE`。连接器回调以核心提供的「完成登录」或「拒绝登录」结尾（编译模块是 `app.Host` 的 `CompleteSignIn`、`RefuseSignIn`）：前者按决策 5 找到或建立账号，把浏览器送去兑换票据或带着拒绝送到登录页，后者给出 `IDENTITY_SIGN_IN_FAILED`。把签发结果变成跳转与拒绝 Cookie 的是核心里的一个函数，第 3 步插件包经核心代理时复用它。登录页只按这份答复渲染，不自己判断，也不读地址栏。
 
@@ -64,7 +67,7 @@
 
 9. **编译模块的 `public` 路由。** `api.RouteAccess` 增加 `AccessPublic`：不认证，按客户端地址限流（规则同插件路由的 `public`）；它的处理链从不读取也从不续期会话，处理函数拿不到调用者的身份，路由仍须指明功能或标为社区路由。整台服务端被限制时公开路由怎样分类由 [ADR 0088](0088-extension-public-routes-under-a-platform-limit.md) 决定：按方法分读与写，只有标为 `RouteSpec.SignIn` 的路由照常可用。连接器的起始路由与身份源回调的路由都标为 `SignIn`，登录入口的起始路由必须是本模块一条标为 `SignIn` 的 `AccessPublic` GET 路由（路由构建时检查）。核心的三条登录路由（`sign-in-options`、`sign-in/start`、`complete`）也按客户端地址限流；兑换先在只读连接上查票据，查不到不占用唯一的写连接。
 
-10. **码。** `IDENTITY_TICKET_INVALID`（票据不存在、过期、已使用、来源不符，或与浏览器绑定不对应）、`IDENTITY_PROTECTED_USER`（连接器试图停用、恢复、改名或踢下线管理员）、`IDENTITY_NOT_PROVISIONED`、`IDENTITY_USERNAME_TAKEN{username}`、`IDENTITY_SOURCE_CONFLICT{source}`（来源名已被别的包或模块拥有）、`IDENTITY_SOURCE_UNAVAILABLE{source}`（这个来源现在不能登录：没有扩展经它提供登录、所属功能被锁定或隐藏，或密码式校验时身份源不可达）、`IDENTITY_SIGN_IN_FAILED{source, label}`（身份源没有确认这次登录：拒绝了，或带回的结果校验不过）、`USER_DISABLED`、`LOCAL_PASSWORD_DISABLED`、`ACCOUNTS_PAGE_LIMIT_INVALID{limit, max}`（分页读账号时 `limit` 不在 1 到 500 之间）、`IDENTITY_SOURCES_UNAVAILABLE`（只有本地管理员用密码登录，而身份源现在不可用）与 `IDENTITY_SOURCES_NOT_CONFIGURED`（只有本地管理员用密码登录，而根本没有身份源）：两者都是登录页的说明，不是拒绝。
+10. **码。** `IDENTITY_TICKET_INVALID`（票据不存在、过期、已使用、来源不符，或与浏览器绑定不对应）、`IDENTITY_PROTECTED_USER`（连接器试图停用、恢复、改名或踢下线管理员）、`IDENTITY_NOT_PROVISIONED`、`IDENTITY_USERNAME_TAKEN{username}`、`IDENTITY_SOURCE_CONFLICT{source}`（来源名已被别的包或模块拥有）、`IDENTITY_SOURCE_UNAVAILABLE{source}`（这个来源现在不能登录：没有扩展经它提供登录、所属功能被锁定或隐藏，或密码式校验时身份源不可达）、`IDENTITY_SIGN_IN_FAILED{source, label}`（身份源没有确认这次登录：拒绝了，或带回的结果校验不过）、`USER_DISABLED`、`LOCAL_PASSWORD_DISABLED`、`ACCOUNTS_PAGE_LIMIT_INVALID{limit, max}`（分页读账号时 `limit` 不在 1 到 500 之间）、`IDENTITY_SOURCES_UNAVAILABLE`（只有本地管理员用密码登录，而身份源现在不可用）与 `IDENTITY_SOURCES_NOT_CONFIGURED`（只有本地管理员用密码登录，而这个登录页上根本没有身份源）：两者都是登录页的说明，不是拒绝。
 
 ## 扩展等级
 

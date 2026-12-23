@@ -3,9 +3,7 @@ package api
 import (
 	"crypto/sha256"
 	"fmt"
-	"io/fs"
 	"net/http"
-	"path"
 	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
@@ -49,14 +47,15 @@ func (a *apiHandlers) saveDeploymentCopy(w http.ResponseWriter, r *http.Request,
 		writeProductError(w, http.StatusConflict, messages.ErrorCommunityChanged, "deployment export changed or expired", nil)
 		return
 	}
-	catalog, files, err := a.decodeInferenceCatalog(raw)
-	if err != nil || len(catalog.Models) != 1 || len(catalog.Models[0].Specs) != 1 {
-		writeCatalogTemplateError(w, store.ErrCommunityConflict)
+	library := a.templateLibrary()
+	catalog, files, err := library.ReadOneSpec(raw)
+	if err != nil {
+		writeCatalogTemplateError(w, err)
 		return
 	}
 	result := dto.InferenceTemplateImportResult{Models: 1}
-	err = a.templateLibrary().Update(func(change *inferencecatalog.Change) error {
-		model, err := a.preparePrivateModel(change, catalog, files)
+	err = library.Update(func(change *inferencecatalog.Change) error {
+		model, err := library.PrivateModel(change, catalog, files)
 		if err != nil {
 			return err
 		}
@@ -69,41 +68,4 @@ func (a *apiHandlers) saveDeploymentCopy(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
-}
-
-// Rebase the verified assets onto the new template. No reads from another
-// version's mutable catalog selection are needed.
-func (a *apiHandlers) preparePrivateModel(change *inferencecatalog.Change, catalog inferencecatalog.FlatCatalog, files fs.FS) (*store.InferenceModel, error) {
-	model := &catalog.Models[0]
-	source := model.ModelID
-	target, err := a.nextTemplateCopyID(source)
-	if err != nil {
-		return nil, err
-	}
-	model.ModelID, model.Source = target, "user"
-	model.ReadmeEN, model.ReadmeZHCN = "", ""
-	assets := map[string][]byte{}
-	for _, asset := range model.Specs[0].Assets {
-		if files == nil {
-			return nil, store.ErrCommunityConflict
-		}
-		data, err := fs.ReadFile(files, path.Join("models", source, asset.File))
-		if err != nil {
-			return nil, err
-		}
-		assets[path.Join("models", target, asset.File)] = data
-	}
-	library := a.templateLibrary()
-	if len(assets) > 0 {
-		change.Digest, change.Created, err = library.PersistPackage(catalog, assets, "private copy")
-		if err != nil {
-			return nil, err
-		}
-	}
-	models, err := library.StoreModels(catalog)
-	if err != nil {
-		return nil, err
-	}
-	change.Attach(models)
-	return &models[0], nil
 }

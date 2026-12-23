@@ -92,6 +92,25 @@ func (s *Store) ComponentInferenceModel(key string) (*InferenceModel, error) {
 	return row, nil
 }
 
+// ImportTemplateCopy copies within the shared catalog. A private template is
+// not in it, and only its owner's TenantStore.ImportUserCopy keeps its origin.
+func (s *Store) ImportTemplateCopy(_ context.Context, source InferenceModel, models []InferenceModel) error {
+	if err := (CatalogOwner{}).check(s.db, source.ID); err != nil {
+		return err
+	}
+	return s.ImportUserInferenceCatalog(models, false)
+}
+
+// InferenceModelIDTaken counts private templates too: model IDs are unique
+// across every owner, so a copy must not be named after one it cannot see.
+func (s *Store) InferenceModelIDTaken(modelID string) (bool, error) {
+	_, err := s.InferenceModelByModelID(modelID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // VisibleWeightSources keeps the chooser and the provider probe scoped to
 // the same current, unambiguous spec a deployment may request.
 func (t *TenantStore) VisibleWeightSources(ctx context.Context, account, template uint, source, name string) (string, error) {

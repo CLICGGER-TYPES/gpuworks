@@ -19,6 +19,24 @@ type LibraryStore interface {
 	ComponentInferenceModel(modelID string) (*store.InferenceModel, error)
 	DeleteUserInferenceSpec(modelID, specName string) (modelDeleted bool, err error)
 	DeleteUserInferenceTemplate(modelID string) error
+	// ImportUserInferenceCatalog adds user specs; one that exists is
+	// store.ErrInferenceCatalogConflict without overwrite.
+	ImportUserInferenceCatalog(models []store.InferenceModel, overwrite bool) error
+	// ImportOnlineInferenceSpec adds the one spec of models[0] to the user's
+	// own and records its publication. It sets the ID of models[0].
+	ImportOnlineInferenceSpec(models []store.InferenceModel, overwrite bool, channel, version string) error
+	// ReconcileInferenceCatalogKeeping makes models the upstream catalog; the
+	// upstream rows keep names stay as they are.
+	ReconcileInferenceCatalogKeeping(models []store.InferenceModel, keep []store.InferenceCatalogKeep) error
+	// ImportTemplateCopy adds models[0], a user's copy of source, which is what
+	// was read for it. The copy of a private template made from a market
+	// release keeps that origin; store.ErrCommunityReadOnly refuses to mix it
+	// with other specs.
+	ImportTemplateCopy(ctx context.Context, source store.InferenceModel, models []store.InferenceModel) error
+	// InferenceModelIDTaken looks at every template, the ones the caller may
+	// not see included: a model ID is unique across them.
+	InferenceModelIDTaken(modelID string) (bool, error)
+	InferenceModelByID(id uint) (*store.InferenceModel, error)
 	// ReferencedCatalogPackageDigests are the packages rows refer to.
 	ReferencedCatalogPackageDigests() ([]string, error)
 	// CatalogPackageReferencesForGC are the same behind a committed write
@@ -36,8 +54,12 @@ type PackageStore interface {
 	// PutOfficial is Put for an official package: what this build cannot
 	// read of it is left out and named.
 	PutOfficial(files fs.FS) (pkg Package, skipped []Skipped, digest string, created bool, err error)
+	// Load reads and validates a stored package.
+	Load(digest string) (Package, error)
 	ReadAsset(digest, modelID, file string) ([]byte, error)
 	ReadDocumentation(digest, modelID, file string) ([]byte, error)
+	// ReadReceived reads a signed original of at most limit bytes.
+	ReadReceived(sha string, limit int64) ([]byte, error)
 	Remove(digest string) error
 	// Prune removes every package not in referenced and names those removed.
 	Prune(referenced []string) ([]string, error)
@@ -105,7 +127,12 @@ func (l *Library) pruneReceived() {
 	}
 }
 
-var errNoPackageStore = errors.New("catalog package store is unavailable")
+var (
+	errNoPackageStore = errors.New("catalog package store is unavailable")
+	// errPackageStorageUnavailable answers a request whose files need package
+	// storage before anything of it is written.
+	errPackageStorageUnavailable = errors.New("catalog package storage is unavailable")
+)
 
 // Put publishes files as the change's package.
 func (c *Change) Put(files fs.FS) error {

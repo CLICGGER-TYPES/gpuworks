@@ -191,7 +191,7 @@ func TestTemplateArchiveRejectsMissingFiles(t *testing.T) {
 		t.Fatalf("unbacked file: %d %.240s", rec.Code, rec.Body.String())
 	}
 	handler.d.CatalogPackages = nil
-	if _, _, err := handler.decodeInferenceCatalog([]byte{0x1f, 0x8b}); err == nil {
+	if _, err := handler.templateLibrary().Import(context.Background(), []byte{0x1f, 0x8b}, false, nil); err == nil {
 		t.Fatal("accepted an archive without storage")
 	}
 }

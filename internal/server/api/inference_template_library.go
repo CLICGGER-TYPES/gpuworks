@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -15,8 +16,8 @@ func (a *apiHandlers) templateLibrary() *inferencecatalog.Library {
 	return a.libraryForStore(a.d.Store)
 }
 
-// Caller reads and deletes must respect private ownership. Component
-// lookups and package collection always use the shared catalog.
+// Caller reads, writes and deletes must respect private ownership. Component
+// lookups, free model IDs and package collection always use the whole catalog.
 type callerTemplateStore struct {
 	inferencecatalog.LibraryStore
 	tenant       *store.TenantStore
@@ -34,6 +35,14 @@ func (s callerTemplateStore) DeleteUserInferenceSpec(id, name string) (bool, err
 
 func (s callerTemplateStore) DeleteUserInferenceTemplate(id string) error {
 	return s.tenant.DeleteUserTemplate(s.account, id)
+}
+
+func (s callerTemplateStore) ImportUserInferenceCatalog(models []store.InferenceModel, overwrite bool) error {
+	return s.tenant.ImportUserCatalog(s.account, models, overwrite)
+}
+
+func (s callerTemplateStore) ImportTemplateCopy(ctx context.Context, source store.InferenceModel, models []store.InferenceModel) error {
+	return s.tenant.ImportUserCopy(ctx, s.account, source, models)
 }
 
 func (a *apiHandlers) callerTemplateLibrary(r *http.Request, keepTemplate bool) *inferencecatalog.Library {
@@ -56,7 +65,7 @@ func (a *apiHandlers) libraryForStore(st inferencecatalog.LibraryStore) *inferen
 // library.
 func templateLibraryStatus(err error) int {
 	switch inferencecatalog.KindOf(err) {
-	case inferencecatalog.KindInvalid:
+	case inferencecatalog.KindInvalid, inferencecatalog.KindUnreadable:
 		return http.StatusBadRequest
 	case inferencecatalog.KindConflict:
 		return http.StatusConflict

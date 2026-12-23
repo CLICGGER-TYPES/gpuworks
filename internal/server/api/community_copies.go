@@ -43,7 +43,8 @@ func (a *apiHandlers) changeCommunityCopy(w http.ResponseWriter, r *http.Request
 	op := store.CopyMutation{Account: caller.Account, CopyID: chi.URLParam(r, "id"), Revision: rev, Key: r.Header.Get("Idempotency-Key"), Delete: r.Method == http.MethodDelete}
 	tenant := a.inTenant(r)
 	var result store.CopyResult
-	err = a.templateLibrary().Update(func(change *inferencecatalog.Change) error {
+	library := a.templateLibrary()
+	err = library.Update(func(change *inferencecatalog.Change) error {
 		cached, rel, err := tenant.PrepareCommunityMutation(r.Context(), op)
 		if err != nil {
 			return err
@@ -54,7 +55,7 @@ func (a *apiHandlers) changeCommunityCopy(w http.ResponseWriter, r *http.Request
 		}
 		var clone *store.InferenceModel
 		if !op.Delete {
-			clone, err = a.preparePrivateCopy(change, rel)
+			clone, err = library.PrivateCopy(change, rel, dto.CommunityMaxArtifactBytes)
 			if err != nil {
 				return err
 			}

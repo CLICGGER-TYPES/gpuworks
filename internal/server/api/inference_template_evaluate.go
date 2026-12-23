@@ -1,14 +1,11 @@
 package api
 
 import (
-	"bytes"
-	"errors"
 	"io"
 	"net/http"
 	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -28,73 +25,17 @@ func (a *apiHandlers) evaluateInferenceTemplates(w http.ResponseWriter, r *http.
 	}
 	overwrite, _ := strconv.ParseBool(r.URL.Query().Get("overwrite"))
 	result := dto.InferenceTemplateEvaluation{Errors: []messages.Issue{}, Warnings: []messages.Issue{}}
-	catalog, err := a.evaluateCatalog(raw, overwrite)
-	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
+	found := a.callerTemplateLibrary(r, false).Evaluate(raw, overwrite)
+	if found.Signed {
 		a.requireCommunityPreview(w, r, raw)
 		return
 	}
-	if err != nil {
-		result.Errors = append(result.Errors, catalogIssue(err))
-	} else if issues := catalogWarningIssues(catalog); len(issues) > 0 {
-		result.Warnings = issues
+	if len(found.Errors) > 0 {
+		result.Errors = found.Errors
+	}
+	if len(found.Warnings) > 0 {
+		result.Warnings = found.Warnings
 	}
 	result.Valid = len(result.Errors) == 0
 	writeJSON(w, http.StatusOK, result)
-}
-
-// evaluateCatalog is the read-only half of importInferenceTemplates.
-func (a *apiHandlers) evaluateCatalog(raw []byte, overwrite bool) (inferencecatalog.FlatCatalog, error) {
-	var catalog inferencecatalog.FlatCatalog
-	packaged := len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b
-	if packaged {
-		archive, err := inferencecatalog.ReadImportArchive(bytes.NewReader(raw))
-		if err != nil {
-			return catalog, err
-		}
-		catalog = archive.Package.Catalog
-	} else {
-		if inferencecatalog.HasMarketEnvelope(raw) {
-			return catalog, inferencecatalog.ErrMarketEnvelope
-		}
-		decoded, err := inferencecatalog.DecodeYAML(raw)
-		if err != nil {
-			return catalog, err
-		}
-		catalog = decoded
-		if err := a.templateLibrary().ValidateDocument(&catalog); err != nil {
-			return catalog, err
-		}
-		if catalogRequiresLocalFiles(catalog) && !overwrite {
-			return catalog, productError(ErrorCatalogPackageRequiredForFiles, "catalog assets and documentation require a .gpuworks-catalog.tar.gz package, or overwrite of an existing packaged model", nil)
-		}
-	}
-	if _, err := a.templateLibrary().StoreModels(catalog); err != nil {
-		return catalog, err
-	}
-	return catalog, nil
-}
-
-// catalogIssue renders an error the way an error response does: the product
-// error's own code and params, or CATALOG_INVALID with the text as fallback
-// and as params.detail.
-func catalogIssue(err error) messages.Issue {
-	var product *messages.ProductError
-	if errors.As(err, &product) {
-		return messages.Issue{Warning: messages.NewWarning(product.Code(), product.Params()), Error: product.Error()}
-	}
-	return messages.Issue{Warning: messages.NewWarning(messages.ErrorCatalogInvalid, map[string]any{"detail": err.Error()}), Error: err.Error()}
-}
-
-// catalogWarningIssues is the catalog's non-blocking findings in wire form;
-// nil when there are none.
-func catalogWarningIssues(catalog inferencecatalog.FlatCatalog) []messages.Issue {
-	warnings := inferencecatalog.CatalogWarnings(catalog)
-	if len(warnings) == 0 {
-		return nil
-	}
-	issues := make([]messages.Issue, 0, len(warnings))
-	for _, warning := range warnings {
-		issues = append(issues, catalogIssue(warning))
-	}
-	return issues
 }

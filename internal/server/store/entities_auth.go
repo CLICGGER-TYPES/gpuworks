@@ -74,7 +74,7 @@ type UserIdentity struct {
 	// leaves the tenant. No default, as for User.TenantID (decision 6).
 	// idx_user_identities_tenant_source orders one source's links by id (the
 	// rowid every SQLite index carries), for the connector's paged reads
-	// (Store.AccountsBySource).
+	// (TenantStore.AccountsBySource).
 	TenantID TenantID `gorm:"not null;check:tenant_id > 0;uniqueIndex:idx_user_identities_tenant_source_subject,priority:1;index:idx_user_identities_tenant_source,priority:1"`
 	// Source is the extension's source name, [a-z][a-z0-9_]{1,31}.
 	Source string `gorm:"size:32;not null;uniqueIndex:idx_user_identities_tenant_source_subject,priority:2;index:idx_user_identities_tenant_source,priority:2"`

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -336,6 +337,10 @@ func installBaselineConsumerFile(root, replicaPath, consumerRel string) error {
 
 // advanceJoinReplacement calls POST /_cluster/replacement on the database
 // leader, following CLUSTER_NOT_LEADER and retrying CLUSTER_REPLACEMENT_IN_PROGRESS.
+// A request that timed out is sent again too: a leader being replaced waits up
+// to ten seconds for another member to take over, which can outlast the
+// client's wait for the answer, and the route resumes from the live membership
+// whatever an earlier request got done.
 func advanceJoinReplacement(ctx context.Context, info ClusterJoinInfo, certPEM, keyPEM []byte, ownID uint64) (dto.ClusterReplacementResponse, error) {
 	var out dto.ClusterReplacementResponse
 	for {
@@ -360,17 +365,20 @@ func advanceJoinReplacement(ctx context.Context, info ClusterJoinInfo, certPEM, 
 			return out, nil
 		}
 		var statusErr *enrollment.StatusError
-		if errors.As(err, &statusErr) {
-			if statusErr.ProductCode == messages.ErrorClusterReplacementInProgress || statusErr.Unavailable() {
-				timer := time.NewTimer(time.Second)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return out, ctx.Err()
-				case <-timer.C:
-				}
-				continue
+		answered := errors.As(err, &statusErr)
+		var netErr net.Error
+		timedOut := !answered && errors.As(err, &netErr) && netErr.Timeout()
+		if timedOut || (answered && (statusErr.ProductCode == messages.ErrorClusterReplacementInProgress || statusErr.Unavailable())) {
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return out, ctx.Err()
+			case <-timer.C:
 			}
+			continue
+		}
+		if answered {
 			if statusErr.ProductCode == messages.ErrorMaterialReadForbidden {
 				return out, messages.NewProductError(messages.ErrorClusterJoinAdmissionExpired, "join admission read window expired before replacement step 1", statusErr.Params)
 			}

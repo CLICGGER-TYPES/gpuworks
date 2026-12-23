@@ -93,7 +93,7 @@ func TestAConnectorsDisplayNameChangeIsLoggedWithoutTheName(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := strings.TrimSpace(buf.String())
-	if !strings.HasSuffix(line, `msg="account changed" action=display_name actor_module=acme_sso source=acme target_user_id=1`) || strings.Contains(line, "Secret") {
+	if !strings.HasSuffix(line, `msg="account changed" action=display_name actor_module=acme_sso source=acme target_user_id=1 tenant_id=1`) || strings.Contains(line, "Secret") {
 		t.Fatalf("logged %q", line)
 	}
 }

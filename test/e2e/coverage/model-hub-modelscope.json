@@ -31,6 +31,7 @@
     "internal/server/api/models.go",
     "internal/server/api/model_quick_register.go",
     "internal/server/api/model_metadata.go",
+    "internal/server/deployment/model_register.go",
     "pkg/modelrepo/modelrepo.go"
   ],
   "crud": {

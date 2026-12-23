@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 
 	"gorm.io/gorm"
@@ -8,6 +9,34 @@ import (
 
 func (t *TenantStore) ImportUserCatalog(owner uint, models []InferenceModel, overwrite bool) error {
 	return t.s.importUserInferenceCatalog(models, overwrite, "", "", t.CatalogOwner(owner))
+}
+
+// ImportUserCopy adds models[0], the owner's copy of source. The copy of a
+// private derivative is a derivative of the same release, so its one spec
+// cannot be copied together with others.
+func (t *TenantStore) ImportUserCopy(ctx context.Context, owner uint, source InferenceModel, models []InferenceModel) error {
+	var parent PrivateParent
+	for _, spec := range source.Specs {
+		if spec.Source != "user" {
+			continue
+		}
+		origin, err := t.PrivateOrigin(owner, spec.ID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if len(source.Specs) != 1 {
+			return ErrCommunityReadOnly
+		}
+		parent.PrivateID = origin.PrivateID
+	}
+	if parent.PrivateID == 0 {
+		return t.ImportUserCatalog(owner, models, false)
+	}
+	_, err := t.DerivePrivate(ctx, owner, models[0], parent)
+	return err
 }
 
 func (t *TenantStore) DeleteUserSpec(owner uint, model, name string, keepTemplate bool) (bool, error) {

@@ -9,6 +9,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -51,7 +52,7 @@ func (a *apiHandlers) patchStorageNodeOverrides(w http.ResponseWriter, r *http.R
 		}
 		patch.CachePath = &value
 		if value != "" {
-			if err := a.validateStoragePaths(&store.Storage{CachePath: value}, nil); err != nil {
+			if err := deployment.ValidateStoragePaths(&store.Storage{CachePath: value}, nil, a.serverSettings().StorageDeniedPaths()); err != nil {
 				writeErr(w, http.StatusBadRequest, err)
 				return
 			}

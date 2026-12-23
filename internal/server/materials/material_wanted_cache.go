@@ -6,6 +6,7 @@ import (
 	"context"
 	"maps"
 	"sync"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
@@ -553,6 +554,7 @@ func (c *Completion) deriveWanted(ctx context.Context, st materialmodel.Repo, re
 		read = st.WithMaterialReadTx
 	}
 	leaderID, leaderLost := c.wantedCache.observeLeader(ctx, st)
+	readAt := time.Now()
 	var wanted Wanted
 	err := read(ctx, func(tx materialmodel.ReadTx) error {
 		var err error
@@ -563,6 +565,7 @@ func (c *Completion) deriveWanted(ctx context.Context, st materialmodel.Repo, re
 		c.wantedCache.invalidate()
 		return Wanted{}, err
 	}
+	wanted.readAt = readAt
 	c.remember(wanted)
 	return wanted, nil
 }

@@ -30,7 +30,7 @@ func RegisterEnrollmentReceiver(router chi.Router, bundle *Bundle, st materialmo
 		return requests.wrap(AuthorizeRead(bundle, st, receiver, emptyBody, next))
 	}
 	servable := func(w http.ResponseWriter, r *http.Request, digests []string) bool {
-		return materialReadServable(w, r, receiver, digests)
+		return materialReadServable(w, r, receiver, st.WithMaterialReadTx, digests)
 	}
 	manifestHandler := func(action string) http.HandlerFunc {
 		return authorized(true, func(w http.ResponseWriter, r *http.Request) {

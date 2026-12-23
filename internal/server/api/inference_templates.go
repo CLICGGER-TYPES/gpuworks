@@ -1,11 +1,9 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"sort"
 	"strconv"
@@ -281,132 +279,21 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 		return
 	}
 	overwrite, _ := strconv.ParseBool(r.URL.Query().Get("overwrite"))
-	catalog, files, err := a.decodeInferenceCatalog(raw)
+	// Without the app's fetcher an omitted weight size stays unknown.
+	var fetch inferencecatalog.FetchModelMeta
+	if a.d.FetchModelMeta != nil {
+		fetch = a.storeDeployments().FetchModelMeta
+	}
+	imported, err := a.callerTemplateLibrary(r, false).Import(r.Context(), raw, overwrite, fetch)
 	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
 		a.requireCommunityPreview(w, r, raw)
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, inferencecatalog.DocumentInvalid(err))
+		writeTemplateLibraryErr(w, err)
 		return
 	}
-	if files == nil {
-		// This may contact a remote registry. The write below revalidates
-		// component references against the current catalog under the lock.
-		a.backfillInferenceCatalogWeightBytes(r, &catalog)
-	}
-	needsFiles := files == nil && catalogRequiresLocalFiles(catalog)
-	if needsFiles && !overwrite {
-		writeProductError(w, http.StatusBadRequest, ErrorCatalogPackageRequiredForFiles, "catalog assets and documentation require a .gpuworks-catalog.tar.gz package, or overwrite of an existing packaged model", nil)
-		return
-	}
-	var result dto.InferenceTemplateImportResult
-	library := a.templateLibrary()
-	err = library.Update(func(change *inferencecatalog.Change) error {
-		if files != nil {
-			if err := change.Put(files); err != nil {
-				return inferencecatalog.DocumentInvalid(err)
-			}
-		} else if needsFiles {
-			for _, m := range catalog.Models {
-				if _, err := a.inTenant(r).VisibleInferenceModel(a.deploymentCaller(r).Account, m.ModelID); err != nil {
-					if errors.Is(err, store.ErrNotFound) {
-						// A file-backed edit needs a visible base package. Respond
-						// identically for a missing model and another owner's model.
-						return inferencecatalog.DocumentInvalid(errors.New("model " + m.ModelID + " has local files but no existing packaged template"))
-					}
-					return err
-				}
-			}
-			var err error
-			change.Digest, change.Created, err = a.materializeEditedInferenceCatalogPackage(catalog)
-			if err != nil {
-				return err
-			}
-			stored, err := a.d.CatalogPackages.Load(change.Digest)
-			if err != nil {
-				return err
-			}
-			// The package includes dependencies. Write only the edited models.
-			catalog = inferencecatalog.ModelsNamedIn(stored.Catalog, catalog)
-		}
-		models, err := library.StoreModels(catalog)
-		if err != nil {
-			return inferencecatalog.DocumentInvalid(err)
-		}
-		change.Attach(models)
-		result.Models, result.PackageDigest = len(models), change.Digest
-		return a.inTenant(r).ImportUserCatalog(a.deploymentCaller(r).Account, models, overwrite)
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrCommunityReadOnly) {
-			writeErr(w, http.StatusConflict, refusalManaged())
-			return
-		}
-		writeErr(w, catalogImportErrorStatus(err), err)
-		return
-	}
-	result.Warnings = catalogWarningIssues(catalog)
-	writeJSON(w, http.StatusOK, result)
-}
-
-func catalogImportErrorStatus(err error) int {
-	if errors.Is(err, store.ErrNotFound) {
-		return http.StatusNotFound
-	}
-	if errors.Is(err, store.ErrInferenceCatalogConflict) || errors.Is(err, store.ErrCommunityReadOnly) {
-		return http.StatusConflict
-	}
-	return http.StatusBadRequest
-}
-
-func (a *apiHandlers) decodeInferenceCatalog(raw []byte) (inferencecatalog.FlatCatalog, fs.FS, error) {
-	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
-		if a.d.CatalogPackages == nil {
-			return inferencecatalog.FlatCatalog{}, nil, errors.New("catalog package storage is unavailable")
-		}
-		archive, err := inferencecatalog.ReadImportArchive(bytes.NewReader(raw))
-		if err != nil {
-			return inferencecatalog.FlatCatalog{}, nil, err
-		}
-		return archive.Package.Catalog, archive.FS, nil
-	}
-	if inferencecatalog.HasMarketEnvelope(raw) {
-		return inferencecatalog.FlatCatalog{}, nil, inferencecatalog.ErrMarketEnvelope
-	}
-	catalog, err := inferencecatalog.DecodeYAML(raw)
-	if err != nil {
-		return inferencecatalog.FlatCatalog{}, nil, err
-	}
-	err = a.templateLibrary().ValidateDocument(&catalog)
-	return catalog, nil, err
-}
-
-// User YAML deliberately permits an omitted weight_bytes. The production
-// metadata fetcher resolves the first reachable source, with the configured
-// source preferred, and leaves the value unknown when every source fails.
-func (a *apiHandlers) backfillInferenceCatalogWeightBytes(r *http.Request, catalog *inferencecatalog.FlatCatalog) {
-	if catalog == nil || a.d.FetchModelMeta == nil {
-		return
-	}
-	for modelIndex := range catalog.Models {
-		for specIndex := range catalog.Models[modelIndex].Specs {
-			spec := &catalog.Models[modelIndex].Specs[specIndex]
-			if spec.WeightBytes > 0 {
-				continue
-			}
-			sources := append([]inferencecatalog.WeightSource(nil), spec.Weights.Sources...)
-			for _, source := range sources {
-				// A rank-scoped spec states one rank's size: rank 0's subfolder.
-				subfolder := deploy.ExpandRankSubfolder(source.Subfolder, 0)
-				meta, err := a.storeDeployments().FetchModelMeta(r.Context(), source.Provider, source.RepoID, source.Revision, subfolder, "")
-				if err == nil && meta != nil && meta.WeightBytes > 0 {
-					spec.WeightBytes = meta.WeightBytes
-					break
-				}
-			}
-		}
-	}
+	writeJSON(w, http.StatusOK, dto.InferenceTemplateImportResult{Models: imported.Models, PackageDigest: imported.PackageDigest, Warnings: imported.Warnings})
 }
 
 func inferenceTemplateView(model store.InferenceModel) dto.InferenceTemplate {

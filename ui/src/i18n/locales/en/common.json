@@ -1466,7 +1466,7 @@
     "EXTERNAL_IDENTITY_TAKEN": "This external identity is already linked to an account.",
     "EXTERNAL_IDENTITY_NOT_FOUND": "No account is linked to this external identity, or the link is not this account's.",
     "IDENTITY_SOURCES_UNAVAILABLE": "Signing in through this site's identity source is not available right now, so only local administrators can sign in, with a password. Try again later, or ask an administrator.",
-    "IDENTITY_SOURCES_NOT_CONFIGURED": "This server has no identity source to sign in through, so only local administrators can sign in, with a password. Ask an administrator to set one up.",
+    "IDENTITY_SOURCES_NOT_CONFIGURED": "This sign-in page has no identity source to sign in through, and only local administrators can sign in, with a password. Ask an administrator to set one up.",
     "ACCOUNTS_PAGE_LIMIT_INVALID": "A page of accounts holds 1 to {{max}} accounts; {{limit}} were asked for.",
     "IDENTITY_TICKET_INVALID": "This sign-in could not be completed. It may have expired or been started in another browser. Start the sign-in again.",
     "IDENTITY_PROTECTED_USER": "An identity connector cannot disable, enable, lock, unlock, rename, set the display name of or sign out an administrator. An administrator manages this account.",

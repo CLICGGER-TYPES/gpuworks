@@ -35,7 +35,7 @@
 
 ### 现状
 
-- `store.Model.WeightBytes`（`internal/server/store/entities_model.go:22`）只在模型注册/绑定目录档位时写入一次：`persistCatalogWeight`（`internal/server/deployment/evaluate.go:37-48`，由 `evaluate_plan.go` 调用）只在 `model.WeightBytes` 当前为 0 时，才把目录档位声明的 `selection.Spec.WeightBytes` 回填进去，之后不再覆盖；`model_url_register.go`、`model_local_register.go`、`model_quick_register.go` 同样只在注册时各写一次估算/声明值。
+- `store.Model.WeightBytes`（`internal/server/store/entities_model.go:22`）只在模型注册/绑定目录档位时写入一次：`persistCatalogWeight`（`internal/server/deployment/evaluate.go:37-48`，由 `evaluate_plan.go` 调用）只在 `model.WeightBytes` 当前为 0 时，才把目录档位声明的 `selection.Spec.WeightBytes` 回填进去，之后不再覆盖；`internal/server/deployment/model_register.go`、`model_register_directory.go` 与 `internal/server/api/model_local_register.go` 同样只在注册时各写一次估算/声明值。
 - 节点侧其实有更接近真实的字节数：`store.ModelFile.SizeBytes`（`entities_model.go:48`）在下载过程中随 agent 上报的 `st.BytesTotal` 更新（`internal/server/store/deploy.go:335-336`），下载完成后落在该节点该模型的 `ModelFile` 行上；但这个值只喂给该节点的磁盘占用/驱逐核算（`internal/server/store/model_eviction.go`），从未回写到全局的 `Model.WeightBytes`。
 - 结果：`Model.WeightBytes` 一旦声明错误（目录 spec 写错、HTTP 导入的目录列举估算偏差、HF/ModelScope index 与实际 shard 不一致等），会一直错下去；`internal/server/planning/planning.go:124-141` 的显存与磁盘需求估算全程读这个声明值，不会拿 `ModelFile.SizeBytes` 交叉核对，也不产生任何告警或不一致记录。
 

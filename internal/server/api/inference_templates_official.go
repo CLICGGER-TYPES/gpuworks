@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -9,7 +8,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // The official inference template catalog (ADR 0040): "check for updates"
@@ -56,77 +54,27 @@ func (a *apiHandlers) uploadOfficialInferenceCatalog(w http.ResponseWriter, r *h
 	a.applyOfficialInferenceCatalog(w, r, raw)
 }
 
-// applyOfficialInferenceCatalog reconciles the upstream specs to a catalog
-// package (ADR 0011: user specs are untouched). The last import wins; the
-// embedded catalog comes back only when the server build changes (ADR 0040).
+// applyOfficialInferenceCatalog replaces the upstream specs with a catalog
+// package's and answers the request.
 func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, r *http.Request, raw []byte) {
-	if !bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) && inferencecatalog.HasMarketEnvelope(raw) {
-		a.requireCommunityPreview(w, r, raw)
-		return
-	}
-	if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
-		writeProductError(w, http.StatusBadRequest, ErrorOfficialCatalogPackageRequired, "an official inference template catalog must be a .tar.gz catalog package", nil)
-		return
-	}
-	if a.d.CatalogPackages == nil {
-		writeOfficialCatalogRejected(w, errors.New("catalog package storage is unavailable"))
-		return
-	}
-	// An official package is read tolerantly: the models and specs this build
-	// cannot read are left out and reported, the rest is applied (a user's own
-	// import stays strict, see decodeInferenceCatalog).
-	archive, _, err := inferencecatalog.ReadPackageArchiveTolerant(bytes.NewReader(raw))
+	applied, err := a.templateLibrary().ApplyOfficial(raw)
 	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
 		a.requireCommunityPreview(w, r, raw)
 		return
 	}
 	if err != nil {
-		writeOfficialCatalogRejected(w, err)
-		return
-	}
-	var result dto.OfficialInferenceCatalogResult
-	var reconcileErr error
-	library := a.templateLibrary()
-	err = library.Update(func(change *inferencecatalog.Change) error {
-		pkg, skipped, err := change.PutOfficial(archive.FS)
-		if err != nil {
-			return err
-		}
-		models, err := library.StoreModels(pkg.Catalog)
-		if err != nil {
-			return err
-		}
-		change.Attach(models)
-		for i := range models {
-			models[i].Source = "upstream"
-			for j := range models[i].Specs {
-				models[i].Specs[j].Source = "upstream"
-			}
-		}
-		// What was skipped keeps the row this server already has, if any: an
-		// update must not take away a spec that works today.
-		keep := make([]store.InferenceCatalogKeep, len(skipped))
-		left := make([]dto.OfficialInferenceCatalogSkipped, len(skipped))
-		for index, item := range skipped {
-			keep[index] = store.InferenceCatalogKeep{ModelID: item.ModelID, Spec: item.Spec}
-			left[index] = dto.OfficialInferenceCatalogSkipped{ModelID: item.ModelID, Spec: item.Spec, Reason: item.Reason}
-		}
-		reconcileErr = a.d.Store.ReconcileInferenceCatalogKeeping(models, keep)
-		if reconcileErr != nil {
-			return reconcileErr
-		}
-		result = dto.OfficialInferenceCatalogResult{Models: len(models), PackageDigest: change.Digest, Version: a.inferenceCatalogVersion(change.Digest), Skipped: left}
-		return nil
-	})
-	if err != nil {
-		if reconcileErr == nil {
+		if inferencecatalog.KindOf(err) == inferencecatalog.KindUnreadable {
 			writeOfficialCatalogRejected(w, err)
 		} else {
-			writeErr(w, http.StatusInternalServerError, err)
+			writeTemplateLibraryErr(w, err)
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	skipped := make([]dto.OfficialInferenceCatalogSkipped, len(applied.Skipped))
+	for index, item := range applied.Skipped {
+		skipped[index] = dto.OfficialInferenceCatalogSkipped{ModelID: item.ModelID, Spec: item.Spec, Reason: item.Reason}
+	}
+	writeJSON(w, http.StatusOK, dto.OfficialInferenceCatalogResult{Models: applied.Models, PackageDigest: applied.PackageDigest, Version: applied.Version, Skipped: skipped})
 }
 
 // writeOfficialCatalogRejected reports an official package this server cannot
