@@ -183,101 +183,17 @@ func writeStoreErr(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// storageFromRequest validates a create request into a storage row and its
-// node targets.
-func (a *apiHandlers) storageFromRequest(req dto.StorageRequest) (*store.Storage, []store.StorageNode, error) {
-	row := &store.Storage{Enabled: true, AllNodes: true}
-	if req.Name != nil {
-		row.Name = strings.TrimSpace(*req.Name)
-	}
-	if req.Type != nil {
-		row.Type = strings.TrimSpace(*req.Type)
-	}
-	if req.Enabled != nil {
-		row.Enabled = *req.Enabled
-	}
-	if req.IsDefault != nil {
-		row.IsDefault = *req.IsDefault
-	}
-	if req.AllNodes != nil {
-		row.AllNodes = *req.AllNodes
-	}
-	if req.Path != nil {
-		row.Path = strings.TrimSpace(*req.Path)
-	}
-	if req.Export != nil {
-		row.Export = strings.TrimSpace(*req.Export)
-	}
-	if req.MountOptions != nil {
-		row.MountOptions = strings.TrimSpace(*req.MountOptions)
-	}
-	if req.CachePath != nil {
-		row.CachePath = strings.TrimSpace(*req.CachePath)
-	}
-	if req.CacheMaxBytes != nil {
-		row.CacheMaxBytes = *req.CacheMaxBytes
-	}
-	if row.Path == "" && row.Type != proto.StorageLocal && row.Name != "" {
-		row.Path = store.DefaultMountPoint(row.Name)
-	}
-	if err := validateStorage(row); err != nil {
-		return nil, nil, err
-	}
-	if err := validateSubmittedMountOptions(row); err != nil {
-		return nil, nil, err
-	}
-	var targets []store.StorageNode
-	if req.Targets != nil {
-		var err error
-		if targets, err = a.storageTargets(*req.Targets); err != nil {
-			return nil, nil, err
-		}
-	}
-	if !row.AllNodes && !store.StorageHasSelectors(targets) {
-		return nil, nil, productError(ErrorStorageTargetsRequired, "choose the nodes or labels this storage applies to", nil)
-	}
-	return row, targets, nil
-}
-
-// createStorage adds a storage. A shared storage is probed on one of its
-// nodes first, so a storage that cannot mount is never saved, and one no node
-// can write to is saved disabled (read-only), as the plan requires.
+// createStorage answers POST /storages (deployment.StorageCreator).
 func (a *apiHandlers) createStorage(w http.ResponseWriter, r *http.Request) {
 	var req dto.StorageRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	row, targets, err := a.storageFromRequest(req)
+	created, err := deployment.NewStorageCreator(a.d.Store, a.storageProber(), a.d.NodeSync).Create(r.Context(), req)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	if err := a.validateStoragePaths(row, targets); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if row.Type != proto.StorageLocal {
-		probe, err := a.probeOnNode(r.Context(), req.ProbeNode, row, targets)
-		if err != nil {
-			writeErr(w, http.StatusConflict, err)
-			return
-		}
-		if !probe.OK {
-			writeProductError(w, http.StatusConflict, ErrorStorageProbeFailed, probe.Message, map[string]any{"probe": probe})
-			return
-		}
-		if !probe.Writable {
-			row.Enabled = false
-			row.IsDefault = false
-		}
-		row.TotalBytes, row.AvailableBytes = probe.TotalBytes, probe.AvailableBytes
-	}
-	created, err := a.d.Store.CreateStorage(row, targets)
-	if err != nil {
-		writeStoreErr(w, r, err)
-		return
-	}
-	a.syncStorageNodes(created)
 	nodes, _ := a.d.Store.NodesForStorageStatus()
 	writeJSON(w, http.StatusCreated, a.storageDTO(created, nodes, false))
 }
@@ -325,12 +241,12 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	if req.CacheMaxBytes != nil {
 		next.CacheMaxBytes = *req.CacheMaxBytes
 	}
-	if err := validateStorage(&next); err != nil {
+	if err := deployment.ValidateStorage(&next); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if next.MountOptions != current.MountOptions {
-		if err := validateSubmittedMountOptions(&next); err != nil {
+		if err := deployment.ValidateSubmittedMountOptions(&next); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
@@ -342,7 +258,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Targets != nil {
-		targets, err := a.storageTargets(*req.Targets)
+		targets, err := deployment.StorageTargets(a.d.Store, *req.Targets)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
@@ -360,7 +276,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	if req.CachePath != nil {
 		pathsToValidate.CachePath = next.CachePath
 	}
-	if err := a.validateStoragePaths(pathsToValidate, nextTargets); err != nil {
+	if err := deployment.ValidateStoragePaths(pathsToValidate, nextTargets, a.serverSettings().StorageDeniedPaths()); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

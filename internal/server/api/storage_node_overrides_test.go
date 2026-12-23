@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -150,26 +151,20 @@ func TestStorageTargetValidationRejectsNegativeAndOverrideOnlyScope(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &apiHandlers{d: Deps{Store: st}}
 	minus := int64(-1)
 	for _, target := range []dto.StorageTarget{
 		{NodeUUID: node.UUID, CacheMaxBytes: &minus}, {NodeUUID: node.UUID, LabelKey: "pool"}, {LabelKey: "pool", OverrideOnly: true}, {LabelKey: "pool", CachePath: "/cache"},
 	} {
-		if _, err := a.storageTargets([]dto.StorageTarget{target}); err == nil {
+		if _, err := deployment.StorageTargets(st, []dto.StorageTarget{target}); err == nil {
 			t.Fatalf("invalid target accepted: %+v", target)
 		}
-	}
-	no := false
-	name, kind, dir := "limited", "local", "/models"
-	targets := []dto.StorageTarget{{NodeUUID: node.UUID, OverrideOnly: true}}
-	if _, _, err := a.storageFromRequest(dto.StorageRequest{Name: &name, Type: &kind, Path: &dir, AllNodes: &no, Targets: &targets}); err == nil {
-		t.Fatal("pure override accepted as scope")
 	}
 
 	signer, admin := roleTestToken(t, st, "admin")
 	router := Router(Deps{Store: st, AuthSigner: signer})
 	for _, tc := range []struct{ method, url, body string }{
 		{http.MethodPost, "/api/v1/storages", `{"name":"negative","type":"local","path":"/models","targets":[{"node_uuid":"validation-node","cache_max_bytes":-1}]}`},
+		{http.MethodPost, "/api/v1/storages", `{"name":"limited","type":"local","path":"/models","all_nodes":false,"targets":[{"node_uuid":"validation-node","override_only":true}]}`},
 		{http.MethodPatch, "/api/v1/storages/1", `{"targets":[{"node_uuid":"validation-node","cache_max_bytes":-1}]}`},
 		{http.MethodPatch, "/api/v1/storages/1", `{"all_nodes":false,"targets":[{"node_uuid":"validation-node","override_only":true}]}`},
 		{http.MethodPatch, "/api/v1/storages/1", `{"targets":[{"node_uuid":"validation-node","cache_max_bytes":100},{"node_uuid":"validation-node","label_value":"x","cache_max_bytes":200}]}`},
