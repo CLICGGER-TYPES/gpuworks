@@ -702,6 +702,7 @@
     "hostMemory": "宿主内存",
     "selectedGpu": "调度选中 GPU",
     "followLogs": "自动跳到最新日志",
+    "wrapLogs": "自动换行",
     "fullscreen": "全屏",
     "exitFullscreen": "退出全屏",
     "logsHistoryHint": "显示所选时间段的持久化日志（时间前缀为服务端采集时刻）。",

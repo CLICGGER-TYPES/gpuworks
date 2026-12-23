@@ -74,6 +74,7 @@ Object.defineProperty(globalThis, "EventSource", { value: EventSourceStub, confi
 const { api } = await import("../src/api.ts");
 const { default: InstancePanel } = await import("../src/pages/InstancePanel.tsx");
 const { LogStream } = await import("../src/pages/InstanceLogStream.tsx");
+const { default: InstanceLogs } = await import("../src/pages/InstanceLogs.tsx");
 const originalFetch = globalThis.fetch;
 const originalInstanceEvents = api.instanceEvents;
 const originalMetricsQuery = api.metricsQuery;
@@ -190,6 +191,17 @@ test("changing metric groups preserves the independent log controls", async () =
   assert.equal(screen.getByText("Follow latest logs"), follow);
   assert.ok(screen.getByRole("tab", { name: "Cache & engine", selected: true }));
 
+});
+
+test("long lines wrap until the reader turns it off", () => {
+  api.instanceEvents = async () => cursorPage([]);
+  const { container } = render(<I18nextProvider i18n={i18n}><InstanceLogs inst={{ uuid: "inst-1" } as never} live={false} timeline={{ events: [], error: false, hasMore: false, reload: () => {} }} /></I18nextProvider>);
+  const log = container.querySelector("pre")!;
+  assert.ok(log.hasAttribute("data-wrap"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Wrap lines", checked: true }));
+  assert.ok(screen.getByRole("checkbox", { name: "Wrap lines", checked: false }));
+  assert.ok(!log.hasAttribute("data-wrap"));
+  assert.ok(container.querySelector("pre") === log, "the log keeps its element");
 });
 
 test("progress notifications do not refetch the instance event history; milestones do", async () => {

@@ -17,6 +17,7 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
 }) {
   const { t } = useTranslation("deployments");
   const [follow, setFollow] = useState(true);
+  const [wrap, setWrap] = useState(true);
   const [range, setRange] = useState<TimeRangeValue>(null);
   const section = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState<HTMLElement | null>(null);
@@ -53,6 +54,9 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
             <Checkbox checked={follow} onChange={(e) => setFollow(e.target.checked)}>
               {t("instance.followLogs")}
             </Checkbox>
+            <Checkbox checked={wrap} onChange={(e) => setWrap(e.target.checked)}>
+              {t("instance.wrapLogs")}
+            </Checkbox>
             {logExport && <StartupLogExportButton logExport={logExport} />}
             {document.fullscreenEnabled && (
               <Button size="sm" variant="ghost" iconOnly onClick={() => void toggleFullscreen()}
@@ -64,7 +68,7 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
           </div>
         </header>
         {logExport && <StartupLogExportStatus logExport={logExport} />}
-        <LogStream uuid={inst.uuid} live={live} follow={follow} range={range} timeline={timeline} runtimeLine={runtimeLine} />
+        <LogStream uuid={inst.uuid} live={live} follow={follow} wrap={wrap} range={range} timeline={timeline} runtimeLine={runtimeLine} />
       </section>
     </PortalContainerProvider>
   );

@@ -71,11 +71,12 @@ test("a change of height keeps the end of the log in view, or the place being re
   Object.defineProperty(pre, "clientHeight", { configurable: true, get: () => height });
   Object.defineProperty(pre, "scrollHeight", { configurable: true, value: 2735 });
   const resize = (to: number) => { height = to; resized.get(pre)!(); };
+  const scroll = (to: number) => { pre.scrollTop = to; fireEvent.scroll(pre); };
   resize(744);
-  pre.scrollTop = 2735 - 744;
+  scroll(2735 - 744);
   resize(320);
   assert.ok(pre.scrollTop >= 2735 - 320, "the last line is still in view");
-  pre.scrollTop = 600;
+  scroll(600);
   resize(744);
   resize(320);
   assert.equal(pre.scrollTop, 600);

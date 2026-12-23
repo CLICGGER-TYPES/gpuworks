@@ -702,6 +702,7 @@
     "hostMemory": "host memory",
     "selectedGpu": "Scheduled GPUs",
     "followLogs": "Follow latest logs",
+    "wrapLogs": "Wrap lines",
     "fullscreen": "Full screen",
     "exitFullscreen": "Exit full screen",
     "logsHistoryHint": "Showing persisted logs in the selected range (timestamps are server arrival times).",
