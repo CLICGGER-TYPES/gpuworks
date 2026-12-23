@@ -50,7 +50,7 @@ function partsOf(card: BoardGPU): MemoryPart[] {
 function AllocationTag({ part }: { part: MemoryPart }) {
   const { t } = useTranslation("scheduling");
   const color = part.deploymentID == null ? undefined : deploymentColor(part.deploymentID);
-  const label = t(part.state === "awake" ? "nodeChart.servingMemory" : "nodeChart.sleepingMemory");
+  const label = t(part.state === "awake" ? "states.awake" : "nodeChart.sleepingMemory");
   return <Badge color={color ? { base: color, onStrong: "var(--fg-on-brand)" } : "gray"} size="sm" className="resident-tag">
     <i aria-hidden="true" className="resident-marker" data-state={part.state} style={{ color }}/>
     <span>{label}{part.sleepLevel != null && ` L${part.sleepLevel}`}</span>
@@ -97,7 +97,7 @@ export default function GpuResidencyTable({ node }: { node: BoardNode }) {
   return <>
     {!node.online && <p className="offline-memory-note">{t("nodeChart.offlineNote")}</p>}
     <ResidencyLegend items={[
-      { state: "awake", label: t("nodeChart.servingMemory") },
+      { state: "awake", label: t("states.awake") },
       { state: "asleep", label: t("nodeChart.sleepingMemory") },
       { state: "switching", label: t(node.online ? "timeline.state.switching" : "nodeChart.recordedSwitching") },
       { state: "free", label: t("nodes.legend.free") },

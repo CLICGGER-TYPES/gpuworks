@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -170,4 +172,58 @@ func TestMonitorInventoryReadsDoNotGrowWithTheNodes(t *testing.T) {
 	if few != many {
 		t.Fatalf("inventory ran %d queries for 3 nodes and %d for 40; it must not grow with the nodes", few, many)
 	}
+}
+
+// The 950DT fleet had 57 stopped services configured for 73 replicas.
+// A stop preserves the configuration for restart while current demand drops.
+func TestClusterReplicaDemand(t *testing.T) {
+	ts := newMonitorTestTSDB(t)
+	var inv monitor.Inventory
+	running := store.Instance{UUID: "live", State: proto.InstRunning}
+	for i := 1; i <= 57; i++ {
+		count := 1
+		if i <= 16 {
+			count++
+		}
+		d := &store.Deployment{ID: uint(i), Name: fmt.Sprintf("old-%d", i), State: store.DeployStopped, Replicas: count}
+		var instances []store.Instance
+		if i == 1 {
+			// A running report can outlive a stop request.
+			instances = []store.Instance{running}
+		}
+		inv.Deployments = append(inv.Deployments, deploymentRef(d, instances))
+		if d.Replicas != count {
+			t.Fatal("the saved replica count changed")
+		}
+	}
+	check := func(ready, desired int, short string) {
+		t.Helper()
+		deps := monitor.Deps{TSDB: ts, Inventory: func(context.Context) (monitor.Inventory, error) { return inv, nil }}
+		snap, err := monitor.BuildCluster(t.Context(), deps, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := snap.Signals
+		if s.ReadyReplicas != ready || s.DesiredReplicas != desired || strings.Join(s.NotReadyServices, ",") != short {
+			t.Fatalf("ready %d/%d, %d short services, want %d/%d and %q", s.ReadyReplicas, s.DesiredReplicas, len(s.NotReadyServices), ready, desired, short)
+		}
+		if len(snap.Services) != len(inv.Deployments) {
+			t.Fatal("lost a service row")
+		}
+		for _, row := range snap.Services {
+			if row.DeploymentID <= 57 && (row.ReplicasReady != 0 || row.ReplicasDesired != 0) {
+				t.Fatalf("%s still contributes to the not-ready filter", row.Name)
+			}
+		}
+	}
+	check(0, 0, "")
+	d := &store.Deployment{ID: 58, Name: "serving", State: store.DeployActive, Replicas: 2}
+	instances := []store.Instance{running, {UUID: "boot", State: proto.InstStarting}}
+	inv.Deployments = append(inv.Deployments, deploymentRef(d, instances))
+	check(1, 2, "serving")
+	inv.Deployments[57] = deploymentRef(d, nil)
+	check(0, 2, "serving")
+	d.State = store.DeployDeleting
+	inv.Deployments[57] = deploymentRef(d, instances)
+	check(0, 0, "")
 }

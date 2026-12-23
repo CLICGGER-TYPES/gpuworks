@@ -166,6 +166,12 @@ test("unknown retention does not mistake absent historical samples for an engine
   assert.equal(screen.queryByText("No engine metrics, and no requests through the gateway in the selected range"), null);
 });
 
+test("running instances count lifecycle state independently of engine samples", async () => {
+  serve({});
+  renderPanel(["running", "starting", "optimizing", "failed", "stopped"].map((state) => ({ uuid: "inst-" + state, state })));
+  await waitFor(() => assert.equal(statValue("Running Instances"), "1"));
+});
+
 test("an instance still starting keeps the panel waiting", async () => {
   serve({});
   renderPanel([{ uuid: "inst-starting", state: "starting", node_uuid: "node-1" }]);
