@@ -93,6 +93,26 @@ func (r *SchedActivityRepo) ResidencyDeployments(ids []uint) (map[uint]activitym
 	return r.st.ResidencyDeployments(ids)
 }
 
+func (r *SchedActivityRepo) SharedDeploymentIDs() ([]uint, error) {
+	return r.st.SharedDeploymentIDs()
+}
+
+func (r *SchedActivityRepo) LiveCardsOf(deploymentIDs []uint) ([]activitymodel.LiveCards, error) {
+	insts, err := r.st.LiveCardsOf(deploymentIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]activitymodel.LiveCards, len(insts))
+	for i, inst := range insts {
+		out[i] = activitymodel.LiveCards{DeploymentID: inst.DeploymentID, NodeID: inst.NodeID, GPUs: inst.GPUs}
+	}
+	return out, nil
+}
+
+func (r *SchedActivityRepo) NodeRefsByID(ids []uint) (map[uint]activitymodel.NodeRef, error) {
+	return r.st.NodeRefsByID(ids)
+}
+
 func (r *SchedActivityRepo) ReplaceSchedulingHours(ctx context.Context, hours []activitymodel.SchedulingHour) error {
 	return r.st.ReplaceSchedulingHours(ctx, hours)
 }

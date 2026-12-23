@@ -324,7 +324,7 @@ state_reads_skip='^internal/(testenv/|server/store/(account_state|migration_[a-z
 # comment, in the same change.
 ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,MFAFactor,TOTPFactor,MFAChallenge,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,CardTimeHourly,CardTimeDaily,QualityHourly,QualityDaily,SchedDeploymentHourly,SchedDeploymentDaily,PrivateOrigin,DeploymentOrigin,CommunityOperation"
 ownership_tenant_child="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,BenchmarkPoint,BatchMetadata,BatchResultSegment,APIKeyDeployment,NoticeRead"
-ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,DebugSessionRecord,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,ProviderSSHHostKey,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession,MeteringPeriod,MeteringWriter,GPUHourly,GPUDaily,GPUNodeHourly,GPUNodeDaily,GPUModelHourly,GPUModelDaily,SchedReasonHourly,SchedReasonDaily,SchedCardHourly,SchedCardDaily,StatsRolledDay,StatsRollupState,StatsLocalImport,CommunityCopy,CommunityRelease,CommunitySync,CommunityReleaseDigest"
+ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,DebugSessionRecord,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,ProviderSSHHostKey,Storage,StorageNode,StorageNodeState,StorageCacheOperation,RetiredCacheDisposition,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession,MeteringPeriod,MeteringWriter,GPUHourly,GPUDaily,GPUNodeHourly,GPUNodeDaily,GPUModelHourly,GPUModelDaily,SchedReasonHourly,SchedReasonDaily,SchedCardHourly,SchedCardDaily,StatsRolledDay,StatsRollupState,StatsLocalImport,CommunityCopy,CommunityRelease,CommunitySync,CommunityReleaseDigest"
 ownership_cloud="CloudHost,CloudResourceLease"
 ownership_pstate="Owner,AvailabilityTable,AvailabilityRow,AvailabilityStep,AvailabilityLimit,FleetCapacity,CapacityStep,CapacityKeep,NodeHold,Banner,BannerStep,Attestation,ActionRestriction,CountLimit,TenantCapacity,NoticeParam,Down,Override,Clock,Marker"
 
@@ -972,7 +972,7 @@ measure() {
     # whose instances are still waking (SLEEP_WAKE_IN_FLIGHT, ADR 0059), and
     # a wake through planning's wake (level 0). The store's own wrappers of
     # one method by another are excluded.
-    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep|WriteSleepOrder)\(' internal cmd pkg --include='*.go' 2>/dev/null \
+    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep|WriteSleepOrder|OrderYieldSleeps)\(' internal cmd pkg --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -v '^internal/server/planning/' | grep -v '^internal/server/store/' | grep -c . || true
     ;;
   decision_event_writes_outside_tx)
@@ -1590,6 +1590,34 @@ forbid_import ./internal/server/store \
 forbid_import ./internal/server/store \
   'gpuworks/internal/server/network' \
   'store does not import network'
+# The network use cases, testing a network among them, answer with typed
+# errors that the HTTP handlers map onto a status, as deployment does.
+network_imports=$(pkg_imports ./internal/server/network)
+network_http=$(printf '%s\n' "$network_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|hub|controller|proxy)' || true)
+if [ -z "$network_imports" ]; then
+  echo "  FAIL: network has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$network_http" ]; then
+  echo "  FAIL: network imports none of net/http, api, hub, controller, proxy" >&2
+  echo "$network_http" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: network imports none of net/http, api, hub, controller, proxy"
+fi
+# The template library's use cases refuse with a Kind that the HTTP handlers
+# map onto a status, and reach the package files through an interface.
+catalog_imports=$(pkg_imports ./internal/server/inferencecatalog)
+catalog_http=$(printf '%s\n' "$catalog_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|hub|controller|proxy)' || true)
+if [ -z "$catalog_imports" ]; then
+  echo "  FAIL: inferencecatalog has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$catalog_http" ]; then
+  echo "  FAIL: inferencecatalog imports none of net/http, api, hub, controller, proxy" >&2
+  echo "$catalog_http" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: inferencecatalog imports none of net/http, api, hub, controller, proxy"
+fi
 netplan_deps=$(pkg_imports ./internal/server/netplan | grep 'gpuworks/' | grep -vx 'gpuworks.ai/gpuworks/internal/proto' || true)
 if ! guarded ./internal/server/netplan "netplan depends only on proto"; then
   :

@@ -19,7 +19,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -251,7 +250,7 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 	}
 	view.DetectedSupport = &support
 	view.CanExport = canRequest(r, auth.ActionTemplatesManage)
-	view.ExportSingleOnly = duplicateSpecNames(model.Specs)
+	view.ExportSingleOnly = inferencecatalog.DuplicateSpecNames(model.Specs)
 	view.ReadmeZHCNContent = a.readInferenceTemplateDocumentation(*model, model.ReadmeZHCN)
 	view.ReadmeENContent = a.readInferenceTemplateDocumentation(*model, model.ReadmeEN)
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -288,7 +287,7 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, catalogInvalid(err))
+		writeErr(w, http.StatusBadRequest, inferencecatalog.DocumentInvalid(err))
 		return
 	}
 	if files == nil {
@@ -302,10 +301,11 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var result dto.InferenceTemplateImportResult
-	err = a.updateCatalog(func(change *catalogChange) error {
+	library := a.templateLibrary()
+	err = library.Update(func(change *inferencecatalog.Change) error {
 		if files != nil {
-			if err := change.put(files); err != nil {
-				return catalogInvalid(err)
+			if err := change.Put(files); err != nil {
+				return inferencecatalog.DocumentInvalid(err)
 			}
 		} else if needsFiles {
 			for _, m := range catalog.Models {
@@ -313,29 +313,29 @@ func (a *apiHandlers) importInferenceTemplates(w http.ResponseWriter, r *http.Re
 					if errors.Is(err, store.ErrNotFound) {
 						// A file-backed edit needs a visible base package. Respond
 						// identically for a missing model and another owner's model.
-						return catalogInvalid(errors.New("model " + m.ModelID + " has local files but no existing packaged template"))
+						return inferencecatalog.DocumentInvalid(errors.New("model " + m.ModelID + " has local files but no existing packaged template"))
 					}
 					return err
 				}
 			}
 			var err error
-			change.digest, change.created, err = a.materializeEditedInferenceCatalogPackage(catalog)
+			change.Digest, change.Created, err = a.materializeEditedInferenceCatalogPackage(catalog)
 			if err != nil {
 				return err
 			}
-			stored, err := a.d.CatalogPackages.Load(change.digest)
+			stored, err := a.d.CatalogPackages.Load(change.Digest)
 			if err != nil {
 				return err
 			}
 			// The package includes dependencies. Write only the edited models.
-			catalog = modelsNamedIn(stored.Catalog, catalog)
+			catalog = inferencecatalog.ModelsNamedIn(stored.Catalog, catalog)
 		}
-		models, err := a.importedStoreModels(catalog)
+		models, err := library.StoreModels(catalog)
 		if err != nil {
-			return catalogInvalid(err)
+			return inferencecatalog.DocumentInvalid(err)
 		}
-		change.attach(models)
-		result.Models, result.PackageDigest = len(models), change.digest
+		change.Attach(models)
+		result.Models, result.PackageDigest = len(models), change.Digest
 		return a.inTenant(r).ImportUserCatalog(a.deploymentCaller(r).Account, models, overwrite)
 	})
 	if err != nil {
@@ -378,65 +378,8 @@ func (a *apiHandlers) decodeInferenceCatalog(raw []byte) (inferencecatalog.FlatC
 	if err != nil {
 		return inferencecatalog.FlatCatalog{}, nil, err
 	}
-	err = a.validateWithComponentModels(&catalog)
+	err = a.templateLibrary().ValidateDocument(&catalog)
 	return catalog, nil, err
-}
-
-// Each catalog write publishes at most one immutable package.
-type catalogChange struct {
-	packages *packages.Store
-	digest   string
-	created  bool
-}
-
-// updateCatalog serializes package publication, the database change and
-// cleanup. Do remote I/O before entering and write the HTTP response after.
-// apply must report the outcome of the write, not a later readback.
-func (a *apiHandlers) updateCatalog(apply func(*catalogChange) error) error {
-	a.catalogWrite.Lock()
-	defer a.catalogWrite.Unlock()
-	change := catalogChange{packages: a.d.CatalogPackages}
-	if err := apply(&change); err != nil {
-		a.removeCatalogPackageOnFailure(change.digest, change.created)
-		return err
-	}
-	a.pruneUnreferencedCatalogPackages()
-	a.pruneCommunityFiles()
-	return nil
-}
-
-func (c *catalogChange) put(files fs.FS) error {
-	var err error
-	c.digest, c.created, err = c.packages.Put(files)
-	return err
-}
-
-func (c *catalogChange) attach(models []store.InferenceModel) {
-	for i := range models {
-		models[i].PackageDigest = c.digest
-		for j := range models[i].Specs {
-			models[i].Specs[j].PackageDigest = c.digest
-		}
-	}
-}
-
-func (a *apiHandlers) removeCatalogPackageOnFailure(digest string, created bool) {
-	if created && digest != "" && a.d.CatalogPackages != nil {
-		// A concurrent request may have committed the same immutable digest after
-		// this request created it but before this request's DB transaction failed.
-		// Prefer a harmless orphan over deleting a package another deployment now
-		// references; the normal GC will remove it once it is truly unreachable.
-		referenced, err := a.d.Store.ReferencedCatalogPackageDigests()
-		if err != nil {
-			return
-		}
-		for _, reference := range referenced {
-			if reference == digest {
-				return
-			}
-		}
-		_ = a.d.CatalogPackages.Remove(digest)
-	}
 }
 
 // User YAML deliberately permits an omitted weight_bytes. The production

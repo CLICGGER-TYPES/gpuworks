@@ -120,8 +120,8 @@
   },
   "delete": {
     "confirm": "删除模型“{{name}}”？",
-    "listDescription": "节点副本记录也会一并清理；若有部署在使用该模型，会列出是哪些。",
-    "tileDescription": "若有部署在使用该模型，会列出是哪些。"
+    "listDescription": "节点文件会保留。要释放空间，请先在存储的“模型文件”中删除对应目录。",
+    "tileDescription": "节点文件会保留。要释放空间，请先在存储的“模型文件”中删除对应目录。"
   },
   "view": {
     "aria": "模型展示方式",
@@ -227,6 +227,7 @@
     "relativePath": "模型目录（相对于存储根目录）",
     "chooseSource": "请选择仓库",
     "sourceRequired": "请选择要从哪个仓库下载",
+    "chooseAnotherID": "架构不同，请更换模型 ID。",
     "parsePreview": "解析预览",
     "confirm": "确认注册",
     "localPath": "计算节点本地路径",
@@ -441,7 +442,7 @@
     "delete": "删除 {{count}} 个模型",
     "confirmSelected": "删除所选的 {{count}} 个模型？",
     "confirmFiltered": "删除当前筛选结果中的全部 {{count}} 个模型？",
-    "confirmBody": "节点副本记录一并清理；被部署引用的模型会保留，结果里列出原因。",
+    "confirmBody": "磁盘文件会保留。结果会列出被部署占用的模型。",
     "confirmAction": "删除 {{count}} 个模型",
     "summary": "已删除 {{deleted}} 个，已不存在 {{notFound}} 个，未删除 {{failed}} 个",
     "resultTitle": "批量删除结果",

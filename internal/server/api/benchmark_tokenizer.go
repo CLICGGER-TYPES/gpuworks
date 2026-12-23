@@ -76,7 +76,7 @@ func (a *apiHandlers) resolveBenchmarkTokenizer(ctx context.Context, req benchma
 	case benchmarkTokenizerSourceUpload:
 		reference := strings.TrimSpace(req.Reference)
 		if reference == "" {
-			return "", benchmarkParameterError("tokenizer_ref", "the selected tokenizer source requires a repository or uploaded tokenizer reference")
+			return "", benchexec.InvalidParameter("tokenizer_ref", "the selected tokenizer source requires a repository or uploaded tokenizer reference")
 		}
 		return reference, nil
 	case benchmarkTokenizerSourceEngine:
@@ -119,12 +119,12 @@ func repositoryTokenizerReference(source, reference string) (string, error) {
 	if rest, ok := strings.CutPrefix(reference, scheme); ok {
 		reference = rest
 	} else if strings.Contains(reference, "://") {
-		return "", benchmarkParameterError("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
+		return "", benchexec.InvalidParameter("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
 	}
 	reference = strings.Trim(reference, "/")
 	repo, _, _ := strings.Cut(reference, "@")
 	if repo == "" || strings.Count(repo, "/") != 1 || strings.Contains(repo, "..") {
-		return "", benchmarkParameterError("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
+		return "", benchexec.InvalidParameter("tokenizer_ref", fmt.Sprintf("a %s tokenizer reference is a repository such as org/model or %sorg/model", source, scheme))
 	}
 	return scheme + reference, nil
 }
@@ -152,7 +152,7 @@ func (a *apiHandlers) autoBenchmarkTokenizer(ctx context.Context, req benchmarkT
 		// node-local file is exactly what an isolated network makes unavailable.
 		dir := a.nodeModelDir(req.Deployment, req.Node)
 		if dir != "" && req.Node != nil {
-			for _, name := range nodeTokenizerFiles {
+			for _, name := range benchrun.ModelTokenizerFiles() {
 				if fetched, err := a.fetchBenchmarkTokenizer(ctx, req.Node.UUID, filepath.Join(dir, name)); err == nil {
 					return fetched
 				}
@@ -168,7 +168,7 @@ func (a *apiHandlers) autoBenchmarkTokenizer(ctx context.Context, req benchmarkT
 		return repository
 	}
 	if dir := a.nodeModelDir(req.Deployment, origin); dir != "" {
-		for _, name := range nodeTokenizerFiles {
+		for _, name := range benchrun.ModelTokenizerFiles() {
 			if local := filepath.Join(dir, name); a.nodeTokenizerFileExists(ctx, req.LoadOrigin, local) {
 				return local
 			}
@@ -176,10 +176,6 @@ func (a *apiHandlers) autoBenchmarkTokenizer(ctx context.Context, req benchmarkT
 	}
 	return repository
 }
-
-// nodeTokenizerFiles are the vocabulary files a model directory may hold, in
-// the order they are tried: tokenizer.json, then a tiktoken vocabulary.
-var nodeTokenizerFiles = []string{"tokenizer.json", benchrun.TiktokenFile}
 
 // nodeModelDir is the directory the target node already holds for the model
 // this run measures, or "" when there is no such copy. The directory

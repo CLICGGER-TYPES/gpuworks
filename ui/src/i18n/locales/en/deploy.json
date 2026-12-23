@@ -14,7 +14,8 @@
     "GPU_MEMORY_UTILIZATION_TOO_LOW": "At utilization {{gpu_memory_utilization}}, a {{card_gib}} GiB GPU has a budget of {{available_gib}} GiB for {{weights_gib}} GiB of weights and {{required_gib}} GiB total startup. $t(deploy:utilizationBudgetCause.{{weights_fit}}). Increase utilization and re-evaluate.",
     "PD_MOONCAKE_IMAGE_UNSUPPORTED": "Image {{image}} lacks the Mooncake transfer engine required by {{mode}}. Choose an image with Mooncake or disable PD disaggregation.",
     "PD_IMAGE_UNSUPPORTED": "Image {{image}} lacks the PPU Mooncake IPC patch required by {{mode}}. Select an image with the patch.",
-    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "Image {{image}} does not support dGPU memory quotas. Select another image or disable the quota."
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "Image {{image}} does not support dGPU memory quotas. Select another image or disable the quota.",
+    "TEMPLATE_SPEC_NAME_REQUIRED": "Select a deployment profile for GPU “{{gpu}}” and set {{field}}."
   },
   "noOperations": {
     "title": "This deployment will expose no inference API",
@@ -694,6 +695,8 @@
     "kvPoolNotApplicable": "KV pool {{value}} GiB · this model keeps no KV cache"
   },
   "runtimeCommand": {
+    "rankGPUs": "GPU [{{indexes}}]",
+    "rankTopology": "TP{{tp}} / PP{{pp}}",
     "environment": "Configured Environment Variables",
     "launchCommand": "Launch Command",
     "title": "Configured Launch Preview",

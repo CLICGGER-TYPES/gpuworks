@@ -17,6 +17,9 @@ type engramValues struct {
 	absent         bool
 	cpuOffload     bool
 	dpSharedMemory bool
+	// placementStated is set when the configuration itself says where the
+	// tables live, rather than leaving it to the engine's default.
+	placementStated bool
 }
 
 type engramArgumentState struct {
@@ -25,7 +28,9 @@ type engramArgumentState struct {
 	// hostMemory is a readable configuration that keeps the Engram tables in
 	// host memory, shared between ranks or not.
 	hostMemory bool
-	uncertain  bool
+	// placementStated: see engramValues.
+	placementStated bool
+	uncertain       bool
 }
 
 func defaultEngramValues() engramValues {
@@ -89,6 +94,7 @@ func inspectEngramArguments(args []string) engramArgumentState {
 		}
 	}
 	state.uncertain = invalid
+	state.placementStated = !values.absent && values.placementStated && !invalid
 	state.hostMemory = !values.absent && values.cpuOffload && !invalid
 	state.shared = !values.absent && values.cpuOffload && values.dpSharedMemory && !invalid
 	return state
@@ -134,7 +140,7 @@ func parseRawEngramValues(raw string) (engramValues, bool) {
 
 func applyEngramValue(values *engramValues, field string, value any) bool {
 	if field == "placement" { // SGLang's spelling of vLLM's cpu_offload
-		values.cpuOffload = value == "cpu"
+		values.cpuOffload, values.placementStated = value == "cpu", true
 		return true
 	}
 	parsed, ok := engramBool(value)
@@ -143,7 +149,7 @@ func applyEngramValue(values *engramValues, field string, value any) bool {
 	}
 	switch field {
 	case "cpu_offload":
-		values.cpuOffload = parsed
+		values.cpuOffload, values.placementStated = parsed, true
 	case "dp_shared_memory":
 		values.dpSharedMemory = parsed
 	}

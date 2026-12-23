@@ -11,9 +11,9 @@ import (
 )
 
 func TestCommunityReleasePinsMigration(t *testing.T) {
-	_, db := databaseThrough(t, 334)
+	_, db := databaseThrough(t, 336)
 	m := migrationByName(t, "community_release_pins")
-	if m.Version != 335 {
+	if m.Version != 337 {
 		t.Fatal(m.Version)
 	}
 	indexes := []string{"idx_community_stage_release", "idx_deployment_origin_release", "idx_private_origin_release"}
@@ -45,9 +45,9 @@ func TestCommunityReleasePinsMigration(t *testing.T) {
 }
 
 func TestCommunityReleaseDigestMigration(t *testing.T) {
-	_, db := databaseThrough(t, 333)
+	_, db := databaseThrough(t, 335)
 	m := migrationByName(t, "community_release_bindings")
-	if m.Version != 334 {
+	if m.Version != 336 {
 		t.Fatal(m.Version)
 	}
 	assert := func(applied bool) {
@@ -84,7 +84,7 @@ func TestCommunityReleaseDigestMigration(t *testing.T) {
 }
 
 func TestCommunityReleaseBindingBackfill(t *testing.T) {
-	_, db := databaseThrough(t, 333)
+	_, db := databaseThrough(t, 335)
 	model := InferenceModel{ModelID: "org/old", Source: CommunitySpecSource}
 	for _, name := range []string{"first", "second"} {
 		model.Specs = append(model.Specs, InferenceSpecRow{Source: CommunitySpecSource, Name: name, Image: "org/image", WeightSources: "[]", GPUs: "{}"})

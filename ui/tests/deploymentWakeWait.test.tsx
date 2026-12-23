@@ -153,8 +153,21 @@ test("a yield an occupant blocks is refused with the reason and the choice stays
   await user.click(screen.getByRole("button", { name: sl.wake }));
   await screen.findByText(sl.refused.title);
   await confirmYield(user, "other, third");
-  await screen.findByText(i18n.t("deployments:sleep.wakeFailed", { detail: i18n.t("common:apiError.WAKE_YIELD_BLOCKED", { occupants: ["other"], woken: [] }) }));
+  await screen.findByText(i18n.t("deployments:sleep.wakeFailed", { detail: i18n.t("common:apiError.WAKE_YIELD_BLOCKED", { occupants: "other", woken: [] }) }));
   assert.ok(screen.getByText(sl.refused.title));
+});
+
+test("a yield blocked solely by another tenant renders the anonymous tenant count instead of a blank occupant", async () => {
+  stub(async (opts) => {
+    if (opts.yield) throw new APIError("WAKE_YIELD_BLOCKED", { occupants: [], other_tenants: 1, woken: [] }, "cannot make room", 409);
+    throw shortage();
+  });
+  const user = mount();
+  await user.click(screen.getByRole("button", { name: sl.wake }));
+  await screen.findByText(sl.refused.title);
+  await confirmYield(user, "other, third");
+  const expectedOccupant = i18n.t("deployments:sleep.otherTenantOccupants", { count: 1 });
+  await screen.findByText(i18n.t("deployments:sleep.wakeFailed", { detail: i18n.t("common:apiError.WAKE_YIELD_BLOCKED", { occupants: expectedOccupant }) }));
 });
 
 test("a shortfall no awake occupant holds offers waiting but nobody to put to sleep (GWKS-686)", async () => {

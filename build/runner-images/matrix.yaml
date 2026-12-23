@@ -154,6 +154,7 @@ download_sizes:
   cuda13.0-vllm0.30.0-r4: {linux/amd64: 9100237522, linux/arm64: 10055140754}
   cuda13.0-vllm0.33.0-r1: {linux/amd64: 10059978449}
   cuda13.0-vllm0.34.0-r1: {linux/amd64: 10358123871}
+  cuda13.2-vllm0.35.0-r1: {linux/amd64: 9998252547}
   dtk26.04-sglang0.5.12-r2: {linux/amd64: 9129075661}
   dtk26.04-vllm0.18.1-r2: {linux/amd64: 32486666812}
   dtk26.04-vllm0.21.0-r4: {linux/amd64: 8474247684}
@@ -399,6 +400,10 @@ items:
   # These artifacts use the publication and verification contract in xre/README.md.
   - id: xre5.0.21.46-vllm0.25.1
     revision: r1
+    capabilities:
+      kv_offload:
+        memory_tier: unsupported
+        disk_tier: unsupported
     backend: xre
     builder: prebuilt
     engine: vllm
@@ -410,6 +415,11 @@ items:
       The runtime entrypoint is /opt/vllm025-venv/bin/vllm. Qwen profiles load original BF16 weights
       with FP16 computation. Single-node inference does not require XDR;
       cross-node inference requires the validated host XDR/RDMA stack.
+      GWKS-1086: with this r1 image on P800 and Linux 6.8.0-147-generic,
+      native CPU KV offload failed at startup on 2026-12-10 with
+      "CPU Offloading is currently only supported on CUDA-alike and XPU GPUs".
+      The native disk tier with OffloadingConnector and a filesystem secondary tier
+      exited with status 1 on three attempts on 2026-12-11.
 
   # =======================================================================
   # AMD ROCm
@@ -493,6 +503,34 @@ items:
       machine's AVX-512 and dies with an illegal instruction on hosts without it. Radeon AI PRO
       R9700 32GB (gfx1201), EPYC 7742 host, 2026-12-22: r2 served Inkling-2-Mini IQ4_NL at 63
       single-stream tok/s and, over two cards, Mistral-5-Nano-95B IQ3_M at 57.
+
+  # Prebuilt gfx1151 opt-in ROCm profiles (build/inference-templates/gfx1151/rocm-models.yaml).
+  # Stay out of the system image catalog until end-to-end hardware validation of the pinned digests completes.
+  - id: rocm10.0-gfx1151-vllm0.34.0
+    revision: r1
+    backend: rocm
+    builder: prebuilt
+    engine: vllm
+    catalog: false
+    registry_sources: []
+    platforms: [linux/amd64]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:42bb6569fd669e386f7732d930137d2eb6136b26fa3d08fc7f38823f4116eac7
+    note: >-
+      Prebuilt gfx1151 vLLM 0.34.0 on ROCm 10.0, digest-pinned in build/inference-templates/gfx1151/rocm-models.yaml.
+      Manifest verified anonymously on SWR on 2026-12-09; end-to-end hardware validation with default args pending.
+
+  - id: rocm7.2.4-gfx1151-sglang0.5.24.dev2437
+    revision: r2
+    backend: rocm
+    builder: prebuilt
+    engine: sglang
+    catalog: false
+    registry_sources: []
+    platforms: [linux/amd64]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:e57a0dd0ed71f0f190e555f7f2ed28ae77f418569c52a900d2a5fd5cb4922106
+    note: >-
+      Prebuilt gfx1151 SGLang 0.5.24.dev2437 on ROCm 7.2.4, digest-pinned in build/inference-templates/gfx1151/rocm-models.yaml.
+      Manifest verified anonymously on SWR on 2026-12-09; end-to-end hardware validation with default args pending.
 
   # =======================================================================
   # MetaX MACA
@@ -683,6 +721,24 @@ items:
     note: >-
       CUDA 13 的 vllm 0.34.0 档，只有 amd64。base 是 vllm/vllm-openai:v0.34.0，含 decord2、moviepy，
       mooncake 由 base 预装；不含 vllm-omni（omni 负载用 cuda13.0-vllm-omni0.34.0）。
+
+  - id: cuda13.2-vllm0.35.0
+    revision: r1
+    capabilities:
+      vllm_omni: false  # 上游 vllm/vllm-openai:v0.35.0 原样发布，不含 vllm-omni。
+    backend: cuda
+    builder: prebuilt
+    engine: vllm
+    manual_only: true
+    platforms: [linux/amd64]
+    artifact: quay.io/gpuworks/gpuworks-runner@sha256:2bc6605febd23ee04e059289f098f85346c403fb43c674df16279ed1aeb7d9ff
+    args: {ENGINE_VERSION: "0.35.0", FRAMEWORK_VERSION: "13.2"}
+    note: >-
+      上游 vllm/vllm-openai:v0.35.0 的 amd64 平台清单原样发布（摘要相同）。CUDA 13.2，torch 2.14.0+cu132，
+      Python 3.14，驱动需 ≥ 580。0.35.0 是第一个带 DeepSeek-V4.1 A100（SM80）专用核的正式版。
+      只手动选用，由 DeepSeek-V4.1-Flash-1214 模板的 A100 配方固定引用。
+      真机证据：2026-12-22 在 8 × A100-SXM4-80GB（NV12 全互联，驱动 620.70.10）上原生运行同一镜像里的 vLLM，
+      TP8 + DSpark，GSM8K 全量 1277/1319，思考与并行工具调用正常。
 
   - id: cuda13.0-vllm-omni0.30.0
     revision: r4

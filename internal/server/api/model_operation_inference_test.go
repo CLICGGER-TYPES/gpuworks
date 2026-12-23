@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
@@ -52,7 +53,7 @@ func TestDirectoryModelOperationInference(t *testing.T) {
 				}
 				return inspectionAnswer(t, "/models/artifact", 123, report), nil
 			}}}
-			preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/models/artifact", admitStrict)
+			preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/models/artifact", admitStrict, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,13 +95,13 @@ func TestDirectoryModelOperationInference(t *testing.T) {
 				t.Fatalf("reimport overwrote contract: model=%+v err=%v", imported, err)
 			}
 			entity := &store.Model{Meta: fixture.Config, README: fixture.README}
-			initRegisteredModelContract(entity)
+			deployment.SeedModelContract(entity)
 			if err := json.Unmarshal([]byte(entity.Operations), &operations); err != nil {
 				t.Fatal(err)
 			}
 			assertOperation("repository registration", operations)
 			entity.Operations = `[{"type":"openai.audio.speech"}]`
-			initRegisteredModelContract(entity)
+			deployment.SeedModelContract(entity)
 			if entity.Operations != `[{"type":"openai.audio.speech"}]` {
 				t.Fatal("overwrote an explicit operation contract")
 			}

@@ -69,13 +69,18 @@ args=(copy --all --preserve-digests)
 [[ $DEST_INSECURE -eq 1 ]] && args+=(--dest-tls-verify=false)
 [[ -n "$CREDS" ]] && args+=(--dest-creds "$CREDS")
 
-export SKOPEO SRC DEST DRY
+export SKOPEO SRC DEST DRY HERE SRC_INSECURE
 export SKOPEO_ARGS="${args[*]}"
 
 rc=0
 printf '%s\n' "${TAGS[@]}" | xargs -P "$JOBS" -I{} bash -c '
   args=($SKOPEO_ARGS)
+  unset SKOPEO_ARGS
   if [ "$DRY" = 1 ]; then echo "(dry-run) $SRC:{} -> $DEST:{}"; exit 0; fi
+  check=(--matrix "$HERE/matrix.yaml")
+  if [ "$SRC_INSECURE" = 1 ]; then check+=(--src-insecure); fi
+  python3 -B "$HERE/check_layers.py" "${check[@]}" "$SRC:{}" \
+    || echo "WARN: could not check layer sizes for $SRC:{}" >&2
   if "$SKOPEO" "${args[@]}" "docker://$SRC:{}" "docker://$DEST:{}" >/dev/null 2>&1; then
     echo "$(date +%H:%M:%S) OK   {}"
   else

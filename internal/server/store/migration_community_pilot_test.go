@@ -8,12 +8,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func communityPilot(t *testing.T, version int) *gorm.DB {
+func communityPilot(t *testing.T, first, version int) *gorm.DB {
 	t.Helper()
-	first := 325
-	if version >= 331 {
-		first = 331
-	}
 	_, db := databaseThrough(t, first-1)
 	catalog := migrationByName(t, communityCatalogMarker)
 	catalog.Version = first
@@ -43,7 +39,7 @@ func communityPilot(t *testing.T, version int) *gorm.DB {
 		EffectiveParams: []byte("params"), ArtifactRefs: []byte("refs")}).Error; err != nil {
 		t.Fatal(err)
 	}
-	for i, name := range []string{"community_release_bindings", "community_release_pins"} {
+	for i, name := range []string{"community_release_bindings", "community_release_pins", "inference_clone_model_key"} {
 		if first+i+1 > version {
 			break
 		}
@@ -57,47 +53,51 @@ func communityPilot(t *testing.T, version int) *gorm.DB {
 }
 
 func TestCommunityPilotUpgrade(t *testing.T) {
-	for _, version := range []int{325, 326, 331, 332, 333} {
-		t.Run(fmt.Sprint(version), func(t *testing.T) {
-			db := communityPilot(t, version)
-			for range 2 {
-				if err := migrateDB(db, migrations); err != nil {
-					t.Fatal(err)
-				}
-				for _, m := range migrations {
-					if m.Version < 325 {
-						continue
+	for _, history := range []struct{ first, last int }{{325, 326}, {331, 333}, {333, 336}} {
+		for version := history.first; version <= history.last; version++ {
+			t.Run(fmt.Sprintf("%d-%d", history.first, version), func(t *testing.T) {
+				db := communityPilot(t, history.first, version)
+				for range 2 {
+					if err := migrateDB(db, migrations); err != nil {
+						t.Fatal(err)
 					}
-					var marker SchemaMigration
-					if err := db.First(&marker, m.Version).Error; err != nil || marker.Name != m.Name {
-						t.Fatalf("marker %d: %q, %v", m.Version, marker.Name, err)
+					for _, m := range migrations {
+						if m.Version < 325 {
+							continue
+						}
+						var marker SchemaMigration
+						if err := db.First(&marker, m.Version).Error; err != nil || marker.Name != m.Name {
+							t.Fatalf("marker %d: %q, %v", m.Version, marker.Name, err)
+						}
 					}
-				}
-				m := db.Migrator()
-				if !m.HasColumn("cluster_admissions", "member_id") || !m.HasColumn("cluster_invitations", "replaces_key_fingerprint") ||
-					!m.HasIndex("cluster_admissions", "idx_cluster_admission_member_id") || !m.HasIndex("cluster_invitations", "idx_cluster_invitation_replaces") ||
-					!m.HasTable(&BatchResultSegment{}) || !m.HasColumn(&Image{}, "PDIPC") ||
-					!m.HasIndex("deployment_origins", "idx_deployment_origin_release") {
-					t.Fatal("missing upstream schema")
-				}
-				var n int
-				err := db.Raw(`SELECT count(*) FROM community_copies c
+					m := db.Migrator()
+					if !m.HasColumn("cluster_admissions", "member_id") || !m.HasColumn("cluster_invitations", "replaces_key_fingerprint") ||
+						!m.HasIndex("cluster_admissions", "idx_cluster_admission_member_id") || !m.HasIndex("cluster_invitations", "idx_cluster_invitation_replaces") ||
+						!m.HasTable(&BatchResultSegment{}) || !m.HasColumn(&Image{}, "PDIPC") ||
+						!m.HasTable(&RetiredCacheDisposition{}) || !m.HasColumn(&ModelFile{}, "RemovalNodeID") ||
+						!m.HasColumn(&ModelFile{}, "RemovalMount") || !m.HasIndex(&InferenceModel{}, "CloneModelKey") ||
+						!m.HasIndex("deployment_origins", "idx_deployment_origin_release") {
+						t.Fatal("missing upstream schema")
+					}
+					var n int
+					err := db.Raw(`SELECT count(*) FROM community_copies c
 					JOIN community_releases r ON c.current_local_release_id=r.id
 					JOIN deployment_origins o ON o.local_release_id=r.id
 					JOIN community_release_digests d ON d.hub_id=c.hub_id AND d.release_id=r.release_id
 					WHERE d.manifest_sha='digest' AND r.received_file_sha='original' AND r.package_digest='package'
 					AND CAST(r.manifest AS TEXT)='signed' AND o.deployment_id=42 AND o.effective_config_sha='config'
 					AND CAST(o.effective_params AS TEXT)='params' AND CAST(o.artifact_refs AS TEXT)='refs'`).Row().Scan(&n)
-				if err != nil || n != 1 {
-					t.Fatalf("pilot data changed: %d, %v", n, err)
+					if err != nil || n != 1 {
+						t.Fatalf("pilot data changed: %d, %v", n, err)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
 
 func TestCommunityRelocationRollback(t *testing.T) {
-	db := communityPilot(t, 333)
+	db := communityPilot(t, 331, 333)
 	const oldCommand = "exec vllm serve /model --port 30000"
 	if err := db.Exec("UPDATE inference_specs SET manual_command = ? WHERE name='local'", oldCommand).Error; err != nil {
 		t.Fatal(err)
@@ -153,9 +153,50 @@ func TestCommunityRelocationRollback(t *testing.T) {
 	checkCommands("exec vllm serve /model --port ${GPUWORKS_API_PORT}")
 	for _, old := range before {
 		var moved SchemaMigration
+		if err := db.First(&moved, old.Version+4).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
+			t.Fatalf("lost applied migration %+v: %+v, %v", old, moved, err)
+		}
+	}
+}
+
+func TestCommunityRelocationFrom333Rollback(t *testing.T) {
+	db := communityPilot(t, 333, 336)
+	if err := db.Exec(`CREATE TRIGGER fail_removal_marker BEFORE INSERT ON schema_migrations WHEN NEW.version=334
+		BEGIN SELECT RAISE(ABORT,'injected failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before, after []SchemaMigration
+	if err := db.Where("version >= ?", 333).Order("version").Find(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDB(db, migrations); err == nil {
+		t.Fatal("accepted a failed shared model removal migration")
+	}
+	if err := db.Where("version >= ?", 333).Order("version").Find(&after).Error; err != nil || !slices.Equal(before, after) ||
+		db.Migrator().HasTable(&RetiredCacheDisposition{}) {
+		t.Fatalf("partial relocation after failure: %+v, %v", after, err)
+	}
+	if err := db.Exec("DROP TRIGGER fail_removal_marker").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDB(db, migrations); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range before {
+		var moved SchemaMigration
 		if err := db.First(&moved, old.Version+2).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
 			t.Fatalf("lost applied migration %+v: %+v, %v", old, moved, err)
 		}
+	}
+}
+
+func TestCommunityRelocationRejectsMissingCloneIndex(t *testing.T) {
+	db := communityPilot(t, 333, 336)
+	if err := db.Migrator().DropIndex(&InferenceModel{}, "CloneModelKey"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDB(db, migrations); err == nil || db.Migrator().HasTable(&RetiredCacheDisposition{}) {
+		t.Fatal("accepted incomplete clone schema")
 	}
 }
 
@@ -167,7 +208,7 @@ func TestCommunityRelocationRejectsUnknownState(t *testing.T) {
 		"digest": "UPDATE community_release_digests SET manifest_sha='wrong'",
 	} {
 		t.Run(name, func(t *testing.T) {
-			db := communityPilot(t, 333)
+			db := communityPilot(t, 331, 333)
 			if err := db.Exec(sql).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +224,7 @@ func TestCommunityRelocationRejectsUnknownState(t *testing.T) {
 }
 
 func TestCommunityPilotRollback(t *testing.T) {
-	db := communityPilot(t, 326)
+	db := communityPilot(t, 325, 326)
 	if err := db.Exec(`CREATE TRIGGER fail_marker BEFORE UPDATE ON schema_migrations WHEN OLD.version=326
 		BEGIN SELECT RAISE(ABORT,'injected failure'); END`).Error; err != nil {
 		t.Fatal(err)
@@ -211,7 +252,7 @@ func TestCommunityPilotRejectsUnknownState(t *testing.T) {
 		"digest": "UPDATE community_release_digests SET manifest_sha='wrong'",
 	} {
 		t.Run(name, func(t *testing.T) {
-			db := communityPilot(t, 326)
+			db := communityPilot(t, 325, 326)
 			if err := db.Exec(sql).Error; err != nil {
 				t.Fatal(err)
 			}

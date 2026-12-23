@@ -43,7 +43,7 @@ func TestLocalRegistrationPreservesUnrecognizedCheckpointCause(t *testing.T) {
 			t.Fatalf("unexpected RPC: node=%s method=%s", uuid, method)
 		}
 		p := params.(map[string]any)
-		if p["path"] != dir || len(p) != 1 {
+		if p["path"] != dir || p["local_registration"] != true || len(p) != 2 {
 			t.Fatalf("unexpected metadata request: %v", p)
 		}
 		in, err := modelscan.InspectDir(ctx, "", dir)

@@ -1223,11 +1223,11 @@ grep -rn 'json\.NewDecoder(' internal/server/api --include='*.go' | grep -v '_te
 排除：`*_test.go`；`request_body.go` 与 `dto/request_fields.go`（helper 自身：GWKS-720 起，按路径报字段问题的严格读取
 搬到请求类型旁边的 `dto/request_fields.go`，`deployment` 用同一份读 `container_overrides`；`request_body.go` 仍是 handler
 的唯一入口。这是 helper 换了文件，不是多了一个手写解码器，限额不变。只点名这一个文件：`dto` 下别的文件，包括
-`request_fields_*.go`，写 `json.NewDecoder` 照常计数）。剩下的 4 处都不是逐字段读管理请求体：
-`benchmark_validation.go` 严格解码请求里已经读出的不透明 `dataset` / `search` 文档；
+`request_fields_*.go`，写 `json.NewDecoder` 照常计数）。剩下的 3 处都不是逐字段读管理请求体：
 `cluster_enrollment.go` 两处是集群注册监听器的证书请求（先读出一个值、再严格解码，错误统一回
 `CLUSTER_REQUEST_INVALID`）；`server_versions.go` 读升级选择，自带键白名单。目标保持不升；
-新的写接口用 helper。
+新的写接口用 helper。原来的第 4 处，创建评测时对已读出的不透明 `dataset` / `search` 文档的严格解码，
+随校验规则移进 `benchexec`，限额 4 → 3。
 
 ### api_raw_request_body_reads（初值 18）
 
@@ -2011,7 +2011,8 @@ grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 
 脱离的只是浏览器断开，不脱离处理函数。没有加期限的 `context.WithoutCancel` 由 `server_unbounded_detached_contexts` 计数。初值 3：`catalog_package_gc.go`（推理模板写入后同步清理不再引用的目录包）、
 `preflight.go`（同步停掉预检打开的监听，请求已取消也要停）、`model_quick_register.go`（`go` 起的协程补模型元数据，
 不属于任何任期，成员中途丢失就再也补不上，也不重试）。前两处是处理函数里同步的收尾；第三处是要收回的那种，
-改成登记的工作者或随请求完成后降到 2。
+改成登记的工作者或随请求完成后再降 1。2026-12-22，限额 3 → 2：目录包的清理随推理模板库的写入移进
+`inferencecatalog`（`Library.Update` 在同一把锁下写库之后同步清理），api 里剩后两处。
 
 ### leader_workers_without_handover_cell（初值 15，2026-12-10）
 

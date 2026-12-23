@@ -1,7 +1,9 @@
 package store
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -34,6 +36,38 @@ func TestImageCopiesOrderTemplateCatalogThenTheImage(t *testing.T) {
 	// An image the catalog does not know is its own only copy.
 	if got := st.ImageCopies("vllm/vllm-openai:v1", nil); !reflect.DeepEqual(got, []string{"vllm/vllm-openai:v1"}) {
 		t.Fatalf("uncatalogued copies = %#v", got)
+	}
+}
+
+// A reference pinned to an official image's registry digest reaches the row
+// that declares it, even when the template spells it through another
+// registry. General image resolution stays declaration-free.
+func TestImageByRegistryDigestResolvesTheOfficialDeclaration(t *testing.T) {
+	st, err := Open(memdb.DSN(t, "store_image_registry_digest"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	digest := "sha256:" + strings.Repeat("a", 64)
+	official, err := st.UpsertImage(&Image{ImageRef: "team/app:v1", Source: "official", Engine: "vllm", Enabled: true, RegistryDigest: digest, KVMemoryTier: "unsupported"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertImage(&Image{ImageRef: "other/app:v1", Source: "custom", Engine: "vllm", Enabled: true, RegistryDigest: digest}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ImageByRegistryDigest(digest)
+	if err != nil || got.ID != official.ID || got.KVMemoryTier != "unsupported" {
+		t.Fatalf("digest lookup = %+v, %v; want official row %d", got, err, official.ID)
+	}
+	if _, err := st.ImageByRegistryDigest("sha256:" + strings.Repeat("b", 64)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown digest = %v, want not found", err)
+	}
+	if _, err := st.ImageByRegistryDigest(""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty digest = %v, want not found", err)
+	}
+	if _, err := st.ResolveImageRef("private.example/team/app@" + digest); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("general resolution accepted a digest pin: %v", err)
 	}
 }
 

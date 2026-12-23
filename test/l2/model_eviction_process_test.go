@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,7 +84,11 @@ func TestModelEvictionSurvivesAgentReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	var model struct {
-		ID uint `json:"id"`
+		ID    uint `json:"id"`
+		Nodes []struct {
+			FileID uint   `json:"file_id"`
+			Path   string `json:"path"`
+		} `json:"nodes"`
 	}
 	registerResponseBody, _ := io.ReadAll(registerResp.Body)
 	registerResp.Body.Close()
@@ -91,7 +96,10 @@ func TestModelEvictionSurvivesAgentReconnect(t *testing.T) {
 		t.Fatalf("register local model status=%d body=%s", registerResp.StatusCode, registerResponseBody)
 	}
 
-	evictReq, err := http.NewRequest(http.MethodDelete, base+"/api/v1/models/"+fmt.Sprint(model.ID)+"/nodes/"+node.UUID, nil)
+	if len(model.Nodes) != 1 || model.Nodes[0].Path != modelDir || model.Nodes[0].FileID == 0 {
+		t.Fatalf("registered copies: %+v", model.Nodes)
+	}
+	evictReq, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/models/%d/nodes/%s?file_id=%d&expected_path=%s", base, model.ID, node.UUID, model.Nodes[0].FileID, url.QueryEscape(modelDir)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

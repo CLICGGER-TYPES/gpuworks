@@ -1457,10 +1457,12 @@ var migrations = []migration{
 	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
 	{Version: 331, Name: "image_pd_ipc", Apply: migrateImagePDIPC},
 	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
-	{Version: 333, Name: communityCatalogMarker, Apply: addCommunityCatalog},
-	{Version: 334, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
-	{Version: 335, Name: "community_release_pins", Apply: addCommunityReleasePins},
-	{Version: 336, Name: "inference_clone_model_key", Apply: addInferenceCloneModelKey},
+	{Version: 333, Name: "retired_cache_dispositions", Apply: createRetiredCacheDispositions},
+	{Version: 334, Name: "shared_model_removal_target", Apply: addSharedModelRemovalTarget},
+	{Version: 335, Name: communityCatalogMarker, Apply: addCommunityCatalog},
+	{Version: 336, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
+	{Version: 337, Name: "community_release_pins", Apply: addCommunityReleasePins},
+	{Version: 338, Name: "inference_clone_model_key", Apply: addInferenceCloneModelKey},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1733,14 +1735,14 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 					}
 					continue
 				}
-				if m.Version == 331 && m.Name == "image_pd_ipc" && row.Name == communityCatalogMarker {
+				if row.Name == communityCatalogMarker && (m.Version == 331 || m.Version == 333) {
 					if err := relocateCommunityMigrations(db, migrationList[i:]); err != nil {
-						return fmt.Errorf("relocate community migrations at 331: %w", err)
+						return fmt.Errorf("relocate community migrations at %d: %w", m.Version, err)
 					}
 					continue
 				}
 				switch m.Version {
-				case 325, 326, 331, 332, 333, 334, 335, 336:
+				case 325, 326, 331, 332, 333, 334, 335, 336, 337, 338:
 					return fmt.Errorf("unexpected migration %d: recorded %q, expected %q", m.Version, row.Name, m.Name)
 				}
 				if repairableLegacyMigration(m) {

@@ -89,12 +89,13 @@ class PublishScriptsTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ("push.sh", "publish.py", "tag_check.py", "tag-grammar.txt"):
+        for name in ("push.sh", "publish.py", "check_layers.py", "tag_check.py", "tag-grammar.txt"):
             shutil.copyfile(HERE / name, self.root / name)
         (self.root / "matrix.yaml").write_text(MATRIX)
         self.calls = self.root / "calls"
         skopeo = self.root / "skopeo"
-        skopeo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n')
+        skopeo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
+                          'if [ "$1" = inspect ]; then exit 1; fi\nexit "${COPY_STATUS:-0}"\n')
         skopeo.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                         CALLS=str(self.calls), SRC="source.example/runner")
@@ -106,7 +107,14 @@ class PublishScriptsTest(unittest.TestCase):
     def test_push_copies_a_grammar_tag(self):
         result = self.push("--only", "cuda13.0-vllm0.34.0-r1")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARN: could not check layer sizes", result.stderr)
         self.assertIn("docker://dest.example/runner:cuda13.0-vllm0.34.0-r1", self.calls.read_text())
+
+    def test_failed_inspection_does_not_mask_copy_failure(self):
+        self.env["COPY_STATUS"] = "1"
+        result = self.push("--only", "cuda13.0-vllm0.34.0-r1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL cuda13.0-vllm0.34.0-r1", result.stdout)
 
     def test_push_refuses_a_tag_outside_the_grammar_before_copying(self):
         result = self.push("--only", "cuda13.0-vllm0.34.0-r1-amd64")

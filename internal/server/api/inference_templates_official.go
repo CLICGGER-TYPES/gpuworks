@@ -86,17 +86,17 @@ func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, r *ht
 	}
 	var result dto.OfficialInferenceCatalogResult
 	var reconcileErr error
-	err = a.updateCatalog(func(change *catalogChange) error {
-		pkg, skipped, digest, created, err := change.packages.PutOfficial(archive.FS)
+	library := a.templateLibrary()
+	err = library.Update(func(change *inferencecatalog.Change) error {
+		pkg, skipped, err := change.PutOfficial(archive.FS)
 		if err != nil {
 			return err
 		}
-		change.digest, change.created = digest, created
-		models, err := a.importedStoreModels(pkg.Catalog)
+		models, err := library.StoreModels(pkg.Catalog)
 		if err != nil {
 			return err
 		}
-		change.attach(models)
+		change.Attach(models)
 		for i := range models {
 			models[i].Source = "upstream"
 			for j := range models[i].Specs {
@@ -115,7 +115,7 @@ func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, r *ht
 		if reconcileErr != nil {
 			return reconcileErr
 		}
-		result = dto.OfficialInferenceCatalogResult{Models: len(models), PackageDigest: digest, Version: a.inferenceCatalogVersion(digest), Skipped: left}
+		result = dto.OfficialInferenceCatalogResult{Models: len(models), PackageDigest: change.Digest, Version: a.inferenceCatalogVersion(change.Digest), Skipped: left}
 		return nil
 	})
 	if err != nil {

@@ -55,12 +55,12 @@ func (a *apiHandlers) saveDeploymentCopy(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	result := dto.InferenceTemplateImportResult{Models: 1}
-	err = a.updateCatalog(func(change *catalogChange) error {
+	err = a.templateLibrary().Update(func(change *inferencecatalog.Change) error {
 		model, err := a.preparePrivateModel(change, catalog, files)
 		if err != nil {
 			return err
 		}
-		result.PackageDigest, result.ModelID = change.digest, model.ModelID
+		result.PackageDigest, result.ModelID = change.Digest, model.ModelID
 		_, err = tenant.DerivePrivate(r.Context(), owner, *model, store.PrivateParent{DeploymentID: uint(id), SaveKey: key})
 		return err
 	})
@@ -73,7 +73,7 @@ func (a *apiHandlers) saveDeploymentCopy(w http.ResponseWriter, r *http.Request,
 
 // Rebase the verified assets onto the new template. No reads from another
 // version's mutable catalog selection are needed.
-func (a *apiHandlers) preparePrivateModel(change *catalogChange, catalog inferencecatalog.FlatCatalog, files fs.FS) (*store.InferenceModel, error) {
+func (a *apiHandlers) preparePrivateModel(change *inferencecatalog.Change, catalog inferencecatalog.FlatCatalog, files fs.FS) (*store.InferenceModel, error) {
 	model := &catalog.Models[0]
 	source := model.ModelID
 	target, err := a.nextTemplateCopyID(source)
@@ -93,16 +93,17 @@ func (a *apiHandlers) preparePrivateModel(change *catalogChange, catalog inferen
 		}
 		assets[path.Join("models", target, asset.File)] = data
 	}
+	library := a.templateLibrary()
 	if len(assets) > 0 {
-		change.digest, change.created, err = a.persistTemplatePackage(catalog, assets, "private copy")
+		change.Digest, change.Created, err = library.PersistPackage(catalog, assets, "private copy")
 		if err != nil {
 			return nil, err
 		}
 	}
-	models, err := a.importedStoreModels(catalog)
+	models, err := library.StoreModels(catalog)
 	if err != nil {
 		return nil, err
 	}
-	change.attach(models)
+	change.Attach(models)
 	return &models[0], nil
 }

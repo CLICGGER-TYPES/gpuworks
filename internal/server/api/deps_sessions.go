@@ -181,6 +181,8 @@ var depsMemberGroups = map[string]memberGroup{
 	"Extensions.SignIns":                       memberNone,
 	"FetchModelMeta":                           memberNone,
 	"ForgetInitialCredentials":                 memberNone,
+	"Gateway.PlaygroundFilter":                 memberRead, // checks agent connectivity for distributed replicas
+	"Gateway.WakeHeld":                         memberNone, // requests the gateway holds in its own memory
 	"Health.ClusterClock":                      memberNone, // leader-adjusted UTC clock for local credential checks
 	"Health.LeaderTermSince":                   memberNone, // when this cluster member's leadership term began
 	"Health.MemberAnswers":                     memberNone, // the control-plane cluster member's own answers
@@ -356,8 +358,9 @@ var depsMemberGroups = map[string]memberGroup{
 	"RecentRejects":                            memberRead, // the hub's record of refused agent handshakes
 	"Recovery.Trigger":                         memberCall,
 	"SchedulingActivity.Activity":              memberNone,
-	"SchedulingActivity.Deployments":           memberNone,
 	"SchedulingActivity.DeploymentsOnNodes":    memberNone,
+	"SchedulingActivity.SharingRows":           memberNone, // reads the series through the query it is given: MetricsQuery's group
+	"SchedulingActivity.SharingStats":          memberNone,
 	"Server.AutoCheckUpdates":                  memberNone,
 	"Server.InstallDir":                        memberNone,
 	"Server.InstallID":                         memberNone,
@@ -386,5 +389,4 @@ var depsMemberGroups = map[string]memberGroup{
 	"UsageReport.Preview":                      memberRead, // the report counts online nodes from the session count
 	"UsageReport.SetEnabled":                   memberNone,
 	"UsageReport.Status":                       memberNone,
-	"WakeHeld":                                 memberNone, // requests the gateway holds in its own memory
 }

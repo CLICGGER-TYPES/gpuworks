@@ -111,6 +111,16 @@ func HoldsSleepIntent(in *Instance) bool {
 // holds the ones it puts to sleep, and a sleep that is not held leaves each
 // instance's hold as it was (Instance.SleepHeld).
 func writeSleepIntent(tx *gorm.DB, insts []Instance, level int, mode string, held bool) error {
+	if level == proto.SleepLevelL2 {
+		for i := range insts {
+			in := &insts[i]
+			if HoldsSleepIntent(in) {
+				if err := checkSleepImage(level, in.SleepImage(), in.ImageDigestID); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if err := writeSleepHeld(tx, insts, level, held); err != nil {
 		return err
 	}
@@ -226,6 +236,11 @@ func stampDeploymentSleep(tx *gorm.DB, in *Instance) error {
 		}
 		return err
 	}
+	if dep.DesiredSleep == proto.SleepLevelL2 {
+		if err := checkSleepImage(dep.DesiredSleep, in.SleepImage(), in.ImageDigestID); err != nil {
+			return err
+		}
+	}
 	in.SleepHeld = dep.DesiredSleep > 0
 	if in.SleepIntent() == dep.DesiredSleep && (dep.DesiredSleep == 0 || in.DesiredSleepGen > 0) {
 		return nil
@@ -270,6 +285,15 @@ func (s *Store) OrderDeploymentSleep(id uint, level int, mode string) error {
 
 // orderDeploymentSleep is OrderDeploymentSleep's write, in tx.
 func orderDeploymentSleep(tx *gorm.DB, id uint, level int, mode string) error {
+	if level == proto.SleepLevelL2 {
+		var current Deployment
+		if err := acrossTenants(tx).db.Select("image").First(&current, id).Error; err != nil {
+			return err
+		}
+		if err := checkSleepImage(level, current.Image, ""); err != nil {
+			return err
+		}
+	}
 	if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("desired_sleep", level).Error; err != nil {
 		return err
 	}
@@ -296,15 +320,18 @@ func (s *Store) OrderInstancesSleep(depID uint, uuids []string, level int, mode 
 // not held leaves every hold as it was, so the platform putting a replica to
 // sleep neither lifts nor sets an operator's hold (Instance.SleepHeld).
 func (s *Store) OrderInstancesSleepHeld(depID uint, uuids []string, level int, mode string, held bool) error {
-	err := s.db.Transaction(func(tx *gorm.DB) error { return orderInstancesSleep(tx, depID, uuids, level, mode, held) })
+	err := s.db.Transaction(func(tx *gorm.DB) error { return orderInstancesSleep(tx, depID, uuids, level, mode, held, false) })
 	if err == nil {
 		s.publishInstancesSleep(depID, uuids)
 	}
 	return err
 }
 
-// orderInstancesSleep is OrderInstancesSleepHeld's write, in tx.
-func orderInstancesSleep(tx *gorm.DB, depID uint, uuids []string, level int, mode string, held bool) error {
+// orderInstancesSleep is OrderInstancesSleepHeld's write, in tx. When
+// requireSleepIntent is set (yield groups), every named recipient must still
+// hold a sleep intent: a yield that races a replica leaving cannot put the
+// other holders to sleep and leave this one awake.
+func orderInstancesSleep(tx *gorm.DB, depID uint, uuids []string, level int, mode string, held, requireSleepIntent bool) error {
 	if level == 0 {
 		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", depID).Update("desired_sleep", 0).Error; err != nil {
 			return err
@@ -314,7 +341,21 @@ func orderInstancesSleep(tx *gorm.DB, depID uint, uuids []string, level int, mod
 	if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ?", depID, uuids).Find(&insts).Error; err != nil {
 		return err
 	}
-	if len(insts) != len(uuids) {
+	if requireSleepIntent {
+		byUUID := make(map[string]Instance, len(insts))
+		for i := range insts {
+			byUUID[insts[i].UUID] = insts[i]
+		}
+		ordered := make([]Instance, 0, len(uuids))
+		for _, uuid := range uuids {
+			in, ok := byUUID[uuid]
+			if !ok || !HoldsSleepIntent(&in) {
+				return ErrNotFound
+			}
+			ordered = append(ordered, in)
+		}
+		insts = ordered
+	} else if len(insts) != len(uuids) {
 		return ErrNotFound
 	}
 	return writeSleepIntent(tx, insts, level, mode, held)

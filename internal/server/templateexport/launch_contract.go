@@ -26,6 +26,10 @@ func LaunchedAPIContract(raw json.RawMessage, selected *inferenceapi.Contract) (
 }
 
 func mergeSelectedContractMetadata(dst, selected *inferenceapi.Contract) {
+	if dst.ChatContinuousUsageStats == nil && selected.ChatContinuousUsageStats != nil {
+		v := *selected.ChatContinuousUsageStats
+		dst.ChatContinuousUsageStats = &v
+	}
 	if dst.HealthEndpoint == "" {
 		dst.HealthEndpoint = selected.HealthEndpoint
 	}

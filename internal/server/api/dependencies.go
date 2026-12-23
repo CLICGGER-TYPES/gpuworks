@@ -129,6 +129,13 @@ type NodeDoctor interface {
 	Diagnose(context.Context, string, bool) (diagnostics.DoctorReport, error)
 }
 
+// GatewayState provides the live gateway observations used by the catalog
+// and scheduling overview.
+type GatewayState struct {
+	WakeHeld         func() map[uint]int
+	PlaygroundFilter func() func(*store.Deployment, []store.Instance) []store.Instance
+}
+
 type Deps struct {
 	NodeDoctor NodeDoctor
 
@@ -148,10 +155,8 @@ type Deps struct {
 	Orders *lifecycle.Orders
 
 	// Hub integration.
-	Online func(uuid string) bool
-	// WakeHeld counts the requests the gateway holds for each deployment's
-	// wake right now (the scheduling overview's contention); nil reads none.
-	WakeHeld func() map[uint]int
+	Online   func(uuid string) bool
+	Gateway  GatewayState
 	KickNode func(uuid string)
 	NodeSync NodeSync
 	CallNode func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error)
@@ -373,8 +378,10 @@ type NodeRuntimeHooks interface {
 	ResourceLimitsUnavailable(uuid string) string
 }
 type apiHandlers struct {
-	// A catalog write publishes files, commits their references, then prunes.
-	// Another writer must not collect files between publication and commit.
+	// catalogWrite is the one lock every template library of this server
+	// takes (templateLibrary, inferencecatalog.Library): a catalog write
+	// publishes files, commits their references, then prunes, and another
+	// writer must not collect files between publication and commit.
 	catalogWrite sync.Mutex
 
 	onlineCatalogs sync.Map // known template channel -> *onlineCatalogCache

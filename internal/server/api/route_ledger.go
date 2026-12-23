@@ -241,7 +241,7 @@ var refusalsBeforeWork = map[string]map[string]bool{
 	"POST /api/v1/models/local":                                 {"NODE_RPC_UNAVAILABLE": true, "NODE_SESSION_RECONNECTING": true, "NODE_RECONNECTING": true},
 	"POST /api/v1/models/local/preview":                         {"NODE_RPC_UNAVAILABLE": true, "NODE_SESSION_RECONNECTING": true, "NODE_RECONNECTING": true},
 	"POST /api/v1/models/{id}/copy":                             {"MODEL_SYNC_UNAVAILABLE": true},
-	"DELETE /api/v1/models/{id}/nodes/{uuid}":                   {"NODE_RECONNECTING": true},
+	"DELETE /api/v1/models/{id}/nodes/{uuid}":                   {"NODE_RECONNECTING": true, "NODE_RPC_UNAVAILABLE": true},
 	"POST /api/v1/models/{id}/nodes/{uuid}/sync":                {"MODEL_SYNC_UNAVAILABLE": true},
 	"POST /api/v1/models/{id}/nodes/{uuid}/sync/cancel":         {"MODEL_SYNC_UNAVAILABLE": true},
 	"POST /api/v1/models/{id}/nodes/{uuid}/sync/probe":          {"MODEL_SYNC_UNAVAILABLE": true, "NODE_SESSION_RECONNECTING": true},

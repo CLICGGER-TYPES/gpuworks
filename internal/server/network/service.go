@@ -4,7 +4,9 @@
 // questions core flows have: the network a multi-node group shares, the path a
 // copy between two nodes takes, whether a node may serve, where its serving
 // forwarder listens. It also validates and applies changes to networks,
-// attachments and management-network roles.
+// attachments and management-network roles, and judges, sizes and records the
+// tests of a network between its nodes (Tests), whose stored runs ReadTestRun
+// reads.
 //
 // The catalog of declared networks is read through Catalog. StoreCatalog is
 // every network and attachment in the store; ManagementOnly declares none, so

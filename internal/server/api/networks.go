@@ -169,7 +169,7 @@ func (st networkState) detailByID(id uint) (dto.NetworkDetail, error) {
 // test run, nil when it has none.
 func (st networkState) networkDetail(n store.Network, latest *store.NetworkTestRun) dto.NetworkDetail {
 	nodes := st.nodeByID()
-	out := dto.NetworkDetail{Network: st.networkDTO(n, nodes), Nodes: []dto.NetworkNode{}, Roles: netplan.Roles, Types: netplan.Types, TypeRoles: typeRoles(), TestSupported: networkTestable(n)}
+	out := dto.NetworkDetail{Network: st.networkDTO(n, nodes), Nodes: []dto.NetworkNode{}, Roles: netplan.Roles, Types: netplan.Types, TypeRoles: typeRoles(), TestSupported: network.Network(n).Testable()}
 	out.LatestTest = networkTestDTO(latest, nodes)
 	index := map[uint]int{}
 	for _, r := range st.Resolved {

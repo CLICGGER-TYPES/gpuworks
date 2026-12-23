@@ -567,11 +567,11 @@ a recheck whose result has not changed is not logged again.
 When the account is in a group that has the name of the socket's group but another gid (typically a `docker` group that a directory service such as NIS or LDAP also defines), the notice points it out:
 the socket belongs to the host's own group (for example gid 999), the directory service's group of the same name (for example gid 1002) does not open it, and the account still has to be added to the host's group with `gpasswd`.
 
-**Nodes with an explicitly selected runtime, or Ascend nodes**
+**Nodes with an explicitly selected runtime**
 
-When an explicitly selected runtime (or the runtime on an Ascend node) cannot provide accelerators to containers (`gpu_plugin_missing` / `gpu_runtime_unconfigured`),
+When an explicitly selected runtime requires a vendor container plugin and cannot provide accelerators to containers (`gpu_plugin_missing` / `gpu_runtime_unconfigured`),
 the platform automatically stops scheduling on the node: hover over “Scheduling stopped” in the node list to see the reason, and use the “Runtime plugin” row in node details to identify the missing plugin and copy its installation command.
-If you manually resume scheduling before resolving the cause, the UI warns you about it, and the platform stops scheduling again on the next report;
+If you manually resume scheduling before resolving the cause, the UI warns you about it, and the platform stops scheduling again on the next report. Ascend Docker nodes automatically fall back to plain `--runtime runc` direct device passthrough when `ascend-docker-runtime` is absent or unregistered, so they are not cordoned for a missing plugin.
 
 When the selected runtime did not come up at all (such as a Kubernetes node that cannot reach its API server), the agent reports `runtime_unreachable` or `runtime_setup_failed` and the platform likewise stops scheduling; see [Kubernetes Node Does Not Join or Does Not Come Online](#kubernetes-节点不加入或不上线).
 
@@ -1733,7 +1733,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: da7a6e8eb97d9f08321f8f288b0ec7a45565fdf3f78935fef17ca97deb3abfd5 ### A Card Is Unusable by the Runtime or Fails Driver Initialization -->
 
-<!-- translation-source-sha256: 7ed424a7dc0e75e182ae301342d5f0624b2fd22eefbbb31f4fd7f98887631df7 ### Host Sees the Card but Container Does Not -->
+<!-- translation-source-sha256: c0ba583ad4e8a82e746b99e693378ebaf3d336faaa9cb3c79ef5eeaf13c48fb5 ### Host Sees the Card but Container Does Not -->
 
 <!-- translation-source-sha256: c82ecdd35a71817d12d7d211f000826eb7579542a79020dc17542ddaf09e7e33 ### Card Is Passed Through, Has an Unavailable Vendor Driver, or Is Held by Another Driver -->
 

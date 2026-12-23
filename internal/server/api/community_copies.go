@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -42,7 +43,7 @@ func (a *apiHandlers) changeCommunityCopy(w http.ResponseWriter, r *http.Request
 	op := store.CopyMutation{Account: caller.Account, CopyID: chi.URLParam(r, "id"), Revision: rev, Key: r.Header.Get("Idempotency-Key"), Delete: r.Method == http.MethodDelete}
 	tenant := a.inTenant(r)
 	var result store.CopyResult
-	err = a.updateCatalog(func(change *catalogChange) error {
+	err = a.templateLibrary().Update(func(change *inferencecatalog.Change) error {
 		cached, rel, err := tenant.PrepareCommunityMutation(r.Context(), op)
 		if err != nil {
 			return err
@@ -95,21 +96,6 @@ func (a *apiHandlers) writeCopyError(w http.ResponseWriter, r *http.Request, err
 		writeProductError(w, http.StatusConflict, messages.ErrorCommunityChanged, "copy changed", nil)
 	default:
 		communityError(w, err)
-	}
-}
-
-// Run under the catalog write lock, after commit. Failed cleanup is safe to
-// retry at startup. Neither the weight registry nor its files are involved.
-func (a *apiHandlers) pruneCommunityFiles() {
-	if a.d.CatalogPackages == nil {
-		return
-	}
-	refs, err := a.d.Store.CommunityReceivedDigests()
-	if err == nil {
-		err = a.d.CatalogPackages.PruneReceived(refs)
-	}
-	if err != nil && a.d.Log != nil {
-		a.d.Log.Warn("prune received market files", "error", err)
 	}
 }
 

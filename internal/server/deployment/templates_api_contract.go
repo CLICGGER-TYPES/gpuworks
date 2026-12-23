@@ -2,10 +2,35 @@ package deployment
 
 import (
 	"encoding/json"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func EffectiveTemplateAPIContract(model store.InferenceModel, spec store.InferenceSpecRow) (json.RawMessage, error) {
+	_ = model
+	var explicit *inferenceapi.Contract
+	if raw := strings.TrimSpace(spec.APIContract); raw != "" && raw != "null" {
+		var contract inferenceapi.Contract
+		if err := json.Unmarshal([]byte(raw), &contract); err != nil {
+			return nil, err
+		}
+		explicit = &contract
+	}
+	// A spec with no declared operations intentionally
+	// has no Playground/API operation until the user edits the model config.
+	contract := inferenceapi.Contract{HealthEndpoint: "/health", Operations: []inferenceapi.Operation{}}
+	if explicit != nil {
+		var err error
+		contract, err = inferenceapi.NormalizeContract(*explicit)
+		if err != nil {
+			return nil, err
+		}
+	}
+	encoded, err := json.Marshal(contract)
+	return json.RawMessage(encoded), err
+}
 
 // applyCurrentModelAPIContract makes the model row's editable operations the
 // effective contract for this deployment request. Template specs still supply
@@ -28,6 +53,7 @@ func applyCurrentModelAPIContract(selection *templateSelection, model *store.Mod
 			contract = inferenceapi.WithTemplateUserTurnKwargs(contract, templateContract)
 		}
 		contract.TokenizerRef = templateContract.TokenizerRef
+		contract.ChatContinuousUsageStats = templateContract.ChatContinuousUsageStats
 		// The template's metrics port is a launch fact (the instance reserves
 		// it and the launch states it), so it stays in the snapshot. The rest
 		// of api.metrics is read from the tier's current declaration.

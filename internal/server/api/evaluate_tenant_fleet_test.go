@@ -201,3 +201,54 @@ func TestEvaluateAnswersAnotherTenantsMultiNodeDraftWithItsPreflight(t *testing.
 		t.Errorf("tenant 2's member got\n%s\nwant the admin's\n%s", member, adminRaw)
 	}
 }
+
+func TestEvaluateRankNetworkDetailsArePlatformOnly(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "evaluate_tenant_rank_network"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/rank-network", Revision: "main", Name: "rank-network", WeightBytes: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, uuid := range []string{"rank-a", "rank-b"} {
+		launchConfigNode(t, st, uuid)
+		status := nodeStatusTwoGPUs(uuid, i)
+		status.Network = kunlunRankInventory(i)
+		if err := st.UpdateNodeStatus(uuid, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attachKunlunTestNetwork(t, st, "rank-a", "rank-b")
+	useDefaultImage(t, "vllm", "example/vllm:test")
+	h := &apiHandlers{d: Deps{Store: st}}
+	body := fmt.Sprintf(`{"model_id":%d,"engine":"vllm","nnodes":2,"node_uuids":["rank-a","rank-b"],"placement":{"tp":2}}`, model.ID)
+	ranksFor := func(tenant uint, role string) []map[string]json.RawMessage {
+		t.Helper()
+		answer := evaluateAsCaller(t, h, body, tenant, role)
+		var ranks []map[string]json.RawMessage
+		if err := json.Unmarshal(answer["rank_commands"], &ranks); err != nil || len(ranks) != 2 || string(answer["ok"]) != "true" {
+			t.Fatalf("tenant %d %s: expected two resolved ranks: %s (%v)", tenant, role, answer["rank_commands"], err)
+		}
+		return ranks
+	}
+	platform := ranksFor(uint(store.DefaultTenantID), auth.RoleAdmin)
+	for i, rank := range platform {
+		if string(rank["network_interface"]) != `"rdma0"` || string(rank["rdma_rails"]) != `["mlx5_0:1"]` || string(rank["gpu_indexes"]) != `[0]` {
+			t.Fatalf("platform rank %d: interface=%s rails=%s GPUs=%s", i, rank["network_interface"], rank["rdma_rails"], rank["gpu_indexes"])
+		}
+	}
+	for _, role := range []string{auth.RoleAdmin, "user"} {
+		for i, rank := range ranksFor(2, role) {
+			for _, key := range []string{"network_interface", "rdma_rails"} {
+				if value, exists := rank[key]; exists {
+					t.Errorf("tenant 2 %s rank %d exposes %s=%s", role, i, key, value)
+				}
+			}
+			if string(rank["gpu_indexes"]) != string(platform[i]["gpu_indexes"]) {
+				t.Errorf("tenant 2 %s rank %d GPUs=%s, want %s", role, i, rank["gpu_indexes"], platform[i]["gpu_indexes"])
+			}
+		}
+	}
+}

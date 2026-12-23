@@ -17,7 +17,8 @@ var defaultParser = NewParser(
 	ruleFunc(parseRepository), ruleFunc(parseTransformers),
 	ruleFunc(parseSentenceTransformers), ruleFunc(parseDiffusers),
 	ruleFunc(parseModelScope), ruleFunc(parseWan), ruleFunc(parseMistral),
-	ruleFunc(parseGGUF), ruleFunc(parseStrata), ruleFunc(parseBasalt), ruleFunc(parseQwen4Fast), ruleFunc(parseFlareCore), ruleFunc(parseAdapter), ruleFunc(parseExports),
+	ruleFunc(parseGGUF), ruleFunc(parseStrata), ruleFunc(parseBasalt), ruleFunc(parseQwen4Fast), ruleFunc(parseFlareCore),
+	ruleFunc(parseHalogen), ruleFunc(parseAdapter), ruleFunc(parseExports),
 )
 
 func Parse(ctx context.Context, input Input, files FileView) (Report, error) {

@@ -202,7 +202,7 @@ func TestServingLaunchKeepsOnlyExecutedSettings(t *testing.T) {
 		Env:         map[string]string{"PORT": "31001"},
 		APIContract: json.RawMessage(`{"operations":[{"type":"openai.chat"}]}`),
 	}
-	if err := captureServingLaunch(&in, launch, nil, nil); err != nil {
+	if err := captureServingLaunch(&in, launch, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(in.TemplateEnv) != 0 || len(in.UserEnv) != 1 || in.UserEnv["PORT"] != "${API_PORT}" {
@@ -213,7 +213,7 @@ func TestServingLaunchKeepsOnlyExecutedSettings(t *testing.T) {
 		t.Fatalf("lost metrics or serving operation: %+v", api)
 	}
 	var empty templateexport.Input
-	if err := captureServingLaunch(&empty, proto.ResolvedLaunch{}, nil, &store.Model{}); err != nil || len(empty.Model.Operations) != 0 {
+	if err := captureServingLaunch(&empty, proto.ResolvedLaunch{}, nil, &store.Model{}, nil); err != nil || len(empty.Model.Operations) != 0 {
 		t.Fatalf("inferred an undeclared API: %+v, %v", empty.Model.Operations, err)
 	}
 }

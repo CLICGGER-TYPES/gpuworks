@@ -99,6 +99,7 @@ func uniqueFindings(findings []Finding) []Finding {
 // report, every finding, and the directory's size. It states facts only;
 // whether the directory may be registered is the server's call.
 type DirInspection struct {
+	StorageID uint   `json:"storage_id,omitempty"`
 	Path      string `json:"path"`
 	SizeBytes int64  `json:"size_bytes"`
 	// Revision is the commit a huggingface download left in the directory,

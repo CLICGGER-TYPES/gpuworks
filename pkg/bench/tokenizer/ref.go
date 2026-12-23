@@ -11,6 +11,12 @@ import (
 	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
 
+// ModelFiles lists the vocabulary paths checked on disk and in the weight repository.
+// Keep the two root layouts ahead of tokenizers packaged in a subdirectory.
+func ModelFiles() [3]string {
+	return [3]string{"tokenizer.json", TiktokenFile, "tokenizer/tokenizer.json"}
+}
+
 // LoadRef loads a tokenizer from a local path, an HTTP(S) URL, or a compact
 // repository reference (hf://org/model[@revision], ms://org/model[@revision]).
 // Valid HTTP downloads are reused for up to 24 hours from the OS user cache
@@ -53,12 +59,13 @@ func loadRepoRef(ctx context.Context, ref string) (*Tokenizer, error) {
 	if len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
 		revision = strings.TrimSpace(parts[1])
 	}
-	tok, err := loadHTTP(ctx, modelrepo.ResolveURL(source, repo, revision, "tokenizer.json", ""))
-	if errors.Is(err, errNotFound) {
-		// tiktoken-based models ship their vocabulary instead.
-		if tiktoken, tiktokenErr := loadHTTP(ctx, modelrepo.ResolveURL(source, repo, revision, TiktokenFile, "")); tiktokenErr == nil {
-			return tiktoken, nil
+	var err error
+	for _, name := range ModelFiles() {
+		var tok *Tokenizer
+		tok, err = loadHTTP(ctx, modelrepo.ResolveURL(source, repo, revision, name, ""))
+		if !errors.Is(err, errNotFound) {
+			return tok, err
 		}
 	}
-	return tok, err
+	return nil, err
 }

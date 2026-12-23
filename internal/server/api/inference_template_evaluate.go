@@ -61,28 +61,17 @@ func (a *apiHandlers) evaluateCatalog(raw []byte, overwrite bool) (inferencecata
 			return catalog, err
 		}
 		catalog = decoded
-		if err := a.validateWithComponentModels(&catalog); err != nil {
+		if err := a.templateLibrary().ValidateDocument(&catalog); err != nil {
 			return catalog, err
 		}
 		if catalogRequiresLocalFiles(catalog) && !overwrite {
 			return catalog, productError(ErrorCatalogPackageRequiredForFiles, "catalog assets and documentation require a .gpuworks-catalog.tar.gz package, or overwrite of an existing packaged model", nil)
 		}
 	}
-	if _, err := a.importedStoreModels(catalog); err != nil {
+	if _, err := a.templateLibrary().StoreModels(catalog); err != nil {
 		return catalog, err
 	}
 	return catalog, nil
-}
-
-// catalogInvalid is err as the import answers it: a product error as
-// itself, anything else (the parser's or validator's text) as CATALOG_INVALID,
-// the code the evaluate endpoint gives the same document.
-func catalogInvalid(err error) error {
-	var product *messages.ProductError
-	if errors.As(err, &product) {
-		return err
-	}
-	return wrapProductError(messages.ErrorCatalogInvalid, err.Error(), map[string]any{"detail": err.Error()}, err)
 }
 
 // catalogIssue renders an error the way an error response does: the product

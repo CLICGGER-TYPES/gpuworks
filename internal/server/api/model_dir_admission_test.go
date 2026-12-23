@@ -41,9 +41,8 @@ var (
 	empty                 = modelmetadata.Finding{Check: modelmetadata.CheckEmptyModelDir}
 )
 
-// Strict admits only a complete directory. Force admits everything but what
-// forceRefuses names - an empty directory, an unfinished download - and shows
-// the rest as warnings, a check this build does not know included.
+// Strict admits only a complete directory. Force still refuses directories
+// named by forceRefuses and reports other findings as warnings.
 func TestAdmissionByMode(t *testing.T) {
 	for _, c := range []struct {
 		name           string
@@ -54,6 +53,7 @@ func TestAdmissionByMode(t *testing.T) {
 		{"complete", recognizedReport, nil, true, true},
 		{"complete with an advisory", modelmetadata.Report{Entries: recognizedReport.Entries, Issues: []modelmetadata.Issue{{Code: "unknown_task"}}}, nil, true, true},
 		{"unverified component", unverifiedReport, nil, false, true},
+		{"known component", modelmetadata.Report{Component: true}, nil, false, false},
 		{"nothing recognized", modelmetadata.Report{}, nil, false, true},
 		{"several models", modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: "a"}, {Path: "b"}}}, nil, false, true},
 		{"contract file missing", modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true, Missing: []string{"vae/config.json"}, ContractMissing: []string{"vae/config.json"}}}}, nil, false, true},

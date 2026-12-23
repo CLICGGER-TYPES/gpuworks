@@ -45,10 +45,10 @@ const (
 	ErrorNodeAcceleratorHasInstances            = "NODE_ACCELERATOR_HAS_INSTANCES"
 	ErrorNodeDeleteHasInstances                 = messages.ErrorNodeDeleteHasInstances
 	ErrorNodeInUse                              = messages.ErrorNodeInUse
-	ErrorNodeDeleteCacheBusy                    = "NODE_DELETE_CACHE_BUSY"
-	ErrorNodeDeleteSSHRequired                  = "NODE_DELETE_SSH_REQUIRED"
-	ErrorNodeUninstallUnconfirmed               = "NODE_UNINSTALL_UNCONFIRMED"
-	ErrorNodeDeleteCleanupFailed                = "NODE_DELETE_CLEANUP_FAILED"
+	ErrorNodeDeleteCacheBusy                    = messages.ErrorNodeDeleteCacheBusy
+	ErrorNodeDeleteSSHRequired                  = messages.ErrorNodeDeleteSSHRequired
+	ErrorNodeUninstallUnconfirmed               = messages.ErrorNodeUninstallUnconfirmed
+	ErrorNodeDeleteCleanupFailed                = messages.ErrorNodeDeleteCleanupFailed
 	ErrorAuthNotConfigured                      = "AUTH_NOT_CONFIGURED"
 	ErrorInvalidCredentials                     = "INVALID_CREDENTIALS"
 	ErrorLoginThrottled                         = "LOGIN_THROTTLED"
@@ -212,7 +212,7 @@ const (
 	ErrorTelemetryHeaderValueRequired     = "TELEMETRY_HEADER_VALUE_REQUIRED"
 	ErrorTelemetrySampleRatioInvalid      = "TELEMETRY_SAMPLE_RATIO_INVALID"
 	ErrorTelemetryTraceLinkInvalid        = "TELEMETRY_TRACE_LINK_INVALID"
-	ErrorNetworkNotFound                  = "NETWORK_NOT_FOUND"
+	ErrorNetworkNotFound                  = messages.ErrorNetworkNotFound
 	ErrorNetworkDedicatedUnavailable      = "NETWORK_DEDICATED_UNAVAILABLE"
 	ErrorNetworkNameRequired              = "NETWORK_NAME_REQUIRED"
 	ErrorNetworkNameTaken                 = "NETWORK_NAME_TAKEN"
@@ -241,23 +241,22 @@ const (
 	ErrorComputeNetworkNone               = messages.ErrorComputeNetworkNone
 	ErrorComputeNetworkMixed              = messages.ErrorComputeNetworkMixed
 	ErrorComputeNetworkMismatch           = messages.ErrorComputeNetworkMismatch
-	ErrorNetworkTestUnsupported           = "NETWORK_TEST_UNSUPPORTED"
-	ErrorNetworkTestNodeCount             = "NETWORK_TEST_NODE_COUNT"
-	ErrorNetworkTestNodeInvalid           = "NETWORK_TEST_NODE_INVALID"
-	ErrorNetworkTestScopeInvalid          = "NETWORK_TEST_SCOPE_INVALID"
-	ErrorNetworkTestRunning               = "NETWORK_TEST_RUNNING"
-	ErrorNetworkTestKindInvalid           = "NETWORK_TEST_KIND_INVALID"
-	ErrorNetworkTestPatternInvalid        = "NETWORK_TEST_PATTERN_INVALID"
-	ErrorNetworkTestTooLong               = "NETWORK_TEST_TOO_LONG"
+	ErrorNetworkTestUnsupported           = messages.ErrorNetworkTestUnsupported
+	ErrorNetworkTestNodeCount             = messages.ErrorNetworkTestNodeCount
+	ErrorNetworkTestNodeInvalid           = messages.ErrorNetworkTestNodeInvalid
+	ErrorNetworkTestScopeInvalid          = messages.ErrorNetworkTestScopeInvalid
+	ErrorNetworkTestRunning               = messages.ErrorNetworkTestRunning
+	ErrorNetworkTestKindInvalid           = messages.ErrorNetworkTestKindInvalid
+	ErrorNetworkTestPatternInvalid        = messages.ErrorNetworkTestPatternInvalid
+	ErrorNetworkTestTooLong               = messages.ErrorNetworkTestTooLong
 	ErrorLocalStorageDisabled             = "LOCAL_STORAGE_DISABLED"
 	ErrorLocalModelFieldsRequired         = "LOCAL_MODEL_FIELDS_REQUIRED"
 	ErrorModelPathRequired                = "MODEL_PATH_REQUIRED"
 	ErrorModelFilePathOccupied            = messages.ErrorModelFilePathOccupied
-	ErrorLocalModelMetadataRefresh        = "LOCAL_MODEL_METADATA_REFRESH"
-	ErrorModelMetadataUnavailable         = "MODEL_METADATA_UNAVAILABLE"
-	// ErrorModelMetadataUnreachable: the management node reached none of
-	// {hosts} for {source}; {status} when one answered another error status.
-	ErrorModelMetadataUnreachable          = "MODEL_METADATA_UNREACHABLE"
+	ErrorLocalModelMetadataRefresh        = messages.ErrorLocalModelMetadataRefresh
+	ErrorModelMetadataUnavailable         = messages.ErrorModelMetadataUnavailable
+	// Why a model's source gave no metadata (deployment.ModelSourceNotice).
+	ErrorModelMetadataUnreachable          = messages.ErrorModelMetadataUnreachable
 	ErrorModelMetadataForbidden            = messages.ErrorModelMetadataForbidden
 	ErrorModelSourceUnavailable            = messages.ErrorModelSourceUnavailable
 	ErrorPreflightMinimumNodes             = messages.ErrorPreflightMinimumNodes
@@ -307,7 +306,7 @@ const (
 	ErrorStorageNameInvalid                = "STORAGE_NAME_INVALID"
 	ErrorStorageExportInvalid              = "STORAGE_EXPORT_INVALID"
 	ErrorStorageOptionsInvalid             = "STORAGE_OPTIONS_INVALID"
-	ErrorStorageTypeInvalid                = "STORAGE_TYPE_INVALID"
+	ErrorStorageTypeInvalid                = messages.ErrorStorageTypeInvalid
 	ErrorStoragePathInvalid                = "STORAGE_PATH_INVALID"
 	ErrorStoragePathDenied                 = "STORAGE_PATH_DENIED"
 	ErrorStoragePathRequired               = "STORAGE_PATH_REQUIRED"
@@ -327,13 +326,11 @@ const (
 	// ErrorBenchmarkPriorityClassGateway: a run names a request priority
 	// class but its requests do not go through the gateway (an external
 	// target, a node origin or a single instance), so no class applies.
-	ErrorBenchmarkPriorityClassGateway = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
-	ErrorBenchmarkExternalURLRequired  = "BENCHMARK_EXTERNAL_URL_REQUIRED"
-	ErrorBenchmarkServerActive         = "BENCHMARK_SERVER_ACTIVE"
-	ErrorBenchmarkRunConflict          = "BENCHMARK_RUN_CONFLICT"
-	// ErrorBenchmarkConflictPolicyAmbiguous: a create sent allow_conflict
-	// and a conflict_policy {conflict_policy} other than start.
-	ErrorBenchmarkConflictPolicyAmbiguous = "BENCHMARK_CONFLICT_POLICY_AMBIGUOUS"
+	ErrorBenchmarkPriorityClassGateway    = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
+	ErrorBenchmarkExternalURLRequired     = "BENCHMARK_EXTERNAL_URL_REQUIRED"
+	ErrorBenchmarkServerActive            = "BENCHMARK_SERVER_ACTIVE"
+	ErrorBenchmarkRunConflict             = "BENCHMARK_RUN_CONFLICT"
+	ErrorBenchmarkConflictPolicyAmbiguous = messages.ErrorBenchmarkConflictPolicyAmbiguous
 	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
 	ErrorBenchmarkCancelUnconfirmed       = messages.ErrorBenchmarkCancelUnconfirmed
 	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
@@ -351,15 +348,15 @@ const (
 	ErrorBenchmarkTokenizerNotOnNode            = "BENCHMARK_TOKENIZER_NOT_ON_NODE" // {tokenizer_ref}: a tokenizer the server keeps, for a load a node sends
 	ErrorBenchmarkTargetSnapshotFailed          = "BENCHMARK_TARGET_SNAPSHOT_FAILED"
 	ErrorBenchmarkDatasetRetired                = "BENCHMARK_DATASET_RETIRED"
-	ErrorBenchmarkAgenticInvalid                = "BENCHMARK_AGENTIC_CONFIG_INVALID"
+	ErrorBenchmarkAgenticInvalid                = messages.ErrorBenchmarkAgenticInvalid
 	ErrorBenchmarkAgenticTokenizer              = "BENCHMARK_AGENTIC_TOKENIZER_REQUIRED"
-	ErrorBenchmarkParameterInvalid              = "BENCHMARK_PARAMETER_INVALID"
-	ErrorBenchmarkLoadValueInvalid              = "BENCHMARK_LOAD_VALUE_INVALID"
-	ErrorBenchmarkOpenLoopMode                  = "BENCHMARK_OPEN_LOOP_MODE"
-	ErrorBenchmarkLoadFieldNotApplicable        = "BENCHMARK_LOAD_FIELD_NOT_APPLICABLE"
-	ErrorBenchmarkAgentArrivalUnsupported       = "BENCHMARK_AGENT_ARRIVAL_UNSUPPORTED"
-	ErrorBenchmarkAgentInteractivityUnsupported = "BENCHMARK_AGENT_INTERACTIVITY_UNSUPPORTED"
-	ErrorBenchmarkAgentEvidenceUnsupported      = "BENCHMARK_AGENT_EVIDENCE_UNSUPPORTED"
+	ErrorBenchmarkParameterInvalid              = messages.ErrorBenchmarkParameterInvalid
+	ErrorBenchmarkLoadValueInvalid              = messages.ErrorBenchmarkLoadValueInvalid
+	ErrorBenchmarkOpenLoopMode                  = messages.ErrorBenchmarkOpenLoopMode
+	ErrorBenchmarkLoadFieldNotApplicable        = messages.ErrorBenchmarkLoadFieldNotApplicable
+	ErrorBenchmarkAgentArrivalUnsupported       = messages.ErrorBenchmarkAgentArrivalUnsupported
+	ErrorBenchmarkAgentInteractivityUnsupported = messages.ErrorBenchmarkAgentInteractivityUnsupported
+	ErrorBenchmarkAgentEvidenceUnsupported      = messages.ErrorBenchmarkAgentEvidenceUnsupported
 	ErrorSettingJSONInvalid                     = messages.ErrorSettingJSONInvalid
 	ErrorCommunityCatalogSchemaInvalid          = "COMMUNITY_CATALOG_SCHEMA_INVALID"
 	ErrorNetworkRewriteInvalid                  = "NETWORK_REWRITE_INVALID"

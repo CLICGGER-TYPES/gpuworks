@@ -56,6 +56,9 @@ type ResidencySwitches = activitymodel.ResidencySwitches
 // ResidencyDeployment is what the timeline names a deployment by.
 type ResidencyDeployment = activitymodel.ResidencyDeployment
 
+// SharingFigures is what a row of the sharing stats counts for a deployment.
+type SharingFigures = activitymodel.SharingFigures
+
 // ResidencyDeployments names the deployments by id, including ones deleted
 // since (their name is kept for the usage reports); a deployment that is
 // neither has no entry.

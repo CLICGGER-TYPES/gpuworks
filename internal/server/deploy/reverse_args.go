@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+
+	enginenames "gpuworks.ai/gpuworks/internal/engines"
 )
 
 // ReverseArgs separates an already-tokenized engine argv into dictionary values
@@ -136,7 +139,21 @@ type flagEntry struct {
 	on   bool
 }
 
+// Flag spellings come from the static dialect dictionaries. Callers only
+// read this index; registry-dependent selectors have no flag of their own.
+var dialectFlagIndexes = sync.OnceValue(func() map[string]map[string][]flagEntry {
+	indexes := make(map[string]map[string][]flagEntry)
+	for _, engine := range enginenames.DialectNames() {
+		indexes[engine] = buildFlagIndex(engine)
+	}
+	return indexes
+})
+
 func flagIndex(engine string) map[string][]flagEntry {
+	return dialectFlagIndexes()[engine]
+}
+
+func buildFlagIndex(engine string) map[string][]flagEntry {
 	params := engineParams(engine)
 	index := make(map[string][]flagEntry, len(params)*2)
 	for _, spec := range params {

@@ -132,10 +132,22 @@ func (r *evaluateState) resolveEdited(id uint) bool {
 	if id == 0 {
 		return true
 	}
-	_, err := r.s.d.Store.InTenant(r.out.tenant).Deployment(id)
+	tenant := r.s.d.Store.InTenant(r.out.tenant)
+	dep, err := tenant.Deployment(id)
 	switch {
 	case err == nil:
 		r.excludeDeployment = id
+		if r.req.Placement != nil && len(r.req.Placement.GPUs) > 0 {
+			var reqs map[string][]string
+			if dep.NNodes <= 1 {
+				reqs, err = tenant.DeploymentRequirements(id)
+				if err != nil {
+					r.out.err = internal(err)
+					return false
+				}
+			}
+			PreservePlanPin(dep, reqs, r.req)
+		}
 	case errors.Is(err, store.ErrNotFound):
 	default:
 		r.out.err = internal(err)
@@ -293,7 +305,7 @@ func (r *evaluateState) finish() bool {
 	// memory-limited draft can get fewer cards than it states. The same
 	// preflight here makes what the create would refuse a blocking error.
 	if r.errs.empty() {
-		if r.errs.add("", r.s.evaluateLaunchPreflight(r.eng, r.req, r.preflightSelection, r.targetVendor, r.profileNode, r.rankNodes, &r.resp, r.base, r.rankVariables, r.servedName)) {
+		if r.errs.add("", r.s.evaluateLaunchPreflight(r.ctx, r.eng, r.req, r.preflightSelection, r.targetVendor, r.profileNode, r.rankNodes, &r.resp, r.base, r.rankVariables, r.servedName)) {
 			r.writeFieldErrors()
 			return false
 		}

@@ -210,7 +210,7 @@ func TestTemplateExportSnapshotSurvivesSourceDeletion(t *testing.T) {
 	if _, err := f.packages.Load(row.PackageDigest); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _, err := f.handler.snapshotTemplateExport(httptest.NewRequest("GET", "/", nil), fullTemplateID, "", "")
+	snapshot, err := f.handler.templateLibrary().Snapshot(fullTemplateID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestTemplateExportSnapshotSurvivesSourceDeletion(t *testing.T) {
 	if _, err := f.packages.Load(row.PackageDigest); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected the unreferenced package to be pruned: %v", err)
 	}
-	data, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files)
+	data, err := snapshot.Archive()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,12 +291,12 @@ func TestCatalogChangeDiscardsOnlyNewUnreferencedPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _, err := f.handler.snapshotTemplateExport(httptest.NewRequest("GET", "/", nil), fullTemplateID, "", "")
+	snapshot, err := f.handler.templateLibrary().Snapshot(fullTemplateID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot.files["models/"+fullTemplateID+"/"+fullReadmeEN] = []byte("Conflicting update\n")
-	data, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files)
+	snapshot.Files["models/"+fullTemplateID+"/"+fullReadmeEN] = []byte("Conflicting update\n")
+	data, err := snapshot.Archive()
 	if err != nil {
 		t.Fatal(err)
 	}

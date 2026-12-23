@@ -1,5 +1,9 @@
 # Step3 Vl 10b
 
+## NVIDIA SGLang sampling
+
+The NVIDIA BF16 and FP8 profiles use OpenAI sampling defaults. When omitted, `top_k` defaults to `-1`. Requests may supply `-1` or a positive integer.
+
 ## GPUWorks benchmark results
 
 ### 910B (A2) · BF16 (`bf16-sglang-ascend-d02b6a67`) · 910B4 × 1 (32.0 GiB per device)

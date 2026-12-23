@@ -80,14 +80,14 @@ func TestTaskTargetReadsTheExplicitFields(t *testing.T) {
 	}
 }
 
-// The model.write stream header carries one path of either kind.
-func TestHeaderTargetTellsTheKindsApart(t *testing.T) {
+// Shared path decoding preserves the caller’s absolute or relative path.
+func TestSinglePathTargetTellsTheKindsApart(t *testing.T) {
 	abs := filepath.Join(t.TempDir(), "own", "copy")
-	if got := headerTarget(abs); got != (storageTarget{Abs: abs}) {
-		t.Errorf("absolute header = %+v", got)
+	if got := singlePathTarget(abs); got != (storageTarget{Abs: abs}) {
+		t.Errorf("absolute target = %+v", got)
 	}
-	if got := headerTarget("Qwen/Qwen3-8B"); got != (storageTarget{Rel: "Qwen/Qwen3-8B"}) {
-		t.Errorf("relative header = %+v", got)
+	if got := singlePathTarget("Qwen/Qwen3-8B"); got != (storageTarget{Rel: "Qwen/Qwen3-8B"}) {
+		t.Errorf("relative target = %+v", got)
 	}
 }
 

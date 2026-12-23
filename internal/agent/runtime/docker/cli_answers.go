@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/agent/runtime"
 )
 
 // The docker CLI reports a missing image, container or object only in its
@@ -82,4 +84,30 @@ func firstLine(stderr string, err error) string {
 		return line
 	}
 	return err.Error()
+}
+
+// cliRuntimeClassLaunchFailed reports whether a failed `docker run --runtime
+// <class>` was caused by the requested non-plain OCI runtime itself (unknown
+// runtime name, missing runtime binary/config, or a failing OCI prestart/
+// createRuntime hook) rather than an ordinary container entrypoint failure.
+func cliRuntimeClassLaunchFailed(runtimeClass string, err error) bool {
+	class := strings.ToLower(strings.TrimSpace(runtimeClass))
+	if err == nil || class == "" || class == runtime.PlainRuntimeClass {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"unknown or invalid runtime name",
+		"error running hook",
+		"prestart hook",
+		"createruntime",
+		class + "-docker-runtime",
+		class + "-docker-hook",
+		class + "-container-runtime",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
 }

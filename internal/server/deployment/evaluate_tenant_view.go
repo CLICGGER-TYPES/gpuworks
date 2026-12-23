@@ -265,6 +265,7 @@ func tenantEvaluateView(resp *dto.EvaluateResponse) {
 		rank := &resp.RankCommands[i]
 		hide := launchHider(addresses, rank.RankAddress, leader)
 		rank.RankAddress, rank.DockerArgs = "", nil
+		rank.NetworkInterface, rank.RDMARails = "", nil
 		rank.Mounts = tenantMounts(rank.Mounts)
 		hideLaunch(hide, rank.Entrypoint, rank.Argv, rank.Command, rank.PreStartArgv)
 		rank.PreStartScript = hide(rank.PreStartScript)

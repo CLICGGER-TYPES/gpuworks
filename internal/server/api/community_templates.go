@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -56,19 +57,12 @@ func (a *apiHandlers) communityPlans(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) cancelCommunityStage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	a.catalogWrite.Lock()
-	defer a.catalogWrite.Unlock()
-	if err := a.inTenant(r).CancelCommunityStage(r.Context(), a.deploymentCaller(r).Account, chi.URLParam(r, "id")); err != nil {
+	err := a.templateLibrary().Update(func(*inferencecatalog.Change) error {
+		return a.inTenant(r).CancelCommunityStage(r.Context(), a.deploymentCaller(r).Account, chi.URLParam(r, "id"))
+	})
+	if err != nil {
 		communityError(w, err)
 		return
-	}
-	if a.d.CatalogPackages != nil {
-		if refs, err := a.d.Store.CommunityReceivedDigests(); err == nil {
-			if err := a.d.CatalogPackages.PruneReceived(refs); err != nil && a.d.Log != nil {
-				a.d.Log.Warn("defer cleanup of deployment originals", "error", err)
-			}
-		}
-		a.pruneUnreferencedCatalogPackages()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

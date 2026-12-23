@@ -1,6 +1,7 @@
 import { cloneElement, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Breadcrumb, Button, Select, Space, Tag, Tooltip, Typography, message } from "antd";
 import { FileOutlined, FolderOutlined, FolderAddOutlined, LinkOutlined, UploadOutlined } from "@ant-design/icons";
+import { Button as ActionButton } from "../../components/ui/button";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import EmptyState from "../../components/EmptyState";
@@ -9,9 +10,11 @@ import { formatBytes } from "../../format";
 import { formatTime } from "../../i18n/datetime";
 import { storageErrorText, storageStateLabel } from "../../storageDisplay";
 import {
-  joinStorageRel, storageRelParent, storageTypeInfo, type Storage, type StorageFileItem,
+  joinStorageRel, storageRelParent, storageTypeInfo, type Storage, type StorageDirectoryModelAction, type StorageFileItem, type StorageModelFile,
 } from "../../storageTypes";
 import StorageBrowseActions, { WithReason } from "./StorageBrowseActions";
+import { RegisterModal } from "../models/RegisterModelModal";
+import StorageFileActions from "./StorageFileActions";
 import StorageNameDialog from "./StorageNameDialog";
 import StorageUploadDialog from "./StorageUploadDialog";
 import { dirReadonlyReason, pathSteps } from "./storageBrowse";
@@ -23,9 +26,10 @@ interface Listing {
   next?: string;
   writable: boolean;
   node?: string;
+  modelAction?: StorageDirectoryModelAction;
 }
 
-type Dialog = { kind: "upload" } | { kind: "mkdir" } | { kind: "rename"; item: StorageFileItem } | null;
+type Dialog = { kind: "upload" } | { kind: "mkdir" } | { kind: "register"; node: string; path: string; storageId: number } | { kind: "rename"; item: StorageFileItem } | null;
 
 /**
  * Browse a storage's files (ADR 0053): a local storage on the node chosen
@@ -35,7 +39,7 @@ type Dialog = { kind: "upload" } | { kind: "mkdir" } | { kind: "rename"; item: S
  * is not. The page mounts it only while the tab is open, so leaving the tab
  * cancels a running upload.
  */
-export default function StorageBrowseTab({ storage }: { storage: Storage }) {
+export default function StorageBrowseTab({ storage, files, onManage }: { storage: Storage; files: StorageModelFile[] | null; onManage: () => void }) {
   const { t } = useTranslation("storage");
   const shared = storageTypeInfo(storage.type).shared;
   const nodeChoices = useMemo(() => (shared ? [] : storage.nodes.all ?? []), [shared, storage.nodes.all]);
@@ -59,7 +63,7 @@ export default function StorageBrowseTab({ storage }: { storage: Storage }) {
     api.storageFiles(storage.id, { node, path: dir }, abort.signal).then(
       (page) => {
         if (abort.signal.aborted) return;
-        setListing({ key, items: page.items ?? [], next: page.next_cursor || undefined, writable: page.writable, node: page.node_uuid });
+        setListing({ key, items: page.items ?? [], next: page.next_cursor || undefined, writable: page.writable, node: page.node_uuid, modelAction: page.model_action });
         setLoading(false);
       },
       (e: unknown) => {
@@ -85,7 +89,7 @@ export default function StorageBrowseTab({ storage }: { storage: Storage }) {
     try {
       const page = await api.storageFiles(storage.id, { node, path: dir, cursor: current.next });
       setListing((was) => (was && was.key === current.key
-        ? { ...was, items: [...was.items, ...(page.items ?? [])], next: page.next_cursor || undefined, writable: page.writable }
+        ? { ...was, items: [...was.items, ...(page.items ?? [])], next: page.next_cursor || undefined, writable: page.writable, modelAction: page.model_action }
         : was));
     } catch (e) {
       message.error(storageErrorText(t, e));
@@ -128,6 +132,17 @@ export default function StorageBrowseTab({ storage }: { storage: Storage }) {
     );
   }
 
+  const { file_id: fileID, register_path: registerPath } = current?.modelAction ?? {};
+  const registered = fileID === undefined ? undefined : files?.find((file) => file.id === fileID);
+  let modelAction;
+  if (current && (shared || (fileID !== undefined && !registered))) {
+    modelAction = <ActionButton variant="secondary" size="sm" onClick={onManage}>{t("browse.manageFiles")}</ActionButton>;
+  } else if (registered && files) {
+    modelAction = <StorageFileActions storage={storage} file={registered} files={files} onChanged={onManage} />;
+  } else if (current?.node && registerPath) {
+    const register = { kind: "register" as const, node: current.node, path: registerPath, storageId: storage.id };
+    modelAction = <ActionButton variant="secondary" size="sm" onClick={() => setDialog(register)}>{t("browse.registerDirectory")}</ActionButton>;
+  }
   const dirReason = current ? dirReadonlyReason(storage, dir, current.writable) : null;
   const dirReasonText = dirReason ? t(`browse.readonly.${dirReason}`) : null;
   const readerName = shared && current?.node ? (storage.nodes.all ?? []).find((n) => n.node_uuid === current.node)?.node_name ?? current.node : null;
@@ -204,6 +219,7 @@ export default function StorageBrowseTab({ storage }: { storage: Storage }) {
         toolbar={
           <Space wrap size={8}>
             {nodeSelect}
+            {modelAction}
             {gate(uploadButton)}
             {gate(mkdirButton)}
             {dirReasonText && <Typography.Text type="secondary">{dirReasonText}</Typography.Text>}
@@ -219,6 +235,7 @@ export default function StorageBrowseTab({ storage }: { storage: Storage }) {
       )}
       {/* A read-only place already says where one can write, next to its disabled buttons. */}
       {!dirReasonText && <Typography.Text type="secondary">{t("browse.writableAreas")}</Typography.Text>}
+      {dialog?.kind === "register" && <RegisterModal open localDirectory={dialog} onClose={() => setDialog(null)} onDone={() => { setDialog(null); onManage(); }} />}
       {dialog?.kind === "upload" && (
         <StorageUploadDialog
           storageId={storage.id}

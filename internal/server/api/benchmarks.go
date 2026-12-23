@@ -132,16 +132,16 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if !validateName(w, req.Name) {
 		return
 	}
-	policy, err := benchmarkConflictPolicy(req.ConflictPolicy, req.AllowConflict)
+	policy, err := benchexec.ConflictPolicy(req.ConflictPolicy, req.AllowConflict)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeBenchmarkErr(w, err)
 		return
 	}
 	if req.TargetKind == "" {
 		req.TargetKind = "external"
 	}
 	if req.TargetKind != "external" && req.TargetKind != "instance" {
-		writeErr(w, 400, benchmarkParameterError("target_kind", fmt.Sprintf("unknown benchmark target_kind %q", req.TargetKind)))
+		writeBenchmarkErr(w, benchexec.InvalidParameter("target_kind", fmt.Sprintf("unknown benchmark target_kind %q", req.TargetKind)))
 		return
 	}
 	if req.Mode == "" {
@@ -154,9 +154,9 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if len(req.Dataset) == 0 {
 		req.Dataset = json.RawMessage(fmt.Sprintf(`{"kind":"random","input_tokens":%d,"output_tokens":%d}`, benchmeta.DefaultInputTokens, benchmeta.DefaultOutputTokens))
 	}
-	datasetConfig, err := validateBenchmarkDataset(req.Dataset)
+	datasetConfig, err := benchexec.CheckDataset(req.Dataset)
 	if err != nil {
-		writeProductError(w, 400, ErrorBenchmarkAgenticInvalid, "invalid benchmark dataset config", map[string]any{"detail": err.Error()})
+		writeBenchmarkErr(w, err)
 		return
 	}
 	if datasetConfig.Kind == "agenttrace" {
@@ -164,7 +164,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.DetailCapMB < 0 {
-		writeErr(w, 400, benchmarkParameterError("detail_cap_mb", "detail_cap_mb cannot be negative"))
+		writeBenchmarkErr(w, benchexec.InvalidParameter("detail_cap_mb", "detail_cap_mb cannot be negative"))
 		return
 	}
 	if req.DetailCapMB == 0 {
@@ -177,13 +177,13 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if len(req.Search) == 0 {
 		req.Search = json.RawMessage(`{"concurrency":1}`)
 	}
-	if err := validateBenchmarkLoad(req.Mode, req.Search, datasetConfig); err != nil {
-		writeErr(w, 400, err)
+	if err := benchexec.CheckLoad(req.Mode, req.Search, datasetConfig); err != nil {
+		writeBenchmarkErr(w, err)
 		return
 	}
-	req.Search = benchmarkSearchLengths(req.Search, datasetConfig)
+	req.Search = benchexec.SearchWithLengths(req.Search, datasetConfig)
 	if req.TargetKind == "external" && strings.TrimSpace(req.Model) == "" {
-		writeErr(w, 400, benchmarkParameterError("model", "external target model required"))
+		writeBenchmarkErr(w, benchexec.InvalidParameter("model", "external target model required"))
 		return
 	}
 	instanceUUID := ""
@@ -269,9 +269,9 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Dataset, _ = json.Marshal(datasetConfig)
 	}
-	loadWarnings, err := a.benchmarkLoadSupport(req.LoadOrigin, req.Search)
+	loadWarnings, err := benchexec.CheckLoadSupport(a.d.NodeCaps, req.LoadOrigin, req.Search)
 	if err != nil {
-		writeErr(w, 400, err)
+		writeBenchmarkErr(w, err)
 		return
 	}
 	targetSnapshot, err := benchexec.TargetSnapshot(ctxSnapshotReader{ctx: r.Context(), st: a.d.Store}, benchexec.SnapshotInput{
@@ -485,20 +485,4 @@ func (a *apiHandlers) importBenchmarkTokenizer(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"tokenizer_ref": benchrun.ArtifactTokenizerRef(name), "name": name})
-}
-
-// tokenizerRefForModel names the repository a benchmark can download this
-// model's tokenizer from. Only the two repository APIs can serve one by
-// repository id; a plain HTTP directory and a node-local path have no such
-// reference, so they leave it empty and the caller falls back to an uploaded
-// tokenizer or to none.
-func tokenizerRefForModel(model *store.Model) string {
-	if model == nil {
-		return ""
-	}
-	scheme := map[string]string{"huggingface": "hf", "modelscope": "ms"}[model.Source]
-	if scheme == "" || strings.TrimSpace(model.SourceID) == "" {
-		return ""
-	}
-	return scheme + "://" + model.SourceID
 }

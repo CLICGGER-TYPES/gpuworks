@@ -97,7 +97,14 @@ export interface DeploymentRuntimeNode {
   instances: number;
 }
 
+export interface GPUSelection {
+  indexes?: number[];
+  editable: boolean;
+  cloneable: boolean;
+}
+
 export interface Deployment {
+  gpu_selection?: GPUSelection;
   warnings?: ProductWarning[];
   operations?: Array<
     Pick<
@@ -275,6 +282,7 @@ export type UnitsPlacementMode = "auto" | "manual";
 // Each argument source lists the dictionary keys of flags it keeps whole,
 // such as vLLM's --speculative-config, so the form can preserve them.
 export interface DeploymentDraft {
+  gpu_selection?: GPUSelection;
   deployment: Record<string, unknown>;
   revision: string;
   locked: string[];
@@ -377,12 +385,14 @@ export interface DeploymentCandidates {
 // in rank order. It carries no TP/PP of its own - the role's tp/pp cover the
 // whole unit.
 export interface DeploymentPdFollower {
+  selected_gpus?: number[];
   node_uuid: string;
   node_name?: string;
   gpus?: number[];
 }
 
 export interface DeploymentPdUnit {
+  selected_gpus?: number[];
   node_uuid: string;
   node_name?: string;
   gpus?: number[];

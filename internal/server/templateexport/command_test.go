@@ -150,7 +150,7 @@ func TestBuildKeepsTheSourceSpecsOwnManualCommandAndPlacement(t *testing.T) {
 		Weights:        inferencecatalog.Weights{Quantization: "bf16", Sources: []inferencecatalog.WeightSource{{Provider: "huggingface", RepoID: "allenai/OLMo-2-0425-1B-Instruct", Revision: commit}}},
 		GPUs:           inferencecatalog.GPUSelector{Vendor: "nvidia"},
 		PreStartScript: "pip install extra",
-		Placement:      &inferencecatalog.Placement{Language: "starlark", Resolver: resolver},
+		Placement:      &inferencecatalog.Placement{Language: "starlark", Resolver: resolver, DockerBridge: true},
 	}
 	template.Specs = []inferencecatalog.InferenceSpec{source}
 	in := customInput()
@@ -184,8 +184,13 @@ func TestBuildKeepsTheSourceSpecsOwnManualCommandAndPlacement(t *testing.T) {
 	if err != nil || result.Reason != "" || !reflect.DeepEqual(result.Variables, map[string]any{"TP_SIZE": int64(4), "SP_DEGREE": int64(1)}) {
 		t.Fatalf("pinned resolver on the tested cards = %+v %v, want the source resolver's variables", result, err)
 	}
-	if _, err := inferencecatalog.ParseYAML([]byte(out.YAML)); err != nil {
-		t.Fatalf("yaml does not import: %v", err)
+	imported, err := inferencecatalog.ParseYAML([]byte(out.YAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := imported.Models[0].Specs[0].Placement
+	if saved == nil || !saved.DockerBridge || saved.Resolver != spec.Placement.Resolver || source.Placement.Resolver != resolver {
+		t.Fatalf("edited command changed the network policy or the source resolver: saved placement %+v", saved)
 	}
 }
 

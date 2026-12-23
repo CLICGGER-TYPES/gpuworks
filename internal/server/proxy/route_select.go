@@ -494,6 +494,37 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *plane.Deployment, insts 
 	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, affinity: affinity}, nil, false
 }
 
+// distributedLeaderReadiness checks that the leader's generation can serve as
+// a whole. Rows from before rank metadata use every running follower of the
+// deployment. The caller decides how sleeping leaders are presented.
+func distributedLeaderReadiness(instances []plane.Instance, nodes int, online func(uint) bool) func(*plane.Instance) bool {
+	incomplete := groupsIncomplete(instances)
+	var followers []*plane.Instance
+	for i := range instances {
+		in := &instances[i]
+		if in.Headless && in.State == proto.InstRunning {
+			followers = append(followers, in)
+		}
+	}
+	return func(leader *plane.Instance) bool {
+		if leader.State != proto.InstRunning || leader.Headless || leader.APIPort <= 0 ||
+			incomplete[leader.UUID] || !online(leader.NodeID) {
+			return false
+		}
+		legacy := leader.NNodes <= 1 && leader.DistGroup == ""
+		ranks := 0
+		for _, follower := range followers {
+			if legacy || sameGeneration(*follower, *leader) {
+				if !online(follower.NodeID) {
+					return false
+				}
+				ranks++
+			}
+		}
+		return !legacy || ranks >= nodes-1
+	}
+}
+
 // refuseAsleep is the refusal of a request for dep because its replicas
 // sleep (or drain to sleep), and records for holdForWake whether a request
 // wakes it (wakes: a sleeper of it wakes on request, planning.RequestWakes,

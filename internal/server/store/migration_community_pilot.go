@@ -52,25 +52,37 @@ func repairCommunityPilot(db *gorm.DB) error {
 	})
 }
 
-// Earlier marketplace builds used 331–333 before upstream assigned 331 and
-// 332. Move only a known prefix, highest first because 333 overlaps. Keep the
-// original timestamps and apply both upstream steps in the same transaction.
+// Earlier marketplace builds used 331–333 or 333–336. Move only a known
+// prefix, highest first because the ranges overlap. Keep the original
+// timestamps and apply the missing upstream steps in the same transaction.
 func relocateCommunityMigrations(db *gorm.DB, steps []migration) error {
-	if len(steps) < 2 || steps[1].Version != 332 || steps[1].Name != "manual_command_port_variable" {
-		return fmt.Errorf("missing upstream port migration")
+	if len(steps) == 0 || (steps[0].Version != 331 && steps[0].Version != 333) {
+		return fmt.Errorf("unexpected community migration start")
+	}
+	first := steps[0].Version
+	upstream := []string{"image_pd_ipc", "manual_command_port_variable", "retired_cache_dispositions", "shared_model_removal_target"}
+	pending := upstream[first-331:]
+	for i, name := range pending {
+		if i >= len(steps) || steps[i].Version != first+i || steps[i].Name != name {
+			return fmt.Errorf("missing upstream migration %d (%s)", first+i, name)
+		}
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var rows []SchemaMigration
-		if err := tx.Where("version >= ?", 331).Order("version").Find(&rows).Error; err != nil {
+		if err := tx.Where("version >= ?", first).Order("version").Find(&rows).Error; err != nil {
 			return err
 		}
 		names := []string{communityCatalogMarker, "community_release_bindings", "community_release_pins"}
-		if len(rows) == 0 || len(rows) > len(names) || len(steps) < 2+len(rows) {
-			return fmt.Errorf("unexpected migration history after community_catalog at 331")
+		if first == 333 {
+			names = append(names, "inference_clone_model_key")
+		}
+		targets := steps[len(pending):]
+		if len(rows) == 0 || len(rows) > len(names) || len(targets) < len(rows) {
+			return fmt.Errorf("unexpected migration history after community_catalog at %d", first)
 		}
 		for i, row := range rows {
-			target := steps[i+2]
-			if row.Version != 331+i || row.Name != names[i] || target.Version != 333+i || target.Name != row.Name {
+			target := targets[i]
+			if row.Version != first+i || row.Name != names[i] || target.Version != 335+i || target.Name != row.Name {
 				return fmt.Errorf("unexpected community migration %d (%s)", row.Version, row.Name)
 			}
 		}
@@ -80,7 +92,7 @@ func relocateCommunityMigrations(db *gorm.DB, steps []migration) error {
 		for i := len(rows) - 1; i >= 0; i-- {
 			row := rows[i]
 			result := tx.Model(&SchemaMigration{}).Where("version = ? AND name = ?", row.Version, row.Name).
-				Update("version", steps[i+2].Version)
+				Update("version", targets[i].Version)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -88,7 +100,7 @@ func relocateCommunityMigrations(db *gorm.DB, steps []migration) error {
 				return fmt.Errorf("lost community marker %d", row.Version)
 			}
 		}
-		for _, step := range steps[:2] {
+		for _, step := range steps[:len(pending)] {
 			if err := applyMigrationInTx(tx, step); err != nil {
 				return fmt.Errorf("migration %d (%s): %w", step.Version, step.Name, err)
 			}
@@ -104,8 +116,11 @@ func checkPilotSchema(tx *gorm.DB, steps int) error {
 	} else if tx.Migrator().HasTable("community_release_digests") {
 		return fmt.Errorf("community digest table without a pilot binding marker")
 	}
-	if steps == 3 {
+	if steps >= 3 {
 		schema = append(schema, communityPinSchema()...)
+	}
+	if steps >= 4 && (!tx.Migrator().HasColumn(&InferenceModel{}, "CloneModelKey") || !tx.Migrator().HasIndex(&InferenceModel{}, "CloneModelKey")) {
+		return fmt.Errorf("missing pilot clone model key column or index")
 	}
 	// SQLite stores the original DDL without IF NOT EXISTS. Require the full
 	// column, constraint and index definitions from the pilot, not just names.

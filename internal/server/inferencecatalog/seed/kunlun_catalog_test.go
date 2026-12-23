@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,11 +119,14 @@ func TestImportableP800PackageMatchesImageLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg := archive.Package
-	if len(pkg.Catalog.Models) != 2 {
+	if len(pkg.Catalog.Models) != 1 || pkg.Catalog.Models[0].ModelID != "qwen/qwen3-0.6b" {
 		t.Fatalf("models = %d", len(pkg.Catalog.Models))
 	}
 	for _, model := range pkg.Catalog.Models {
 		for _, spec := range model.Specs {
+			if model.ModelID == "qwen/qwen3-0.6b" {
+				checkKunlunSmallQwenLaunch(t, spec)
+			}
 			matched := chipmatch.Evaluate(chipmatch.ReportedGPU(accelerator.NormalizeGPUName("Kunlunxin P800 PCIe"), "kunlunxin", "KL3", ""), chipmatch.Predicate{Vendor: spec.GPUs.Vendor, Name: spec.GPUs.Name})
 			if !matched.Matched {
 				t.Fatalf("%s does not match normalized P800 name: %+v", model.ModelID, matched)
@@ -153,14 +157,19 @@ func TestBuiltinKunlunQwenProfiles(t *testing.T) {
 	}
 	want := map[string]string{"qwen/qwen3-0.6b": "Qwen/Qwen3-0.6B", "qwen/qwen3.8-27b": "Qwen/Qwen3.8-27B"}
 	seen := map[string]bool{}
+	const twoNode = "bf16-vllm-kunlun-p800-xre502146-two-node"
+	const singleTP8 = "bf16-vllm-kunlun-p800-single-node-tp8"
 	for _, model := range catalog.Models {
 		for _, spec := range model.Specs {
 			if spec.GPUs.Vendor != accelerator.VendorKunlunxin {
 				continue
 			}
+			if !slices.Contains(spec.Args, "--enable-prefix-caching") || slices.Contains(spec.Args, "--no-enable-prefix-caching") {
+				t.Errorf("%s/%s: expected prefix caching enabled", model.ModelID, spec.Name)
+			}
 			repo, ok := want[model.ModelID]
 			if !ok || seen[model.ModelID] {
-				t.Fatalf("unexpected or duplicate built-in Kunlun model %s", model.ModelID)
+				t.Fatalf("unexpected or duplicate built-in Kunlun profile %s/%s", model.ModelID, spec.Name)
 			}
 			seen[model.ModelID] = true
 			if spec.Image != "gpuworks/gpuworks-runner:xre5.0.21.46-vllm0.25.1-r1" || spec.Weights.Quantization != "bf16" || len(spec.Weights.Sources) == 0 || spec.Weights.Sources[0].RepoID != repo {
@@ -200,10 +209,65 @@ func TestBuiltinKunlunQwenProfiles(t *testing.T) {
 			if !providers["huggingface"] || !providers["modelscope"] {
 				t.Fatalf("%s missing provider: %v", model.ModelID, providers)
 			}
-
 		}
 	}
-	if len(seen) != len(want) {
+	if !seen["qwen/qwen3-0.6b"] || !seen["qwen/qwen3.8-27b"] {
 		t.Fatalf("built-in Kunlun profiles = %v", seen)
+	}
+	// Unverified public r1 multi-card/two-node profiles stay in the opt-in
+	// kunlun-p800-qwen-parallel package until live hardware inference passes.
+	pkg, err := inferencecatalog.LoadPackageDirectory("../../../../build/inference-templates/kunlun-p800-qwen-parallel/catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	optIn := map[string]bool{}
+	for _, model := range pkg.Catalog.Models {
+		if model.ModelID != "qwen/qwen3.8-27b" {
+			continue
+		}
+		for _, spec := range model.Specs {
+			switch spec.Name {
+			case twoNode:
+				optIn[twoNode] = true
+				checkKunlunTwoNodeProfile(t, spec)
+			case singleTP8:
+				optIn[singleTP8] = true
+				for _, gpu := range []placement.GPU{
+					{NNodes: 2, Count: 4, TensorParallel: 8, MinMemoryGiB: 96},
+					{Count: 8, TensorParallel: 8, MinMemoryGiB: 64},
+					{Count: 8, TensorParallel: 4, DataParallel: 2, MinMemoryGiB: 96},
+				} {
+					got, err := placement.Resolve(t.Context(), spec.Placement.Resolver, gpu)
+					if err != nil || got.Reason == "" {
+						t.Errorf("expected topology rejection for %+v: %+v, %v", gpu, got, err)
+					}
+				}
+			}
+		}
+	}
+	if !optIn[twoNode] || !optIn[singleTP8] {
+		t.Fatalf("opt-in Kunlun parallel profiles = %v", optIn)
+	}
+}
+
+func checkKunlunTwoNodeProfile(t *testing.T, spec inferencecatalog.InferenceSpec) {
+	t.Helper()
+	for _, arg := range spec.Args {
+		switch arg {
+		case "--max-model-len", "--max-num-seqs", "--max-num-batched-tokens":
+			t.Errorf("general two-node profile fixes %s", arg)
+		}
+	}
+	for _, tc := range []struct {
+		nodes, cards, tp, pp int
+		want                 bool
+	}{
+		{2, 1, 2, 1, true}, {2, 1, 1, 2, true}, {2, 2, 4, 1, true}, {2, 2, 2, 2, true},
+		{1, 1, 1, 1, false}, {2, 2, 1, 4, false}, {2, 4, 8, 1, false},
+	} {
+		got, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{NNodes: tc.nodes, Count: tc.cards, TensorParallel: tc.tp, PipelineParallel: tc.pp, MinMemoryGiB: 96})
+		if err != nil || (got.Reason == "") != tc.want {
+			t.Errorf("placement %+v: %+v, %v", tc, got, err)
+		}
 	}
 }

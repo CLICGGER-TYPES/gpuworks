@@ -24,7 +24,18 @@ import (
 // that predates the call is asked to upgrade: registration decides from the
 // findings only that call returns.
 func (a *apiHandlers) inspectModelDir(ctx context.Context, nodeUUID, dir string, storageID uint) (modelmetadata.DirInspection, error) {
+	return a.inspectDir(ctx, nodeUUID, dir, storageID, false)
+}
+
+func (a *apiHandlers) inspectLocalModelDir(ctx context.Context, nodeUUID, dir string, storageID uint) (modelmetadata.DirInspection, error) {
+	return a.inspectDir(ctx, nodeUUID, dir, storageID, true)
+}
+
+func (a *apiHandlers) inspectDir(ctx context.Context, nodeUUID, dir string, storageID uint, localRegistration bool) (modelmetadata.DirInspection, error) {
 	params := map[string]any{"path": dir}
+	if localRegistration {
+		params["local_registration"] = true
+	}
 	if storageID != 0 {
 		params["storage_id"] = storageID
 	}
@@ -32,12 +43,18 @@ func (a *apiHandlers) inspectModelDir(ctx context.Context, nodeUUID, dir string,
 	if errors.Is(err, proto.ErrRPCUnknownMethod) {
 		return modelmetadata.DirInspection{}, messages.WrapProductError(messages.ErrorAgentUpgradeRequired, "upgrade the agent on this node to inspect a model directory", nil, err)
 	}
+	if localRegistration && errors.Is(err, &proto.RPCError{Code: proto.ErrorModelFileSharedMount}) {
+		return modelmetadata.DirInspection{}, messages.NewProductError(messages.ErrorModelFileSharedMount, "use the shared storage to manage this directory", nil)
+	}
 	if err != nil {
 		return modelmetadata.DirInspection{}, err
 	}
 	var out modelmetadata.DirInspection
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return modelmetadata.DirInspection{}, fmt.Errorf("decode model directory inspection: %w", err)
+	}
+	if localRegistration && storageID != 0 && out.StorageID != storageID {
+		return modelmetadata.DirInspection{}, messages.NewProductError(messages.ErrorAgentUpgradeRequired, "upgrade the agent to verify this model in the selected storage", nil)
 	}
 	if out.Path == "" {
 		out.Path = dir
@@ -76,6 +93,8 @@ var forceRefuses = map[string]bool{
 	// A leftover .part is the operator's to delete, a live download's to
 	// finish; registering past it would adopt half-written files.
 	modelmetadata.CheckUnfinishedDownload: true,
+	// A known component is owned by another model in this directory tree.
+	modelmetadata.CheckModelComponent: true,
 }
 
 // admitModelDir decides whether an inspected directory may be registered in

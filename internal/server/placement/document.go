@@ -60,22 +60,51 @@ type Role struct {
 // headless rank on its own node, in rank order. The leader is what the
 // gateway and the other role talk to.
 type Unit struct {
-	NodeUUID   string `json:"node_uuid"`
-	GPUIndexes []int  `json:"gpus,omitempty"`
-	Followers  []Rank `json:"followers,omitempty"`
+	NodeUUID         string `json:"node_uuid"`
+	GPUIndexes       []int  `json:"gpus,omitempty"`
+	EchoedGPUIndexes []int  `json:"gpu_indexes,omitempty"`
+	Followers        []Rank `json:"followers,omitempty"`
 }
 
 // Rank is one follower rank of a multi-node unit.
 type Rank struct {
-	NodeUUID   string `json:"node_uuid"`
-	GPUIndexes []int  `json:"gpus,omitempty"`
+	NodeUUID         string `json:"node_uuid"`
+	GPUIndexes       []int  `json:"gpus,omitempty"`
+	EchoedGPUIndexes []int  `json:"gpu_indexes,omitempty"`
+}
+
+// ReplicaPins returns the cards an ordinary replica rank is pinned to.
+// Usable cards chosen by the operator take precedence over an echoed
+// plan. The second result records whether the pins were chosen directly.
+func (r Rank) ReplicaPins() (indexes []int, operatorChose bool) {
+	if cards := StoredCardIndexes(r.GPUIndexes); len(cards) > 0 {
+		return cards, true
+	}
+	return StoredCardIndexes(r.EchoedGPUIndexes), false
+}
+
+// StoredCardIndexes copies a stored card list, keeping the first valid
+// occurrence of each index. A missing list stays nil.
+func StoredCardIndexes(indexes []int) []int {
+	if indexes == nil {
+		return nil
+	}
+	cards := make([]int, 0, len(indexes))
+	seen := make(map[int]bool, len(indexes))
+	for _, index := range indexes {
+		if index >= 0 && !seen[index] {
+			seen[index] = true
+			cards = append(cards, index)
+		}
+	}
+	return cards
 }
 
 // Ranks is the unit's ranks in rank order: the leader (rank 0) and then its
 // followers. A single-node unit has one.
 func (u Unit) Ranks() []Rank {
 	out := make([]Rank, 0, 1+len(u.Followers))
-	out = append(out, Rank{NodeUUID: u.NodeUUID, GPUIndexes: u.GPUIndexes})
+	out = append(out, Rank{NodeUUID: u.NodeUUID, GPUIndexes: u.GPUIndexes, EchoedGPUIndexes: u.EchoedGPUIndexes})
 	return append(out, u.Followers...)
 }
 
@@ -147,10 +176,12 @@ func cloneUnits(units []Unit) []Unit {
 	out := make([]Unit, len(units))
 	for i, unit := range units {
 		unit.GPUIndexes = cloneInts(unit.GPUIndexes)
+		unit.EchoedGPUIndexes = cloneInts(unit.EchoedGPUIndexes)
 		if unit.Followers != nil {
 			followers := make([]Rank, len(unit.Followers))
 			for j, rank := range unit.Followers {
 				rank.GPUIndexes = cloneInts(rank.GPUIndexes)
+				rank.EchoedGPUIndexes = cloneInts(rank.EchoedGPUIndexes)
 				followers[j] = rank
 			}
 			unit.Followers = followers

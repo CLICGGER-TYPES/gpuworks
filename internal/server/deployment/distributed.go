@@ -60,6 +60,11 @@ func (s *Service) prepareDistributedTemplateRequest(ctx context.Context, req *dt
 			if err != nil {
 				return nil, nil, err
 			}
+			if len(placement.GPUIndexes) > 0 {
+				if err := planning.CardsOnNode(placement, withGPUs); err != nil {
+					return nil, nil, err
+				}
+			}
 			nodes[i] = withGPUs
 		}
 	}

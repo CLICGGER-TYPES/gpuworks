@@ -43,8 +43,8 @@ func newOverviewRig(t *testing.T) *overviewRig {
 	rig := &overviewRig{scheduleRig: base, offline: map[string]bool{"gpu-b": true}, held: map[uint]int{}}
 	deps := Deps{
 		Store: base.st, Bus: base.st.Bus, AuthSigner: nil, SchedulingActivity: replayActivity{base.st},
-		Online:   func(uuid string) bool { return !rig.offline[uuid] },
-		WakeHeld: func() map[uint]int { return rig.held },
+		Online:  func(uuid string) bool { return !rig.offline[uuid] },
+		Gateway: GatewayState{WakeHeld: func() map[uint]int { return rig.held }},
 	}
 	signer, err := auth.NewTokenSigner("overview-test-secret", time.Hour)
 	if err != nil {
@@ -434,32 +434,6 @@ func TestSchedulingTimelineSharingStats(t *testing.T) {
 	// Without sharing a node is still required.
 	if rec = rig.do(rig.session, http.MethodGet, "/api/v1/scheduling/timeline", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("no node and no sharing = %d", rec.Code)
-	}
-}
-
-// The fleet's sharing stats are read once per window and kept for a while.
-func TestSharingStatsAreKeptPerWindow(t *testing.T) {
-	rig := newOverviewRig(t)
-	a := rig.handlers
-	now := time.Now().UTC()
-	six, _ := windowOf(sharingWindows, "6h")
-	quarter, _ := windowOf(sharingWindows, "15m")
-	for i := 0; i < 5; i++ {
-		if _, err := a.cachedSharingTimeline(t.Context(), now, six); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := a.cachedSharingTimeline(t.Context(), now, quarter); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.overview.sharing.reads.Load(); got != 2 {
-		t.Fatalf("6 requests over two windows read %d times, want 2", got)
-	}
-	entry := a.overview.sharing.byKey["6h"]
-	entry.at = entry.at.Add(-sharingTTL)
-	a.overview.sharing.byKey["6h"] = entry
-	if _, err := a.cachedSharingTimeline(t.Context(), now, six); err != nil || a.overview.sharing.reads.Load() != 3 {
-		t.Fatalf("an old entry was not read again: %v", err)
 	}
 }
 

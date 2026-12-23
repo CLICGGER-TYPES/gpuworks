@@ -143,11 +143,15 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   const { t, i18n } = useTranslation("deploy");
   const [form] = Form.useForm();
   const watchOptions = { form, preserve: true } as const;
-  const [deployMode, setDeployMode] = useState<"quick" | "expert">("quick");
   const navigate = useNavigate();
   const location = useLocation();
   const { queryTemplateID, querySpecName, querySpecSource, queryModelID, queryFocus } =
     useMemo(() => deploymentQuery(location.search), [location.search]);
+  const editGPUs = opened?.mode === "edit" && queryFocus.includes("gpu_indexes");
+  const [deployMode, setDeployMode] = useState<"quick" | "expert">(editGPUs ? "expert" : "quick");
+  useEffect(() => {
+    if (editGPUs) setDeployMode("expert");
+  }, [editGPUs, location.key]);
   // The form of a deployment's draft starts from the draft (a clone starts
   // from a copy with its own names); the dictionary keys the deployment leaves
   // unstated are filled in once the engine profile is known.
@@ -167,12 +171,13 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
         replicas: 1,
       };
     }
-    const values = draftToFormValues(opened.draft.deployment);
+    const values = draftToFormValues(opened.draft.deployment, undefined, [], opened.draft, opened.mode === "from");
     // A multi-node or PD draft reads as the operator's placement; the
     // deployment itself says when the platform places it.
     if (opened.deployment?.placement_mode === "auto" && values.units_placement)
       values.units_placement = "auto";
-    return opened.mode === "from" ? cloneIdentity(values) : values;
+    if (opened.mode === "edit") return values;
+    return cloneIdentity(values);
   });
   const touchedRef = useRef(false);
   // The form never lists the fleet: what the online nodes carry comes from
@@ -310,7 +315,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     selectedModel,
     nodes: knownList,
     ready: draftReady,
-    focus: queryFocus,
+    focus: editGPUs && deployMode !== "expert" ? [] : queryFocus,
     onSaved: () => navigate(`/deployments?deployment=${opened?.id}`),
   });
   bodyOfRef.current = editMode.bodyOf;
@@ -514,6 +519,8 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
                 </>
               ) : (
                 <DeployExpertTabs
+                  key={editGPUs ? location.key : undefined}
+                  initialTab={editGPUs ? "resource" : undefined}
                   engineProfile={engineProfile}
                   startTimeoutDefaultSec={startTimeoutDefaultSec}
                   templateShmBytes={selectedTemplateSpec?.spec.shm_bytes}
