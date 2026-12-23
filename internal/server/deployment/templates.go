@@ -179,7 +179,7 @@ func (s *Service) resolveTemplateComponentModels(selection *templateSelection, f
 }
 
 func (s *Service) applyTemplateDefaults(req *dto.DeployRequest, hardware templateHardware) (templateSelection, error) {
-	selection := templateSelection{previewWeights: s.review != nil, NodeID: hardware.NodeID, StoragePins: store.StoragePins(req.NodeRequirements), WeightRanks: max(req.NNodes, 1)}
+	selection := templateSelection{previewWeights: s.target.Managed(), NodeID: hardware.NodeID, StoragePins: store.StoragePins(req.NodeRequirements), WeightRanks: max(req.NNodes, 1)}
 	if req.TemplateID == 0 {
 		return selection, nil
 	}

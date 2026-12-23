@@ -818,6 +818,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `community_retire.go` `deleteCommunityReleasesTx`（c）检查所有租户的授权、私有来源和部署引用，仅回收已无引用的市场版本。
 - `community_retire.go` `deleteEmptyCommunityModels`（c）回收空模型前检查所有租户的部署引用，保留仍有引用的模型。
 - `tenant_store_community_stage.go` `PruneCommunityStages`（c）按到期时间清扫各租户失效的仅部署授权。
+- `tenant_store_managed_deployments.go` `ManagedDeploymentsAcrossTenants`（c）：按部署各自的租户核对私有派生记录，标出运行市场版本的部署。部署列表的共享快照跨租户构建，一次查询覆盖全部行。
 - `tenant_store_private_catalog.go` `visibleModels`（c）：平台目录按操作者排除其他所有者或租户的私有模板。
 - `instance_delete.go` `deleteInstancesTx`（c）：按集合删除实例的行与它们的模型读取（ADR 0138 决定 1）。
 - `instance_gpu_binding.go` `realignInstanceGPUs`（c）：节点上报卡后按卡的身份重排它上面所有实例的卡号。

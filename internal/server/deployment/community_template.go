@@ -54,8 +54,10 @@ func (s *Service) forTemplate(ctx context.Context, caller Caller, req *dto.Deplo
 	return scoped, nil
 }
 
+// verifiedSpecID is the one spec a managed request may select: the reviewed
+// one of a create, the pinned one of an edit; 0 for any other request.
 func (s *Service) verifiedSpecID() uint {
-	if s.review == nil {
+	if !s.target.Managed() {
 		return 0
 	}
 	return s.target.Model.Specs[0].ID
