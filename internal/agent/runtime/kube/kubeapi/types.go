@@ -176,6 +176,35 @@ type EmptyDir struct {
 type SecurityContext struct {
 	Privileged   *bool         `json:"privileged,omitempty"`
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
+	// AllowPrivilegeEscalation false sets no_new_privs. The API server refuses
+	// it beside Privileged, and the documentation beside CAP_SYS_ADMIN.
+	AllowPrivilegeEscalation *bool           `json:"allowPrivilegeEscalation,omitempty"`
+	SeccompProfile           *SeccompProfile `json:"seccompProfile,omitempty"`
+	// AppArmorProfile is read since Kubernetes 1.30; an older API server drops
+	// it and reads an annotation.
+	AppArmorProfile *AppArmorProfile `json:"appArmorProfile,omitempty"`
+	SELinuxOptions  *SELinuxOptions  `json:"seLinuxOptions,omitempty"`
+}
+
+// SeccompProfile is the system call filter: RuntimeDefault or Unconfined.
+type SeccompProfile struct {
+	Type string `json:"type"`
+}
+
+// AppArmorProfile is Unconfined, or Localhost with the name of a profile
+// loaded on the node.
+type AppArmorProfile struct {
+	Type             string `json:"type"`
+	LocalhostProfile string `json:"localhostProfile,omitempty"`
+}
+
+// SELinuxOptions are the parts of the container's SELinux label that differ
+// from the runtime's own; a node without SELinux ignores them.
+type SELinuxOptions struct {
+	User  string `json:"user,omitempty"`
+	Role  string `json:"role,omitempty"`
+	Type  string `json:"type,omitempty"`
+	Level string `json:"level,omitempty"`
 }
 
 // Capabilities adds Linux capabilities.

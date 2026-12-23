@@ -88,7 +88,7 @@ func (s *Service) evaluate(ctx context.Context, out *evaluation, evaluateReq dto
 	// Field-attributable validation failures are collected instead of refusing
 	// the request: evaluation is the interactive endpoint, and the form keeps
 	// the draft while it shows each error beside its control. Create refuses.
-	r := &evaluateState{s: s, ctx: ctx, out: out, req: &evaluateReq.DeployRequest, errs: &evaluateFieldErrors{},
+	r := &evaluateState{s: s, ctx: ctx, out: out, req: &evaluateReq.DeployRequest, errs: &evaluateFieldErrors{tenant: out.tenant},
 		editing: evaluateReq.DeploymentID != 0, statedVendor: evaluateReq.TargetVendor}
 	for _, step := range []func() bool{
 		func() bool { return r.resolveEdited(evaluateReq.DeploymentID) },

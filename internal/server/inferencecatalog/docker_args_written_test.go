@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // packageWithDockerArgs is packageFixture with its spec's docker_args.
@@ -70,4 +71,71 @@ func TestAStoredPackageWithAnOptionInsideARowStaysReadable(t *testing.T) {
 	if fetched, err := PackageDigest(archive.FS); err != nil || fetched != digest {
 		t.Fatalf("fetched digest = %s, %v; want %s", fetched, err, digest)
 	}
+}
+
+// Importing and checking a template refuse an argument that is neither an
+// option nor the value of one, and a package stored with one stays readable.
+func TestImportRefusesADockerArgThatIsNoOption(t *testing.T) {
+	stored := packageWithDockerArgs(t, "--ulimit", "stack=67108864", "tool")
+	var packed bytes.Buffer
+	if err := PackPackage(&packed, stored); err != nil {
+		t.Fatal(err)
+	}
+	document := flatFixture()
+	document.Models[0].Specs[0].DockerArgs = []string{"--"}
+	yaml, err := MarshalYAML(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string][]byte{"package": packed.Bytes(), "document": yaml} {
+		library := newLibraryFake(t).library()
+		_, _, err := library.readDocument(raw)
+		var refusal *messages.ProductError
+		if !errors.As(err, &refusal) || refusal.Code() != "DOCKER_ARG_NOT_AN_OPTION" {
+			t.Errorf("%s: %v, want DOCKER_ARG_NOT_AN_OPTION", name, err)
+		}
+	}
+	digest, err := PackageDigest(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := ReadPackageArchive(bytes.NewReader(packed.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetched, err := PackageDigest(archive.FS); err != nil || fetched != digest {
+		t.Fatalf("fetched digest = %s, %v; want %s", fetched, err, digest)
+	}
+}
+
+// A spec chosen from an online channel and a cloned template are written as a
+// user's own, so they are judged like an import although what they come from
+// was read as stored. Nothing is written for a refused one.
+func TestOnlineImportAndCloneRefuseADockerArgThatIsNoOption(t *testing.T) {
+	const args = `["--init tool"]`
+	wantRefused := func(t *testing.T, f *libraryFake, err error) {
+		t.Helper()
+		var refusal *messages.ProductError
+		if !errors.As(err, &refusal) || refusal.Code() != "DOCKER_ARG_NOT_AN_OPTION" || refusal.Params()["argument"] != "tool" || KindOf(err) != KindInvalid {
+			t.Errorf("err = %v (kind %d), want DOCKER_ARG_NOT_AN_OPTION of kind %d", err, KindOf(err), KindInvalid)
+		}
+		if f.written != nil || f.put != nil {
+			t.Errorf("wrote %+v, package %v", f.written, f.put)
+		}
+	}
+	t.Run("online", func(t *testing.T) {
+		f := newLibraryFake(t)
+		_, err := f.library().ImportOnline(OnlineSpec{Rows: []store.InferenceModel{{ModelID: "acme/online", Specs: []store.InferenceSpecRow{{Name: "fast", DockerArgs: args}}}},
+			Files: fstest.MapFS{}, Channel: "nightly", Version: "v1"}, true)
+		wantRefused(t, f, err)
+	})
+	t.Run("clone", func(t *testing.T) {
+		f := newLibraryFake(t)
+		f.rows[tunedID].Specs[0].DockerArgs = args
+		created, err := f.library().Clone(CloneRequest{SourceModelID: tunedID})
+		wantRefused(t, f, err)
+		if created != nil {
+			t.Errorf("created %+v", created)
+		}
+	})
 }

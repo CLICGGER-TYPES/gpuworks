@@ -135,3 +135,26 @@ Kubernetes 上的厂商由 `accelerator.RunsOnKube` 决定，加入 AMD 与昆�
 验证：NVIDIA 仍是 HAMi 2.11 真机核对过的形态；海光、昇腾、昆仑芯 vXPU 与 AMD 的夹具照 HAMi 与插件源码里的格式写（每个夹具注明版本），没有上真机。第 4 条的物理核对就是为此设的：编号假设在某个现场不成立时，借卡失败并说明原因，而不是两边用同一张卡。
 
 后果：没有新增持久化事实，agent 与 server 之间的消息不变；agent 多一次在占位容器里的 exec（经节点 containerd，与对实例容器的 exec 相同，不需要新的 RBAC）。第 7 条里“昇腾的 HAMi 只按 HAMi 文档的形态用夹具验证过”由本条取代：此前的夹具认错了登记注解与卡名。
+
+## 修订（2026-12-24）：`--ulimit` 与 `--security-opt` 不再让 Pod 变成特权
+
+此前驱动用特权 Pod 表达 `--ulimit` 与 `--security-opt`，因为 Pod 没有 ulimit，`memlock=-1` 靠它生效。现在只给选项要的那一项，`--privileged=false` 也按它的值读：
+
+| docker 选项 | Pod 里的写法 |
+|---|---|
+| `--privileged` | `privileged: true`；值为 `false`（含 `0`、`f` 等 docker 认的写法）时不写 |
+| `--ulimit memlock=…`，不限或高于 64 KiB | 加能力 `IPC_LOCK` |
+| `--security-opt seccomp=unconfined`、`seccomp=builtin` | `seccompProfile.type` 为 `Unconfined`、`RuntimeDefault` |
+| `--security-opt no-new-privileges` | `allowPrivilegeEscalation: false` |
+| `--security-opt apparmor=unconfined`、`apparmor=<名字>` | `appArmorProfile` 的 `Unconfined`、`Localhost` 加名字（只在节点已加载该配置时写）；`docker-default` 不写，Pod 默认就是运行时自己的配置 |
+| `--security-opt label=user:`/`role:`/`type:`/`level:` | `seLinuxOptions` 的同名字段；`label=disable` 是 `type: spc_t` |
+
+- **为什么 `IPC_LOCK` 够用。** 平台给 `memlock_unlimited` 加 `--ulimit memlock=-1:-1`，给主机 RDMA 加 `--device /dev/infiniband`、`--ulimit memlock=-1` 和 `--cap-add IPC_LOCK`。内核对有 `IPC_LOCK` 的进程不计锁定内存的上限，`mlock`、RDMA 内存注册和 io_uring 都是这样；特权 Pod 的 ulimit 同样是节点容器运行时的那一份，当时起作用的也是这个能力。用非 root 用户运行的镜像在两种写法下都拿不到这个能力。
+- **RDMA 实例仍是特权。** `/dev/infiniband` 不在 agent 的 device plugin 里，原因是第 5 条的设备，不是 ulimit，本修订不改。
+- **没有对应写法的不拒绝，去掉并在 agent 日志里写明。** 本驱动的规则是拒绝，但这些选项今天都能启动，拒绝会让已有部署停下。包括：其他 ulimit（`nofile`、`stack` 等）用节点容器运行时的上限，和以前的特权 Pod 相同；有限的 `memlock` 不能按数值限制，高于 64 KiB 的给 `IPC_LOCK`，不高于的用节点的上限，写了多次时和 docker 一样以最后一次为准；seccomp 配置文件在 docker 所在的节点上，Pod 只能引用 kubelet 目录里的，按 `Unconfined` 运行；`systempaths=unconfined` 需要用户命名空间，与主机网络不能同用；特权、`SYS_ADMIN` 或 `ALL` 能力的容器不能同时写 `allowPrivilegeEscalation: false`，写了 `no-new-privileges` 也不生效。
+- **指名的 AppArmor 配置只在节点已加载它时写。** 节点没有启用 AppArmor 或没有加载这个配置时，写了它 Pod 会被 kubelet 或 containerd 拒绝，而以前的特权 Pod 忽略这个选项、照常启动。所以 agent 启动实例前看节点：AppArmor 已启用、装有 `apparmor_parser`、内核的配置列表里有这个名字，才写 `Localhost`；否则去掉，实例按 Pod 的默认约束启动，日志里写明。
+- **老集群。** `appArmorProfile` 从 Kubernetes 1.30 起才有，更早的 API server 会丢掉它，所以同时写注解 `container.apparmor.security.beta.kubernetes.io/engine`；新版本要求两者一致，一致时都接受。
+- **SELinux。** 特权 Pod 不受 SELinux 隔离。节点对容器启用 SELinux 时，不再特权的实例和其他实例一样以默认的容器类型运行；需要不隔离的写 `label=disable`。
+- **设备。** 不再特权的实例和其他实例一样，只经 device plugin 或 NVIDIA 运行时拿到自己的卡，看不到节点上的其他设备。靠这条捷径用到没有写出来的设备或能力的部署，要自己写 `--device`、`--cap-add`。带 `--ulimit` 或 `--security-opt`、而 `--device` 的值驱动读不懂（如 CDI 设备名）或节点的卡设备列不出来时，Pod 仍是特权并在日志里写明，因为这样的部署一直能启动；不带这两个选项时照旧拒绝。
+- 内置模板里用到的这类选项只有 `seccomp=unconfined` 与 `memlock_unlimited`，都有对应写法。server 的规则不变（ADR 0129 决策 9）。
+- 以上写法对照 Kubernetes 的 security context、seccomp、AppArmor 文档与 1.34 的 API 校验核对，没有在真机上验证。

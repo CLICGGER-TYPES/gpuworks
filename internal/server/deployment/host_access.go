@@ -73,6 +73,16 @@ func (s *Service) ContainerHostAccess(tenant store.TenantID, overrides deploy.Co
 	return refused, warnings, nil
 }
 
+// DockerArgErrorFor is a refusal of a deployment's own docker args as an
+// account of tenant reads it: outside the default tenant an argument that is
+// no option keeps the code of decision 9 (deploy.TenantDockerArgError).
+func DockerArgErrorFor(tenant store.TenantID, err error) error {
+	if tenant == store.DefaultTenantID {
+		return err
+	}
+	return deploy.TenantDockerArgError(err)
+}
+
 // CheckContainerHostAccess is ContainerHostAccess for a write: the first
 // refusal, or the error that kept the setting from being read. Create and
 // edit call it with the request's own overrides, clone with the original's.
@@ -91,11 +101,12 @@ func (s *Service) CheckContainerHostAccess(tenant store.TenantID, overrides depl
 // the original's container overrides as they are stored, so nothing is kept. An
 // option the platform manages is refused too, and so is a shared memory size
 // beside a template's --ipc=host: a launch does not judge either when the
-// option is written after another one in the same row.
+// option is written after another one in the same row. So is an argument that
+// is no option, which a launch never judges.
 func (s *Service) CheckClonedHostAccess(tenant store.TenantID, original *store.Deployment) error {
 	overrides := planning.LaunchSourceFromDeployment(original).Overrides
 	if err := deploy.ValidateDockerArgs(overrides.DockerArgs, overrides.ShmBytes); err != nil {
-		return invalid(err)
+		return invalid(DockerArgErrorFor(tenant, err))
 	}
 	if overrides.ShmBytes > 0 {
 		template, err := planning.DeploymentTemplate(original)

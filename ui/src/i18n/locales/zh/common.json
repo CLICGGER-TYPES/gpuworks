@@ -248,6 +248,7 @@
     "MOUNT_VOLUME_TENANT_REFUSED": "卷 {{volume}} 按名字由节点上的所有容器共用，本租户的部署不能挂载。请去掉这一行，或改为挂载已注册的模型。",
     "ENV_HOST_ACCESS_TENANT_REFUSED": "{{key}} 会把授予的卡之外的节点设备交给容器，本租户的部署不能使用。请去掉这一项。",
     "ENV_PLATFORM_OWNED_REFUSED": "{{key}} 会让容器运行时改变节点或挂载的内容，只能由平台设置。请去掉这一项。",
+    "DOCKER_ARG_NOT_AN_OPTION": "{{arg}} 不能写在 Docker 参数里：“{{argument}}”既不是选项，也不是选项的值。请去掉它；如果它是某个选项的值，用 = 写在该选项后面。",
     "DOCKER_ARG_PLATFORM_MANAGED": "{{arg}} 不能写在 Docker 参数里：{{option}} 由平台设置（容器名称与生命周期、网络与端口、调度分配的 GPU）。",
     "DOCKER_ARG_USE_SHM_FIELD": "{{arg}} 不能写在 Docker 参数里，请在「共享内存（/dev/shm）」中设置大小。",
     "DOCKER_ARG_USE_ENV_FIELD": "{{arg}} 不能写在 Docker 参数里，请在「环境变量」中添加。",

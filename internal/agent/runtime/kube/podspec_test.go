@@ -16,7 +16,7 @@ func TestTranslateDockerArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.Env["NVIDIA_VISIBLE_DEVICES"] != "1,3" || tr.Env["A"] != "b" || tr.RuntimeClass != "nvidia" || !tr.HostIPC || !tr.Privileged ||
+	if tr.Env["NVIDIA_VISIBLE_DEVICES"] != "1,3" || tr.Env["A"] != "b" || tr.RuntimeClass != "nvidia" || !tr.HostIPC || tr.Privileged ||
 		len(tr.CapAdd) != 1 || tr.CapAdd[0] != "IPC_LOCK" || tr.ShmBytes != 8<<30 || len(tr.Groups) != 1 || tr.Groups[0] != 44 ||
 		!slices.Equal(tr.Devices, []string{"/dev/infiniband"}) {
 		t.Fatalf("translation = %+v", tr)
@@ -29,6 +29,38 @@ func TestTranslateDockerArgs(t *testing.T) {
 		if _, err := translateDockerArgs(bad); err == nil {
 			t.Fatalf("translateDockerArgs(%q) accepted", bad)
 		}
+	}
+}
+
+// TestOptionsThatMakeAPodPrivileged pins that --privileged is the only option
+// that does by itself; a device node the pod cannot be handed is the driver's
+// decision (Run).
+func TestOptionsThatMakeAPodPrivileged(t *testing.T) {
+	values := map[string]string{"--gpus": "all", "--device": "/dev/x", "--runtime": "nvidia", "--ipc": "private", "--pid": "host",
+		"--ulimit": "nofile=65536", "--cap-add": "CHOWN", "--shm-size": "1g", "--security-opt": "no-new-privileges", "--network": "host",
+		"--net": "host", "--group-add": "44", "-e": "A=b", "--env": "A=b", "-v": "/a:/b", "--volume": "/a:/b"}
+	args := map[string][]string{"--privileged": {"--privileged"}}
+	for option := range dockerOptionsWithValues {
+		value, ok := values[option]
+		if !ok {
+			t.Fatalf("%s: give this test a value for it", option)
+		}
+		args[option] = []string{option, value}
+	}
+	var privileged []string
+	for option, dockerArgs := range args {
+		pod, err := instancePod(runtime.WorkloadSpec{Name: "x", Image: "img", DockerArgs: dockerArgs},
+			podOptions{NodeName: "n", DeviceRequests: map[string]string{"example.com/x": "1"}})
+		if err != nil {
+			t.Fatalf("%s: %v", option, err)
+		}
+		if sc := pod.Spec.Containers[0].SecurityContext; sc != nil && sc.Privileged != nil && *sc.Privileged {
+			privileged = append(privileged, option)
+		}
+	}
+	slices.Sort(privileged)
+	if want := []string{"--privileged"}; !slices.Equal(privileged, want) {
+		t.Fatalf("options that make a pod privileged = %v, want %v", privileged, want)
 	}
 }
 

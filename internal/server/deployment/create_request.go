@@ -60,7 +60,7 @@ func (c *createState) checkRequest() error {
 	// distributed parallelism calculation, and check host access (ADR 0129).
 	overrides, err := RequestContainerOverrides(c.req.ContainerOverrides)
 	if err != nil {
-		return invalid(err)
+		return invalid(DockerArgErrorFor(c.caller.Tenant, err))
 	}
 	if err := c.s.CheckContainerHostAccess(c.caller.Tenant, overrides, nil); err != nil {
 		return err

@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"strconv"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -32,6 +33,9 @@ const (
 	// --memory-reservation), which the deployment's and the template spec's
 	// container limit fields state (ADR 0121).
 	ErrorDockerArgUseResourceField = "DOCKER_ARG_USE_RESOURCE_FIELD"
+	// ErrorDockerArgNotAnOption reports an argument that is neither an option
+	// nor the value of one, "--" included.
+	ErrorDockerArgNotAnOption = "DOCKER_ARG_NOT_AN_OPTION"
 	// ErrorShmSizeWithHostIPC reports a shared memory size together with
 	// --ipc=host: the container then uses the host's /dev/shm and the size
 	// would have no effect.
@@ -97,8 +101,10 @@ func ValidateDockerArgs(args []string, shmBytes int64) error {
 
 // DockerArgErrors answers every docker arg ValidateDockerArgs refuses, in
 // argument order, so a form shows all of them at once instead of one per
-// correction. It judges the arguments the launch runs (launchedDockerArgs);
-// each error names the row as written.
+// correction: the options the platform manages, a shared memory size beside
+// the host's IPC namespace, and the arguments that are neither an option nor
+// the value of one. It judges the arguments the launch runs
+// (launchedDockerArgs); each error names the row as written.
 func DockerArgErrors(args []string, shmBytes int64) []error {
 	var errs []error
 	for _, refusal := range dockerArgRefusals(args, shmBytes) {
@@ -109,8 +115,9 @@ func DockerArgErrors(args []string, shmBytes int64) []error {
 
 // ValidateStoredDockerArgs is ValidateDockerArgs for a launch and for reading
 // a stored template: only an option that begins its row, with an unquoted
-// value, is judged. Rows stored before the checks read the rest of a row still
-// launch (ADR 0129 decision 6); every write goes through ValidateDockerArgs.
+// value, is judged. Rows stored before the checks read the rest of a row, or
+// before they judged an argument that is no option, still launch (ADR 0129
+// decision 6); every write goes through ValidateDockerArgs.
 func ValidateStoredDockerArgs(args []string, shmBytes int64) error {
 	for _, refusal := range dockerArgRefusals(args, shmBytes) {
 		if !refusal.late {
@@ -122,7 +129,7 @@ func ValidateStoredDockerArgs(args []string, shmBytes int64) error {
 
 // dockerArgRefusal is one error of DockerArgErrors; late: a row stored before
 // the checks read the launched arguments may state it, because the option is
-// not the one its row begins with or its value is quoted.
+// not the one its row begins with, its value is quoted, or it is no option.
 type dockerArgRefusal struct {
 	err  error
 	late bool
@@ -132,11 +139,18 @@ func dockerArgRefusals(args []string, shmBytes int64) []dockerArgRefusal {
 	var refusals []dockerArgRefusal
 	launched := launchedDockerArgs(args)
 	for index, arg := range launched {
+		written := strings.TrimSpace(args[arg.row])
+		if arg.notAnOption() {
+			argument := strings.TrimSpace(arg.text)
+			refusals = append(refusals, dockerArgRefusal{messages.NewProductError(ErrorDockerArgNotAnOption,
+				"docker arg "+written+": "+strconv.Quote(argument)+" is neither an option nor the value of one",
+				map[string]any{"arg": written, "argument": argument}), true})
+			continue
+		}
 		option := dockerOptionName(arg.option())
 		if option == "" {
 			continue
 		}
-		written := strings.TrimSpace(args[arg.row])
 		if code, managed := managedDockerOptions[option]; managed {
 			refusals = append(refusals, dockerArgRefusal{messages.NewProductError(code, "docker arg "+written+" restates "+option+", which the deployment does not take from docker args", map[string]any{"arg": written, "option": option}), arg.inner})
 			continue

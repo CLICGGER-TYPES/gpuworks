@@ -291,7 +291,7 @@ flowchart LR
 
 - 最终参数里 `memlock` 至多一条，由 `deploy/memlock.go` 的 `launchDockerArgs` 统一决定。
 - 这一项在 `ResolveLaunch` 里生成，所以部署页的「运行规格」预览（评估接口的 `docker_args`）和实例详情的运行时信息显示的就是容器真正会带的参数。
-- 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit。
+- 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit；Kubernetes 的 Pod 没有 ulimit，这一项变成能力 `IPC_LOCK`，其他 `--ulimit` 用节点容器运行时的上限（[ADR 0052](../adr/0052-kubernetes-nodes.md) 2026-12-24 的修订）。
 - 档位的值随部署的档位快照保存，之后改模板不影响已有部署。
 
 ### 容器 CPU 与内存上限
@@ -340,9 +340,12 @@ flowchart LR
 | `-v`、`--volume`、`--mount` | `DOCKER_ARG_USE_MOUNT_FIELD` | 挂载行 |
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | entrypoint 覆盖 |
 | `--cpus`、`--cpu-quota`、`--cpu-period`、`-m`/`--memory`、`--memory-swap`、`--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | CPU 与内存上限字段（绑核 `--cpuset-cpus` 不受限） |
+| 既不是选项、也不是选项的值的参数，如多出来的一个词或 `--` | `DOCKER_ARG_NOT_AN_OPTION` | 去掉；是某个选项的值时，用 `=` 写在该选项后面 |
 | `--ipc=host` 且同一层自己的 `shm_bytes` 非零 | `SHM_SIZE_WITH_HOST_IPC` | 清空该层 `shm_bytes`，或去掉 `--ipc=host` |
 
 判断的是启动时实际执行的参数：以选项开头的一行在第一个空格处拆成两个参数，所以 `--init --network=host` 里的 `--network` 同样拒绝；拆出来的后一半确定是选项的值时不算（`--ulimit memlock=-1:-1`），但 `--gpus`、`--runtime`、`--device` 写成值也算，因为 agent 按文本找它们。错误里的 `arg` 是原文那一行。已有部署存着这类项的，编辑时要去掉，否则拒绝，克隆也拒绝；写在行中、以前没有被发现的，重启、唤醒、扩缩照旧执行。行中的 `--ipc=host` 与 `shm_bytes` 同时存着的同样处理，启动时不写共享内存大小。
+
+既不是选项、也不是选项的值的参数，docker 不会读成选项，所以拒绝（`arg` 是原文那一行，`argument` 是那个参数）。平台认识的选项按 docker 的读法：`--init x` 里的 `x` 拒绝，`--label x` 里的 `x` 是值。平台不认识的选项可能取值，所以紧跟着的一个词按值接受，再后面的词拒绝；紧跟着的 `--` 仍然拒绝。已有部署存着这类参数的照旧启动，编辑时要去掉，克隆拒绝。
 
 评估接口一次给出全部不合规的项，挂在部署表单的 docker 参数或共享内存控件旁；创建接口返回 400。udocker 运行时只解析其中的 `--device`。
 模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。以前导入、不合规的项写在行中的模板仍然可以读取，集群成员之间照常复制。
