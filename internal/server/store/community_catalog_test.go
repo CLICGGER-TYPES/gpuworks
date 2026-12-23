@@ -21,7 +21,7 @@ func TestCommunityCatalogUpgradeAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := migrationByName(t, "community_catalog")
-	if m.Version != 335 {
+	if m.Version != 336 {
 		t.Fatal(m.Version)
 	}
 	tables := []string{"community_copies", "community_releases", "community_sync", "private_origins", "deployment_origins", "community_operations"}

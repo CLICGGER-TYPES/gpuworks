@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -53,7 +54,7 @@ func communityPilot(t *testing.T, first, version int) *gorm.DB {
 }
 
 func TestCommunityPilotUpgrade(t *testing.T) {
-	for _, history := range []struct{ first, last int }{{325, 326}, {331, 333}, {333, 336}} {
+	for _, history := range []struct{ first, last int }{{325, 326}, {331, 333}, {333, 336}, {335, 338}} {
 		for version := history.first; version <= history.last; version++ {
 			t.Run(fmt.Sprintf("%d-%d", history.first, version), func(t *testing.T) {
 				db := communityPilot(t, history.first, version)
@@ -69,6 +70,10 @@ func TestCommunityPilotUpgrade(t *testing.T) {
 						if err := db.First(&marker, m.Version).Error; err != nil || marker.Name != m.Name {
 							t.Fatalf("marker %d: %q, %v", m.Version, marker.Name, err)
 						}
+					}
+					var left int64
+					if err := db.Model(&SchemaMigration{}).Where("version = ?", 335).Count(&left).Error; err != nil || left != 0 {
+						t.Fatalf("marker 335 left behind: %d, %v", left, err)
 					}
 					m := db.Migrator()
 					if !m.HasColumn("cluster_admissions", "member_id") || !m.HasColumn("cluster_invitations", "replaces_key_fingerprint") ||
@@ -153,7 +158,7 @@ func TestCommunityRelocationRollback(t *testing.T) {
 	checkCommands("exec vllm serve /model --port ${GPUWORKS_API_PORT}")
 	for _, old := range before {
 		var moved SchemaMigration
-		if err := db.First(&moved, old.Version+4).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
+		if err := db.First(&moved, old.Version+5).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
 			t.Fatalf("lost applied migration %+v: %+v, %v", old, moved, err)
 		}
 	}
@@ -184,10 +189,91 @@ func TestCommunityRelocationFrom333Rollback(t *testing.T) {
 	}
 	for _, old := range before {
 		var moved SchemaMigration
-		if err := db.First(&moved, old.Version+2).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
+		if err := db.First(&moved, old.Version+3).Error; err != nil || moved.Name != old.Name || !moved.AppliedAt.Equal(old.AppliedAt) {
 			t.Fatalf("lost applied migration %+v: %+v, %v", old, moved, err)
 		}
 	}
+}
+
+// 335 belongs to another migration. A database that has it is left alone; one
+// whose 335 an earlier build of the marketplace took gives it back, with this
+// build's list or with one that has the owner.
+func TestCommunityRelocationLeaves335ToItsOwner(t *testing.T) {
+	const owner = "deployment_generated_task_args"
+	list := slices.Clone(migrations)
+	catalog := slices.IndexFunc(list, func(m migration) bool { return m.Name == communityCatalogMarker })
+	if catalog < 1 || list[catalog-1].Version >= 335 {
+		t.Fatalf("community catalog at %d", catalog)
+	}
+	applied := 0
+	withOwner := slices.Insert(list, catalog, migration{Version: 335, Name: owner, Apply: func(*gorm.DB) error { applied++; return nil }})
+	marker := func(t *testing.T, db *gorm.DB, version int) SchemaMigration {
+		t.Helper()
+		var row SchemaMigration
+		if err := db.First(&row, version).Error; err != nil {
+			t.Fatalf("marker %d: %v", version, err)
+		}
+		return row
+	}
+	checkCommunity := func(t *testing.T, db *gorm.DB) {
+		t.Helper()
+		for i, name := range []string{communityCatalogMarker, "community_release_bindings", "community_release_pins", "inference_clone_model_key"} {
+			if row := marker(t, db, 336+i); row.Name != name {
+				t.Fatalf("marker %d is %q, want %q", 336+i, row.Name, name)
+			}
+		}
+	}
+
+	t.Run("recorded by its owner", func(t *testing.T) {
+		_, db := databaseThrough(t, 334)
+		at := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+		if err := db.Create(&SchemaMigration{Version: 335, Name: owner, AppliedAt: at}).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, steps := range [][]migration{migrations, withOwner} {
+			if err := migrateDB(db, steps); err != nil {
+				t.Fatal(err)
+			}
+			if row := marker(t, db, 335); row.Name != owner || !row.AppliedAt.Equal(at) {
+				t.Fatalf("changed marker: %+v", row)
+			}
+			checkCommunity(t, db)
+		}
+		if applied != 0 {
+			t.Fatalf("applied the recorded migration %d times", applied)
+		}
+	})
+	for version := 335; version <= 338; version++ {
+		t.Run(fmt.Sprintf("taken through %d", version), func(t *testing.T) {
+			applied = 0
+			db := communityPilot(t, 335, version)
+			before := marker(t, db, version)
+			for range 2 {
+				if err := migrateDB(db, withOwner); err != nil {
+					t.Fatal(err)
+				}
+				if row := marker(t, db, 335); row.Name != owner || applied != 1 {
+					t.Fatalf("marker %+v, applied %d times", row, applied)
+				}
+				checkCommunity(t, db)
+			}
+			if moved := marker(t, db, version+1); moved.Name != before.Name || !moved.AppliedAt.Equal(before.AppliedAt) {
+				t.Fatalf("moved %+v to %+v", before, moved)
+			}
+		})
+	}
+	t.Run("an unknown schema is refused", func(t *testing.T) {
+		db := communityPilot(t, 335, 338)
+		if err := db.Exec("DROP INDEX idx_community_stage_release").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := migrateDB(db, migrations); err == nil {
+			t.Fatal("accepted an incomplete community schema")
+		}
+		if row := marker(t, db, 335); row.Name != communityCatalogMarker {
+			t.Fatalf("changed marker after refusing: %+v", row)
+		}
+	})
 }
 
 func TestCommunityRelocationRejectsMissingCloneIndex(t *testing.T) {

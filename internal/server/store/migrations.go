@@ -1459,10 +1459,10 @@ var migrations = []migration{
 	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
 	{Version: 333, Name: "retired_cache_dispositions", Apply: createRetiredCacheDispositions},
 	{Version: 334, Name: "shared_model_removal_target", Apply: addSharedModelRemovalTarget},
-	{Version: 335, Name: communityCatalogMarker, Apply: addCommunityCatalog},
-	{Version: 336, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
-	{Version: 337, Name: "community_release_pins", Apply: addCommunityReleasePins},
-	{Version: 338, Name: "inference_clone_model_key", Apply: addInferenceCloneModelKey},
+	{Version: 336, Name: communityCatalogMarker, Apply: addCommunityCatalog},
+	{Version: 337, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
+	{Version: 338, Name: "community_release_pins", Apply: addCommunityReleasePins},
+	{Version: 339, Name: "inference_clone_model_key", Apply: addInferenceCloneModelKey},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1725,8 +1725,15 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 		return err
 	}
 	for i, m := range migrationList {
+		moved, err := relocateCommunityFrom335(db, migrationList[i:])
+		if err != nil {
+			return fmt.Errorf("relocate community migrations at 335: %w", err)
+		}
+		if moved {
+			continue
+		}
 		var row SchemaMigration
-		err := db.Where("version = ?", m.Version).First(&row).Error
+		err = db.Where("version = ?", m.Version).First(&row).Error
 		if err == nil {
 			if row.Name != m.Name {
 				if m.Version == 325 && m.Name == "cluster_admission_member_id_and_replacement" && row.Name == communityCatalogMarker {
@@ -1736,13 +1743,13 @@ func migrateDB(db *gorm.DB, migrationList []migration) error {
 					continue
 				}
 				if row.Name == communityCatalogMarker && (m.Version == 331 || m.Version == 333) {
-					if err := relocateCommunityMigrations(db, migrationList[i:]); err != nil {
+					if err := relocateCommunityMigrations(db, m.Version, migrationList[i:]); err != nil {
 						return fmt.Errorf("relocate community migrations at %d: %w", m.Version, err)
 					}
 					continue
 				}
 				switch m.Version {
-				case 325, 326, 331, 332, 333, 334, 335, 336, 337, 338:
+				case 325, 326, 331, 332, 333, 334, 335, 336, 337, 338, 339:
 					return fmt.Errorf("unexpected migration %d: recorded %q, expected %q", m.Version, row.Name, m.Name)
 				}
 				if repairableLegacyMigration(m) {

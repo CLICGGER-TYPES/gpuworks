@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,37 +53,56 @@ func repairCommunityPilot(db *gorm.DB) error {
 	})
 }
 
-// Earlier marketplace builds used 331–333 or 333–336. Move only a known
-// prefix, highest first because the ranges overlap. Keep the original
+// relocateCommunityFrom335 moves the markers of a marketplace build that
+// used 335-338, before the first of steps that owns 335 or follows it. Any
+// other migration recorded at 335 is not the marketplace's and stays.
+func relocateCommunityFrom335(db *gorm.DB, steps []migration) (moved bool, err error) {
+	const first = 335
+	owner := steps[0].Version == first && steps[0].Name != communityCatalogMarker
+	if !owner && (steps[0].Version <= first || steps[0].Name != communityCatalogMarker) {
+		return false, nil
+	}
+	var recorded int64
+	if err := db.Model(&SchemaMigration{}).Where("version = ? AND name = ?", first, communityCatalogMarker).Count(&recorded).Error; err != nil || recorded == 0 {
+		return false, err
+	}
+	return true, relocateCommunityMigrations(db, first, steps)
+}
+
+// Earlier marketplace builds used 331–333, 333–336 or 335–338. Move only a
+// known prefix, highest first because the ranges overlap. Keep the original
 // timestamps and apply the missing upstream steps in the same transaction.
-func relocateCommunityMigrations(db *gorm.DB, steps []migration) error {
-	if len(steps) == 0 || (steps[0].Version != 331 && steps[0].Version != 333) {
+// steps are the migrations from first on.
+func relocateCommunityMigrations(db *gorm.DB, first int, steps []migration) error {
+	upstream := []string{"image_pd_ipc", "manual_command_port_variable", "retired_cache_dispositions", "shared_model_removal_target"}
+	if first != 331 && first != 333 && first != 331+len(upstream) {
 		return fmt.Errorf("unexpected community migration start")
 	}
-	first := steps[0].Version
-	upstream := []string{"image_pd_ipc", "manual_command_port_variable", "retired_cache_dispositions", "shared_model_removal_target"}
-	pending := upstream[first-331:]
-	for i, name := range pending {
+	for i, name := range upstream[first-331:] {
 		if i >= len(steps) || steps[i].Version != first+i || steps[i].Name != name {
 			return fmt.Errorf("missing upstream migration %d (%s)", first+i, name)
 		}
 	}
+	catalog := slices.IndexFunc(steps, func(m migration) bool { return m.Name == communityCatalogMarker })
+	if catalog < 0 {
+		return fmt.Errorf("missing community migrations")
+	}
+	pending, targets := steps[:catalog], steps[catalog:]
 	return db.Transaction(func(tx *gorm.DB) error {
 		var rows []SchemaMigration
 		if err := tx.Where("version >= ?", first).Order("version").Find(&rows).Error; err != nil {
 			return err
 		}
 		names := []string{communityCatalogMarker, "community_release_bindings", "community_release_pins"}
-		if first == 333 {
+		if first != 331 {
 			names = append(names, "inference_clone_model_key")
 		}
-		targets := steps[len(pending):]
 		if len(rows) == 0 || len(rows) > len(names) || len(targets) < len(rows) {
 			return fmt.Errorf("unexpected migration history after community_catalog at %d", first)
 		}
 		for i, row := range rows {
 			target := targets[i]
-			if row.Version != first+i || row.Name != names[i] || target.Version != 335+i || target.Name != row.Name {
+			if row.Version != first+i || row.Name != names[i] || target.Version != 336+i || target.Name != row.Name {
 				return fmt.Errorf("unexpected community migration %d (%s)", row.Version, row.Name)
 			}
 		}
@@ -100,7 +120,7 @@ func relocateCommunityMigrations(db *gorm.DB, steps []migration) error {
 				return fmt.Errorf("lost community marker %d", row.Version)
 			}
 		}
-		for _, step := range steps[:len(pending)] {
+		for _, step := range pending {
 			if err := applyMigrationInTx(tx, step); err != nil {
 				return fmt.Errorf("migration %d (%s): %w", step.Version, step.Name, err)
 			}

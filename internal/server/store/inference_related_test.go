@@ -8,7 +8,7 @@ import (
 )
 
 func TestInferenceCloneModelKeyMigration(t *testing.T) {
-	_, db := databaseThrough(t, 337)
+	_, db := databaseThrough(t, 338)
 	m := migrationByName(t, "inference_clone_model_key")
 	if db.Migrator().HasColumn(&InferenceModel{}, "CloneModelKey") {
 		if err := db.Migrator().DropIndex(&InferenceModel{}, "CloneModelKey"); err != nil {
@@ -49,7 +49,7 @@ func TestInferenceCloneModelKeyMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !db.Migrator().HasIndex(&InferenceModel{}, "CloneModelKey") ||
-			db.Model(&SchemaMigration{}).Where("version = ? AND name = ?", 338, m.Name).Count(&markers).Error != nil || markers != 1 {
+			db.Model(&SchemaMigration{}).Where("version = ? AND name = ?", 339, m.Name).Count(&markers).Error != nil || markers != 1 {
 			t.Fatal("missing clone index or migration marker")
 		}
 		var rows []InferenceModel
