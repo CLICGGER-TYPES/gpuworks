@@ -190,7 +190,7 @@ func TestPrewarmStatusSurvivesStalledResponseBody(t *testing.T) {
 	defer cancel()
 	url := server.URL + "/sleep?level=1"
 	start := time.Now()
-	err := postVLLM(ctx, url, nil, true)
+	err := postVLLM(ctx, url, nil, &LogMask{})
 	elapsed := time.Since(start)
 	var status *engineStatusError
 	if !errors.As(err, &status) || status.Error() != url+": http 500" {
@@ -235,7 +235,7 @@ func TestPrewarmStatusSurvivesInterruptedLogRead(t *testing.T) {
 				status := &engineStatusError{url: "http://127.0.0.1/sleep?level=1", status: http.StatusInternalServerError}
 				want := status.Error()
 				start := time.Now()
-				err := engine.prewarmSleepFailure(t.Context(), "this-engine", "/sleep?level=1", status)
+				err := engine.prewarmSleepFailure(t.Context(), proto.InstanceDesiredState{}, "this-engine", "/sleep?level=1", status)
 				if err != status || err.Error() != want {
 					t.Fatalf("interrupted log read returned %v, want %s", err, want)
 				}

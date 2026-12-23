@@ -171,6 +171,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		databaseHelperPIDs.Delete(db)
 		// A leader hands over before its process stops: the process
 		// itself only steps down when interrupted (GWKS-765).
+		process.leadership.awaitAnnounced()
 		handOverLeadership(info.ID, handoverBound(tier), func(ctx context.Context) (leadershipNode, error) {
 			c, err := client.New(ctx, info.Address, client.WithDialFunc(dial))
 			if err != nil {

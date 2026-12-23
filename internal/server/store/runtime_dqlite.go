@@ -259,8 +259,7 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 	st.SetDatabaseNodeLeaderWatch(db.WatchNodeLeader)
 	st.SetDatabaseLocalLeadership(db.LocalLeadership)
 	if db.ID != 0 {
-		node := db.HandoverNode()
-		st.handoverNode = &node
+		st.SetDatabaseHandoverNode(db.HandoverNode())
 	}
 	if db.Read != nil {
 		// Pure reads use their own connections without writer admission so

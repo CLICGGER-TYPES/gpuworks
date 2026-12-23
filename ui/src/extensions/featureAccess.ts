@@ -34,6 +34,8 @@ interface Snapshot {
   offers?: ReadonlySet<ConsoleOffer>;
   /** True when the server has the console name the viewer's tenant (manifest.tenant_shown). */
   tenantShown?: boolean;
+  /** True while the server has the console raise a leader change (manifest.leader_change_notice). */
+  leaderChangeNotice?: boolean;
   /** Server-computed prefill addresses by listener function when access_address is set. */
   defaultAddresses?: DefaultAddresses;
 }
@@ -118,6 +120,7 @@ export function loadConsoleManifest(): Promise<boolean> {
         experienceAvailable: Boolean(manifest.experience_available),
         offers: offersOf(manifest),
         tenantShown: manifest.tenant_shown === true,
+        leaderChangeNotice: manifest.leader_change_notice === true,
         defaultAddresses: manifest.default_addresses,
       });
       return true;
@@ -398,6 +401,20 @@ export function useTenantShown(): boolean {
     if (snapshot.status === "idle") void loadConsoleManifest();
   }, []);
   return current.status === "ready" && Boolean(current.tenantShown);
+}
+
+/**
+ * useLeaderChangeRaised reports whether the server has the console raise the
+ * latest control-plane leader change now, reading the console manifest if
+ * nothing has asked yet. The manifest's refresh takes it back once the server
+ * no longer does, on a console left open too. Always false on a single server.
+ */
+export function useLeaderChangeRaised(): boolean {
+  const current = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
+  useEffect(() => {
+    if (snapshot.status === "idle") void loadConsoleManifest();
+  }, []);
+  return current.status === "ready" && Boolean(current.leaderChangeNotice);
 }
 
 /**

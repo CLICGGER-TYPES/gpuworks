@@ -76,7 +76,7 @@ func TestTemplateExportRequiresTheImmutableExecutableAndRechecksAfterProbing(t *
 			f.update(t, "extra_args", "--seed 999")
 			return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: f.instance.UUID}
 		}}
-		_, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+		_, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 		assertTemplateReason(t, err, templateexport.ReasonLaunchChanged)
 	})
 }
@@ -188,7 +188,7 @@ func TestTemplateExportSupportsAnExecutedCallableWithoutTopologyFlags(t *testing
 	exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, instance, _ string, _ map[string]any) templateexport.ProbeReply {
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: instance}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 	if err != nil || !out.Verified || !out.Saveable {
 		t.Fatalf("executed callable export: %+v %v", out, err)
 	}
@@ -273,7 +273,7 @@ func TestTemplateExportRejectsChecksFromAnotherReplica(t *testing.T) {
 	exporter := catalogTemplates{store: f.st, probe: func(context.Context, uint, string, string, map[string]any) templateexport.ProbeReply {
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: "another-replica"}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestTemplateExportResolvesLegacyAPIBeforeProbing(t *testing.T) {
 				}
 				return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
 			}}
-			out, err := exporter.Export(t.Context(), f.deployment.ID, nil)
+			out, err := exporter.Export(t.Context(), f.deployment.ID, nil, false, true)
 			mustCreateRow(t, err)
 			catalog, err := inferencecatalog.ParseYAML([]byte(out.YAML))
 			mustCreateRow(t, err)
@@ -387,7 +387,7 @@ func TestTemplateExportStreamOptionBelongsToDeclaredImage(t *testing.T) {
 			exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, id, _ string, _ map[string]any) templateexport.ProbeReply {
 				return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
 			}}
-			out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+			out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 			if err != nil || !out.Verified || !out.Saveable {
 				t.Fatalf("export verified=%t saveable=%t: %v", out.Verified, out.Saveable, err)
 			}
@@ -419,7 +419,56 @@ func TestTemplateExportRefusesUnreadableServingAPI(t *testing.T) {
 		t.Fatal("probed a malformed launch contract")
 		return templateexport.ProbeReply{}
 	}}
-	if out, err := exporter.Export(t.Context(), f.deployment.ID, nil); err == nil || out.Saveable || len(out.YAML) != 0 {
+	if out, err := exporter.Export(t.Context(), f.deployment.ID, nil, false, true); err == nil || out.Saveable || len(out.YAML) != 0 {
 		t.Fatalf("malformed launch contract: saveable=%v, err=%v", out.Saveable, err)
+	}
+}
+
+// A caller who may not edit the deployment gets a template env value only while
+// the catalog's own spec, read from the store, has the same one and the caller
+// may read the catalog.
+//
+//	go test ./internal/server/app -run '^TestTemplateExportKeepsOnlyEnvValuesTheStoredCatalogShows$' -count=1
+func TestTemplateExportKeepsOnlyEnvValuesTheStoredCatalogShows(t *testing.T) {
+	const name, value = "RUNTIME_MODE", "from-the-template"
+	f := newTemplateFixture(t)
+	f.installSnapshot(t, deploy.CatalogSelection{Env: map[string]string{name: value}})
+	f.persistRuntimeLaunch(t)
+	// A user spec of the same name is another spec: its value decides nothing.
+	mustCreateRow(t, f.st.ImportUserInferenceCatalog([]store.InferenceModel{{ModelID: "allenai/olmo-2-0425-1b-instruct", Source: "user", Specs: []store.InferenceSpecRow{{
+		Name: "runtime", Source: "user", Engine: "vllm", Image: f.instance.Image, Quantization: "bf16", GPUs: `{"vendor":"nvidia"}`, Env: `{"RUNTIME_MODE":"from-the-user-spec"}`,
+		WeightSources: `[{"provider":"huggingface","repo_id":"` + f.model.SourceID + `","revision":"` + templateCommit + `"}]`,
+	}}}}, false))
+	exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, id, _ string, _ map[string]any) templateexport.ProbeReply {
+		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
+	}}
+	for _, tc := range []struct {
+		name                   string
+		catalog                string
+		redact, readsTemplates bool
+		want                   string
+		saveable               bool
+	}{
+		{"the catalog has the value", value, true, true, value, true},
+		{"the caller may not read the catalog", value, true, false, deploy.RedactedValue, false},
+		{"the catalog has another value", "changed-since", true, true, deploy.RedactedValue, false},
+		{"an editor", "changed-since", false, false, value, true},
+	} {
+		env, err := json.Marshal(map[string]string{name: tc.catalog})
+		mustCreateRow(t, err)
+		updated := f.st.DB().Model(&store.InferenceSpecRow{}).Where("name = ? AND source = ?", "runtime", "upstream").Update("env", string(env))
+		if updated.Error != nil || updated.RowsAffected != 1 {
+			t.Fatalf("%s: updated %d catalog specs, err %v", tc.name, updated.RowsAffected, updated.Error)
+		}
+		out, err := exporter.Export(t.Context(), f.deployment.ID, nil, tc.redact, tc.readsTemplates)
+		mustCreateRow(t, err)
+		catalog, err := inferencecatalog.ParseYAML([]byte(out.YAML))
+		mustCreateRow(t, err)
+		if got := catalog.Models[0].Specs[0].Env[name]; got != tc.want || out.Saveable != tc.saveable {
+			t.Errorf("%s: %s = %q saveable %v, want %q %v", tc.name, name, got, out.Saveable, tc.want, tc.saveable)
+		}
+		if tc.want != value && strings.Contains(out.YAML+out.Evidence, value) {
+			t.Errorf("%s: the export carries the value\n%s", tc.name, out.YAML)
+		}
 	}
 }

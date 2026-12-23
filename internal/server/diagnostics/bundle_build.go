@@ -174,7 +174,8 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 	}
 	wg.Wait()
 
-	// The related records, credentials cut to their prefix.
+	// The related records, credentials cut to their prefix and the secrets
+	// of a launch configuration left out.
 	docs, err := m.sources.Snapshot(ctx, SnapshotScope{From: b.From, To: b.To, DeploymentIDs: b.Deployments, InstanceUUIDs: b.Instances, NodeUUIDs: b.Nodes})
 	if err != nil {
 		add(failedItem("db", messages.CheckDiagnosticsItemReadFailed, err, 0), nil)
@@ -187,7 +188,11 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 	for _, name := range names {
 		doc := docs[name]
 		stage("db/"+name+".json", func(w io.Writer) (int64, bool, error) {
-			redacted, err := Redact(doc)
+			redact := Redact
+			if launchRecords[name] {
+				redact = redactLaunchRecords
+			}
+			redacted, err := redact(doc)
 			if err != nil {
 				return 0, false, err
 			}

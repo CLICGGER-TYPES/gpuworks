@@ -48,3 +48,48 @@ func TestRedactHidesCredentialsInPrintedConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// In text a flag is a credential's by the end of its name, as it is in an
+// argv: a prefix does not hide it, and a flag that counts tokens is not one.
+func TestRedactReadsPrefixedCredentialFlags(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"serve --hf-token abc --port 1", "serve --hf-token <redacted> --port 1"},
+		{"serve --admin-api-key=abc", "serve --admin-api-key=<redacted>"},
+		{"serve --max-num-batched-tokens 512 --tokenizer t", "serve --max-num-batched-tokens 512 --tokenizer t"},
+	} {
+		if got := Redact(tc.in); got != tc.want {
+			t.Errorf("Redact(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// A word no pattern can match is returned at once; a token with nothing
+// around it is still found by its shape.
+func TestRedactPlainWords(t *testing.T) {
+	shaped := "hf_" + strings.Repeat("a", 24)
+	for in, want := range map[string]string{
+		"--port": "--port", "/models/x": "/models/x", "": "", shaped: Redacted, "sk-" + strings.Repeat("b", 20): Redacted,
+	} {
+		if got := Redact(in); got != want {
+			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
+		}
+		if got := RedactScript(in); got != want {
+			t.Errorf("RedactScript(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A reader's own command keeps a prefixed credential flag, in a script and in
+// the script of an argv; a bare one is redacted as everywhere.
+func TestRedactOwnCommandKeepsPrefixedFlags(t *testing.T) {
+	const in, want = `serve --hf-token "$T" --api-key "$K"`, `serve --hf-token "$T" --api-key <redacted>`
+	if got := RedactOwnScript(in); got != want {
+		t.Errorf("RedactOwnScript = %q, want %q", got, want)
+	}
+	if got := RedactOwnArgv([]string{"sh", "-c", in}); len(got) != 3 || got[2] != want {
+		t.Errorf("RedactOwnArgv = %q, want %q", got, want)
+	}
+	if got, all := RedactArgv([]string{"sh", "-c", in}), `serve --hf-token <redacted> --api-key <redacted>`; got[2] != all {
+		t.Errorf("RedactArgv = %q, want %q", got, all)
+	}
+}

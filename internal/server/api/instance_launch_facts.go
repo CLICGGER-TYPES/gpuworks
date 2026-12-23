@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -9,7 +10,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	serverdeploy "gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 const launchFactsUnknown = "unknown"
@@ -21,7 +23,33 @@ func (a *apiHandlers) getInstanceLaunchFacts(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	runtimeObservation, hasRuntimeObservation := launchFactsRuntimeObservation(instance.RuntimeObservation)
+	observed, resolved := decodeRuntimeObservation(instance.RuntimeObservation), resolvedLaunchOf(instance)
+	deployment, deploymentErr := tenant.Deployment(instance.DeploymentID)
+	hideEnv := !a.readsLaunchSecrets(r)
+	if hideEnv {
+		// Each layer may state a variable another one names, so the names are
+		// gathered from all of them before any is hidden.
+		hider := deploy.NewEnvHider()
+		if deploymentErr == nil {
+			hider = deploymentEnvHider(deployment)
+		}
+		if resolved != nil {
+			hider.AddNames(maps.Keys(resolved.Env))
+			hider.AddDockerArgs(resolved.DockerArgs)
+		}
+		if observed != nil {
+			for _, env := range []map[string]string{observed.Container.Env, observed.Image.Env, observed.Process.Env} {
+				hider.AddNames(maps.Keys(env))
+			}
+			hidden := hider.Observation(*observed)
+			observed = &hidden
+		}
+		if resolved != nil {
+			hidden := hider.Launch(*resolved)
+			resolved = &hidden
+		}
+	}
+	runtimeObservation, hasRuntimeObservation := launchFactsRuntimeObservation(observed)
 	response := dto.InstanceLaunchFacts{
 		Intent:                       dto.LaunchIntentLayer{Status: launchFactsUnknown},
 		Resolved:                     dto.LaunchResolvedLayer{Status: launchFactsUnknown},
@@ -29,26 +57,49 @@ func (a *apiHandlers) getInstanceLaunchFacts(w http.ResponseWriter, r *http.Requ
 		RuntimeObservation:           runtimeObservation,
 		RuntimeObservationReceivedAt: instance.RuntimeObservationReceivedAt,
 	}
-	if deployment, err := tenant.Deployment(instance.DeploymentID); err == nil {
+	if deploymentErr == nil {
 		env := map[string]string{}
 		if strings.TrimSpace(deployment.Env) != "" {
 			_ = json.Unmarshal([]byte(deployment.Env), &env)
 		}
+		if hideEnv {
+			env = deploy.HideEnv(env)
+		}
 		response.Intent = dto.LaunchIntentLayer{Status: "available", Value: &dto.LaunchIntent{
-			DeploymentID: deployment.ID, Name: serverdeploy.RedactLaunchText(deployment.Name), Engine: serverdeploy.RedactLaunchText(deployment.Engine),
-			Image: serverdeploy.RedactLaunchText(deployment.Image), ServedName: serverdeploy.RedactLaunchText(deployment.ServedName), DesiredState: deployment.State.String(),
-			Replicas: deployment.Replicas, Env: nonNilStringMap(serverdeploy.RedactLaunchEnv(env)), Sleepable: deployment.Sleepable, DesiredSleep: deployment.DesiredSleep,
+			DeploymentID: deployment.ID, Name: deploy.RedactLaunchText(deployment.Name), Engine: deploy.RedactLaunchText(deployment.Engine),
+			Image: deploy.RedactLaunchText(deployment.Image), ServedName: deploy.RedactLaunchText(deployment.ServedName), DesiredState: deployment.State.String(),
+			Replicas: deployment.Replicas, Env: nonNilStringMap(deploy.RedactLaunchEnv(env)), Sleepable: deployment.Sleepable, DesiredSleep: deployment.DesiredSleep,
 			VRAMLimitBytes: deployment.VRAMLimitBytes, SMLimitPct: deployment.SMLimitPct, PartitionBackend: deployment.PartitionBackend,
 			NNodes: deployment.NNodes, NodeRank: deployment.NodeRank,
 		}}
 	}
-	if strings.TrimSpace(instance.DesiredStateJSON) != "" {
-		if resolved, ok := resolvedLaunchFromDesired(instance.UUID, instance.DesiredStateJSON); ok {
-			resolved = serverdeploy.RedactResolvedLaunch(resolved)
-			response.Resolved = dto.LaunchResolvedLayer{Status: "available", Value: &resolved}
-		}
+	if resolved != nil {
+		redacted := deploy.RedactResolvedLaunch(*resolved)
+		response.Resolved = dto.LaunchResolvedLayer{Status: "available", Value: &redacted}
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// resolvedLaunchOf is the launch the instance was started with, nil when its
+// desired state does not hold one.
+func resolvedLaunchOf(instance *store.Instance) *proto.ResolvedLaunch {
+	if strings.TrimSpace(instance.DesiredStateJSON) == "" {
+		return nil
+	}
+	resolved, ok := resolvedLaunchFromDesired(instance.UUID, instance.DesiredStateJSON)
+	if !ok {
+		return nil
+	}
+	return &resolved
+}
+
+// decodeRuntimeObservation reads a stored observation, nil when there is none.
+func decodeRuntimeObservation(raw string) *proto.InstanceRuntimeObservation {
+	var observed proto.InstanceRuntimeObservation
+	if strings.TrimSpace(raw) == "" || json.Unmarshal([]byte(raw), &observed) != nil {
+		return nil
+	}
+	return &observed
 }
 
 func resolvedLaunchFromDesired(instanceUUID, raw string) (proto.ResolvedLaunch, bool) {
@@ -69,16 +120,12 @@ func resolvedLaunchFromDesired(instanceUUID, raw string) (proto.ResolvedLaunch, 
 	return desired.ResolvedLaunch, true
 }
 
-func launchFactsRuntimeObservation(raw string) (proto.InstanceRuntimeObservation, bool) {
+func launchFactsRuntimeObservation(stored *proto.InstanceRuntimeObservation) (proto.InstanceRuntimeObservation, bool) {
 	unknown := unknownRuntimeObservation()
-	if strings.TrimSpace(raw) == "" {
+	if stored == nil {
 		return unknown, false
 	}
-	var observed proto.InstanceRuntimeObservation
-	if json.Unmarshal([]byte(raw), &observed) != nil {
-		return unknown, false
-	}
-	observed = serverdeploy.RedactRuntimeObservation(observed)
+	observed := deploy.RedactRuntimeObservation(*stored)
 	if observed.Container.Status == proto.ObservationObserved {
 		observed.Container.Reason = ""
 		observed.Container.Entrypoint = nonNilStrings(observed.Container.Entrypoint)

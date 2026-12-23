@@ -120,7 +120,7 @@
   },
   "updates": {
     "updateGroup": "Update version",
-    "buildFields": {"channel": "Build channel", "builtAt": "Built", "matched": "Matching release"},
+    "buildFields": {"channel": "Build channel", "builtAt": "Built", "matched": "Matching release", "leaderSince": "Current leader since", "leaderSinceHelp": "In a control-plane cluster, one member leads and the others stand by to take over. This is when the current leader took over, and why."},
     "updateItem": "Update item",
     "channelLatest": "Latest in channel",
     "title": "Version and updates",

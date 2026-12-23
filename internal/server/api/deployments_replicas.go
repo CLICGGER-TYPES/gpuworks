@@ -48,7 +48,7 @@ func (a *apiHandlers) scaleReplicas(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(scaled, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, scaled))
 }
 
 // replicaUnitsDTO is a multi-node deployment's replicas as the response lists
