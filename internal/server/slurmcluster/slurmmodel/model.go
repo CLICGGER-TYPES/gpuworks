@@ -95,6 +95,12 @@ type DeleteBlockers struct {
 	Deployments int
 }
 
+// Account is a cloud account an entry can be made from.
+type Account struct {
+	ID         uint
+	Name, Kind string
+}
+
 // Node is one enrolled node of an entry.
 type Node struct {
 	ID   uint

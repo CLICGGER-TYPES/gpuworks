@@ -17,11 +17,15 @@ const (
 	KindInternal Kind = iota
 	// KindInvalid: the request itself is wrong; sending it again fails again.
 	KindInvalid
-	// KindConflict: another entry has what the request asks for, or what the
-	// entry or its nodes are used for keeps them.
+	// KindConflict: another entry has what the request asks for, what the
+	// entry or its nodes are used for keeps them, or the platform cannot run
+	// the entry's setup itself.
 	KindConflict
 	// KindNotFound: there is no such entry, token or code.
 	KindNotFound
+	// KindUpstream: the cloud, or the cluster's manager node behind it, did
+	// not complete what the request needs of it.
+	KindUpstream
 )
 
 // kindError is an error with the Kind its caller should read it as.
