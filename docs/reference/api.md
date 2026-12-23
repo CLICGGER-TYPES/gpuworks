@@ -1048,19 +1048,19 @@ const importBody = {
 | DELETE | `/api/v1/community/copies/{id}` | 检查运行引用后移除市场副本，成功返回 204 | JWT(admin) |
 | DELETE | `/api/v1/community/stages/{id}` | 取消本人本租户的暂存授权，重复取消返回 204 | JWT(admin) |
 
-克隆和删除都需要 `Idempotency-Key` 和强版本标记 `If-Match: "1"`，其中 1 换成列表返回的 `revision`。同一账号重试同一操作时复用原结果。版本过期返回 412，同键不同请求或存在运行引用返回 409。删除检查所有版本及派生模板，保留快照、私有来源和共享权重。冲突信息只列出调用方有权读取的部署 ID。
+克隆和删除都需要 `Idempotency-Key` 和强版本标记 `If-Match: "1"`，其中 1 换成列表返回的 `revision`。同一账号重试同一操作时复用原结果。版本过期返回 412，同键不同请求或存在运行引用返回 409。版本的 `docker_args` 含有普通导入会拒绝的参数时，克隆返回 400 和该参数的错误码，见[docker 参数里不允许的项](deployment-launch-sources.md#docker-参数里不允许的项)。删除检查所有版本及派生模板，保留快照、私有来源和共享权重。冲突信息只列出调用方有权读取的部署 ID。
 
 通用导入、覆盖与评估检测到市场信封时先验签。有效原件返回 409 `COMMUNITY_PREVIEW_REQUIRED`，请改用市场预览和确认。错签或撤回不能转为普通导入。无信封 YAML 仍按用户模板处理。原件下载使用 `GET /api/v1/inference-templates/export`，指定 `model_id`、`spec_source=community`、`spec_name=<local_spec_name>`。按摘要和整模型导出都不能重封装受管档位。命令行使用 `gpuworks community export --server URL --copy-id ID --token-file PATH --out PATH`。客户端按实收 SHA-256 校验，目标文件必须尚不存在。
 
 评估已导入的市场方案时，先用 `GET /api/v1/inference-templates/weight-models` 查询本地权重。将副本的 `template_id`、`community` 和 `local_spec_name` 分别传给 `template_id`、`spec_source` 和 `spec_name`。再向 `POST /api/v1/evaluate` 提交完整部署配置，使用同一个目录父记录 `template_id`、`template_spec_source=community`、`template_spec_name=<local_spec_name>` 和选中的本地权重 `model_id`。选择可见副本时只能部署当前版。私有派生模板使用自己的父记录、`user` 来源和精确档位名，限所属租户的创建账号访问，保留原始发布版本。
 
-服务端从本地原件复核签名和已知撤回，按最终启动参数、选中节点的 GPU、镜像与可读权重重新计算。评估成功时，受管档位的响应附带 `community_check`，包含 `token`、`hub`、`plan_id`、`release_id`、`source`、`effective_config_sha`、`risks`。票据最长有效五分钟，重启后失效。操作者、租户、版本、参数、实际资源或风险变化后请重新评估。普通模板不返回该字段。`risks` 按本次请求实际启动的内容判断，包括请求设置的环境变量、手工启动脚本，以及镜像入口模式（`image-entry`）下的完整命令。
+服务端从本地原件复核签名和已知撤回，按最终启动参数、选中节点的 GPU、镜像与可读权重重新计算。评估成功时，受管档位的响应附带 `community_check`，包含 `token`、`hub`、`plan_id`、`release_id`、`source`、`effective_config_sha`、`risks`。票据最长有效五分钟，重启后失效。操作者、租户、版本、参数、实际资源或风险变化后请重新评估。普通模板不返回该字段。`risks` 按本次请求实际启动的内容判断，包括请求设置的环境变量、手工启动脚本，以及镜像入口模式（`image-entry`）下的完整命令。`container_overrides.extra_mounts` 中的主机目录和命名卷各为一个高危项 `host_mount`。挂载的已注册模型与模板组件一样参与 `trust_remote_code` 判断；不是来自 Hugging Face 或 ModelScope 的模型按来源不受信处理。
 
 明确确认启动后，向 `POST /api/v1/deployments` 提交评估时的部署配置。请求须各带一个 `X-Community-Check`、`X-Accepted-Risks` 和 `Idempotency-Key`。高危 ID 取自本次评估，去重排序后用逗号连接。无高危项时显式传空风险头。幂等键为 1–128 个可见 ASCII 字符，不能含逗号。服务端重新核对实际资源和信任状态，在同一事务内创建部署，保存原版本、启动参数、附件引用和票据消费记录。201 表示创建成功。请通过 `GET /api/v1/deployments/{id}` 检查实例状态后再验证推理。
 
 同一租户和账号在 24 小时内以原键重试同一档位的相同请求，可取回原部署 ID，服务重启后仍有效。原键改请求返回 409 `IDEMPOTENCY_CONFLICT`。换键重用票据返回 409 `PREVIEW_CONSUMED`。未提交成功且评估已过期时需要重新评估。
 
-编辑受管部署时，部署始终使用创建时的原版本，副本之后升级、移除，或私有副本被所有者改写，都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动参数和容器参数按单个高危选项及其取值比较，在已确认的高危选项旁增删普通参数可以直接保存。手工脚本和镜像入口模式下的完整命令按整段比较。启动配置不变的编辑不受影响，例如改名或调整副本数。刷新受管部署的镜像来源时，同样重新核验原版本，新来源带来未确认的高危项时返回相同的错误码。
+编辑受管部署时，部署始终使用创建时的原版本，副本之后升级、移除，或私有副本被所有者改写，都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动参数和容器参数按单个高危选项及其取值比较，在已确认的高危选项旁增删普通参数可以直接保存。挂载按行比较，把已确认的可写挂载改为只读可以直接保存。手工脚本和镜像入口模式下的完整命令按整段比较。启动配置不变的编辑不受影响，例如改名或调整副本数。刷新受管部署的镜像来源时，同样重新核验原版本，新来源带来未确认的高危项时返回相同的错误码。
 
 受管部署不能克隆，也不能「克隆并修改」，因为副本是一次新的部署，需要重新核验版本并确认风险。部署详情、列表和 draft 的 `clone_eligible` 给出判断，`POST /api/v1/deployments/{id}/clone` 返回 409 `DEPLOYMENT_CLONE_MANAGED`。请从模板重新部署。
 
@@ -1094,7 +1094,7 @@ const importBody = {
 
 确认时必须具有 `templates.manage`。在线预览后向 `POST /api/v1/community/imports` 直接提交 `application/json` 格式的 `metadata`，无文件、外部地址或下载凭证。离线预览后提交 `multipart/form-data`，包含预览时的原始 `file` 和唯一的 `metadata` JSON（不超过 64 KiB）。`metadata` 须有 `preview_token, expected_local_release_id, accepted_risk_ids, intent` 四个字段。首次导入显式传 null 且不带 `If-Match`。已有副本时传当前发布 ID 和预览返回的强 ETag 作为 `If-Match`，过期或缺失返回 412 `REVISION_MISMATCH`。接收人独立勾选全部高危风险，无高危项传空数组。遗漏、重复或额外确认返回 422 `RISK_ACK_REQUIRED`，`params.required_risk_ids` 列出必选 ID，`params.risks` 按预览 `risks` 的格式给出这些风险的内容。
 
-`intent=import_only` 仅保存只读副本并返回 `next=copies`。`intent=configure` 再查 `deployments.create` 和资源，受阻时返回 422 `DEPLOYMENT_BLOCKED` 和 `params.blockers`，不保存。通过时返回 `next=configure`。成功均为 200，包含 `copy_id, release_id, reused, next`。导入不会下载镜像或权重，也不创建部署。升级保留旧版附件。
+`intent=import_only` 仅保存只读副本并返回 `next=copies`。`intent=configure` 再查 `deployments.create` 和资源，受阻时返回 422 `DEPLOYMENT_BLOCKED` 和 `params.blockers`，不保存。通过时返回 `next=configure`。成功均为 200，包含 `copy_id, release_id, reused, next`。`docker_args` 含有普通导入会拒绝的参数时，签名文件的预览和两种方式的确认都返回 400 和该参数的错误码，不保存；已导入的同一版本不受影响。导入不会下载镜像或权重，也不创建部署。升级保留旧版附件。
 
 `intent=deploy_only` 返回 `next=deploy_only`、`template_id`、`local_spec_name`，不推进可见副本。新暂存返回 `stage_id`，仅限该租户、账号和发布版，有效期 15 分钟。将相同的 `stage_id` 放入评估和创建的 JSON 请求体。每个窗口使用自己的授权，创建事务成功时消费一次。取消后、过期后或缺失授权时不能使用旧评估启动。复用当前可见版本时省略该字段。副本响应总是带布尔值 `can_deploy`，旧响应缺失时隐藏启动入口。
 
