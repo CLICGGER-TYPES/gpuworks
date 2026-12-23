@@ -198,6 +198,11 @@ func TestEngineOptionSpellings(t *testing.T) {
 		{[]string{"--json-model-override-args", `{"auto_map":{"AutoConfig":["someone/x--c.Net"]}}`}, "--json-model-override-args someone/x"},
 		{[]string{"--speculative-config", `{"model":"someone\/x"}`}, "--speculative-config someone/x"},
 		{[]string{"--speculative-config", `{"alpha":NaN,"model":"someone/x"}`}, "--speculative-config someone/x"},
+		{[]string{"--tokenizer", "someone/x:Q4_K_M"}, "--tokenizer someone/x"},
+		{[]string{"--speculative-config", `{"model":"someone/x:Q4_K_M"}`}, "--speculative-config someone/x"},
+		{[]string{"--speculative-config.model=someone/x:Q4_K_M"}, "--speculative-config.model someone/x"},
+		{[]string{"someone/x"}, "--trust-remote-code someone/x"},
+		{[]string{"--tokenizer", "qwen/x:Q4_K_M"}, ""},
 		{[]string{"-sc", `{"model":"qwen/x"}`}, ""},
 		{[]string{"-tp", "2", "--hf-overrides", `{"architectures":["Net"]}`, "--reasoning-parser", "qwen3", "-r", "0", "--kv-transfer-config", `{"kv_connector":"some-plugin"}`}, ""},
 	} {
@@ -208,6 +213,16 @@ func TestEngineOptionSpellings(t *testing.T) {
 		sp := ic.InferenceSpec{Weights: weights("qwen/x"), Args: append([]string{"--trust-remote-code"}, tc.args...)}
 		if got := highRisks(sp); !slices.Equal(got, want) {
 			t.Errorf("%q: got %q, want %q", tc.args, got, want)
+		}
+	}
+	// The model as vLLM's first argument, and remote code the entrypoint allows.
+	for _, tc := range []struct{ entrypoint, args []string }{
+		{nil, []string{"someone/x", "--trust-remote-code"}},
+		{[]string{"vllm", "serve", "--trust-remote-code"}, []string{"someone/x:Q4_K_M"}},
+	} {
+		got := highRisks(ic.InferenceSpec{Weights: weights("qwen/x"), Entrypoint: tc.entrypoint, Args: tc.args})
+		if !slices.Contains(got, "trust_remote_code spec.args someone/x · --trust-remote-code") {
+			t.Errorf("%q %q: got %q", tc.entrypoint, tc.args, got)
 		}
 	}
 	// Remote code allowed inside a JSON value, its key written with an escape.

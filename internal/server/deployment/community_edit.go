@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
@@ -152,11 +151,11 @@ func (s *Service) verifyPinned(ctx context.Context, caller Caller, dep *store.De
 }
 
 // refuseAddedRisks refuses a change that brings a high risk nobody confirmed
-// when the template was deployed. Both maps are fields by risk id.
+// when the template was deployed. Both maps are officialspec.HighRiskParts.
 func refuseAddedRisks(confirmed, wanted map[string]string) error {
 	var fields []string
-	for id, field := range wanted {
-		if _, ok := confirmed[id]; !ok && !slices.Contains(fields, field) {
+	for part, field := range wanted {
+		if _, ok := confirmed[part]; !ok && !slices.Contains(fields, field) {
 			fields = append(fields, field)
 		}
 	}
@@ -204,65 +203,42 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 	return bytes.Equal(a, b), err
 }
 
-// highRisks is the field of every high risk of the launch by risk id, judged
-// by the rules a create is judged by (officialspec.DeploymentRisks). Of what
-// the template fixes, it holds only what an edit can turn into a risk: remote
-// code is one or not by the weights it is loaded from, the components' too.
+// highRisks are the high risks of the launch (officialspec.HighRiskParts),
+// judged as a create of it is (judgedLaunch). Of what the template fixes, it
+// holds only what an edit can turn into a risk: remote code is one or not by
+// the weights it is loaded from, the components' too, and a complete command
+// may stand in for the template's preparation.
 func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection) (map[string]string, error) {
-	env := maps.Clone(snapshot.Env)
-	if env == nil {
-		env = map[string]string{}
-	}
-	maps.Copy(env, l.Overrides.Env)
-	spec := ic.InferenceSpec{
-		Engine:     snapshot.Engine,
-		Env:        env,
-		Image:      l.Image,
-		Args:       slices.Concat(snapshot.ExtraArgs, l.ExtraArgs),
-		DockerArgs: slices.Concat(snapshot.DockerArgs, l.Overrides.DockerArgs),
+	template := ic.InferenceSpec{
+		Engine:         snapshot.Engine,
+		Env:            snapshot.Env,
+		Entrypoint:     snapshot.Entrypoint,
+		PreStartArgv:   snapshot.PreStartArgv,
+		PreStartScript: snapshot.PreStartScript,
 		Weights: ic.Weights{Sources: []ic.WeightSource{{
 			Provider: snapshot.WeightProvider, RepoID: snapshot.WeightRepoID, Revision: snapshot.WeightRevision, Subfolder: snapshot.WeightSubfolder,
 		}}},
 	}
 	for _, component := range snapshot.Components {
-		spec.Components = append(spec.Components, ic.Component{Name: component.Name, Role: component.Role, Weights: ic.Weights{Sources: []ic.WeightSource{{
+		template.Components = append(template.Components, ic.Component{Name: component.Name, Role: component.Role, Weights: ic.Weights{Sources: []ic.WeightSource{{
 			Provider: component.Provider, RepoID: component.RepoID, Revision: component.Revision, Subfolder: component.Subfolder,
 		}}}})
 	}
+	args := slices.Concat(snapshot.ExtraArgs, l.ExtraArgs)
 	if l.Quick.TrustRemote {
-		spec.Args = append(spec.Args, "--trust-remote-code")
+		args = append(args, "--trust-remote-code")
 	}
 	if l.Quick.SpeculativeDraftModel != "" {
-		spec.Args = append(spec.Args, "--speculative-draft-model", l.Quick.SpeculativeDraftModel)
+		args = append(args, "--speculative-draft-model", l.Quick.SpeculativeDraftModel)
 	}
-	command, err := deploy.ResolveEffectiveCommand(l.Overrides, snapshot.Entrypoint)
+	spec, err := judgedLaunch{
+		template: template, image: l.Image, args: args,
+		dockerArgs: slices.Concat(snapshot.DockerArgs, l.Overrides.DockerArgs), overrides: l.Overrides,
+	}.spec()
 	if err != nil {
 		return nil, err
 	}
-	spec.Entrypoint = command.Entrypoint
-	if display := strings.TrimSpace(l.Overrides.CmdDisplay); display != "" {
-		// The complete command replaces the template's arguments; in manual
-		// mode it is a shell script, not an argument list.
-		spec.Args = []string{display}
-		if command.Mode == deploy.CommandManual {
-			spec.ManualCommand = display
-		} else {
-			if spec.Args, err = deploy.ParseCommandDisplay(deploy.ParamFieldContainerCmd, display); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return highRiskFields(spec), nil
-}
-
-func highRiskFields(spec ic.InferenceSpec) map[string]string {
-	high := map[string]string{}
-	for _, risk := range officialspec.DeploymentRisks(spec) {
-		if risk.Level == "high" {
-			high[risk.ID] = risk.Field
-		}
-	}
-	return high
+	return officialspec.HighRiskParts(spec), nil
 }
 
 // checkRefreshedSources is CheckManagedEdit for a refresh of the image
@@ -279,5 +255,5 @@ func (s *Service) checkRefreshedSources(ctx context.Context, caller Caller, dep 
 	if err := s.verifyPinned(ctx, caller, dep); err != nil {
 		return err
 	}
-	return refuseAddedRisks(highRiskFields(ic.InferenceSpec{ImageSources: before}), highRiskFields(ic.InferenceSpec{ImageSources: after}))
+	return refuseAddedRisks(officialspec.HighRiskParts(ic.InferenceSpec{ImageSources: before}), officialspec.HighRiskParts(ic.InferenceSpec{ImageSources: after}))
 }

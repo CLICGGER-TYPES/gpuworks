@@ -96,29 +96,38 @@ func runtimeFlags(raw string) (privileged, remote bool) {
 		if !inline && i+1 < len(tokens) {
 			value = tokens[i+1]
 		}
-		switch name {
-		case "--trust-remote-code", "--trust_remote_code":
-			remote = true
-		case "--privileged", "--cap-add", "--pid", "--entrypoint", "--device",
-			"--device-cgroup-rule", "--security-opt", "--volumes-from", "--mount", "--volume",
-			"--sysctl", "--user", "--rootfs", "--cgroup-parent", "--cidfile", "--pidfile",
-			"--label-file", "--init-binary":
-			privileged = true
-		case "--ipc", "--network", "--net", "--userns", "--uts", "--cgroupns":
-			privileged = privileged || value == "host" || strings.HasPrefix(value, "container:")
-		case "--log-driver":
-			privileged = privileged || strings.HasPrefix(value, "binary://")
-		case "--log-opt":
-			privileged = privileged || strings.HasPrefix(value, "log-path=")
-		default:
-			// In a short option group, the first option taking a value
-			// consumes the remainder of the token.
-			if strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "--") {
-				if j := strings.IndexAny(name[1:], "acehlmpuvw"); j >= 0 {
-					privileged = privileged || name[j+1] == 'u' || name[j+1] == 'v'
-				}
-			}
-		}
+		p, r := runtimeFlag(name, value)
+		privileged, remote = privileged || p, remote || r
 	}
 	return privileged, remote
+}
+
+// shortValued are the short container options that take a value.
+const shortValued = "acehlmpuvw"
+
+// runtimeFlag judges one option, in lower case, with its value.
+func runtimeFlag(name, value string) (privileged, remote bool) {
+	switch name {
+	case "--trust-remote-code", "--trust_remote_code":
+		return false, true
+	case "--privileged", "--cap-add", "--pid", "--entrypoint", "--device",
+		"--device-cgroup-rule", "--security-opt", "--volumes-from", "--mount", "--volume",
+		"--sysctl", "--user", "--rootfs", "--cgroup-parent", "--cidfile", "--pidfile",
+		"--label-file", "--init-binary":
+		return true, false
+	case "--ipc", "--network", "--net", "--userns", "--uts", "--cgroupns":
+		return value == "host" || strings.HasPrefix(value, "container:"), false
+	case "--log-driver":
+		return strings.HasPrefix(value, "binary://"), false
+	case "--log-opt":
+		return strings.HasPrefix(value, "log-path="), false
+	}
+	// In a short option group, the first option taking a value consumes the
+	// remainder of the token.
+	if strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "--") {
+		if j := strings.IndexAny(name[1:], shortValued); j >= 0 {
+			return name[j+1] == 'u' || name[j+1] == 'v', false
+		}
+	}
+	return false, false
 }

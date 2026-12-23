@@ -131,20 +131,27 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	if err != nil || len(local.Specs) != 1 {
 		return nil, productError(messages.ErrorCommunityInvalid, "cannot reconstruct the selected spec", nil)
 	}
-	spec := local.Specs[0]
-	spec.Weights.Sources = []ic.WeightSource{r.selection.Weight}
+	template := local.Specs[0]
+	template.Weights.Sources = []ic.WeightSource{r.selection.Weight}
+	ownEntrypoint := len(local.Specs[0].Entrypoint) > 0 || strings.TrimSpace(r.requestOverrides.EntrypointDisplay) != ""
 	seen := map[string]bool{}
 	risks := []officialspec.Exposure{}
 	for _, cmd := range r.resp.RankCommands {
-		spec.Image, spec.PreStartScript = cmd.Image, cmd.PreStartScript
-		spec.Args, spec.DockerArgs = cmd.Argv, cmd.DockerArgs
-		// Engine-generated entrypoints (e.g. vllm serve) are not a custom
-		// override. Only classify a template or user replacement as one.
-		if len(local.Specs[0].Entrypoint) > 0 || r.requestOverrides.EntrypointDisplay != "" {
-			spec.Entrypoint = cmd.Entrypoint
+		template.PreStartScript = cmd.PreStartScript
+		launch := judgedLaunch{template: template, image: cmd.Image, args: cmd.Argv, dockerArgs: cmd.DockerArgs, overrides: r.requestOverrides}
+		if !ownEntrypoint {
+			// The engine's own command (vllm serve, SGLang's launch_server) is
+			// not a custom entrypoint, but may hold the arguments.
+			_, params := deploy.SplitCommandForEngine(template.Engine, deploy.ResolvedLaunch{Entrypoint: cmd.Entrypoint})
+			launch.args = slices.Concat(params, cmd.Argv)
+		} else if len(template.Entrypoint) > 0 && deploy.CommandMode(cmd.CommandMode) != deploy.CommandManual {
+			// The template's entrypoint with its variables filled in; an
+			// entrypoint of the deployment's own replaces it.
+			launch.template.Entrypoint = cmd.Entrypoint
 		}
-		if r.requestOverrides.CmdDisplay != "" {
-			spec.Args = cmd.Command
+		spec, err := launch.spec()
+		if err != nil {
+			return nil, err
 		}
 		for _, risk := range officialspec.DeploymentRisks(spec) {
 			if !seen[risk.ID] {

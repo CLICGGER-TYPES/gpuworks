@@ -89,11 +89,13 @@ func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
 		}
 	}
 	options := engineOptions(sp.Args)
-	remote := slices.ContainsFunc(options, func(o engineOption) bool {
+	// The entrypoint is reported as a whole above; what it allows still
+	// decides what the arguments load.
+	remote := slices.ContainsFunc(append(engineOptions(sp.Entrypoint), options...), func(o engineOption) bool {
 		// A file given with --config may state any option, this one included.
 		return o.name == "config" || o.abbreviates(remoteCodeOptions) || slices.ContainsFunc(o.strings, remoteCodeFlag.MatchString)
 	})
-	for _, arg := range append(slices.Clone(sp.Args), sp.DockerArgs...) {
+	for _, arg := range slices.Concat(sp.Entrypoint, sp.Args, sp.DockerArgs) {
 		remote = remote || remoteCodeFlag.MatchString(arg)
 	}
 	if remote && slices.ContainsFunc(sp.Weights.Sources, untrustedWeights) {
@@ -112,10 +114,12 @@ func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
 			continue
 		}
 		for _, value := range option.repositories() {
-			// A class reference names its repository before the "--".
+			// A class reference names its repository before the "--", vLLM's
+			// GGUF spelling before the ":" of the quantization.
 			repo, _, _ := strings.Cut(strings.TrimSpace(value), "--")
+			repo, _, _ = strings.Cut(repo, ":")
 			if repositoryID.MatchString(repo) && !trustedWeightOrg.MatchString(repo) {
-				add("trust_remote_code", "spec.args", option.written+" "+repo+remoteCodeSuffix)
+				add("trust_remote_code", "spec.args", strings.TrimSpace(option.written+" "+repo)+remoteCodeSuffix)
 			}
 		}
 	}
@@ -130,7 +134,7 @@ func untrustedWeights(source ic.WeightSource) bool {
 // engineOption is one option of an engine's command line with its inline or
 // following value.
 type engineOption struct {
-	written string // the option as the arguments spell it, without the value
+	written string // the option as the arguments spell it, without the value; "" for a positional model
 	// name is in lower case, its words joined by "-", without the leading "--"
 	// and without path. A short option keeps its one dash.
 	name     string
@@ -141,9 +145,13 @@ type engineOption struct {
 }
 
 // engineOptions reads the arguments as the engines do: both spell words with
-// "-" or "_", and vLLM has short names.
+// "-" or "_", and vLLM has short names. vLLM also takes the model as its first
+// argument, without an option.
 func engineOptions(args []string) []engineOption {
 	var out []engineOption
+	if len(args) > 0 && !strings.HasPrefix(strings.TrimSpace(args[0]), "-") {
+		out = append(out, engineOption{name: "model", value: strings.TrimSpace(args[0])})
+	}
 	for i, arg := range args {
 		written, value, inline := strings.Cut(strings.TrimSpace(arg), "=")
 		if !strings.HasPrefix(written, "-") || strings.Trim(written, "-") == "" {
@@ -201,7 +209,9 @@ func (o engineOption) repositories() []string {
 	case strings.HasSuffix(o.path, "+"):
 		// vLLM appends each part of the list.
 		return append(strings.Split(o.value, ","), o.strings...)
-	case o.path != "" || repositoryName.MatchString(o.name) || o.abbreviates(repositoryOptions):
+	case o.path != "" || repositoryName.MatchString(o.name) || o.abbreviates(repositoryOptions) ||
+		// The switch takes no value: what follows it is the positional model.
+		o.abbreviates(remoteCodeOptions):
 		return append([]string{o.value}, o.strings...)
 	}
 	return o.strings
