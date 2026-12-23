@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"slices"
 
 	"gpuworks.ai/gpuworks/internal/commandlog"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -14,9 +15,34 @@ func RedactLaunchText(value string) string {
 }
 
 // RedactLaunchArgv is RedactLaunchText for an argv: secret-bearing flags and
-// assignments are redacted word by word.
+// assignments are redacted word by word, every value of a flag included.
 func RedactLaunchArgv(argv []string) []string {
-	return commandlog.RedactArgv(argv)
+	return commandlog.RedactLaunchArgv(argv)
+}
+
+// RedactLaunchArgsText is RedactLaunchArgv for arguments kept as text
+// (extra_args). Text that holds no secret comes back as it was written; text
+// that cannot be read as arguments is redacted whole.
+func RedactLaunchArgsText(text string) string {
+	args, err := ParseArgsText(text)
+	if err != nil {
+		return RedactedValue
+	}
+	redacted := RedactLaunchArgv(args)
+	if slices.Equal(redacted, args) {
+		return text
+	}
+	return FormatArgsText(redacted)
+}
+
+// RedactLaunchValues returns a detached, redacted copy of a JSON object of
+// launch settings (quick_params, an env as it was decoded).
+func RedactLaunchValues(values map[string]any) map[string]any {
+	if values == nil {
+		return nil
+	}
+	out, _ := commandlog.RedactStructured(values).(map[string]any)
+	return out
 }
 
 // RedactedValue is what a redacted secret reads as in a launch fact.
@@ -31,9 +57,9 @@ func RedactLaunchEnv(values map[string]string) map[string]string {
 // the resolved launch projection exposed by the read-only launch-facts API.
 func RedactResolvedLaunch(in proto.ResolvedLaunch) proto.ResolvedLaunch {
 	out := in
-	out.Entrypoint = commandlog.RedactArgv(in.Entrypoint)
-	out.Argv = commandlog.RedactArgv(in.Argv)
-	out.PreStartArgv = commandlog.RedactArgv(in.PreStartArgv)
+	out.Entrypoint = RedactLaunchArgv(in.Entrypoint)
+	out.Argv = RedactLaunchArgv(in.Argv)
+	out.PreStartArgv = RedactLaunchArgv(in.PreStartArgv)
 	out.PreStartScript = commandlog.RedactScript(in.PreStartScript)
 	out.Env = commandlog.RedactEnv(in.Env)
 	out.EnvLayers.System = commandlog.RedactEnv(in.EnvLayers.System)
@@ -80,9 +106,9 @@ func RedactResolvedLaunch(in proto.ResolvedLaunch) proto.ResolvedLaunch {
 func RedactRuntimeObservation(in proto.InstanceRuntimeObservation) proto.InstanceRuntimeObservation {
 	out := in
 	out.Runtime = commandlog.RedactScript(in.Runtime)
-	out.Container.Entrypoint = commandlog.RedactArgv(in.Container.Entrypoint)
-	out.Container.Cmd = commandlog.RedactArgv(in.Container.Cmd)
-	out.Container.Args = commandlog.RedactArgv(in.Container.Args)
+	out.Container.Entrypoint = RedactLaunchArgv(in.Container.Entrypoint)
+	out.Container.Cmd = RedactLaunchArgv(in.Container.Cmd)
+	out.Container.Args = RedactLaunchArgv(in.Container.Args)
 	out.Container.Env = commandlog.RedactEnv(in.Container.Env)
 	out.Container.Mounts = append([]proto.RuntimeMountObservation(nil), in.Container.Mounts...)
 	for index := range out.Container.Mounts {
@@ -94,11 +120,11 @@ func RedactRuntimeObservation(in proto.InstanceRuntimeObservation) proto.Instanc
 	out.Container.Path = commandlog.RedactScript(in.Container.Path)
 	out.Container.RuntimeName = commandlog.RedactScript(in.Container.RuntimeName)
 	out.Container.NetworkMode = commandlog.RedactScript(in.Container.NetworkMode)
-	out.Image.Entrypoint = commandlog.RedactArgv(in.Image.Entrypoint)
-	out.Image.Cmd = commandlog.RedactArgv(in.Image.Cmd)
+	out.Image.Entrypoint = RedactLaunchArgv(in.Image.Entrypoint)
+	out.Image.Cmd = RedactLaunchArgv(in.Image.Cmd)
 	out.Image.Env = commandlog.RedactEnv(in.Image.Env)
 	out.Image.Volumes = commandlog.RedactArgv(in.Image.Volumes)
-	out.Process.Argv = commandlog.RedactArgv(in.Process.Argv)
+	out.Process.Argv = RedactLaunchArgv(in.Process.Argv)
 	out.Process.Env = commandlog.RedactEnv(in.Process.Env)
 	out.Process.Identity = commandlog.RedactScript(in.Process.Identity)
 	return out

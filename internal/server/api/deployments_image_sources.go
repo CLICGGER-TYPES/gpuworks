@@ -43,5 +43,5 @@ func (a *apiHandlers) refreshDeploymentImageSources(w http.ResponseWriter, r *ht
 	a.operatorEventOfKind(r, refreshed.Deployment, store.EventKindLifecycle, store.EventDeploymentImageSourcesRefreshed, map[string]any{
 		"before": strings.Join(refreshed.Before, ", "), "after": strings.Join(refreshed.After, ", "),
 	})
-	writeJSON(w, http.StatusOK, a.deploymentDTO(refreshed.Deployment, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, refreshed.Deployment))
 }

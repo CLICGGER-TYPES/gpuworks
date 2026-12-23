@@ -116,6 +116,7 @@ const (
 	ErrorPlatformTokenExpiryInvalid             = "PLATFORM_TOKEN_EXPIRY_INVALID"
 	ErrorPlatformTokenIDInvalid                 = "PLATFORM_TOKEN_ID_INVALID"
 	ErrorMCPDisabled                            = "MCP_DISABLED"
+	ErrorAssistantLaunchSecretsRefused          = "ASSISTANT_LAUNCH_SECRETS_REFUSED" // the assistant or an MCP tool asked for environment values
 	ErrorMetricRequired                         = "METRIC_REQUIRED"
 	ErrorMetricUnknown                          = "METRIC_UNKNOWN"
 	ErrorLogsFilterInvalid                      = "LOGS_FILTER_INVALID"

@@ -94,6 +94,21 @@ Decision (definition change):
    - `TestActionsBeyondTheirRoutesAreIrreversible`: the lists above written out by hand, so lowering a row back to `read` fails.
    - `TestConsoleManifestActionsStayWithinTheTokensScope`: what the manifest offers for each action equals what its declared effect allows; the exemption it kept for these actions is removed.
 
+## Supplement (2026-12-22): Secrets in a Deployment's Launch Configuration Follow the Right to Edit
+
+Context: deployers put secrets into deployments (`HF_TOKEN` in the environment, `--api-key` among the arguments). Instance and deployment details, the edit draft and the template export returned them as stored. Decision 1 counts all of these requests as reads, so a `read` token got them.
+
+Decisions:
+
+1. **A caller who may edit the deployment reads the stored values, every other caller reads them masked**: of an environment variable they get the name only. Its value is masked whether or not its name or content looks like a secret, because the name a deployer picks (`MY_CRED`) does not tell. A value written in `docker_args`, a command or a script is masked too, and a script that cannot be judged is masked whole (`internal/server/deploy/env_hide.go`). Secrets elsewhere, such as among the launch arguments, are recognised by name and format. Command logs and diagnostics collections still go by the name alone. The test is the action `deployments.update` plus a token scope that reaches the effect of `PUT /deployments/{id}`, asked once per request (`internal/server/api/launch_secrets.go`). It is not `Claims.Offers`: `deployments.update` is declared `irreversible` (it also deletes schedule entries), and judged by that a `recoverable` token, which may submit an edit, could not read the draft it sends back.
+2. **The edit draft is refused, not masked**: `GET /deployments/{id}/draft` is registered in `credentialReads` as `recoverable`, and its action becomes `deployments.update`. The two `irreversible` routes of the 2026-12-09 supplement are therefore no longer the whole table: a row's effect is what its holder can do with the answer, and the draft has the effect of the edit that sends it back.
+3. **Naming environment variables in a template export is judged as an edit**: `POST /deployments/{id}/catalog-template` stays `read`, and its handler refuses a non-empty `include_env`; an export that names none is open to a `read` token, with the secrets among the arguments and the environment values masked, except a value that equals the one in the inference template catalog, which the caller can read there; the result is not saveable when anything was masked.
+4. **The AI assistant and MCP count as callers who may not edit**: what they read goes to a model, whatever the user's role or the token's scope; an export that names environment variables is answered `ASSISTANT_LAUNCH_SECRETS_REFUSED`.
+5. **Downloading a diagnostics collection is judged as an edit**: `GET /diagnostics/bundles/{id}/download` is registered in `credentialReads` as `recoverable`. The deployment and instance records of a collection are masked when it is written, but those of one made earlier are not.
+6. **Instance logs are masked on the node, whoever the caller is**: an engine prints its own arguments when it starts, so the agent writes the secret values of the instance's launch configuration as `<redacted>` before container output leaves the node. Every path (live view, history, stored lines, the last lines before removal, the lines a failure reason quotes) uses the same mask (`internal/agent/engine/log_mask.go`). Values are replaced rather than formats, so ordinary logs and model output are not altered by mistake and each line needs a single pass; only the line on which an engine prints its launch arguments is also masked by argument name. Masking when the server reads a line was rejected, because the value would still be stored. What this does not cover is listed in the [API reference](../reference/api.md#启动配置里的密钥).
+
+Verification: `TestNoGETHandsANarrowTokenACredential` asks every GET with canaries in the environment (one under a name that does not suggest a secret) and one after `--api-key`; `launch_secrets_test.go` checks the wire content per route for `read`, `recoverable` and `write` tokens and a login session.
+
 <!-- translation-source-sha256: 12ec270b71d7a0403ecabab2d27c49490ef13670adc13871e828d4c8c5d03bd0 # ADR 0133: The AI Assistant, MCP and Platform Tokens Change the Platform by Each Route's Effect; the Assistant Has Four Permission Modes, and Changes That Need Confirmation Go to the User Statelessly -->
 
 <!-- translation-source-sha256: 789a69fb93b2bb91ac330a586e539c1afa618a0840e753f083de770d2cb0d729 ## Context -->
@@ -106,4 +121,6 @@ Decision (definition change):
 
 <!-- translation-source-sha256: f14227c5abe078e3cbcdaf1ae95aba6fc8b836c3a8d7b6b3c81e3cb5bcfe302f ## Supplement (2026-12-09): A GET That Hands Out a Credential or Opens a Session Is Not a Read (GWKS-1020) -->
 
-<!-- translation-source-sha256: 44487a8a870eee41d46f59a2e53660b30bb02fa650dc16bf6d16d28358727c3b ## Supplement (2026-12-10): Each Action's Effect Is Declared, No Longer Derived from Its Routes (GWKS-1021) -->
+<!-- translation-source-sha256: 10fc7499fc99a29669b8b3f782956e68e7b04b4234de88c392ba1d398684fcf7 ## Supplement (2026-12-10): Each Action's Effect Is Declared, No Longer Derived from Its Routes (GWKS-1021) -->
+
+<!-- translation-source-sha256: b4892066d43fcb1c7cbaca39fbab582d1a2ce3a69b061ad8030465fcbd764c14 ## Supplement (2026-12-22): Secrets in a Deployment's Launch Configuration Follow the Right to Edit -->

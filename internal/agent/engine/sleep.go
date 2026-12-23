@@ -298,8 +298,8 @@ func (e *Engine) prewarmSleep(ctx context.Context, spec proto.InstanceDesiredSta
 func (e *Engine) prewarmSleepWake(ctx context.Context, spec proto.InstanceDesiredState, id string) error {
 	base := fmt.Sprintf("http://127.0.0.1:%d", spec.APIPort)
 	const sleepPath = "/sleep?level=1"
-	if err := postVLLM(ctx, base+sleepPath, nil, true); err != nil {
-		err = e.prewarmSleepFailure(ctx, id, sleepPath, err)
+	if err := postVLLM(ctx, base+sleepPath, nil, e.outputMask(spec)); err != nil {
+		err = e.prewarmSleepFailure(ctx, spec, id, sleepPath, err)
 		e.log.Debug("prewarm sleep failed", "uuid", spec.UUID, "err", err)
 		return err
 	}
@@ -320,7 +320,7 @@ func (e *Engine) prewarmSleepWake(ctx context.Context, spec proto.InstanceDesire
 
 // prewarmSleepFailure falls back to this container's logs when the response
 // did not explain the failure, before the failed prewarm reclaims it.
-func (e *Engine) prewarmSleepFailure(ctx context.Context, id, uri string, err error) error {
+func (e *Engine) prewarmSleepFailure(ctx context.Context, spec proto.InstanceDesiredState, id, uri string, err error) error {
 	var status *engineStatusError
 	if !errors.As(err, &status) || status.status != http.StatusInternalServerError {
 		return err
@@ -332,7 +332,8 @@ func (e *Engine) prewarmSleepFailure(ctx context.Context, id, uri string, err er
 		if readErr != nil {
 			return err
 		}
-		detail, cause := enginelog.SleepFailureCause(logs, uri, status.status)
+		_, cause := enginelog.SleepFailureCause(logs, uri, status.status)
+		detail, _ := enginelog.SleepFailureCause(e.outputMask(spec).Values(logs), uri, status.status)
 		status.detail, status.cause = commandlog.Redact(detail), cause
 	}
 	if status.cause == nil {
@@ -393,10 +394,12 @@ func (e *Engine) holdsL1HostBuffer(uuid string) bool {
 }
 
 func (e *Engine) vllmPost(ctx context.Context, url string, body []byte) error {
-	return postVLLM(ctx, url, body, false)
+	return postVLLM(ctx, url, body, nil)
 }
 
-func postVLLM(ctx context.Context, url string, body []byte, readFailureDetail bool) error {
+// postVLLM sends one order. With a detailMask, the reason the engine gives in
+// a 500 answer is read into the error, masked by it.
+func postVLLM(ctx context.Context, url string, body []byte, detailMask *LogMask) error {
 	ctx, cancel := context.WithTimeout(ctx, sleepOrderTimeout)
 	defer cancel()
 	var reader io.Reader
@@ -417,9 +420,9 @@ func postVLLM(ctx context.Context, url string, body []byte, readFailureDetail bo
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		status := &engineStatusError{url: url, status: resp.StatusCode}
-		if readFailureDetail && resp.StatusCode == http.StatusInternalServerError {
+		if detailMask != nil && resp.StatusCode == http.StatusInternalServerError {
 			timer := time.AfterFunc(engineHealthTimeout, cancel)
-			status.detail, status.cause = sleepResponseCause(resp.Body)
+			status.detail, status.cause = sleepResponseCause(resp.Body, detailMask)
 			timer.Stop()
 		}
 		return status
@@ -429,7 +432,9 @@ func postVLLM(ctx context.Context, url string, body []byte, readFailureDetail bo
 
 // sleepResponseCause accepts a short engine message, including the JSON
 // envelopes used by FastAPI and vLLM. A generic HTTP error has no diagnosis.
-func sleepResponseCause(body io.Reader) (string, *enginelog.Cause) {
+// The cause is classified on the message as it is; the text is taken from the
+// masked message, before it is cut to length.
+func sleepResponseCause(body io.Reader, mask *LogMask) (string, *enginelog.Cause) {
 	const maxBody = 4 << 10
 	data, err := io.ReadAll(io.LimitReader(body, maxBody+1))
 	if err != nil || len(data) > maxBody || !utf8.Valid(data) {
@@ -457,10 +462,10 @@ func sleepResponseCause(body io.Reader) (string, *enginelog.Cause) {
 		messages = []string{envelope.Detail, envelope.Error.Message, envelope.Message}
 	}
 	for _, message := range messages {
-		message, cause := enginelog.SleepResponseCause(message)
-		if cause != nil {
+		if _, cause := enginelog.SleepResponseCause(message); cause != nil {
 			return "", cause
 		}
+		message, _ := enginelog.SleepResponseCause(mask.Values(message))
 		// Some servers include the numeric status in their generic reason.
 		reason := strings.TrimPrefix(strings.ToLower(message), "http ")
 		reason = strings.TrimLeft(strings.TrimPrefix(reason, "500"), ": ")

@@ -40,14 +40,20 @@ type exitOutput struct {
 	waiting []string
 }
 
-// readExitOutput reads it for an instance whose dGPU memory limit is
-// vramLimitBytes (0: a whole GPU).
-func (e *Engine) readExitOutput(ctx context.Context, id string, vramLimitBytes int64) (exitOutput, bool) {
+// readExitOutput reads it for spec's container id. What failed is decided on
+// the output as it is; the lines quoted from it leave the node, so they are
+// taken from the output with the launch's secrets masked (LogMask).
+func (e *Engine) readExitOutput(ctx context.Context, id string, spec proto.InstanceDesiredState) (exitOutput, bool) {
 	text, err := e.containerLogTail(ctx, id)
 	if err != nil {
 		return exitOutput{}, false
 	}
-	out := exitOutput{causes: enginelog.ClassifyWithLimit(text, vramLimitBytes), root: commandlog.Redact(enginelog.RootCause(text))}
+	mask := e.outputMask(spec)
+	out := exitOutput{causes: maskCauses(enginelog.ClassifyWithLimit(text, spec.VRAMLimitBytes), mask)}
+	// Masked before the lines are cut to length: half a secret at the cut
+	// would not be recognised.
+	text = mask.Values(text)
+	out.root = commandlog.Redact(enginelog.RootCause(text))
 	// These lines are whatever the container printed last, not lines chosen
 	// for naming an error: a launch script tracing its commands ends on a
 	// command line, and what it passed as a credential is not for the
@@ -59,6 +65,16 @@ func (e *Engine) readExitOutput(ctx context.Context, id string, vramLimitBytes i
 		out.waiting = append(out.waiting, commandlog.Redact(line))
 	}
 	return out, true
+}
+
+// maskCauses masks the lines causes quote, in place.
+func maskCauses(causes []enginelog.Cause, mask *LogMask) []enginelog.Cause {
+	for _, cause := range causes {
+		for i := range cause.Evidence {
+			cause.Evidence[i].Line = mask.Line(cause.Evidence[i].Line)
+		}
+	}
+	return causes
 }
 
 // containerLogTail reads a bounded tail while the instance's container still exists.
@@ -194,7 +210,7 @@ func (e *Engine) exitedFailure(ctx context.Context, id string, st runtime.Status
 	if oom {
 		failure.Code, failure.OOMKilled = proto.ErrorContainerOOMKilled, true
 	}
-	out, _ := e.readExitOutput(ctx, id, spec.VRAMLimitBytes)
+	out, _ := e.readExitOutput(ctx, id, spec)
 	if oom || phase == proto.PhaseServing || len(out.causes) > 0 {
 		// A kill for memory and a known failure are their own reason (the
 		// known failure carries its lines as its evidence), and an engine
@@ -218,8 +234,8 @@ func (e *Engine) exitedFailure(ctx context.Context, id string, st runtime.Status
 // joins the message. A startup that timedOut and showed no known failure and
 // no error line still carries its last lines as evidence: they are all there
 // is to say where it hung.
-func (e *Engine) attachOutput(ctx context.Context, id string, vramLimitBytes int64, failure *proto.RuntimeFailure, timedOut bool) {
-	out, read := e.readExitOutput(ctx, id, vramLimitBytes)
+func (e *Engine) attachOutput(ctx context.Context, id string, spec proto.InstanceDesiredState, failure *proto.RuntimeFailure, timedOut bool) {
+	out, read := e.readExitOutput(ctx, id, spec)
 	if !read {
 		return
 	}

@@ -13,6 +13,8 @@ DeepSeek 2026-12-12 发布的 V4.1-Flash 升级版，权重结构与 [DeepSeek-V
 | `fp4-vllm-nvidia-h200-tp4-engram-host` | H200 / H20（141 GB）× 4 | vLLM 0.34：TP4，Engram 表放主机内存，1M 上下文；每卡约 79 GiB 权重。8 卡机器可以跑两个副本 |
 | `fp4-vllm-nvidia-h200-dp8-ep` | H100 / H800 / H200 / H20 × 8 | vLLM 0.34，**高吞吐**：DP8 + EP8（注意力数据并行、每卡独立 KV，专家按 EP 分片），两张 Engram 表（188.8 GiB）在 `/dev/shm` 里只放一份、8 个副本共享（`shm_bytes` 224 GiB），每卡约 46 GiB 权重，每卡最多 128 个并发序列。H200 上 8 卡共约 2.6 亿 token 的 KV |
 | `fp4-vllm-nvidia-h200-tp8-dspark` | H200 / H20（141 GB）× 8 | vLLM 0.34，**低延迟**：TP8，Engram 表放 GPU，DSpark 投机解码（`--speculative-config {"method":"dspark"}`），每卡约 72 GiB 权重；单路最快，64 路以上请用 DP8 档位 |
+| `fp4-vllm-nvidia-a100-tp8-dspark` | A100 / A800 80GB × 8 | vLLM 0.35（`cuda13.2-vllm0.35.0-r1`），**低延迟**：TP8，Engram 表放主机内存，DSpark 投机解码，草稿数随并发从 5 降到 1，每卡约 44 GiB 权重，最多 256 个并发序列；256 路以内用这一档 |
+| `fp4-vllm-nvidia-a100-dp8-ep` | A100 / A800 80GB × 8 | vLLM 0.35，**高吞吐**：DP8 + EP8，Engram 表在 `/dev/shm` 里只放一份（`shm_bytes` 224 GiB），每卡约 58 GiB 权重，显存比例 0.95，8 卡共约 7,670 万 token 的 KV；适合 256 路以上、不在意首 token 的负载 |
 | `fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host` | RTX PRO 6000 Blackwell（96 GB）× 4 | SGLang 1.0 nightly（`nightly-dev-20261214-42783e2d`，镜像 `gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1`）：EP4，Engram 表放主机内存（`--engram-config {"placement":"cpu"}`），128K 上下文，最多 64 个并发请求 |
 | `fp4-flare-nvidia-rtx-pro-6000-tp4` | RTX PRO 6000 Blackwell（96 GB）× 4，单机 | NVIDIA Hyperflare 0.7.5（`cuda13.2-flare0.7.5-r1`）+ Local Inference Lab 的 1214 `gb202` 签名运行包：TP4，64 个请求槽，DSpark 投机解码（最多 7 个草稿 token），1M 上下文，文本与图片；Engram 表放主机内存（服务约占 260 GiB）。单路写代码约 747 tok/s，64 路约 4,300 tok/s，冷预填约 45,000 tok/s；速度取决于卡间通信，见下文 |
 | `vq-ds4-nvidia-gb10-single` | DGX Spark（GB10，128 GB 统一内存）× 1 | ds4-dfm-rs（`b9a630f0`，镜像 `gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1`）+ Baekpica 的 1214 VQ GGUF：路由专家 VQ 编码、其余 Q4_K，带原生 MTP 头，113.6 GB 常驻；Engram 表从 NVMe 读取；带视觉塔，可输入图片。单路服务。权重约 317.6 GB，Hugging Face 与 ModelScope（`gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF`）两个来源 |
@@ -91,6 +93,37 @@ Vast 8 × H200 SXM（NVSwitch 全互联，2 × Xeon Platinum 8568Y+，2 TB 内�
 - DSpark 在 64 路以内更快，256 路以上验证草稿反而占用算力（DP8 + DSpark 512 路只有 11,155）。
 - MoE 计算核保持默认（humming）：`--moe-backend marlin` 慢约 25%，triton 核不支持该模型的激活；`--all2all-backend deepep_low_latency` 启动时缓冲区超限。
 - 8 卡档位需要 Docker 节点：在无 docker 的 udocker 节点上，PRoot 单线程跟踪 8 个 rank 的系统调用，启动远超一小时；`embedding_across_dp` 还依赖进程间传递文件描述符，PRoot 下不可用。
+
+## 实测：8 × A100（2026-12-22）
+
+8 × A100-SXM4-80GB（NVLink 全互联，2 × EPYC 7532，1.9 TB 内存），直接运行 vLLM 0.35.0，压测工具和负载与上面的 H200 相同，每个并发点 3 倍并发数的请求。低延迟档 1K/1K 跑三轮、高吞吐档跑两轮，取中位数；其余为单次。A800 未实测。
+
+**1K 输入 / 1K 输出，输出吞吐（tok/s）**
+
+| 配方 | 1 路 | 16 路 | 64 路 | 128 路 | 256 路 | 512 路 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fp4-vllm-nvidia-a100-tp8-dspark` | **232** | **1,339** | **2,273** | **3,199** | 4,250 | — |
+| `fp4-vllm-nvidia-a100-dp8-ep` | — | 763 | 2,148 | — | **4,440** | **6,157**（TPOT 73.6 ms） |
+| H200 TP8 DSpark（对照） | 318 | 1,628 | 3,039 | — | 3,258 | — |
+| H200 DP8 EP（对照） | — | 1,233 | 3,939 | — | 9,926 | 15,891 |
+
+**首 token 时间 P50（1K / 1K）**：低延迟档 1 路 125 ms、64 路 268 ms、256 路 747 ms；高吞吐档 64 路 2.0 s、256 路 3.7 s、512 路 4.0 s。
+
+**8K 输入 / 1K 输出，输出 / 总吞吐（tok/s）**
+
+| 配方 | 16 路 | 64 路 | 256 路 |
+| --- | ---: | ---: | ---: |
+| `fp4-vllm-nvidia-a100-tp8-dspark` | 1,058 / 9,750 | 1,422 / 13,099 | — |
+| `fp4-vllm-nvidia-a100-dp8-ep` | 624 / 5,747 | 1,470 / 13,548 | 2,304 / 21,218 |
+| H200 DP8 EP（对照） | 1,110 / 10,224 | 3,256 / 29,999 | 6,615 / 60,940 |
+
+- 低延迟档长输入首 token（单路）：32K 1.42 s、128K 5.58 s、200K 8.81 s，约为 H200 的 1.8 倍。OASST 多轮对话：1 路 282 tok/s/用户，16 路 1,434 tok/s。
+- 单路速度随草稿命中率变化：三轮为 183–233 tok/s，推理步速相同。
+- 草稿数按并发切换：`[[1,4,5],[5,64,3],[65,128,2],[129,256,1]]`。固定 5 个时 64 路低约 10%，固定 3 个时单路低约 9%。129 路以上完全不用草稿，256 路吞吐只多 4%，首 token 却从 0.75 s 变成 2.0 s。
+- 不要加 `--disable-custom-all-reduce`：A100 的两步 all-reduce 核依赖它。同样固定 3 个草稿，关掉它并只给解码编译计算图后，单路从 267 降到 183 tok/s。
+- A100 不支持 `--moe-backend humming`（需要 FP8 激活）和 DSpark 自适应验证，两者都会在启动时报错；TP8 再加 `--enable-expert-parallel` 慢 8–13%。
+- Engram 表放 GPU 后每卡权重 67 GiB，KV 放不下 1M 上下文；低延迟档并发上限设 512 时，草稿验证的临时显存同样挤掉 KV。
+- 准确性：GSM8K 全量 1,319 题，低延迟档 96.5%，高吞吐档 96.6%。
 
 ## 功能
 

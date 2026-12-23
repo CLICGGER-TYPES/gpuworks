@@ -3,10 +3,7 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 
@@ -35,54 +32,20 @@ func (f *memberForward) serveObsSync(w http.ResponseWriter, r *http.Request) {
 // sendObsSync sends one live observability sync request to peerID over the
 // mTLS member route, reusing memberForward's certificate-pinned peer transport.
 func (f *memberForward) sendObsSync(ctx context.Context, peerID uint64, method, path string, body []byte, contentEncoding string) (int, []byte, error) {
-	f.mu.Lock()
-	configured := f.peerTLS != nil
-	f.mu.Unlock()
-	if !configured {
-		return 0, nil, ErrMemberRouteNotReady
-	}
-	proxy := f.proxyTo(peerID)
-	if proxy == nil {
-		return 0, nil, fmt.Errorf("%w: member %d has no route", ErrMemberUnreachable, peerID)
-	}
-	f.mu.Lock()
-	address := f.routes[peerID]
-	f.mu.Unlock()
-
-	var bodyReader io.Reader
-	if len(body) > 0 {
-		bodyReader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+address+path, bodyReader)
-	if err != nil {
-		return 0, nil, err
-	}
+	header := http.Header{}
 	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/json")
+		header.Set("Content-Type", "application/json")
 	}
 	if contentEncoding != "" {
-		req.Header.Set("Content-Encoding", contentEncoding)
+		header.Set("Content-Encoding", contentEncoding)
 	}
-	resp, err := proxy.Transport.RoundTrip(req)
-	if err != nil {
-		return 0, nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, peerID, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	out, err := io.ReadAll(io.LimitReader(resp.Body, obsreplica.MaxStatsSnapshotBytes+1))
-	if err != nil {
-		return 0, nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, peerID, err)
-	}
-	return resp.StatusCode, out, nil
+	return f.call(ctx, peerID, method, path, header, body, obsreplica.MaxStatsSnapshotBytes)
 }
 
 func (m *memberRoute) sendObsSync(ctx context.Context, peerID uint64, method, path string, body []byte, contentEncoding string) (int, []byte, error) {
-	if m == nil {
-		return 0, nil, ErrMemberRouteNotReady
-	}
-	forward := m.current.Load()
-	if forward == nil {
-		return 0, nil, ErrMemberRouteNotReady
+	forward, err := m.serving()
+	if err != nil {
+		return 0, nil, err
 	}
 	return forward.sendObsSync(ctx, peerID, method, path, body, contentEncoding)
 }

@@ -35,5 +35,5 @@ func (a *apiHandlers) setPlacementMode(w http.ResponseWriter, r *http.Request) {
 		writeUseCaseErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, dep))
 }

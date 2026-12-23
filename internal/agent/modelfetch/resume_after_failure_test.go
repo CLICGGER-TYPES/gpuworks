@@ -2,6 +2,8 @@ package modelfetch
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,9 +14,12 @@ import (
 )
 
 // fetchWeights fetches the weight file the way the agent does: four
-// connections, under the branch name the model was added with.
+// connections, under the branch name the model was added with. No source here
+// goes silent on purpose, so the short stall limit newFetcher sets is lifted:
+// on a busy machine it would end an attempt and add requests to the count.
 func fetchWeights(t *testing.T, f *Fetcher, dir string) error {
 	t.Helper()
+	f.cfg.StallTimeout = 0
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if _, err := f.List(ctx, "main"); err != nil {
@@ -23,14 +28,55 @@ func fetchWeights(t *testing.T, f *Fetcher, dir string) error {
 	return f.Fetch(ctx, File{Path: "model.safetensors", Revision: "main", Dest: filepath.Join(dir, "model.safetensors"), Concurrency: 4}, nil)
 }
 
+// recoveringSource is one address that cuts every transfer after perAttempt
+// bytes, except for requests made through recoveredClient, which it serves
+// whole. The request itself says which download it belongs to, because time
+// cannot: when one connection fails, the download cancels the others and
+// returns, and the server may handle a request it was already sent only after
+// the next download has begun.
+type recoveringSource struct {
+	*httptest.Server
+	dropping, healthy *hub
+}
+
+const recoveredHeader = "X-Test-Source-Recovered"
+
+func newRecoveringSource(t *testing.T, files map[string][]byte, perAttempt int) *recoveringSource {
+	t.Helper()
+	s := &recoveringSource{
+		dropping: &hub{files: files, starts: map[string][]int64{}, cut: map[string]int{"model.safetensors": perAttempt}},
+		healthy:  &hub{files: files, starts: map[string][]int64{}},
+	}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(recoveredHeader) != "" {
+			s.healthy.serve(w, r)
+			return
+		}
+		s.dropping.serve(w, r)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// recoveredClient marks every request it sends, redirects included.
+func recoveredClient(t *testing.T) *http.Client {
+	t.Helper()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		request = request.Clone(request.Context())
+		request.Header.Set(recoveredHeader, "1")
+		return transport.RoundTrip(request)
+	})}
+}
+
 // A download that fails because its only address keeps dropping the
 // connection leaves what it received on disk, and the retry asks for the rest.
 func TestARetryAfterAFailedDownloadContinuesTheBytesOnDisk(t *testing.T) {
 	const perAttempt = 1024 // well under a quarter of the file
 	files := modelFiles()
 	weights := files["model.safetensors"]
-	source := newHub(t, files)
-	source.cut = map[string]int{"model.safetensors": perAttempt}
+	source := newRecoveringSource(t, files, perAttempt)
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "model.safetensors")
 
@@ -47,13 +93,14 @@ func TestARetryAfterAFailedDownloadContinuesTheBytesOnDisk(t *testing.T) {
 		t.Fatalf("an unfinished file must not be installed: %v", err)
 	}
 
-	source.cut = nil
-	before := len(source.startsOf("model.safetensors"))
-	if err := fetchWeights(t, newFetcher(t, &cooler{}, &run{}, source.URL), dir); err != nil {
+	retry := newFetcher(t, &cooler{}, &run{}, source.URL)
+	client := recoveredClient(t)
+	retry.cfg.Client = func(string) (*http.Client, error) { return client, nil }
+	if err := fetchWeights(t, retry, dir); err != nil {
 		t.Fatal(err)
 	}
 	assertFiles(t, dir, map[string][]byte{"model.safetensors": weights})
-	starts := source.startsOf("model.safetensors")[before:]
+	starts := source.healthy.startsOf("model.safetensors")
 	quarter := int64(len(weights) / 4)
 	var skipped int64
 	for _, start := range starts {

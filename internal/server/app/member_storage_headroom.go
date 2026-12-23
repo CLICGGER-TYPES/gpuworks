@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sync/atomic"
@@ -214,12 +213,6 @@ func (r *memberRuntime) startStorageHeadroom(ctx context.Context, a *App) (stop 
 		}
 		return phase.Phase == store.MaintenanceServing, nil
 	}
-	logFn := func() *slog.Logger {
-		if a.log != nil {
-			return a.log
-		}
-		return slog.Default()
-	}
 	var askPeer func(context.Context, uint64) (cluster.StorageHeadroom, error)
 	if route != nil {
 		askPeer = route.askStorageHeadroom
@@ -232,7 +225,7 @@ func (r *memberRuntime) startStorageHeadroom(ctx context.Context, a *App) (stop 
 		AskPeer:            askPeer,
 		IsLeader:           isLeader,
 		MaintenanceServing: maintenanceServing,
-		Log:                logFn,
+		Log:                a.logger,
 	})
 	if obs := r.headroom.onSample.Load(); obs != nil {
 		coord.SetSampleObserver(*obs)
@@ -294,12 +287,9 @@ func (f *memberForward) askStorageHeadroom(ctx context.Context, member uint64) (
 }
 
 func (m *memberRoute) askStorageHeadroom(ctx context.Context, member uint64) (cluster.StorageHeadroom, error) {
-	if m == nil {
-		return cluster.StorageHeadroom{}, ErrMemberRouteNotReady
-	}
-	forward := m.current.Load()
-	if forward == nil {
-		return cluster.StorageHeadroom{}, ErrMemberRouteNotReady
+	forward, err := m.serving()
+	if err != nil {
+		return cluster.StorageHeadroom{}, err
 	}
 	return forward.askStorageHeadroom(ctx, member)
 }

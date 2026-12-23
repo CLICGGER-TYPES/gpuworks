@@ -15,12 +15,16 @@ import (
 const maxOutputTailBytes = 2048
 
 var (
-	sensitiveFlag = regexp.MustCompile(`(?i)(--(?:token|password|secret|api[-_]key|access[-_]key|private[-_]key(?:[-_]pem)?)(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s]+)`)
-	sensitiveEnv  = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(?:TOKEN|PASSWORD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY)=)(?:'[^']*'|"[^"]*"|[^\s]+)`)
-	sensitiveURL  = regexp.MustCompile(`(?i)([?&](?:token|password|secret|api[-_]key|access[-_]key)=)[^&\s'"]+`)
-	urlUserinfo   = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
-	authHeader    = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[^\s'"]+`)
-	jsonSecretKey = regexp.MustCompile(`(?i)"[^"]*(?:token|password|secret|api[-_]?key|access[-_]?key|private[-_]?key)[^"]*"\s*:`)
+	// Any prefix before the credential's name counts, as sensitiveName reads
+	// an argv: --hf-token and --admin-api-key are credentials too.
+	sensitiveFlag = regexp.MustCompile(`(?i)(--(?:[a-z0-9]+[-_.])*(?:token|password|secret|api[-_]key|access[-_]key|private[-_]key(?:[-_]pem)?)(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s]+)`)
+	// unprefixedFlag is sensitiveFlag for the bare names only (RedactOwnScript).
+	unprefixedFlag = regexp.MustCompile(`(?i)(--(?:token|password|secret|api[-_]key|access[-_]key|private[-_]key(?:[-_]pem)?)(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s]+)`)
+	sensitiveEnv   = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(?:TOKEN|PASSWORD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY)=)(?:'[^']*'|"[^"]*"|[^\s]+)`)
+	sensitiveURL   = regexp.MustCompile(`(?i)([?&](?:token|password|secret|api[-_]key|access[-_]key)=)[^&\s'"]+`)
+	urlUserinfo    = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
+	authHeader     = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[^\s'"]+`)
+	jsonSecretKey  = regexp.MustCompile(`(?i)"[^"]*(?:token|password|secret|api[-_]?key|access[-_]?key|private[-_]?key)[^"]*"\s*:`)
 	// A program that prints its own configuration writes a credential as a
 	// quoted key and its value (a Python dict, JSON) or as name=value with the
 	// value a list or a quoted string (an argparse Namespace). The key is
@@ -67,11 +71,16 @@ func (e *Execution) Finish(output string, err error) {
 	})
 }
 
-func Redact(command string) string {
+func Redact(command string) string { return redactText(command, sensitiveFlag) }
+
+func redactText(command string, flag *regexp.Regexp) string {
+	if plainWord(command) {
+		return command
+	}
 	command = redactNamed(quotedKeyValue, command)
 	command = redactNamed(namedListValue, command)
 	command = knownTokenShape.ReplaceAllString(command, redactedValue)
-	command = sensitiveFlag.ReplaceAllString(command, `${1}<redacted>`)
+	command = flag.ReplaceAllString(command, `${1}<redacted>`)
 	command = sensitiveEnv.ReplaceAllStringFunc(command, func(match string) string {
 		name, value, _ := strings.Cut(match, "=")
 		if strings.HasPrefix(value, redactedValue) {
@@ -82,6 +91,14 @@ func Redact(command string) string {
 	command = sensitiveURL.ReplaceAllString(command, `${1}<redacted>`)
 	command = urlUserinfo.ReplaceAllString(command, `${1}<redacted>@`)
 	return authHeader.ReplaceAllString(command, `${1}<redacted>`)
+}
+
+// plainWord reports whether no pattern of this package can match text: each
+// needs an "=", a ":" or a blank, or a token recognisable by its own shape.
+// Most words of a launch command (a flag, a number, a path) are plain, and an
+// instance list redacts thousands of commands in one request.
+func plainWord(text string) bool {
+	return !strings.ContainsAny(text, "=: \t\n\f\r") && !strings.Contains(text, "hf_") && !strings.Contains(text, "sk-")
 }
 
 // redactNamed replaces the value of every "name value" pair pattern finds
@@ -107,7 +124,9 @@ func redactNamed(pattern *regexp.Regexp, text string) string {
 // RedactArgv removes credentials without flattening argv into a command line.
 // Keeping the slice shape intact matters to launch observation: callers must
 // be able to distinguish executable and argument boundaries after redaction.
-func RedactArgv(argv []string) []string {
+func RedactArgv(argv []string) []string { return redactArgv(argv, sensitiveFlag) }
+
+func redactArgv(argv []string, flag *regexp.Regexp) []string {
 	if argv == nil {
 		return nil
 	}
@@ -121,7 +140,7 @@ func RedactArgv(argv []string) []string {
 			continue
 		}
 		if redactScriptNext {
-			out[i] = RedactScript(token)
+			out[i] = redactScript(token, flag)
 			redactScriptNext = false
 			continue
 		}
@@ -135,6 +154,12 @@ func RedactArgv(argv []string) []string {
 			}
 		}
 		if key, _, ok := strings.Cut(token, "="); ok && sensitiveName(strings.TrimLeft(key, "-")) {
+			if strings.ContainsAny(key, shellSyntax) {
+				// A script or command line that is one word: what stands before
+				// the first "=" may hold a secret of its own.
+				out[i] = redactScript(token, flag)
+				continue
+			}
 			out[i] = key + "=" + redactedValue
 			continue
 		}
@@ -143,7 +168,7 @@ func RedactArgv(argv []string) []string {
 			out[i] = redactedValue
 			continue
 		}
-		out[i] = Redact(token)
+		out[i] = redactText(token, flag)
 		if strings.HasPrefix(token, "-") && sensitiveName(strings.TrimLeft(token, "-")) {
 			redactNext = true
 		}
@@ -153,6 +178,33 @@ func RedactArgv(argv []string) []string {
 	}
 	return out
 }
+
+// RedactLaunchArgv is RedactArgv for the argv of a launch. A flag may take
+// several values (vLLM reads --api-key KEY KEY), so every word up to the next
+// flag is the secret's.
+func RedactLaunchArgv(argv []string) []string {
+	out := RedactArgv(argv)
+	for i := 0; i+1 < len(argv); i++ {
+		// A script after -c is redacted whole too, and is one word.
+		if !strings.HasPrefix(argv[i], "-") || argv[i] == "-c" || out[i] != argv[i] || out[i+1] != redactedValue {
+			continue
+		}
+		for i += 2; i < len(argv) && !strings.HasPrefix(argv[i], "-"); i++ {
+			out[i] = redactedValue
+		}
+		i-- // the next flag, read by the loop
+	}
+	return out
+}
+
+// RedactOwnScript and RedactOwnArgv redact a command for a reader who may
+// read its secrets, and who saves the result as a command to run again (the
+// template export): a credential flag counts under its bare name (--api-key),
+// not under a prefixed one (--hf-token "$HF_TOKEN"), which stays as written.
+func RedactOwnScript(script string) string { return redactScript(script, unprefixedFlag) }
+
+// RedactOwnArgv is RedactOwnScript for an argv.
+func RedactOwnArgv(argv []string) []string { return redactArgv(argv, unprefixedFlag) }
 
 // RedactEnv preserves environment key presence while removing sensitive
 // values. The returned map never aliases the input.
@@ -173,7 +225,12 @@ func RedactEnv(env map[string]string) map[string]string {
 
 // RedactScript applies text redaction before a script is logged, persisted, or
 // returned through an API. Structured argv/env should use their own helpers.
-func RedactScript(script string) string {
+func RedactScript(script string) string { return redactScript(script, sensitiveFlag) }
+
+func redactScript(script string, flag *regexp.Regexp) string {
+	if plainWord(script) {
+		return script
+	}
 	// Shell syntax is too broad to safely preserve around a secret assignment:
 	// quoted values may span lines, use heredocs, or expand indirectly. Once a
 	// sensitive assignment or private-key block is present, redact the script as
@@ -182,7 +239,7 @@ func RedactScript(script string) string {
 	if scriptSecret.MatchString(script) || jsonSecretKey.MatchString(script) || strings.Contains(upper, "BEGIN PRIVATE KEY") || strings.Contains(upper, "BEGIN RSA PRIVATE KEY") {
 		return redactedValue
 	}
-	return Redact(script)
+	return redactText(script, flag)
 }
 
 // RedactStructured clones JSON-shaped data while removing secrets at every
@@ -230,8 +287,11 @@ func isShellExecutable(value string) bool {
 	}
 }
 
+// nameSeparators writes the separators of a credential's name one way.
+var nameSeparators = strings.NewReplacer("-", "_", ".", "_")
+
 func sensitiveName(name string) bool {
-	normalized := strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimSpace(name)))
+	normalized := strings.ToLower(nameSeparators.Replace(strings.TrimSpace(name)))
 	switch normalized {
 	case "token", "password", "secret", "api_key", "access_key", "private_key", "private_key_pem", "authorization":
 		return true
