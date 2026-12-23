@@ -38,10 +38,13 @@ type releaseLab struct {
 	paths    []string
 }
 
+// requests lists the reads that establish trust. A Hub may decline to serve
+// the readable model document, so those reads are left out and checked by
+// TestReleaseShowsAndRequiresLocalRisks.
 func (l *releaseLab) requests() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return slices.Clone(l.paths)
+	return slices.DeleteFunc(slices.Clone(l.paths), func(p string) bool { return strings.Contains(p, "/files?") })
 }
 
 // The index is always unavailable. Any grant, artifact, receipt or unexpected
@@ -77,6 +80,10 @@ func newReleaseLab(t *testing.T) *releaseLab {
 			return
 		case "/api/v1/plans/" + v.Plan + "/display?release_id=" + v.Release:
 			_ = json.NewEncoder(w).Encode(dto.CommunityDisplay{PlanID: v.Plan, ReleaseID: v.Release, PublisherID: "fixture-tensor-notes"})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/files") {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		raw, ok := files[r.RequestURI]

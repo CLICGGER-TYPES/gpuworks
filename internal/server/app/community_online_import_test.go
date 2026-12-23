@@ -86,8 +86,11 @@ func (r *onlineImportRig) marketTransport(t *testing.T) *outbound.SafeTransport 
 func (r *onlineImportRig) respond(t *testing.T, w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls++
-	r.paths = append(r.paths, req.RequestURI)
+	document := req.Method == "GET" && req.URL.Path == "/api/v1/plans/P2/files"
+	if !document {
+		r.calls++
+		r.paths = append(r.paths, req.RequestURI)
+	}
 	for _, k := range []string{"Cookie", "Authorization", "Origin", "Referer", "Forwarded", "X-Forwarded-Host", "Idempotency-Key", "X-Forwarded-For", "If-Match"} {
 		if req.Header.Get(k) != "" {
 			t.Errorf("unexpected %s sent to Hub", k)
@@ -117,6 +120,11 @@ func (r *onlineImportRig) respond(t *testing.T, w http.ResponseWriter, req *http
 			}
 		}
 		_, _ = w.Write(b)
+		return
+	}
+	if document {
+		// This Hub does not serve the readable model document.
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	const grant = "opaque-test-token-000001"

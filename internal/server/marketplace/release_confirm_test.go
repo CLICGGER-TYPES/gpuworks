@@ -30,13 +30,17 @@ func TestReleaseImportOriginals(t *testing.T) {
 			check(t, err)
 			b := d.binding(who.Account, who.Tenant, d.trust)
 			in := dto.CommunityImport{Intent: "import_only", AcceptedRiskIDs: []string{}}
-			for _, r := range d.Risks {
+			raw := fixture(t, "signed/"+v.Artifact)
+			a, err := splitArtifact(raw)
+			check(t, err)
+			original, err := d.trust.verifyArtifact(testNow, a, raw)
+			check(t, err)
+			for _, r := range original.Risks {
 				if r.Level == "high" {
 					in.AcceptedRiskIDs = append(in.AcceptedRiskIDs, r.ID)
 				}
 			}
 			slices.Sort(in.AcceptedRiskIDs)
-			raw := fixture(t, "signed/"+v.Artifact)
 			save := func(data []byte) error {
 				attempt := newAttempt(who, ref.Hub, ref.PlanID, "key", "", in, nil)
 				_, err := p.saveOnline(ctx, d, data, attempt, who, in, b, testNow.Add(time.Minute), &sync.Mutex{})

@@ -63,6 +63,10 @@ func TestConfirmationRechecksTrustBeforePublishing(t *testing.T) {
 	in.AcceptedRiskIDs = []string{"extra"}
 	assertRefusal(viewer, messages.ErrorCommunityRisks)
 	in.AcceptedRiskIDs = []string{}
+	assertRefusal(viewer, messages.ErrorCommunityRisks) // the attachment needs consent
+	for _, r := range preview.Risks {
+		in.AcceptedRiskIDs = append(in.AcceptedRiskIDs, r.ID)
+	}
 	in.Intent = "configure"
 	assertRefusal(viewer, messages.ErrorCommunityBlocked)
 	if len(target.guards) != 0 {

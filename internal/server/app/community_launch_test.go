@@ -193,7 +193,10 @@ func TestCommunityLaunchRollbackAndPackage(t *testing.T) {
 	r, draft, rel := managedDraft(t, packageFixture)
 	draft.QuickParams = nil
 	check := r.checkedDraft(t, draft).CommunityCheck
-	create := func() *httptest.ResponseRecorder { return r.deploymentPost(t, "deployments", draft, check.Token, "") }
+	expectImport(t, r.deploymentPost(t, "deployments", draft, check.Token, ""), 400, messages.ErrorCommunityRisks)
+	create := func() *httptest.ResponseRecorder {
+		return r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check))
+	}
 	db, err := r.db.DB().DB()
 	requireImport(t, err)
 	for _, table := range []string{"deployment_origins", "community_operations"} {

@@ -137,7 +137,7 @@ func (p *Previews) ConfirmOnline(ctx context.Context, account, tenant uint, acce
 			return zero, messages.NewProductError(messages.ErrorCommunityBlocked, "deployment blocked", map[string]any{"blockers": blockers})
 		}
 	}
-	raw, receipt, err := p.onlineOriginal(ctx, account, checked, in.AcceptedRiskIDs, expires, in.Intent != "deploy_only")
+	raw, receipt, err := p.onlineOriginal(ctx, account, checked, expires, in.Intent != "deploy_only")
 	if err != nil {
 		if checked.ResolutionSource == dto.CommunityResolutionCatalog && (errors.Is(err, errReplaced) || errors.Is(err, errDelisted) || errors.Is(err, errPlanMissing)) {
 			p.invalidateCatalog(ref.Hub)
@@ -154,7 +154,7 @@ func (p *Previews) ConfirmOnline(ctx context.Context, account, tenant uint, acce
 	return dto.CommunityImportResult(result), nil
 }
 
-func (p *Previews) onlineOriginal(ctx context.Context, account uint, d checkedRelease, accepted []string, expires time.Time, importing bool) ([]byte, string, error) {
+func (p *Previews) onlineOriginal(ctx context.Context, account uint, d checkedRelease, expires time.Time, importing bool) ([]byte, string, error) {
 	if d.InstallState == "imported" {
 		files, ok := p.imports.(interface{ Received(string) ([]byte, error) })
 		if !ok {
@@ -166,7 +166,9 @@ func (p *Previews) onlineOriginal(ctx context.Context, account uint, d checkedRe
 	if p.catalog.bundle != nil {
 		return p.catalog.bundle.artifact(d.ReleaseID, d.Format), "", nil
 	}
-	raw, receipt, err := p.catalog.acquire(ctx, d, accepted, expires, importing && p.receipts && d.previous == nil)
+	// The caller compared every accepted risk already. The Hub only knows,
+	// and only accepts, the ones it declared.
+	raw, receipt, err := p.catalog.acquire(ctx, d, append([]string{}, d.hubRisks...), expires, importing && p.receipts && d.previous == nil)
 	if err != nil {
 		return nil, "", err
 	}

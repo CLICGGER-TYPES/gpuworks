@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
@@ -78,6 +82,7 @@ type checkedRelease struct {
 	dto.CommunityPlanDetail
 	trust    snapshot
 	signed   []byte
+	hubRisks []string // high risks the Hub itself declared and wants accepted
 	previous *marketstate.CommunityComparison
 }
 
@@ -139,7 +144,10 @@ func (p *Previews) planDetail(ctx context.Context, ref dto.CommunityRelease, acc
 		out.Files = append(out.Files, dto.CommunityFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256})
 	}
 	for _, r := range d.Risks {
-		out.Risks = append(out.Risks, dto.CommunityRisk{ID: r.ID, Level: r.Level, Code: r.Code, FieldPath: r.Field, Value: r.Value})
+		out.Risks = append(out.Risks, communityRisk(r.Exposure))
+		if r.Level == "high" {
+			out.hubRisks = append(out.hubRisks, r.ID)
+		}
 	}
 	current, err := p.db.CommunityComparison(ctx, hub, d.PlanID, d.ReleaseID, d.ManifestSHA)
 	if err != nil {
@@ -161,16 +169,19 @@ func (p *Previews) planDetail(ctx context.Context, ref dto.CommunityRelease, acc
 			}
 		}
 	}
-	if access.ReadConfiguration {
-		yaml, err := s.configuration(ctx, x.hub, d)
+	if access.ReadConfiguration || !opts.display {
+		text, err := s.configuration(ctx, x.hub, d)
 		if err != nil {
 			return out, err
 		}
-		out.YAML = yaml
-		if plan != nil && spec == nil && yaml != "" {
-			doc, err := ic.ParseYAML([]byte(yaml))
-			if err == nil && len(doc.Models) == 1 && doc.Models[0].ModelID == d.ModelKey && len(doc.Models[0].Specs) == 1 && doc.Models[0].Specs[0].Name == d.SpecName {
-				spec = &doc.Models[0].Specs[0]
+		declared := d.declaredSpec(text)
+		if declared != nil {
+			out.addLocalRisks(officialspec.DeploymentRisks(*declared))
+		}
+		if access.ReadConfiguration {
+			out.YAML = text
+			if plan != nil && spec == nil && d.Format == "yaml" {
+				spec = declared
 			}
 		}
 	}
@@ -195,6 +206,50 @@ func (p *Previews) planDetail(ctx context.Context, ref dto.CommunityRelease, acc
 	}
 	out.trust, out.signed, out.previous = result.trust, d.Signed, current
 	return out, nil
+}
+
+func communityRisk(r officialspec.Exposure) dto.CommunityRisk {
+	return dto.CommunityRisk{ID: r.ID, Level: r.Level, Code: r.Code, FieldPath: r.Field, Value: r.Value}
+}
+
+// addLocalRisks completes the declared risks with the ones this server finds
+// in the model document. A Hub that does not serve the document leaves them
+// unknown here; importing then still computes them from the artifact and
+// refuses the ones nobody was shown.
+func (d *checkedRelease) addLocalRisks(risks []officialspec.Exposure) {
+	for _, r := range risks {
+		if !slices.ContainsFunc(d.Risks, func(known dto.CommunityRisk) bool { return known.ID == r.ID }) {
+			d.Risks = append(d.Risks, communityRisk(r))
+			d.RiskCount++
+			if r.Level == "high" {
+				d.HighRiskCount++
+			}
+		}
+	}
+	slices.SortFunc(d.Risks, func(a, b dto.CommunityRisk) int { return strings.Compare(a.ID, b.ID) })
+}
+
+// declaredSpec reads the one spec of a model document whose digest the signed
+// detail already vouches for.
+func (d Detail) declaredSpec(text string) *ic.InferenceSpec {
+	if text == "" {
+		return nil
+	}
+	var doc ic.FlatCatalog
+	var err error
+	if d.Format == "yaml" {
+		doc, err = ic.ParseYAML([]byte(text))
+	} else {
+		var model ic.InferenceModel
+		if err = yaml.Unmarshal([]byte(text), &model); err == nil {
+			doc.Models = []ic.InferenceModel{model}
+			err = ic.ValidateFlatCatalog(&doc)
+		}
+	}
+	if err != nil || len(doc.Models) != 1 || doc.Models[0].ModelID != d.ModelKey || len(doc.Models[0].Specs) != 1 || doc.Models[0].Specs[0].Name != d.SpecName {
+		return nil
+	}
+	return &doc.Models[0].Specs[0]
 }
 
 func readDifferences(c *marketstate.CommunityComparison, p *Plan, d Detail) []dto.CommunityDifference {

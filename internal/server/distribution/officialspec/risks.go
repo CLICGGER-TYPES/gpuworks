@@ -22,32 +22,38 @@ type Risk struct {
 	Field string `json:"field_path"`
 }
 
-// Independent projection of the market risk rules. A rule change must
-// update both producers and their shared vectors before another signature.
+// The rules in this file are the ones a Hub signs into a release manifest.
+// Changing one changes what this side derives for releases already signed, so
+// it must happen in both producers and their shared vectors together. Rules
+// only this server applies are in local_risks.go.
 var (
 	minMemory          = regexp.MustCompile(`gpu\.min_memory_gib\s*<\s*(\d+)`)
 	trustedImagePrefix = regexp.MustCompile(`(?i)^(docker\.io/)?(gpuworks|vllm|lmsysorg|sglang|nvcr\.io/nvidia|swr\.cn-[a-z0-9-]+|quay\.io/vllm|ghcr\.io/flitai-io)/`)
 	trustedWeightOrg   = regexp.MustCompile(`(?i)^(qwen|deepseek-ai|meta-llama|mistralai|baai|zai-org|thudm|internlm|google|microsoft|nvidia|openai|anthropic|bytedance|paddlepaddle|alibaba|minimaxai|moonshotai|stepfun-ai|01-ai)/`)
 )
 
-// DeploymentRisks applies the same rule set to the materialized command,
-// actual image and mounted weights, including per-deployment overrides.
-func DeploymentRisks(sp ic.InferenceSpec) []Exposure {
-	return exposures(sp, WeightSummary(sp.Weights))
+const remoteCodeSuffix = " · --trust-remote-code"
+
+func newExposure(level, code, field, value string) Exposure {
+	return Exposure{Risk{"risk-" + hash([]byte(code + "|" + field + "|" + value))[:12], code, level, field}, value}
 }
 
-func exposures(sp ic.InferenceSpec, weights string) []Exposure {
+func imageRisk(image string) string {
+	if strings.Contains(image, "@sha256:") {
+		return "third_party_image"
+	}
+	return "third_party_mutable_image"
+}
+
+// signedExposures are the risks a signed manifest has to declare.
+func signedExposures(sp ic.InferenceSpec, weights string) []Exposure {
 	out := []Exposure{}
 	add := func(level, code, field, value string) {
-		out = append(out, Exposure{Risk{"risk-" + hash([]byte(code + "|" + field + "|" + value))[:12], code, level, field}, value})
+		out = append(out, newExposure(level, code, field, value))
 	}
 	image := strings.TrimSpace(sp.Image)
 	if image != "" && !trustedImagePrefix.MatchString(image) {
-		code := "third_party_mutable_image"
-		if strings.Contains(image, "@sha256:") {
-			code = "third_party_image"
-		}
-		add("high", code, "spec.image", image)
+		add("high", imageRisk(image), "spec.image", image)
 	}
 	if strings.TrimSpace(sp.PreStartScript) != "" {
 		add("high", "pre_start_script", "spec.pre_start_script", sp.PreStartScript)
@@ -66,7 +72,7 @@ func exposures(sp ic.InferenceSpec, weights string) []Exposure {
 	}
 	_, repo, _ := strings.Cut(weights, ":")
 	if remote && !trustedWeightOrg.MatchString(strings.TrimSpace(repo)) {
-		add("high", "trust_remote_code", "spec.args", weights+" · --trust-remote-code")
+		add("high", "trust_remote_code", "spec.args", weights+remoteCodeSuffix)
 	}
 	var vram int
 	if sp.Placement != nil {

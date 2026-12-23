@@ -160,11 +160,14 @@ func (d Detail) matches(p *Plan, v Verified) bool {
 	model := v.Catalog.Models[0]
 	spec := model.Specs[0]
 	if v.ManifestSHA != d.ManifestSHA || v.Format != d.Format || d.Image != strings.TrimSpace(spec.Image) || d.Weights != v.Weights ||
-		!slices.Equal(d.Args, spec.Args) || d.PreStartScript != spec.PreStartScript || len(d.Risks) != len(v.Risks) {
+		!slices.Equal(d.Args, spec.Args) || d.PreStartScript != spec.PreStartScript {
 		return false
 	}
-	for i, r := range v.Risks {
-		if d.Risks[i].Exposure != r {
+	// The equal manifest digests settle which risks were declared. Their
+	// displayed values have to be the ones derived from the actual files,
+	// which can carry further local risks.
+	for _, r := range d.Risks {
+		if !slices.Contains(v.Risks, r.Exposure) {
 			return false
 		}
 	}
