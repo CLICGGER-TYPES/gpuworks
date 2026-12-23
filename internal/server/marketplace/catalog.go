@@ -115,7 +115,7 @@ func (x snapshot) current(now time.Time) (planIndex, error) {
 	if err := x.verifyWithdrawals(now); err != nil {
 		return planIndex{}, err
 	}
-	index, err := x.decodeIndex(i.SignedBytes, now)
+	index, err := x.storedIndex(i, now)
 	if err != nil {
 		return planIndex{}, err
 	}

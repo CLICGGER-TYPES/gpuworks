@@ -50,7 +50,7 @@ func (x snapshot) listing(now time.Time) (planIndex, bool, error) {
 	if _, _, err = open(r.SignedBytes, revocationPurpose, x.keys.active(revocationPurpose, r.VerifiedAt)); err != nil {
 		return planIndex{}, false, err
 	}
-	index, err = x.decodeIndex(i.SignedBytes, i.VerifiedAt)
+	index, err = x.storedIndex(i, i.VerifiedAt)
 	if err != nil || !x.matches(i, index.head) {
 		return planIndex{}, false, ErrUntrusted
 	}

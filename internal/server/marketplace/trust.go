@@ -40,8 +40,11 @@ type Service struct {
 	now     func() time.Time
 	checks  sync.Map // configured hub ID -> catalogCheck, no signed bytes
 	reads   releaseReads
+	indexes indexCache
 }
 
+// catalogClient bounds a whole exchange, which suits the metadata documents.
+// download reads an artifact under the deadline of its ticket instead.
 func catalogClient(transport *outbound.SafeTransport) *http.Client {
 	return &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
@@ -211,6 +214,7 @@ type snapshot struct {
 	keys             keyList
 	revoked          map[string]Revocation
 	revocationSigner string
+	indexes          *indexCache
 }
 
 func (x snapshot) row(stream string) marketstate.Stream {
@@ -244,7 +248,7 @@ func (s *Service) snapshot(ctx context.Context, id string) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	x := snapshot{hub: h, rows: rows}
+	x := snapshot{hub: h, rows: rows, indexes: &s.indexes}
 	for _, r := range rows {
 		if r.HubID != id || r.Revision < 1 || r.Digest != digest(r.SignedBytes) {
 			return snapshot{}, ErrMismatch
