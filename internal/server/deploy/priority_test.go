@@ -27,8 +27,15 @@ func TestPrioritySchedulingRefusal(t *testing.T) {
 		{name: "draft without a target", engine: EngineSGLang, vendor: ""},
 		{name: "vllm amd", engine: EngineVLLM, vendor: "amd"},
 		{name: "vllm hygon", engine: EngineVLLM, vendor: "hygon"},
-		{name: "sglang hygon unverified", engine: EngineSGLang, vendor: "hygon", code: messages.ErrorPrioritySchedulingTargetUnverified},
-		{name: "vllm ascend unverified", engine: EngineVLLM, vendor: "ascend", code: messages.ErrorPrioritySchedulingTargetUnverified},
+		{name: "sglang hygon", engine: EngineSGLang, vendor: "hygon"},
+		{name: "vllm ascend", engine: EngineVLLM, vendor: "ascend"},
+		{name: "sglang ascend", engine: EngineSGLang, vendor: "ascend"},
+		{name: "vllm ppu", engine: EngineVLLM, vendor: "ppu"},
+		{name: "sglang ppu", engine: EngineSGLang, vendor: "ppu"},
+		{name: "vllm kunlunxin", engine: EngineVLLM, vendor: "kunlunxin"},
+		{name: "sglang kunlunxin", engine: EngineSGLang, vendor: "kunlunxin"},
+		{name: "vllm mthreads", engine: EngineVLLM, vendor: "mthreads"},
+		{name: "vllm apple", engine: EngineVLLM, vendor: "apple"},
 		{name: "other engine", engine: "llamacpp", vendor: "nvidia", code: messages.ErrorPrioritySchedulingEngineUnsupported},
 		{name: "pd", engine: EngineVLLM, vendor: "nvidia", pd: true, code: messages.ErrorPrioritySchedulingPDUnsupported},
 		{name: "vllm user fcfs", engine: EngineVLLM, vendor: "nvidia", user: []string{"--scheduling-policy", "fcfs"},
@@ -97,9 +104,15 @@ func TestPrioritySchedulingInjection(t *testing.T) {
 	if argv := priorityArgv(conflict); countFlag(argv, "--enable-priority-scheduling") != 0 || !argvHas(argv, "--schedule-policy", "lpm") {
 		t.Fatalf("conflicting argv = %v", argv)
 	}
-	unverified := BuildVLLM(Params{ModelPath: "/m", APIPort: 30000, Vendor: "ascend", PriorityScheduling: true})
-	if argv := priorityArgv(unverified); countFlag(argv, "--scheduling-policy") != 0 {
-		t.Fatalf("unverified target argv = %v", argv)
+	// Other supported accelerator vendors (Ascend, PPU, Hygon SGLang, etc.)
+	// inject the same scheduler flags.
+	ascendVLLM := BuildVLLM(Params{ModelPath: "/m", APIPort: 30000, Vendor: "ascend", PriorityScheduling: true})
+	if argv := priorityArgv(ascendVLLM); !argvHas(argv, "--scheduling-policy", "priority") {
+		t.Fatalf("ascend vllm argv = %v", argv)
+	}
+	ppuSGLang := sglang.Build(Params{ModelPath: "/m", APIPort: 30000, TensorParallel: 1, Vendor: "ppu", PriorityScheduling: true})
+	if argv := priorityArgv(ppuSGLang); countFlag(argv, "--enable-priority-scheduling") != 1 || !argvHas(argv, "--default-priority-value", "0") {
+		t.Fatalf("ppu sglang argv = %v", argv)
 	}
 	pd := sglang.Build(Params{ModelPath: "/m", APIPort: 30000, TensorParallel: 1, Vendor: "nvidia", PriorityScheduling: true,
 		PD: &PDLaunch{Mode: "sglang-nixl", Role: "decode"}})

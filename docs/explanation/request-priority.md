@@ -18,10 +18,11 @@
 | 原因 | 说明 |
 |---|---|
 | 引擎不是 vLLM 或 SGLang | 其他引擎没有平台可驱动的优先级调度 |
-| 加速卡上的引擎构建未验证 | 开启范围：NVIDIA（vLLM、SGLang，已实测）、AMD（vLLM、SGLang）与海光（vLLM）；后两者与上游使用同一份调度器代码，按源码确认，未在真卡上测过。昇腾、PPU、昆仑芯、海光 SGLang 等暂不开启 |
 | 入口或 pipeline 未验证 | SGLang diffusion、未明确为 LLM 的 `sglang serve`、vLLM omni/pipeline、自定义或镜像自带的未知入口、完整手写命令不自动注入；选择已支持的 LLM 入口或关闭此开关 |
 | PD 分离部署 | 暂不支持 |
 | 调度参数冲突 | vLLM 的 `--scheduling-policy` 不是 `priority`；SGLang 的 `--schedule-policy` 不是 `fcfs` 或 `lof`（例如 `lpm`），或写了 `--schedule-low-priority-values-first` |
+
+vLLM 与 SGLang 的优先级调度运行在引擎 CPU 侧调度队列中，与底层加速卡算子无关，平台在各受支持加速卡（NVIDIA、AMD、昇腾、平头哥 PPU、海光、昆仑芯、摩尔线程、Apple Silicon 等）上均默认开放。
 
 冲突来自推理模板时（例如某些模板为了前缀缓存命中用了 `--schedule-policy lpm`），开关旁提供一键操作：把 `--schedule-policy fcfs` 加进自定义参数，覆盖模板的值，评估随后重新判断。这样做会失去原调度策略的优化。冲突来自用户自己写的参数时，由用户自行修改。
 
@@ -99,7 +100,7 @@ flowchart TD
 
 网关先决定请求的类，在响应头 `X-GPUWorks-Priority-Class` 里写明，然后：
 
-- 目标实例实际是带着优先级调度启动的（看实例的启动命令；部署要求开启、但落在不允许的加速卡上的实例不算），且请求不是 `/v1/tokenize`、`/v1/detokenize` 这类辅助接口时，把类的数值按引擎方向写进请求体的 `priority`：vLLM 取反（数值小的先处理），SGLang 原值。
+- 目标实例实际是带着优先级调度启动的（看实例的启动命令），且请求不是 `/v1/tokenize`、`/v1/detokenize` 这类辅助接口时，把类的数值按引擎方向写进请求体的 `priority`：vLLM 取反（数值小的先处理），SGLang 原值。
 - 否则（包括 tokenize 等辅助接口）把请求体里已有的 `priority` 改为 `0`，不含时不改动请求体。
 
 响应头 `X-GPUWorks-Priority-Scheduling` 说明是哪一种：第一种为 `on`，第二种为 `off`。
