@@ -129,6 +129,9 @@ func TestMissedDigestIsDecidedOnFreshRows(t *testing.T) {
 		}
 		ask := func(want *ReadRefusal, reads int, digests ...string) {
 			t.Helper()
+			// The bubble's clock stands still between reads, and a read asked
+			// at the instant a derivation began is decided on that one.
+			time.Sleep(time.Millisecond)
 			before := rows.count()
 			published := materialPublished{secrets: map[string]bool{listed: true}}
 			if got := h.servableDeriving(t.Context(), rows.read, joiner, published, digests); got != want {
@@ -144,7 +147,6 @@ func TestMissedDigestIsDecidedOnFreshRows(t *testing.T) {
 		for _, digest := range []string{fresh, known, listed} {
 			rows.commit(digest)
 		}
-		time.Sleep(time.Millisecond)
 
 		ask(ErrMaterialReadForbidden, 0, known)
 		ask(ErrMaterialReadForbidden, 0, listed)
