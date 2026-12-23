@@ -56,7 +56,7 @@ func TestOfflinePreviewNoWrites(t *testing.T) {
 		}
 		switch v.Name {
 		case "P1-R12":
-			if result.Format != "tar.gz" || len(m.Files) != 3 || m.Files[1].Path != "models/qwen/qwen3-8b/assets/sampling.json" || m.Files[1].Size != 44 || len(result.Risks) != 0 {
+			if result.Format != "tar.gz" || len(m.Files) != 3 || m.Files[1].Path != "models/qwen/qwen3-8b/assets/sampling.json" || m.Files[1].Size != 44 || len(result.Risks) != 1 || result.Risks[0].Code != "bundled_files" {
 				t.Fatal("missing signed attachment")
 			}
 		case "P2-R20":

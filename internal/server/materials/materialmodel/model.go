@@ -321,6 +321,13 @@ type MaterialBatchWatermark struct {
 	ZeroDigestCount int64
 }
 
+// CatalogOriginalRow is one file received from a marketplace publisher: its
+// digest as stored ("sha256:" and lowercase hex) and one release naming it.
+type CatalogOriginalRow struct {
+	ID              uint
+	ReceivedFileSHA string
+}
+
 // MaterialTableCounts holds the live row counts of each material table's
 // reference rows, read through indexes without scanning table pages.
 type MaterialTableCounts struct {

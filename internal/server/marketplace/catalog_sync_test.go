@@ -81,6 +81,69 @@ func TestCommunityCatalogBootstrapAfterSync(t *testing.T) {
 	}
 }
 
+// The signer of an old provisioned withdrawal list can be revoked, dropped or
+// expired by the time the server restarts.
+func TestCommunityCatalogBootstrapAfterSignerRotation(t *testing.T) {
+	for _, retired := range []string{"revoked", "dropped", "expired"} {
+		t.Run(retired, func(t *testing.T) {
+			ctx := t.Context()
+			db := testDB(t, ":memory:")
+			a := newAuthority(t)
+			s := a.service(t, db)
+			dir := t.TempDir()
+			writeCatalogTrust(t, dir, a.hub)
+			revPath := filepath.Join(dir, "revocations.json")
+			check(t, os.WriteFile(filepath.Join(dir, "keys.json"), a.certificate(t, a.keys), 0600))
+			check(t, os.WriteFile(revPath, a.revocations(t, 1, []Revocation{}), 0600))
+			now := testNow
+			cfg := OfflineConfig{Directory: dir, Now: func() time.Time { return now }}
+			_, err := OpenOffline(ctx, db, nil, cfg)
+			check(t, err)
+
+			pub, priv := keyPair(t)
+			next := a.keys
+			next.Revision = 2
+			next.Keys = nil
+			for _, k := range a.keys.Keys {
+				if k.Purpose == revocationPurpose {
+					added := k
+					added.ID, added.Public = "revocations-next", b64.EncodeToString(pub)
+					next.Keys = append(next.Keys, added)
+					switch retired {
+					case "revoked":
+						k.Status = "revoked"
+					case "dropped":
+						continue
+					case "expired":
+						k.ExpiresAt = testNow.Add(time.Second)
+					}
+				}
+				next.Keys = append(next.Keys, k)
+			}
+			now = testNow.Add(time.Minute)
+			s.now = cfg.Now
+			check(t, s.ImportKeys(ctx, "flitai", a.certificate(t, next)))
+			v := vectors(t)[0]
+			withdrawn := revocationList{head{"flitai", 2, testNow.Add(time.Hour)}, []Revocation{{v.Plan, v.Release, "withdrawn", testNow}}}
+			check(t, s.ImportRevocations(ctx, "flitai", signForTest(t, revocationPurpose, "revocations-next", priv, withdrawn)))
+
+			p, err := OpenOffline(ctx, db, nil, cfg)
+			check(t, err)
+			x, err := p.catalog.snapshot(ctx, "flitai")
+			check(t, err)
+			if x.row("revocations").Revision != 2 || len(x.revoked) != 1 {
+				t.Fatal("an old list replaced the current one")
+			}
+			for _, bad := range [][]byte{a.revocations(t, 3, []Revocation{}), a.revocations(t, 1, []Revocation{{"P2", "other", "withdrawn", testNow}})} {
+				check(t, os.WriteFile(revPath, bad, 0600))
+				if _, err = OpenOffline(ctx, db, nil, cfg); err == nil {
+					t.Fatal("ignored a list that says more than the stored one")
+				}
+			}
+		})
+	}
+}
+
 func TestCommunityCatalogOnDemandTLS(t *testing.T) {
 	ctx := t.Context()
 	db := testDB(t, ":memory:")
@@ -104,6 +167,10 @@ func TestCommunityCatalogOnDemandTLS(t *testing.T) {
 	var calls, conditional, displayStatus atomic.Int32
 	var fail, replace, inject, unknownResources atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/plans/"+v.Plan+"/files" {
+			w.WriteHeader(http.StatusNotFound) // this Hub does not serve the model document
+			return
+		}
 		calls.Add(1)
 		if r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.ContentLength > 0 {
 			t.Error("unexpected credentials, write or body")

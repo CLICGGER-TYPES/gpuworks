@@ -2,6 +2,7 @@ package packages
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // The transport digest and the native package digest are distinct. Never
@@ -68,12 +72,67 @@ func (s *Store) PutReceived(sha string, raw []byte) (bool, error) {
 	return err == nil, err
 }
 
+// KeepReceived makes a file written by PutReceived available to the other
+// members of a cluster. A release may name the file only after it returns. On
+// a single server there is nothing to do.
+func (s *Store) KeepReceived(ctx context.Context, sha string, size int64) error {
+	path, err := s.receivedPath(sha)
+	if err != nil {
+		return err
+	}
+	m := s.replicatedMaterials()
+	if m == nil {
+		return nil
+	}
+	name := filepath.Base(path)
+	_, err = m.Keep(ctx, memberdata.ClassCatalogOriginal, memberdata.Content{Path: path, SHA256: name, Size: size, Name: name})
+	return err
+}
+
+func (s *Store) replicatedMaterials() *memberdata.Materials {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.materials.Replicated() {
+		return s.materials
+	}
+	return nil
+}
+
+// fetchReceived brings the file from another member. A row can name a file
+// this member has not copied yet, which is a delay and not a damaged copy.
+func (s *Store) fetchReceived(path string) error {
+	m := s.replicatedMaterials()
+	if m == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultPackageFetchTimeout)
+	defer cancel()
+	name := filepath.Base(path)
+	err := m.Fetch(ctx, memberdata.Ref{Class: memberdata.ClassCatalogOriginal, Name: name, SHA256: name}, path)
+	if err != nil && memberdata.FetchFailed(err) {
+		return messages.MaterialNotOnThisMember(string(memberdata.ClassCatalogOriginal), name)
+	}
+	return err
+}
+
+// ReadReceived returns the original bytes. A cluster member that lacks them
+// asks the others first; when none answers with them the error is the
+// retryable messages.MaterialNotOnThisMember.
 func (s *Store) ReadReceived(sha string, limit int64) ([]byte, error) {
 	path, err := s.receivedPath(sha)
 	if err != nil {
 		return nil, err
 	}
 	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = s.fetchReceived(path); err != nil {
+			return nil, err
+		}
+		info, err = os.Lstat(path)
+	}
 	if err != nil {
 		return nil, err
 	}

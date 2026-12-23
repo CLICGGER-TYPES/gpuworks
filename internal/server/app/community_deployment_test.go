@@ -265,8 +265,15 @@ func TestCommunityDeploymentOfficialAndPackage(t *testing.T) {
 			draft.QuickParams = nil
 			out := r.checkedDraft(t, draft)
 			check := out.CommunityCheck
-			if check.ReleaseID != rel.ReleaseID || highIDs(check) != "" {
-				t.Fatal("incorrect source or risks")
+			codes := []string{}
+			for _, risk := range check.Risks {
+				if risk.Level == "high" {
+					codes = append(codes, risk.Code)
+				}
+			}
+			want := map[string]string{packageFixture: "bundled_files"}[fixture]
+			if check.ReleaseID != rel.ReleaseID || strings.Join(codes, ",") != want {
+				t.Fatalf("incorrect source or risks: %s, %v", check.ReleaseID, codes)
 			}
 			if fixture == packageFixture && !strings.Contains(strings.Join(out.Argv, " "), "8192") {
 				t.Fatal("P1 default lost")
@@ -278,7 +285,7 @@ func TestCommunityDeploymentOfficialAndPackage(t *testing.T) {
 			if auto := r.checkedDraft(t, draft); auto.SelectedNode == nil || auto.SelectedNode.UUID != "h20" {
 				t.Fatal("automatic placement did not evaluate actual GPU")
 			} else {
-				expectImport(t, r.deploymentPost(t, "deployments", draft, auto.CommunityCheck.Token, ""), 201, "")
+				expectImport(t, r.deploymentPost(t, "deployments", draft, auto.CommunityCheck.Token, highIDs(auto.CommunityCheck)), 201, "")
 			}
 		})
 	}

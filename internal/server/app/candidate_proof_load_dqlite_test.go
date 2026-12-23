@@ -28,7 +28,7 @@ func publishProofLoadSources(t *testing.T, ctx context.Context, f *candidateGran
 	}
 	for source := range f.databases {
 		master, override := []byte("shared tiny master"), []byte("tiny agent override")
-		manifest := materialManifest{Version: materialManifestVersion, ClusterID: f.bundles[source].info.ClusterID, SourceMemberID: f.databases[source].ID, SourceKey: f.keys[source], Classes: slices.Clone(requiredMaterialClasses), Files: []materialManifestFile{
+		manifest := materialManifest{Version: materialManifestVersion, ClusterID: f.bundles[source].info.ClusterID, SourceMemberID: f.databases[source].ID, SourceKey: f.keys[source], Classes: slices.Clone(manifestMaterialClasses), Files: []materialManifestFile{
 			{Class: MaterialAgentOverride, Path: "dl/tiny-agent", SHA256: materialTestDigest(override), Bytes: int64(len(override))},
 			{Class: MaterialMasterSecret, Path: "master.key", SHA256: materialTestDigest(master), Bytes: int64(len(master))},
 		}}

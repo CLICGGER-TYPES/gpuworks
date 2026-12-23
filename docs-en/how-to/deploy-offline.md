@@ -235,12 +235,16 @@ In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_U
 
 ### Configure the template market repository
 
-A new standalone controller uses the [FlitAI template market](https://flitai.io/marketplace) by default. The first online browse or preview reads public keys from `/api/v1/catalog/trust.json` on the same site. The controller verifies the key list, revocations and index before saving the keys. Connection or verification failures never switch sites. Settings currently hides the source selector. Existing private and offline selections remain in effect. High availability members are read-only.
+A new standalone controller uses the [FlitAI template market](https://flitai.io/marketplace) by default. The first online browse or preview reads public keys from `/api/v1/catalog/trust.json` on the same site. The controller verifies the key list, revocations and index before saving the keys. Connection or verification failures never switch sites.
+
+After an upgrade from a version without the template market, the public market stays off. The controller does not contact FlitAI until an administrator turns it on. To do so, read `revision` with `GET /api/v1/server/template-repository`, then send `{"revision":"<revision>","mode":"flitai","enabled":true}` in a `PUT` to the same path. The choice is saved and survives restarts.
+
+Settings currently hides the source selector. Existing private and offline selections remain in effect. High availability members are read-only.
 
 **Private installations** can create an empty `marketplace/private-only` file in the data directory before first startup. The controller checks this marker at every startup and blocks the public market even if FlitAI was previously enabled. For machine-wide isolation, also set `auto_check_updates: false` in `server.yaml`, turn off usage reports and external telemetry, configure model and image sources and restrict network egress.
 
-- **Internal market**. Administrators can use the [repository API](../reference/api.md#市场签名方案的离线预览) to supply the HTTPS origin or `/marketplace` page of a compatible distribution server. The controller must trust the TLS certificate and its outbound policy must allow the host. No manual trust file is needed. The first save verifies the signed catalog and pins the site, publisher ID and public keys. Failed saves leave settings unchanged. Subsequent requests connect directly to the repository and reject public addresses, redirects and identity changes. They bypass proxies and send no import receipts. A marked, previously verified local catalog remains available during outages.
-- **Offline installations**. Use the marker above and disable any previously active internal source. Import individual signed files or install a complete catalog to browse and import under **Inference templates → Template market**.
+- **Internal market**. Administrators can use the [repository API](../reference/api.md#市场签名方案的离线预览) to supply the HTTPS origin or `/marketplace` page of a compatible distribution server. The controller must trust the TLS certificate and its outbound policy must allow the host. No manual trust file is needed. The first save verifies the signed catalog and pins the site, publisher ID and public keys. Failed saves leave settings unchanged. An internal mirror that claims the FlitAI ID requires FlitAI public keys that are already pinned, because an address alone does not prove that identity. Subsequent requests connect directly to the repository and reject public addresses, redirects and identity changes. They bypass proxies and send no import receipts. A marked, previously verified local catalog remains available during outages.
+- **Offline installations**. Use the marker above and disable any previously active internal source. If the installed catalog has expired or fails verification when you switch to offline mode, the controller still disconnects the online source and removes that catalog. Install a fresh one. Import individual signed files or install a complete catalog to browse and import under **Inference templates → Template market**.
 
 **First offline import**. If no keys are pinned, obtain `trust.json` through an independent trusted channel. It contains the publisher ID `hub_id` and the catalog root key `root`. Official releases also require a separate `official` key. Each includes a `key_id` and an Ed25519 `public_key` in unpadded Base64url. Distribute only public keys and keep private keys off the controller.
 
@@ -309,7 +313,7 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 97995544607a512f464c946b433c6f9005cebdb0a6eaf54061557d69b24ab385 ### Update the Image Catalog and Inference Templates -->
 
-<!-- translation-source-sha256: 6a3b9dc2131cfbae7141be65a2ff726c8ac381e5bccadfca52fc3f5ff9b92dde ### Configure the template market repository -->
+<!-- translation-source-sha256: 64e6ff354218097a045e3301ed1ec3bc5dfbcae75de4b8ff0aeb8e13f290dd30 ### Configure the template market repository -->
 
 <!-- translation-source-sha256: a3a925dcbbad8133b709314d36a4cc3ba4a8464bfa8cd5a3e7664bc959ffb4d4 ## Offline Boundaries -->
 

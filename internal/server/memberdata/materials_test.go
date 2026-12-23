@@ -261,8 +261,8 @@ func TestEveryDataClassIsFetchedThroughMaterials(t *testing.T) {
 			}
 		}
 	}
-	// Today's seven data classes; a new one raises the count with it.
-	if covered != 7 {
-		t.Fatalf("covered %d data classes, want the registry's 7", covered)
+	// Today's eight data classes; a new one raises the count with it.
+	if covered != 8 {
+		t.Fatalf("covered %d data classes, want the registry's 8", covered)
 	}
 }

@@ -20,6 +20,7 @@ const (
 	MaterialSSHHostKeys     = materials.MaterialSSHHostKeys
 	MaterialAgentOverride   = materials.MaterialAgentOverride
 	MaterialBatchFile       = materials.MaterialBatchFile
+	MaterialCatalogOriginal = materials.MaterialCatalogOriginal
 )
 
 const (

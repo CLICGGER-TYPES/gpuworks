@@ -49,7 +49,7 @@ func BuildManifest(dataDir string, inventory MaterialInventory, local map[string
 	if err != nil {
 		return nil, err
 	}
-	manifest := Manifest{Version: ManifestVersion, ClusterID: identity.ClusterID, SourceMemberID: memberID, SourceKey: key, Classes: slices.Clone(inventory.Classes)}
+	manifest := Manifest{Version: ManifestVersion, ClusterID: identity.ClusterID, SourceMemberID: memberID, SourceKey: key, Classes: slices.Clone(ManifestClasses)}
 	for _, file := range inventory.Files {
 		rel, err := filepath.Rel(root, file.Path)
 		if err != nil {
@@ -140,7 +140,7 @@ func ValidateMaterialManifest(m Manifest, identity materialmodel.ClusterIdentity
 	if m.ClusterID == "" || m.ClusterID != identity.ClusterID || m.SourceMemberID == 0 || m.SourceMemberID != memberID || !ValidDigest(m.SourceKey) || m.SourceKey != key {
 		return errors.New("material manifest source identity differs")
 	}
-	if len(m.Classes) != len(RequiredClasses) || !slices.Equal(m.Classes, RequiredClasses) || len(m.Files) == 0 || len(m.Files) > maxMaterialManifestFiles {
+	if !slices.Equal(m.Classes, ManifestClasses) || len(m.Files) == 0 || len(m.Files) > maxMaterialManifestFiles {
 		return errors.New("material manifest has incomplete coverage")
 	}
 	lastClass, lastPath := MaterialClass(""), ""

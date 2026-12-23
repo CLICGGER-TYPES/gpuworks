@@ -48,6 +48,8 @@ type previewFile struct {
 // Reconstruct derives the same file list, runtime digest and risk references
 // as the channel signer from an already validated single-spec catalog.
 // Only the platform can attest to the identity of a community publisher.
+// The exposures it returns follow this server's rules and can go beyond the
+// ones the signer declared.
 func Reconstruct(doc ic.FlatCatalog, tree fs.FS, declared Manifest) (Manifest, []Exposure, string, error) {
 	req := Request{Model: declared.ModelKey, Spec: declared.SpecName, Hub: declared.HubID,
 		ReleaseID: declared.ReleaseID, Version: declared.Version}
@@ -62,8 +64,9 @@ func Reconstruct(doc ic.FlatCatalog, tree fs.FS, declared Manifest) (Manifest, [
 		m.PublisherID, m.PlanID, m.Source = declared.PublisherID, declared.PlanID, declared.Source
 	}
 	sp := doc.Models[0].Specs[0]
-	weights := WeightSummary(sp.Weights)
-	return m, exposures(sp, weights), weights, nil
+	risks := DeploymentRisks(sp)
+	m.Risks = declaredRisks(m.Risks, risks, declared.Risks)
+	return m, risks, WeightSummary(sp.Weights), nil
 }
 
 func project(req Request, doc ic.FlatCatalog, tree fs.FS) (Manifest, error) {
@@ -159,7 +162,7 @@ func project(req Request, doc ic.FlatCatalog, tree fs.FS) (Manifest, error) {
 	}
 	m.ConfigSHA = configSHA(req.Model, req.Spec, strings.ToLower(strings.TrimSpace(sp.Engine)), quant, strings.TrimSpace(sp.Image), weights, extractGPULabels(sp.GPUs), sp.Args, sp.PreStartScript, preview)
 	m.Risks = []Risk{}
-	for _, r := range exposures(sp, weights) {
+	for _, r := range signedExposures(sp, weights) {
 		m.Risks = append(m.Risks, r.Risk)
 	}
 	return m, nil

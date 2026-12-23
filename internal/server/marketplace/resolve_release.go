@@ -36,7 +36,7 @@ func (x snapshot) releaseRow(now time.Time, ref dto.CommunityRelease) (*Plan, bo
 			return nil, false, ErrMismatch
 		}
 	}
-	index, err := x.decodeIndex(i.SignedBytes, at)
+	index, err := x.storedIndex(i, at)
 	if err != nil {
 		return nil, false, err
 	}

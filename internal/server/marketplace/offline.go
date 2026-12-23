@@ -72,7 +72,7 @@ func OpenOffline(ctx context.Context, db PreviewStore, inventory Inventory, opts
 		}
 		if err = catalog.accept(ctx, hub.ID, stream, data); err != nil {
 			// A successful online refresh can leave an older bootstrap file
-			// on disk. Only ignore a signed, strictly superseded subset.
+			// on disk. Only ignore one that is strictly superseded.
 			current, readErr := catalog.snapshot(ctx, hub.ID)
 			if readErr != nil || !current.supersedes(stream, data) {
 				return nil, err
@@ -84,6 +84,12 @@ func OpenOffline(ctx context.Context, db PreviewStore, inventory Inventory, opts
 	return p, nil
 }
 
+// supersedes reports whether an older provisioned file says nothing the
+// stored streams do not already say. The signer of an old withdrawal list may
+// have been retired, removed or expired since, so its signature can no longer
+// be checked. It does not need to be: every withdrawal it lists is already in
+// force, and nothing is read from it. A file with a newer revision or any
+// other withdrawal is never ignored.
 func (x snapshot) supersedes(stream string, raw []byte) bool {
 	row := x.row(stream)
 	if row.Revision <= 1 {
@@ -93,7 +99,11 @@ func (x snapshot) supersedes(stream string, raw []byte) bool {
 		old, err := x.hub.decodeKeys(raw)
 		return err == nil && old.Revision > 0 && old.Revision < row.Revision && x.keys.extends(old)
 	}
-	_, payload, err := open(raw, revocationPurpose, x.keys.active(revocationPurpose, row.VerifiedAt))
+	var env envelope
+	if strictJSON(raw, &env) != nil {
+		return false
+	}
+	payload, err := decode64(env.Payload)
 	var old revocationList
 	if err != nil || strictJSON(payload, &old) != nil || old.HubID != x.hub.ID || old.Revision < 1 || old.Revision >= row.Revision {
 		return false

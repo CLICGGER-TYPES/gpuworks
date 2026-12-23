@@ -489,7 +489,7 @@ func TestMaterialProofFetchBatchLookupAndCrossSourceDedup(t *testing.T) {
 			ClusterID:      expected.ClusterID,
 			SourceMemberID: sourceID,
 			SourceKey:      sourceKey,
-			Classes:        slices.Clone(requiredMaterialClasses),
+			Classes:        slices.Clone(manifestMaterialClasses),
 			Files: []materialManifestFile{
 				manifestFile(MaterialAgentOverride, "dl/shared-agent", sharedBody),
 				manifestFile(MaterialMasterSecret, "master.key", master),
@@ -582,7 +582,7 @@ func TestVerifyReceivedMaterialManifestBytesDeduplicatesIdenticalCopiesAndReject
 			ClusterID:      expected.ClusterID,
 			SourceMemberID: 1,
 			SourceKey:      sourceKey,
-			Classes:        slices.Clone(requiredMaterialClasses),
+			Classes:        slices.Clone(manifestMaterialClasses),
 			Files: []materialManifestFile{
 				manifestFile(MaterialAgentOverride, "dl/agent-a", body),
 				second,

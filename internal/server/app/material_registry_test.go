@@ -35,6 +35,8 @@ func registeredExample(p memberdata.Path) string {
 	switch p.Class {
 	case memberdata.ClassBatchFile:
 		return name + "/file-0123456789abcdef01234567"
+	case memberdata.ClassCatalogOriginal:
+		return name + "/" + strings.Repeat("d", 64)
 	case memberdata.ClassCatalogPackage:
 		return name + "/" + strings.Repeat("a", 64) + "/package.yaml"
 	case memberdata.ClassBenchmarkDetail:

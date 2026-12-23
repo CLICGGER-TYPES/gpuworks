@@ -62,6 +62,9 @@ func seedEveryMaterial(t *testing.T, dataDir string, st *store.Store) clusterRes
 	if err != nil {
 		t.Fatal(err)
 	}
+	original := []byte("signed original")
+	write("catalog-packages/received/"+materialTestDigest(original), original)
+	installMarketRelease(t, st, "P1", "sha256:"+materialTestDigest(original))
 	offline := []byte("offline image bytes")
 	write("images/offline.tar", offline)
 	write("benchmark-artifacts/tokenizer-restore.json", []byte(`{"model":{}}`))

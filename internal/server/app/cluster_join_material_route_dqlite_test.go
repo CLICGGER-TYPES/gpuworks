@@ -128,7 +128,7 @@ func TestAJoinWaitsForAFileTheMaterialRouteHasNotIndexedYet(t *testing.T) {
 		}
 	}
 	overrideDigest := materialTestDigest(override)
-	raw, err := buildMaterialManifest(senderDir, MaterialInventory{Classes: slices.Clone(requiredMaterialClasses), Files: []MaterialFile{
+	raw, err := buildMaterialManifest(senderDir, MaterialInventory{Classes: slices.Clone(manifestMaterialClasses), Files: []MaterialFile{
 		{Class: MaterialAgentOverride, Path: overridePath, SHA256: overrideDigest, Bytes: int64(len(override))},
 		{Class: MaterialMasterSecret, Path: masterPath, SHA256: materialTestDigest(master), Bytes: int64(len(master))},
 	}}, map[string]string{overrideDigest: overridePath}, expected, 11, senderKey)

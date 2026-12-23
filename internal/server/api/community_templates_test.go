@@ -229,7 +229,7 @@ func TestCommunityOfflinePreviewHTTP(t *testing.T) {
 	}
 	if !review.CanImport || review.CanDeploy || review.Hub != "flitai" || review.Format != "tar.gz" ||
 		len(review.Files) != 3 || review.Files[1].Path != "models/qwen/qwen3-8b/assets/sampling.json" ||
-		review.Files[1].Size != 44 || review.Files[1].SHA256 == "" || len(review.Risks) != 0 ||
+		review.Files[1].Size != 44 || review.Files[1].SHA256 == "" || len(review.Risks) != 1 || review.Risks[0].Code != "bundled_files" ||
 		review.PreviewToken == "" || review.LastVerifiedAt == nil || review.ExpiresAt.Sub(*review.LastVerifiedAt) != 5*time.Minute ||
 		!bytes.Contains(rec.Body.Bytes(), []byte(`"expected_local_release_id":null`)) || rec.Header().Get("ETag") != "" ||
 		rec.Header().Get("Cache-Control") != "no-store" || slices.Contains(review.Blockers, messages.ErrorCommunityDeploy) {
