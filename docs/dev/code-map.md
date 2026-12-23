@@ -96,7 +96,7 @@
 - `pluginexec`、`pluginhost`：`pluginexec` 是 `gpuworks plugin-exec` 跳板，在 `execve` 插件之前施加沙箱；`pluginhost` 监管插件进程并在两对 socketpair 上说 `gwx/1`（握手、健康、宿主接口）。
 - `pluginbridge`：把 `extpkg`、`pushstate` 与 `pluginhost` 接成插件宿主：启动时校验已安装的包并读入推送状态，运行时启动已启用的常驻插件，按启动时校验的包认定推送方，承担 `/api/v1/plugins` 的安装、启用、停用与卸载；`app` 的内置模块 `plugins` 只做装配。
 - `featuregate`：功能可用性的叶子包（只依赖 `messages`）：功能键、四种可用性（完整、只读、锁定、隐藏）与预先构造的拒绝；扩展路由与控制台清单经它询问扩展模块提供的功能来源，社区路径从不查询。
-- `accounts`：经外部身份到达的账号规则（[ADR 0085](../adr/0085-external-identity-connectors.md)）：身份源归哪个扩展（`Registry`）、经来源登录时找或建账号（按 `auth.external.provision`）、连接器能对本来源的账号做什么；管理员不受连接器管辖，由 store 在写入的事务里检查。只经本包声明的窄接口 `Store` 读写，`app` 把 `*store.Store` 适配给它并把 store 的错误转成码；编译模块经 `app.Host.Accounts()` 拿到它。
+- `accounts`：经外部身份到达的账号规则（[ADR 0085](../adr/0085-external-identity-connectors.md)）：身份源归哪个扩展（`Registry`）、经来源登录时找或建账号（按 `auth.external.provision`）、连接器能对本来源的账号做什么；管理员不受连接器管辖，由 store 在写入的事务里检查。只经本包声明的窄接口 `Store` 读写，`app` 把 `*store.Store` 适配给它并把 store 的错误转成码；编译模块经 `app.Host.Accounts()` 拿到它在默认租户里的一份，`In(tenant)` 是另一个租户里的（[ADR 0136](../adr/0136-tenant-accounts-sign-in-and-compatibility.md) 决策 6）。
 - `mfa`：登录第二因素的词汇与无状态算法（[ADR 0143](../adr/0143-multi-factor-sign-in.md)）：`Methods()` 是 server 支持的方法的唯一清单（今天只有 `totp`），TOTP（RFC 6238）的生成、校验与 `otpauth://` URI；叶子包，不做 I/O。因子与方法材料由 store 保存（`account_mfa*.go`），api 只经它说出一个方法。
 - `displayname`：账号显示名的唯一规则（[ADR 0135](../adr/0135-account-display-name-and-sign-in-without-provisioning.md)）：去掉首尾空白，之后有效 UTF-8、不超过 128 个字符、不含控制字符；叶子包，不依赖本仓库。store 的每条写入与 `accounts` 对连接器 profile 的校验都经它。
 - `holdpass`：扩展模块请求的调度保持重新应用（`Host.ReapplySchedulingHolds`）：合并请求，两次全表写事务之间有下限间隔，失败退避重试；只依赖标准库，由 app 作为只在 leader 上的工作者接进 `businessWorkerPlan`。
