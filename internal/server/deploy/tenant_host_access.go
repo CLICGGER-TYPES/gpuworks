@@ -59,16 +59,25 @@ func (h HostAccess) TenantRefusal() error {
 
 // TenantDockerArgError is an error of ValidateDockerArgs or DockerArgErrors as
 // a deployment outside the default tenant reads it: an argument that is no
-// option is refused by the code of TenantHostAccess, which lists it too. Other
-// errors are unchanged.
+// option, and an option without its value that TenantHostAccess lists too, are
+// refused by the code of TenantHostAccess. Other errors are unchanged.
 func TenantDockerArgError(err error) error {
 	var refusal *messages.ProductError
-	if !errors.As(err, &refusal) || refusal.Code() != ErrorDockerArgNotAnOption {
+	if !errors.As(err, &refusal) {
 		return err
 	}
 	arg, _ := refusal.Params()["arg"].(string)
-	argument, _ := refusal.Params()["argument"].(string)
-	return HostAccess{Arg: arg, Option: argument}.TenantRefusal()
+	switch refusal.Code() {
+	case ErrorDockerArgNotAnOption:
+		argument, _ := refusal.Params()["argument"].(string)
+		return HostAccess{Arg: arg, Option: argument}.TenantRefusal()
+	case ErrorDockerArgValueMissing:
+		option, _ := refusal.Params()["option"].(string)
+		if len(ContainerOverrides{DockerArgs: []string{option}}.TenantHostAccess()) > 0 {
+			return HostAccess{Arg: arg, Option: option}.TenantRefusal()
+		}
+	}
+	return err
 }
 
 // tenantDockerOption says how an option of tenantDockerOptions reads.
