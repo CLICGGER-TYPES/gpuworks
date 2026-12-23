@@ -100,7 +100,7 @@ export function CopyActions({ copy, onRemove, onStale, compact, inUse, setSaving
       if (isStale(cause)) {
         keys.current = {};
         // Reloading replaces this component, so the notice cannot live in it.
-        message.warning(t("market.stale"));
+        message.warning(t("market.copyReloaded"));
         onStale();
         return;
       }
