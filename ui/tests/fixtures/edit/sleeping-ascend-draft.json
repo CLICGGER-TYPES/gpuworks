@@ -31,10 +31,10 @@
     "health_check": false,
     "health_check_threshold_sec": 60,
     "tokenize_enabled": true,
-    "priority_scheduling": false,
+    "priority_scheduling": true,
     "nnodes": 1
   },
-  "revision": "f02f7018ee1a76d4",
+  "revision": "8f550651adfe5155",
   "locked": [
     "model_id",
     "template_id",
