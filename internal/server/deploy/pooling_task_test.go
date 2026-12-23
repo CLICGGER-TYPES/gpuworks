@@ -13,7 +13,8 @@ func TestPoolingTaskArgsUseExplicitContractAndVersion(t *testing.T) {
 	}{
 		{name: "current embedding", engine: "vllm", version: "0.30.0", operations: `[{"type":"openai.embeddings"}]`, want: []string{"--runner", "pooling"}},
 		{name: "PPU reranker", engine: "vllm", version: "0.23.0", operations: `[{"type":"openai.rerank"}]`, want: []string{"--runner", "pooling"}},
-		{name: "first runner release", engine: "vllm", version: "0.10.0", operations: `[{"type":"openai.rerank"}]`, want: []string{"--runner", "pooling"}},
+		{name: "first runner release", engine: "vllm", version: "0.10.1", operations: `[{"type":"openai.rerank"}]`, want: []string{"--runner", "pooling"}},
+		{name: "score before runner release", engine: "vllm", version: "0.10.0", operations: `[{"type":"openai.rerank"}]`, want: []string{"--task", "score"}},
 		{name: "legacy score", engine: "vllm", version: "0.9.0", operations: `[{"type":"openai.rerank"}]`, want: []string{"--task", "score"}},
 		{name: "legacy embed", engine: "vllm", version: "0.8.5", operations: `[{"type":"openai.embeddings"}]`, want: []string{"--task", "embed"}},
 		{name: "unknown release", engine: "vllm", operations: `[{"type":"openai.rerank"}]`},

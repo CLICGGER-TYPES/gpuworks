@@ -143,9 +143,8 @@ func (p *launchPreflight) setServedName(req *dto.DeployRequest, servedName strin
 // fields would conflict with newly supplied extra_args in this final check.
 func (s *Service) evaluateLaunchPreflight(ctx context.Context, eng deploy.Engine, req *dto.DeployRequest, selection templateSelection, targetVendor string, profileNode *store.Node, rankNodes []*store.Node, resp *dto.EvaluateResponse, base *editLaunchBase, rankVariables []map[string]any, servedName string) error {
 	draft := cloneRequest(*req)
-	storedDistributed := base.stored() != nil && draft.NNodes > 1
 	materialization := selection
-	if !storedDistributed {
+	if base.stored() == nil || (selection.Spec != nil && draft.NNodes <= 1) {
 		// Create defers contract-derived defaults until model resolution. The
 		// preflight still needs the template's own contract for its launch ports.
 		materialization.APIContract = nil

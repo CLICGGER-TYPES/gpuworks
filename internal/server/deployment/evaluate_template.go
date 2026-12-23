@@ -95,9 +95,6 @@ func (r *evaluateState) resolveTemplate() bool {
 		if r.req.Engine == "" {
 			r.req.Engine = edited.Engine
 		}
-		if strings.TrimSpace(r.req.Image) == "" {
-			r.req.Image = edited.Image
-		}
 		if strings.TrimSpace(r.req.ServedName) == "" {
 			r.req.ServedName = edited.ServedName
 		}
@@ -214,6 +211,10 @@ func (r *evaluateState) settleImageVendor() error {
 	}
 	if err != nil {
 		return internal(err)
+	}
+	// Clearing the image in an edit keeps the stored image on PUT.
+	if strings.TrimSpace(r.req.Image) == "" {
+		r.req.Image = dep.Image
 	}
 	_, err = r.s.SettleEditedImageVendor(r.req, dep, nil)
 	return err

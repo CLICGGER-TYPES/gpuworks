@@ -112,6 +112,9 @@
   "startupRank": "{{node}} · Rank {{rank}}",
   "startupUnit": "副本 {{unit}}",
   "warning": {
+    "POOLING_TASK_INCOMPATIBLE": "所选 {{engine}} 版本不支持 {{flag}}。请修改自定义参数，或在确认镜像支持后保留。",
+    "POOLING_TASK_UNVERIFIED": "无法确认所选 {{engine}} 镜像是否支持 {{flag}}。将原样传递，请核对镜像支持情况。",
+    "POOLING_TASK_CHANGED": "平台已自动调整任务参数（{{from}} → {{to}}）。可在自定义参数中手动指定。",
     "VLLM_OMNI_MISSING": "启动命令使用了 --omni，所选镜像 {{image}} 缺少 vLLM-Omni 扩展，预计启动失败。建议选择支持 Omni 的镜像。",
     "VLLM_OMNI_UNVERIFIED": "启动命令使用了 --omni，GPUWorks 暂时无法确认镜像 {{image}} 是否包含 vLLM-Omni 扩展。请核实镜像内容。",
     "DGPU_STARTUP_MEMORY": "显存利用率为 {{utilization}} 时，{{quota_gib}} GiB 的 dGPU 配额可能不足以完成 Decode 计算图捕获。你可以继续部署，或将利用率降到 {{max_utilization}} 或更低以预留显存。",
@@ -371,6 +374,8 @@
     "revisionUnknown": "版本未知"
   },
   "action": {
+    "keepTaskFlag": "确认保留 {{flag}} 并继续",
+    "noTaskFlag": "未指定",
     "autoImage": "将使用 {{image}} {{version}}（{{framework}} {{frameworkVersion}}）— 节点 {{nodeFramework}} {{nodeVersion}}",
     "willUseImage": "将使用 {{image}}",
     "resolveAfterSelection": "选择模型和节点后自动解析",

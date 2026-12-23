@@ -111,6 +111,8 @@ type Engine interface {
 // capability means adding it here, which makes every adapter's coverage
 // visible instead of discoverable only where it is asserted.
 type EngineHooks interface {
+	// PoolingFlags identifies the task selectors understood by this release.
+	PoolingFlags(version string) poolingFlags
 	// FinalizeLaunch adjusts the fully merged launch as the engine's last word.
 	// Build sees only Params; an engine whose platform adjustments depend on
 	// the merged result — the operator's environment, the command mode, the

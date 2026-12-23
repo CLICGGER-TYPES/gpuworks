@@ -135,6 +135,7 @@ func (c *createState) resolveModel() error {
 	if err != nil {
 		return invalid(err)
 	}
+	c.warnings = appendNewWarnings(c.warnings, c.launch.TaskWarnings...)
 	c.selection.ExtraArgs = c.launch.TemplateResidual
 	c.quick, c.userExtraArgs = c.launch.Quick, deploy.FormatArgsText(c.launch.UserResidual)
 	namedAfterModelMount(c.req, &c.quick)

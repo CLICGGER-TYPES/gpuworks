@@ -25,6 +25,10 @@ export function warningText(
   if (warning.code === "PD_UNVERIFIED_COMBINATION" && typeof params.feature === "string") {
     params.feature = warningFeatureLabel(t, params.feature);
   }
+  if (warning.code === "POOLING_TASK_CHANGED") {
+    params.from ||= t("action.noTaskFlag");
+    params.to ||= t("action.noTaskFlag");
+  }
   const text = t(`warning.${warning.code}`, {
     ...params,
     defaultValue: warning.code,

@@ -241,7 +241,7 @@ func (s *Store) editWakeEntry(id uint, edit DeploymentEdit) (editWake, error) {
 func editColumnValues(next *Deployment) map[string]any {
 	return map[string]any{
 		"name":         next.Name,
-		"quick_params": next.QuickParams, "extra_args": next.ExtraArgs, "container_overrides": next.ContainerOverrides,
+		"quick_params": next.QuickParams, "extra_args": next.ExtraArgs, "generated_task_args": next.GeneratedTaskArgs, "container_overrides": next.ContainerOverrides,
 		"image": next.Image, "template_snapshot": next.CatalogSelectionSnapshot, "template_deviated": next.TemplateDeviated,
 		"sleepable": next.Sleepable, "VRAMLimitBytes": next.VRAMLimitBytes, "partition_backend": next.PartitionBackend,
 		"placement": next.Placement, "node_id": next.NodeID,

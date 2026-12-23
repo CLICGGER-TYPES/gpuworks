@@ -76,6 +76,9 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 	objectChanges("quick_params", dep.QuickParams, next.QuickParams)
 	if dep.ExtraArgs != next.ExtraArgs {
 		add("extra_args", restart, dep.ExtraArgs, next.ExtraArgs)
+	} else if dep.GeneratedTaskArgs != next.GeneratedTaskArgs {
+		// Taking ownership of the same flags changes future edits only.
+		add("extra_args", live, deployment.EditableExtraArgs(dep), deployment.EditableExtraArgs(next))
 	}
 	if dep.Image != next.Image {
 		add("image", restart, dep.Image, next.Image)
