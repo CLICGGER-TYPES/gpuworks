@@ -17,6 +17,7 @@ import { Notice } from "../ui-kit/Notice";
 import { LibraryTable, libraryModels, type LibraryModel } from "./inferenceTemplates/LibraryTable";
 import { CommunityImportMenu, LinkDialog } from "./inferenceTemplates/CommunityImportMenu";
 import { catalogView, modelsForView, templateView, type TemplateView } from "./inferenceTemplates/communityLinks";
+import { MarketSourceButton } from "./inferenceTemplates/MarketSourceButton";
 import OnlineTemplatePicker from "./inferenceTemplates/OnlineTemplatePicker";
 import TemplateMarket from "./inferenceTemplates/TemplateMarket";
 import { useSessionUser } from "../components/sessionUser";
@@ -126,6 +127,7 @@ export default function InferenceTemplatesPage() {
 
   const controls = <div className="flex flex-wrap items-center gap-2">
     <Button variant="tertiary" onClick={() => setAddingChip(true)}>{t("chips.edit")}</Button>
+    {admin && view === "market" && !online && <MarketSourceButton />}
     {local ? <>
       <input ref={fileRef} aria-label={t("flat.importTemplates")} hidden type="file" accept={inferenceCatalogFileAccept}
         onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCatalog(file); event.target.value = ""; }} />
@@ -154,7 +156,7 @@ export default function InferenceTemplatesPage() {
         </TabsList>
       </div>} />
     <TemplateWarnings warnings={importWarnings} onClose={() => setImportWarnings([])} /></>}
-    <TabPanel key={[view, generation, session?.tenant?.id, session?.id, session?.role].join("|")} value={view} className="min-w-0">
+    <TabPanel key={[view, generation, online, session?.tenant?.id, session?.id, session?.role].join("|")} value={view} className="min-w-0">
       {local ? <TemplateCatalog view={view} addingChip={addingChip} setAddingChip={setAddingChip} /> :
         <TemplateMarket compact={compact} addingChip={addingChip} setAddingChip={setAddingChip} />}
     </TabPanel>

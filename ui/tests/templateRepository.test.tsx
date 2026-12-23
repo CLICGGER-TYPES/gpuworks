@@ -7,12 +7,13 @@ import type { AuthUser } from "../src/api.ts";
 import type { TemplateRepository } from "../src/templateRepositoryApi.ts";
 
 const { i18n } = await createI18n(["settings", "common", "inferenceTemplates"]);
-const { cleanup, render, screen, fireEvent } = await import("@testing-library/react");
+const { cleanup, render, screen, fireEvent, waitFor } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { SessionUserContext, SessionUserUpdateContext } = await import("../src/components/sessionUser.ts");
 const { default: Card } = await import("../src/pages/settings/TemplateRepositoryCard.tsx");
 const { MemoryRouter, Routes, Route } = await import("react-router-dom");
 const { default: CommunityImportPage } = await import("../src/pages/inferenceTemplates/CommunityImportPage.tsx");
+const { default: Templates } = await import("../src/pages/InferenceTemplatesPage.tsx");
 const originalFetch = globalThis.fetch;
 const initial: TemplateRepository = {
   mode: "flitai", revision: "r1", hub_id: "flitai", endpoint: "https://hub.example.org",
@@ -143,6 +144,60 @@ test("a private-only installation disables the public source", async () => {
   show({ ...initial, mode: "offline", enabled: false, endpoint: "", private_only: true });
   await screen.findByRole("radio", { name: "Custom", checked: true });
   assert.ok(screen.getByRole("radio", { name: "Use FlitAI" }).hasAttribute("data-disabled"));
+});
+
+function showOffline(path: string, settings: Partial<TemplateRepository> = {}, role = "admin") {
+  const offline = { ...initial, mode: "offline" as const, enabled: false, endpoint: "", offline_hub: "flitai", offline_count: 4, ...settings };
+  const saved: unknown[] = [];
+  globalThis.fetch = (async (url, init = {}) => {
+    if (String(url) !== "/api/v1/server/template-repository") return Response.json({ items: [], total: 0, page: 1, page_size: 200, index_revision: 1, last_verified_at: null });
+    if (init.method !== "PUT") return Response.json(offline);
+    const next = JSON.parse(String(init.body));
+    saved.push(next);
+    return Response.json({ ...offline, ...next, revision: "r2" });
+  }) as typeof fetch;
+  function Session() {
+    const [user, setUser] = React.useState({ id: 1, role, username: role, template_market_online: false, template_market_local: true } as AuthUser);
+    return <SessionUserContext.Provider value={user}><SessionUserUpdateContext.Provider value={setUser}>
+      <output data-testid="market">{user.template_market_online ? "online" : "offline"}</output>
+      <MemoryRouter initialEntries={[path]}><Routes>
+        <Route path="/community/import" element={<CommunityImportPage />} />
+        <Route path="/inference-templates" element={<Templates />} />
+      </Routes></MemoryRouter>
+    </SessionUserUpdateContext.Provider></SessionUserContext.Provider>;
+  }
+  render(<I18nextProvider i18n={i18n}><Session /></I18nextProvider>);
+  return { user: userEvent.setup(), saved };
+}
+
+for (const path of ["/inference-templates?view=market", "/community/import"]) {
+  test(`an administrator returns from an offline catalog to the previous source on ${path}`, async () => {
+    const { user, saved } = showOffline(path);
+    await user.click(await screen.findByRole("button", { name: "Change market source" }));
+    await screen.findByRole("dialog", { name: "Change market source" });
+    await user.click(await screen.findByRole("radio", { name: "Use FlitAI" }));
+    await user.click(save());
+    await waitFor(() => assert.equal(screen.getByTestId("market").textContent, "online"));
+    assert.deepEqual(saved, [{ mode: "flitai", revision: "r1", enabled: true }]);
+    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+    assert.equal(screen.queryByRole("button", { name: "Change market source" }), null);
+  });
+}
+
+test("a private-only installation returns to its internal repository", async () => {
+  const { user, saved } = showOffline("/inference-templates?view=market", { private_only: true });
+  await user.click(await screen.findByRole("button", { name: "Change market source" }));
+  await user.type(await screen.findByRole("textbox", { name: "Repository URL" }), "https://hub.internal");
+  assert.ok(screen.getByRole("radio", { name: "Use FlitAI" }).hasAttribute("data-disabled"));
+  await user.click(save());
+  await waitFor(() => assert.equal(screen.getByTestId("market").textContent, "online"));
+  assert.deepEqual(saved, [{ mode: "private", revision: "r1", enabled: true, endpoint: "https://hub.internal" }]);
+});
+
+test("members cannot change the market source", async () => {
+  showOffline("/inference-templates?view=market", {}, "member");
+  await screen.findByRole("tab", { name: "Marketplace", selected: true });
+  assert.equal(screen.queryByRole("button", { name: "Change market source" }), null);
 });
 
 test("members do not request settings", async () => {

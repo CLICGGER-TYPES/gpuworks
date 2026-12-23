@@ -235,7 +235,7 @@ In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_U
 
 ### Configure the template market repository
 
-A new standalone controller uses the [FlitAI template market](https://flitai.io/marketplace) by default. The first online browse or preview reads public keys from `/api/v1/catalog/trust.json` on the same site. The controller verifies the key list, revocations and index before saving the keys. Connection or verification failures never switch sites. Settings currently hides the source selector. Existing private and offline selections remain in effect. High availability members are read-only.
+A new standalone controller uses the [FlitAI template market](https://flitai.io/marketplace) by default. The first online browse or preview reads public keys from `/api/v1/catalog/trust.json` on the same site. The controller verifies the key list, revocations and index before saving the keys. Connection or verification failures never switch sites. Settings currently hides the source selector. After installing an offline catalog, administrators can choose **Change market source** under **Inference templates → Marketplace** or on the import page. Existing private and offline selections remain in effect. High availability members are read-only.
 
 **Private installations** can create an empty `marketplace/private-only` file in the data directory before first startup. The controller checks this marker at every startup and blocks the public market even if FlitAI was previously enabled. For machine-wide isolation, also set `auto_check_updates: false` in `server.yaml`, turn off usage reports and external telemetry, configure model and image sources and restrict network egress.
 
@@ -261,7 +261,7 @@ snapshot/
 python3 scripts/pack_template_repository.py snapshot catalog.zip
 ```
 
-Transfer `catalog.zip` through an approved channel. Choose the ZIP under **Inference templates → Import templates → Import offline package**. If trust has not been provisioned, select `trust.json` separately. Choose **Install offline catalog** to stop network sync and switch to the snapshot. Both the ZIP and its expanded contents are limited to 128 MiB. The server replaces the previous catalog only after verifying signatures, expiration, revocations, revisions and original file digests. Install a fresh snapshot before expiration. Prepare model weights and container images separately before deploying.
+Transfer `catalog.zip` through an approved channel. Choose the ZIP under **Inference templates → Import templates → Import offline package**. If trust has not been provisioned, select `trust.json` separately. Choose **Install offline catalog** to stop network sync and switch to the snapshot. To go back online, choose **Change market source** and select FlitAI or enter the internal repository URL again. The offline catalog is kept. Both the ZIP and its expanded contents are limited to 128 MiB. The server replaces the previous catalog only after verifying signatures, expiration, revocations, revisions and original file digests. Install a fresh snapshot before expiration. Prepare model weights and container images separately before deploying.
 
 ## Offline Boundaries
 
@@ -309,7 +309,7 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 44b16ba2188263c6ec68a54430c3af681afbf41e8211aa0a0c5eeeda3a9735d4 ### Update the Image Catalog and Inference Templates -->
 
-<!-- translation-source-sha256: 6a3b9dc2131cfbae7141be65a2ff726c8ac381e5bccadfca52fc3f5ff9b92dde ### Configure the template market repository -->
+<!-- translation-source-sha256: 866f5498dba018b3d4e970c470d99ae90c75839cbfcf3fcffa6658443ceda899 ### Configure the template market repository -->
 
 <!-- translation-source-sha256: a3a925dcbbad8133b709314d36a4cc3ba4a8464bfa8cd5a3e7664bc959ffb4d4 ## Offline Boundaries -->
 
