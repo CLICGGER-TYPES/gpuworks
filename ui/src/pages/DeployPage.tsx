@@ -100,7 +100,7 @@ function DeploymentEditor() {
   if (!openID) return <DeployForm />;
   if (state.status === "error") {
     const missing = state.error instanceof APIError && state.error.status === 404;
-    return <DeployUnopened status={missing ? "404" : "error"} title={t(missing ? "edit.notFound" : "edit.loadFailed")} detail={apiErrorText(tCommon, state.error)} />;
+    return <DeployUnopened title={t(missing ? "edit.notFound" : "edit.loadFailed")} detail={apiErrorText(tCommon, state.error)} />;
   }
   if (state.status !== "ready" || state.id !== openID) {
     return (
@@ -113,7 +113,7 @@ function DeploymentEditor() {
     );
   }
   const cloneRefusal = queryEditID ? undefined : eligibilityRefusal(tCommon, state.draft.clone_eligible);
-  if (cloneRefusal) return <DeployUnopened status="info" title={t("edit.cloneUnavailable")} detail={cloneRefusal} />;
+  if (cloneRefusal) return <DeployUnopened title={t("edit.cloneUnavailable")} detail={cloneRefusal} />;
   return (
     <DeployForm
       key={`${queryEditID ? "edit" : "from"}-${openID}`}
