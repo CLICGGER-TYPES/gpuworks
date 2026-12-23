@@ -157,6 +157,26 @@ func TestCommunityPrivateDeploymentEdit(t *testing.T) {
 	if len(preview.Argv) == 0 || strings.Contains(strings.Join(preview.Argv, " "), "93") {
 		t.Fatalf("the preview runs the edited copy: %v", preview.Argv)
 	}
+
+	// A refresh takes the copy's current image sources only when they bring no
+	// high risk that was not confirmed.
+	refresh := func(source string, status int, code string) {
+		t.Helper()
+		rewrite(func(spec *store.InferenceSpecRow, args []string) []string {
+			spec.ImageSources = `["` + source + `"]`
+			return args
+		})
+		before, err := r.db.InTenant(1).Deployment(created.ID)
+		requireImport(t, err)
+		expectImport(t, r.call(t, http.MethodPost, fmt.Sprintf("deployments/%d/image-sources/refresh", created.ID), nil), status, code)
+		after, err := r.db.InTenant(1).Deployment(created.ID)
+		requireImport(t, err)
+		if status == 200 && !strings.Contains(after.CatalogSelectionSnapshot, source) || status != 200 && after.CatalogSelectionSnapshot != before.CatalogSelectionSnapshot {
+			t.Fatalf("refresh to %s: %s", source, after.CatalogSelectionSnapshot)
+		}
+	}
+	refresh("docker.io/someone/engine:v1", 400, messages.ErrorDeploymentEditRisk)
+	refresh("quay.io/gpuworks/engine:v1", 200, "")
 	rewrite(func(spec *store.InferenceSpecRow, _ []string) []string {
 		spec.Engine = "sglang"
 		return []string{}
@@ -165,4 +185,5 @@ func TestCommunityPrivateDeploymentEdit(t *testing.T) {
 	r.tryEdit(t, created.ID, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 4096 })
 	r.now = r.now.Add(20 * 365 * 24 * time.Hour)
 	r.tryEdit(t, created.ID, "", rename)
+	refresh("quay.io/gpuworks/engine:v2", 400, messages.ErrorCommunityExpired)
 }

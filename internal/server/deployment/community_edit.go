@@ -119,15 +119,8 @@ func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, 
 	if same, err := before.equal(after); same || err != nil {
 		return internal(err)
 	}
-	if s.d.Marketplace == nil {
-		return invalid(productError(messages.ErrorCommunityUnavailable, "local verification unavailable", nil))
-	}
-	target, err := s.pinnedTemplate(ctx, caller.Tenant, stored)
-	if err != nil {
+	if err := s.verifyPinned(ctx, caller, stored); err != nil {
 		return err
-	}
-	if _, err := s.d.Marketplace.VerifyDeployment(ctx, ReviewRequest{Caller: caller, Template: target}); err != nil {
-		return invalid(err)
 	}
 	snapshot, err := planning.DeploymentTemplate(stored)
 	if err != nil {
@@ -141,6 +134,26 @@ func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, 
 	if err != nil {
 		return invalid(err)
 	}
+	return refuseAddedRisks(confirmed, wanted)
+}
+
+// verifyPinned checks the release a managed deployment runs again: its
+// signature, withdrawal and trust expiry.
+func (s *Service) verifyPinned(ctx context.Context, caller Caller, dep *store.Deployment) error {
+	if s.d.Marketplace == nil {
+		return invalid(productError(messages.ErrorCommunityUnavailable, "local verification unavailable", nil))
+	}
+	target, err := s.pinnedTemplate(ctx, caller.Tenant, dep)
+	if err != nil {
+		return err
+	}
+	_, err = s.d.Marketplace.VerifyDeployment(ctx, ReviewRequest{Caller: caller, Template: target})
+	return invalid(err)
+}
+
+// refuseAddedRisks refuses a change that brings a high risk nobody confirmed
+// when the template was deployed. Both maps are fields by risk id.
+func refuseAddedRisks(confirmed, wanted map[string]string) error {
 	var fields []string
 	for id, field := range wanted {
 		if _, ok := confirmed[id]; !ok && !slices.Contains(fields, field) {
@@ -239,11 +252,32 @@ func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection) (map[string]st
 			}
 		}
 	}
+	return highRiskFields(spec), nil
+}
+
+func highRiskFields(spec ic.InferenceSpec) map[string]string {
 	high := map[string]string{}
 	for _, risk := range officialspec.DeploymentRisks(spec) {
 		if risk.Level == "high" {
 			high[risk.ID] = risk.Field
 		}
 	}
-	return high, nil
+	return high
+}
+
+// checkRefreshedSources is CheckManagedEdit for a refresh of the image
+// sources: a private copy's owner may have added a registry since the
+// deployment's risks were confirmed.
+func (s *Service) checkRefreshedSources(ctx context.Context, caller Caller, dep *store.Deployment, before, after []string) error {
+	managed, err := s.d.Store.ManagedDeploymentsAcrossTenants([]*store.Deployment{dep})
+	if err != nil {
+		return internal(err)
+	}
+	if !managed[dep.ID] {
+		return nil
+	}
+	if err := s.verifyPinned(ctx, caller, dep); err != nil {
+		return err
+	}
+	return refuseAddedRisks(highRiskFields(ic.InferenceSpec{ImageSources: before}), highRiskFields(ic.InferenceSpec{ImageSources: after}))
 }

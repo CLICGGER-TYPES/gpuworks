@@ -135,7 +135,7 @@ func TestRefreshImageSourcesTakesTheSpecsCurrentSources(t *testing.T) {
 		t.Fatalf("fixture: sources not outdated (spec %+v, found %v)", current, found)
 	}
 
-	refreshed, err := svc.RefreshImageSources(testCaller, dep.ID)
+	refreshed, err := svc.RefreshImageSources(t.Context(), testCaller, dep.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestRefreshImageSourcesTakesTheSpecsCurrentSources(t *testing.T) {
 		t.Fatal("still outdated after the refresh")
 	}
 
-	_, err = svc.RefreshImageSources(testCaller, dep.ID)
+	_, err = svc.RefreshImageSources(t.Context(), testCaller, dep.ID)
 	assertSourcesCurrent(t, err)
 }
 
@@ -174,14 +174,14 @@ func TestRefreshImageSourcesRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.RefreshImageSources(testCaller, plain.ID)
+	_, err = svc.RefreshImageSources(t.Context(), testCaller, plain.ID)
 	assertSourcesCurrent(t, err)
 
 	other := Caller{Tenant: store.DefaultTenantID + 1, Account: 1}
-	if _, err := svc.RefreshImageSources(other, plain.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := svc.RefreshImageSources(t.Context(), other, plain.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another tenant's deployment: err = %v, want ErrNotFound", err)
 	}
-	if _, err := svc.RefreshImageSources(Caller{}, plain.ID); err == nil || KindOf(err) != KindInternal {
+	if _, err := svc.RefreshImageSources(t.Context(), Caller{}, plain.ID); err == nil || KindOf(err) != KindInternal {
 		t.Fatalf("no caller: err = %v (kind %v), want internal", err, KindOf(err))
 	}
 }
@@ -193,7 +193,7 @@ func TestRefreshImageSourcesRefusesADeploymentBeingDeleted(t *testing.T) {
 	if err := st.SetDeploymentState(dep.ID, store.DeployDeleting); err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.RefreshImageSources(testCaller, dep.ID)
+	_, err := svc.RefreshImageSources(t.Context(), testCaller, dep.ID)
 	var pe *messages.ProductError
 	if KindOf(err) != KindConflict || !errors.As(err, &pe) || pe.Code() != messages.ErrorDeploymentDeleting {
 		t.Fatalf("err = %v (kind %v), want a conflict with %s", err, KindOf(err), messages.ErrorDeploymentDeleting)
@@ -262,7 +262,7 @@ func TestRefreshImageSourcesReadsAChangedSnapshotAgainOnce(t *testing.T) {
 		t.Fatal("fixture: no extra args to edit")
 	}
 	writes := interveneBeforeSnapshotWrites(t, st, dep.ID, edited)
-	refreshed, err := svc.RefreshImageSources(testCaller, dep.ID)
+	refreshed, err := svc.RefreshImageSources(t.Context(), testCaller, dep.ID)
 	if err != nil {
 		t.Fatalf("refresh after one intervening write: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestRefreshImageSourcesChangedTwiceIsAConflict(t *testing.T) {
 	first := strings.Replace(dep.CatalogSelectionSnapshot, `"bfloat16"`, `"float16"`, 1)
 	second := strings.Replace(dep.CatalogSelectionSnapshot, `"bfloat16"`, `"float32"`, 1)
 	writes := interveneBeforeSnapshotWrites(t, st, dep.ID, first, second)
-	_, err := svc.RefreshImageSources(testCaller, dep.ID)
+	_, err := svc.RefreshImageSources(t.Context(), testCaller, dep.ID)
 	if KindOf(err) != KindConflict || !errors.Is(err, store.ErrStateChanged) {
 		t.Fatalf("err = %v (kind %v), want a conflict wrapping ErrStateChanged", err, KindOf(err))
 	}
@@ -319,7 +319,7 @@ func TestRefreshImageSourcesRacingADeletionIsRefused(t *testing.T) {
 	writes := interveneBeforeConditionalWrites(t, st, func(tx *gorm.DB) error {
 		return tx.Exec("UPDATE deployments SET desired_state = ? WHERE id = ?", store.DeployDeleting, dep.ID).Error
 	})
-	_, err := svc.RefreshImageSources(testCaller, dep.ID)
+	_, err := svc.RefreshImageSources(t.Context(), testCaller, dep.ID)
 	var pe *messages.ProductError
 	if KindOf(err) != KindConflict || !errors.As(err, &pe) || pe.Code() != messages.ErrorDeploymentDeleting {
 		t.Fatalf("err = %v (kind %v), want a conflict with %s", err, KindOf(err), messages.ErrorDeploymentDeleting)
