@@ -2,16 +2,13 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // urlModelPreview is what the register form shows after a directory URL is
@@ -47,97 +44,38 @@ func (a *apiHandlers) previewURLModel(w http.ResponseWriter, r *http.Request) {
 	defer client.CloseIdleConnections()
 	preview, err := modelmeta.PreviewDirectoryWithClient(ctx, req.URL, client)
 	if err != nil {
-		writeDirectoryError(w, req.URL, err)
+		writeUseCaseErr(w, deployment.DirectoryRefusal(req.URL, err))
 		return
 	}
 	writeJSON(w, http.StatusOK, urlPreviewDTO(preview))
 }
 
+// registerURLModel registers the model an HTTP directory serves
+// (deployment.ModelRegistrar.Directory).
 func (a *apiHandlers) registerURLModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SourceURL string `json:"source_url"`
 		SourceID  string `json:"source_id"`
 		Name      string `json:"name"`
 	}
-	if !decodeJSONBody(w, r, &req) || !validateName(w, req.Name) {
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.SourceURL) == "" {
-		writeProductError(w, http.StatusBadRequest, ErrorModelSourceURLRequired, "source_url is required", nil)
-		return
+	read := func(ctx context.Context, rawURL string) (*modelmeta.DirectoryPreview, error) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		client := outbound.MetadataClient(&http.Client{Transport: a.outboundTransport()})
+		defer client.CloseIdleConnections()
+		return modelmeta.PreviewDirectoryWithClient(ctx, rawURL, client)
 	}
-	// The directory is read again rather than trusted from the request: the
-	// preview the operator confirmed may be minutes old, and registering a
-	// directory that no longer holds a model would produce a row nothing can
-	// deploy.
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
-	client := outbound.MetadataClient(&http.Client{Transport: a.outboundTransport()})
-	defer client.CloseIdleConnections()
-	preview, err := modelmeta.PreviewDirectoryWithClient(ctx, req.SourceURL, client)
+	registered, err := a.modelRegistrar().Directory(r.Context(), read, deployment.DirectoryModel{
+		SourceURL: req.SourceURL, SourceID: req.SourceID, Name: req.Name,
+	})
 	if err != nil {
-		writeDirectoryError(w, req.SourceURL, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	sourceID := strings.TrimSpace(req.SourceID)
-	if sourceID == "" {
-		sourceID = preview.SourceID
-	}
-	if sourceID == "" {
-		writeProductError(w, http.StatusBadRequest, ErrorModelSourceIDRequired, "source_id is required", nil)
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = preview.Name
-	}
-	if name == "" {
-		name = sourceID
-	}
-	if !validateName(w, name) {
-		return
-	}
-	// A model already registered under this id from another address is the
-	// same model only when the directory holds the same weights: a file server
-	// that moved or changed its port. Its address then follows the directory,
-	// so nodes that hold the files keep them and later downloads read the new
-	// address. Anything else is another model asking for a taken id.
-	if existing, err := a.d.Store.FindModelArtifact(sourceID, modelmeta.SourceURL, "", ""); err == nil && existing.SourceURL != preview.SourceURL {
-		if existing.WeightBytes <= 0 || existing.WeightBytes != preview.WeightBytes {
-			writeProductError(w, http.StatusConflict, ErrorModelSourceIDTaken,
-				"another model is registered under this source id from a different directory", map[string]any{"model_id": existing.ID})
-			return
-		}
-		if err := a.d.Store.SetModelSourceURL(existing.ID, preview.SourceURL); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	// A directory index has no commit history, so the revision stays empty and
-	// the artifact path keeps the unpinned identity. Everything else comes from
-	// the same metadata path a Hugging Face registration uses, with the
-	// directory itself as the endpoint.
-	entity := &store.Model{
-		Source: modelmeta.SourceURL, SourceID: sourceID, SourceURL: preview.SourceURL,
-		Revision: "", Name: name,
-	}
-	var notice *dto.ProductMessage
-	if meta, err := a.storeDeployments().FetchModelMeta(r.Context(), entity.Source, entity.SourceID, entity.Revision, entity.ArtifactSubfolder, entity.SourceURL); err == nil {
-		notice = deployment.ModelSourceNotice(a.d.Store, meta, entity)
-		deployment.ApplyModelMeta(r.Context(), a.logoFiles(), entity, meta)
-	}
-	deployment.SeedModelContract(entity)
-	m, err := a.d.Store.UpsertModel(entity)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	out := a.modelDTO(m, true)
-	out.MetadataNotice = notice
-	writeJSON(w, http.StatusCreated, out)
+	a.writeRegisteredModel(w, registered)
 }
 
 func urlPreviewDTO(preview *modelmeta.DirectoryPreview) urlModelPreview {
@@ -146,26 +84,5 @@ func urlPreviewDTO(preview *modelmeta.DirectoryPreview) urlModelPreview {
 		Arch: preview.Arch, Precision: preview.Precision, ContextLength: preview.ContextLength,
 		WeightBytes: preview.WeightBytes, FilesCount: preview.FilesCount,
 		InputModalities: preview.InputModalities,
-	}
-}
-
-// writeDirectoryError distinguishes invalid input from directory failures
-// using the product errors a client renders, so the operator is told what
-// to change rather than being shown a transport message.
-func writeDirectoryError(w http.ResponseWriter, raw string, err error) {
-	params := map[string]any{"url": strings.TrimSpace(raw), "detail": "the model source could not be read"}
-	switch {
-	case errors.Is(err, modelmeta.ErrDirectoryURLInvalid):
-		writeProductError(w, http.StatusBadRequest, ErrorModelSourceURLInvalid,
-			"model directory URL must be an absolute HTTP or HTTPS URL without embedded credentials", nil)
-	case errors.Is(err, modelmeta.ErrDirectoryNotAModel):
-		writeProductError(w, http.StatusBadRequest, ErrorHTTPDirectoryNotAModel,
-			"the directory lists no files, or its config.json does not parse", params)
-	case errors.Is(err, modelmeta.ErrDirectoryTooLarge):
-		writeProductError(w, http.StatusBadRequest, ErrorHTTPDirectoryTooLarge,
-			"the directory has more files or nesting than a model repository can have", params)
-	default:
-		writeProductError(w, http.StatusBadGateway, ErrorHTTPDirectoryUnreachable,
-			"the directory could not be read as an HTTP directory index", params)
 	}
 }

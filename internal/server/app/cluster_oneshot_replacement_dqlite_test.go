@@ -97,33 +97,19 @@ func (m *servedMember) joinReplacementObserved(t *testing.T, via *servedMember, 
 	return session, observed
 }
 
-// GWKS-1087 (ADR 0137 decisions 19, 21, 22): replacing a permanently dead voter
-// with a one-shot replacement invitation imports baseline before entering Raft,
-// demotes the dead voter before the joiner starts Raft, removes and revokes the
-// dead voter inside JoinCluster, and keeps both surviving members serving with
-// zero readiness drops throughout.
-func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) {
-	requireServedDatabaseHelper(t)
-	t.Setenv("GPUWORKS_MASTER_SECRET", "")
-	start, end := testenv.ReserveEnginePorts(t)
-	ports := proto.PortRange{Start: start, End: end}
-	first, second, third := newServedMember(t, "first", ports), newServedMember(t, "second", ports), newServedMember(t, "third", ports)
-	first.seed(t)
-	formServedCluster(t, first, second, third)
-
-	// Plant a real data-tier batch file through the live HTTP API before third
-	// dies so fourth must import it via /_cluster/baseline BEFORE entering Raft.
-	// Use a small reserve_free_bytes so the test does not fail with 507 on a
-	// nearly-full CI host filesystem.
-	first.must(t, http.MethodPatch, "/api/v1/storages/settings", map[string]any{"reserve_free_bytes": 1024}, nil)
+// uploadBatchFile uploads content through m's HTTP API as a batch input and
+// returns the file's id. It uses a small reserve_free_bytes so that the
+// upload is not refused with 507 on a nearly full host.
+func (m *servedMember) uploadBatchFile(t *testing.T, content string) string {
+	t.Helper()
+	m.must(t, http.MethodPatch, "/api/v1/storages/settings", map[string]any{"reserve_free_bytes": 1024}, nil)
 	var createdKey struct {
 		Key string `json:"key"`
 	}
-	first.must(t, http.MethodPost, "/api/v1/apikeys", map[string]any{"name": "baseline-test"}, &createdKey)
+	m.must(t, http.MethodPost, "/api/v1/apikeys", map[string]any{"name": "baseline-test"}, &createdKey)
 	if createdKey.Key == "" {
 		t.Fatal("expected non-empty API key")
 	}
-	batchContent := `{"custom_id":"baseline-1","method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"hi"}]}}` + "\n"
 	var uploadBuf bytes.Buffer
 	form := multipart.NewWriter(&uploadBuf)
 	if err := form.WriteField("purpose", "batch"); err != nil {
@@ -133,13 +119,13 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(part, strings.NewReader(batchContent)); err != nil {
+	if _, err := io.Copy(part, strings.NewReader(content)); err != nil {
 		t.Fatal(err)
 	}
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	uploadReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, first.base()+"/v1/files", &uploadBuf)
+	uploadReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, m.base()+"/v1/files", &uploadBuf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +146,53 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 	if err := json.Unmarshal(uploadRaw, &uploadedFile); err != nil || uploadedFile.ID == "" {
 		t.Fatalf("decode uploaded batch file=%s err=%v", uploadRaw, err)
 	}
+	return uploadedFile.ID
+}
+
+// leaderAmong is the one of members that leads the database, with its key and
+// the others.
+func leaderAmong(t *testing.T, members ...*servedMember) (leader *servedMember, key string, others []*servedMember) {
+	t.Helper()
+	list := members[0].clusterMembers(t)
+	for _, m := range list.Members {
+		if list.Leader == "" || m.ID != list.Leader {
+			continue
+		}
+		for _, candidate := range members {
+			if candidate.database == m.Address {
+				leader, key = candidate, m.KeyFingerprint
+			}
+		}
+	}
+	if leader == nil || key == "" {
+		t.Fatalf("could not identify the current Raft leader %q in %+v", list.Leader, list.Members)
+	}
+	for _, candidate := range members {
+		if candidate != leader {
+			others = append(others, candidate)
+		}
+	}
+	return leader, key, others
+}
+
+// GWKS-1087 (ADR 0137 decisions 19, 21, 22): replacing a permanently dead voter
+// with a one-shot replacement invitation imports baseline before entering Raft,
+// demotes the dead voter before the joiner starts Raft, removes and revokes the
+// dead voter inside JoinCluster, and keeps both surviving members serving with
+// zero readiness drops throughout.
+func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) {
+	requireServedDatabaseHelper(t)
+	t.Setenv("GPUWORKS_MASTER_SECRET", "")
+	start, end := testenv.ReserveEnginePorts(t)
+	ports := proto.PortRange{Start: start, End: end}
+	first, second, third := newServedMember(t, "first", ports), newServedMember(t, "second", ports), newServedMember(t, "third", ports)
+	first.seed(t)
+	formServedCluster(t, first, second, third)
+
+	// Plant a real data-tier batch file through the live HTTP API before third
+	// dies so fourth must import it via /_cluster/baseline BEFORE entering Raft.
+	batchContent := `{"custom_id":"baseline-1","method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"hi"}]}}` + "\n"
+	uploadedID := first.uploadBatchFile(t, batchContent)
 
 	list := first.clusterMembers(t)
 	thirdKey := keyOf(t, list, third)
@@ -181,7 +214,7 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 
 	// Verify the planted data-tier batch file was imported on fourth during
 	// pre-Raft baseline BEFORE fourth.run(t) even starts!
-	fourthBatchPath := filepath.Join(fourth.cfg.DataDir, "batch-files", uploadedFile.ID)
+	fourthBatchPath := filepath.Join(fourth.cfg.DataDir, "batch-files", uploadedID)
 	gotBatchBytes, err := os.ReadFile(fourthBatchPath)
 	if err != nil || string(gotBatchBytes) != batchContent {
 		t.Fatalf("expected planted baseline batch file at %s before fourth.run: got=%q err=%v", fourthBatchPath, string(gotBatchBytes), err)
@@ -214,6 +247,48 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 	}
 }
 
+// The member that dies is the leader that took an upload just before. The
+// survivors hold only copies it pushed to them, and the join reaches them before
+// their next periodic derivation knows the file's row; the joining member still
+// reads the file from them, because a holder derives the set again before it
+// refuses a digest it does not know (ADR 0148 decision 1). Without that the
+// join ends with MATERIAL_READ_FORBIDDEN.
+//
+//	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_DQLITE_CLIENT=upstream go test -tags dqlite,nosqlite3 -count=1 -run TestReplacementJoinsAfterTheLeaderThatTookAnUploadDies ./internal/server/app
+func TestReplacementJoinsAfterTheLeaderThatTookAnUploadDies(t *testing.T) {
+	requireServedDatabaseHelper(t)
+	t.Setenv("GPUWORKS_MASTER_SECRET", "")
+	start, end := testenv.ReserveEnginePorts(t)
+	ports := proto.PortRange{Start: start, End: end}
+	first, second, third := newServedMember(t, "first", ports), newServedMember(t, "second", ports), newServedMember(t, "third", ports)
+	first.seed(t)
+	formServedCluster(t, first, second, third)
+
+	leader, leaderKey, survivors := leaderAmong(t, first, second, third)
+	t.Logf("the leader %s takes an upload and dies", leader.name)
+	content := `{"custom_id":"last-upload","method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"hi"}]}}` + "\n"
+	id := leader.uploadBatchFile(t, content)
+	leader.stop(t)
+	servedEventually(t, "surviving members ready after the leader stops", 2*time.Minute, func() bool {
+		return survivors[0].ready() == http.StatusOK && survivors[1].ready() == http.StatusOK
+	})
+
+	fourth := newServedMember(t, "fourth", ports)
+	session, observed := fourth.joinReplacementObserved(t, survivors[0], leaderKey)
+	defer func() {
+		if err := session.Close(); err != nil {
+			t.Errorf("closing fourth's join session: %v", err)
+		}
+	}()
+	if observed.Role != "voter" || observed.Voters != 3 || !observed.MaterialsReady {
+		t.Errorf("the replacement observed %+v, want a voter of three with its materials", observed)
+	}
+	got, err := os.ReadFile(filepath.Join(fourth.cfg.DataDir, "batch-files", id))
+	if err != nil || string(got) != content {
+		t.Fatalf("the uploaded file on the replacement: %q %v, want the uploaded bytes", got, err)
+	}
+}
+
 // GWKS-1087 (ADR 0137 decisions 22, 24): replacing the current Raft leader with
 // a one-shot replacement invitation steps leadership down to another existing
 // answering voter before removing and revoking the old leader.
@@ -226,29 +301,7 @@ func TestOneShotReplacementOfOnlineLeaderStepsDownAndCompletes(t *testing.T) {
 	first.seed(t)
 	formServedCluster(t, first, second, third)
 
-	all := []*servedMember{first, second, third}
-	list := first.clusterMembers(t)
-	var leader *servedMember
-	var leaderKey string
-	for _, m := range list.Members {
-		if list.Leader != "" && m.ID == list.Leader {
-			leaderKey = m.KeyFingerprint
-			for _, candidate := range all {
-				if candidate.database == m.Address {
-					leader = candidate
-				}
-			}
-		}
-	}
-	if leader == nil || leaderKey == "" {
-		t.Fatalf("could not identify current Raft leader in %+v", list.Members)
-	}
-	survivors := make([]*servedMember, 0, 2)
-	for _, candidate := range all {
-		if candidate != leader {
-			survivors = append(survivors, candidate)
-		}
-	}
+	leader, leaderKey, survivors := leaderAmong(t, first, second, third)
 	via, other := survivors[0], survivors[1]
 	t.Logf("replacing current leader %s (%s) via %s", leader.name, leader.database, via.name)
 

@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
@@ -47,6 +48,10 @@ type Wanted struct {
 	// cache watermarks at that point, so sweep re-checks read only the delta
 	// since then instead of re-deriving every table (ADR 0148 decision 4).
 	revision uint64
+	// readAt is taken just before the derivation opened its snapshot, so
+	// the set names every row committed before it; the holder routes tell
+	// the newer of two sets by it.
+	readAt time.Time
 }
 
 // WantedSource is what the derivation reads: one read-only snapshot

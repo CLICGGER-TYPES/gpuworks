@@ -52,8 +52,11 @@ func (o SignInOutcome) Err() error { return o.err }
 
 // Entry is a sign-in entry an extension offers on the sign-in page: a button
 // that sends the browser through the core's /api/v1/auth/sign-in/start to
-// Start, one of the extension's routes under /x/<extension>. Label is shown as
-// is; Icon is passed through.
+// Start, one of the extension's AccessPublic GET routes marked SignIn. The
+// routes its identity source calls back are the extension's AccessPublic
+// routes marked SignIn too: a platform limit keeps them served. Label is shown
+// as is. Icon is reserved: it is passed through to the sign-in options, and
+// the console does not show it.
 type Entry struct {
 	Source string
 	Label  string

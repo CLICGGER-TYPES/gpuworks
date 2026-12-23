@@ -10,19 +10,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// SignInEntry is a sign-in option a module offers on the sign-in page:
-// a button that sends the browser through the core's
-// /api/v1/auth/sign-in/start to Start, one of the module's AccessPublic GET
-// routes marked SignIn. The routes its identity source calls back are the
-// module's AccessPublic routes marked SignIn too: a platform limit keeps them
-// served. Label is shown as is. Icon is reserved: it is passed through to the
-// sign-in options, and the console does not show it.
-type SignInEntry struct {
-	Source string
-	Label  string
-	Icon   string
-	Start  string
-}
+// SignInEntry is a sign-in entry a module offers (OfferSignIn).
+type SignInEntry = accounts.Entry
 
 // Accounts is the module's handle on the accounts of the identity sources it
 // declared (package accounts), in the default tenant; Accounts().In(tenant) is
@@ -122,7 +111,7 @@ func (h *Host) OfferSignIn(e SignInEntry) error {
 	if h.reg.closed {
 		return ErrHostClosed
 	}
-	return h.reg.accounts.Offer(h.name, accounts.Entry{Source: e.Source, Label: e.Label, Icon: e.Icon, Start: e.Start})
+	return h.reg.accounts.Offer(h.name, e)
 }
 
 // SetSignInTenants puts the sign-in entry of source on the sign-in pages of

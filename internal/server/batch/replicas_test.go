@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -291,22 +292,26 @@ func TestTheResultFilesAreRecordedOnceAMajorityHoldsThem(t *testing.T) {
 		return okReply(`{"ok":true}`)
 	}
 	r := newRig(t, Config{Materials: memberdata.NewMaterials(replicas)}, half)
-	r.start()
-	b := r.batchFrom(inputLinesWithN(2))
-	replicas.mu.Lock()
+	content := inputLinesWithN(2)
+	b := r.batchFrom(content)
+	// The executor starts after the upload's hold, so the next hold is its
+	// first: the output file's.
 	replicas.holdErrs = []error{errors.New("1 of 3 members hold the file, 2 needed")}
-	replicas.mu.Unlock()
-	eventually(t, "a second attempt after the failed hold", func() bool {
-		if r.clock.waiting() > 0 {
-			r.clock.Advance(outputHoldRetry)
-		}
-		got, _ := r.repo.GetBatch(b.TenantID, b.ID)
-		return Terminal(got.Status)
+	r.start()
+	// The clock moves only once the retry is armed: time that passes while
+	// requests run seals partial-result segments, which are held too.
+	eventually(t, "the wait after the failed hold", func() bool {
+		return slices.Contains(r.clock.delaysSeen(), outputHoldRetry)
 	})
+	if got, err := r.repo.GetBatch(b.TenantID, b.ID); err != nil || Terminal(got.Status) {
+		t.Fatalf("batch whose result file no majority holds = %+v, %v", got, err)
+	}
+	r.clock.Advance(outputHoldRetry)
 	done := r.await(b.ID, StatusCompleted)
 	if done.OutputFileID == "" || done.ErrorFileID == "" {
 		t.Fatalf("finished batch = %+v", done)
 	}
+	var digests []string
 	for _, id := range []string{done.OutputFileID, done.ErrorFileID} {
 		row, err := r.repo.GetFile(done.TenantID, id)
 		if err != nil {
@@ -317,10 +322,12 @@ func TestTheResultFilesAreRecordedOnceAMajorityHoldsThem(t *testing.T) {
 		if err != nil || row.SHA256 != digestOf(string(raw)) || string(replicas.held[row.SHA256]) != string(raw) {
 			t.Fatalf("result file %s = %+v, held %t, %v", id, row, replicas.held[row.SHA256] != nil, err)
 		}
+		digests = append(digests, row.SHA256)
 	}
 	// The input once, the output twice (the first failed), the error file once.
-	if n := replicas.holdCount(); n != 4 {
-		t.Fatalf("holds = %d, want 4", n)
+	want := []string{digestOf(content), digests[0], digests[0], digests[1]}
+	if !slices.Equal(replicas.holds, want) {
+		t.Fatalf("holds = %v, want %v", replicas.holds, want)
 	}
 }
 

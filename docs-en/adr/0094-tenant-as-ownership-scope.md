@@ -6,6 +6,7 @@ Date: 2026-12-01 · Status: Accepted; step 1 implemented, step 2 as recorded in 
 - 2026-12-02 (accepted 2026-12-09): decision 9.4 is revised by [ADR 0103](0103-metering-facts.md) (extension reads are bounded by the calling request).
 - 2026-12-08: step 3 is refined by [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) (account management, where a sign-in lands, tenants disabled but never deleted, how the three checks of 7.4 are made), which also revises the row on answering feature availability per tenant in decision 8, the item on splitting `settings` in decision 9, and the bus isolation of 9.4.
 - 2026-12-13: whether a second tenant can be created is decided by [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) decision 11.4: while no extension sets a tenant capacity only the default tenant is allowed, none can be created, and existing tenants are unaffected.
+- 2026-12-23: decision 9.4 is revised by [ADR 0104](0104-audit-events.md) decision 5: a compiled module appending an audit event may name the tenant its object belongs to.
 
 ## Background
 
@@ -126,7 +127,7 @@ Not applicable: this ADR opens no extension contract. The two items of decision 
 - Step 3 is partly implemented (credentials carry a tenant and the three checks of 7.4, 2026-12-08; creating and renaming tenants with ADR 0136 decision 11, 2026-12-10, amended 2026-12-13); the rest is in [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md); while no extension sets a tenant capacity no tenant can be created, and existing tenants are unaffected.
 - The implementation of step 2 is recorded in the implementation status of [ADR 0099](0099-resource-ownership-classified.md).
 
-<!-- translation-source-sha256: fc3e2afd8a73a93e5a1b4dccb13125508a3e7345062222ed98d30198506b6bab # ADR 0094: The Tenant Is the Ownership Boundary of Core Data, and Accounts Are Separate per Tenant -->
+<!-- translation-source-sha256: 5255318a026d86d82cd36553e1dcff0f230028f155f0e227aa66ed490acedc0f # ADR 0094: The Tenant Is the Ownership Boundary of Core Data, and Accounts Are Separate per Tenant -->
 
 <!-- translation-source-sha256: cab2f88e67f73e81232f135f85dbfa4c2c10975ce88c558dc50fdea4a1b0b750 ## Background -->
 
