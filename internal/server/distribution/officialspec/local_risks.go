@@ -19,9 +19,11 @@ var (
 	// mirrors of the image a template names, not images of a third party.
 	trustedMirrorPrefix = regexp.MustCompile(`(?i)^(quay\.io|swr\.cn-[a-z0-9-]+\.myhuaweicloud\.com)/gpuworks/`)
 
-	remoteCodeFlag   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:--)?trust[-_]remote[-_]code`)
-	pluginFlag       = regexp.MustCompile(`(?i)^--[a-z0-9_-]+[-_]plugin$`)
-	repositoryFlag   = regexp.MustCompile(`(?i)^--[a-z0-9_-]*(model|tokenizer|config|processor|draft)[a-z0-9_-]*$`)
+	remoteCodeFlag = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:--)?trust[-_]remote[-_]code`)
+	// Option names may be dotted: vLLM takes --speculative-config.model for the
+	// model key of that option's JSON value, and a trailing + to append.
+	pluginFlag       = regexp.MustCompile(`(?i)^--[a-z0-9_.-]+[-_.]plugin\+?$`)
+	repositoryFlag   = regexp.MustCompile(`(?i)^--[a-z0-9_.-]*(model|tokenizer|config|processor|draft)[a-z0-9_.-]*\+?$`)
 	repositoryID     = regexp.MustCompile(`^[A-Za-z0-9][\w.-]*/[\w.-]+$`)
 	repositoryInJSON = regexp.MustCompile(`"[A-Za-z0-9_-]*(?:model|tokenizer|draft)[A-Za-z0-9_-]*"\s*:\s*"([^"]+)"`)
 

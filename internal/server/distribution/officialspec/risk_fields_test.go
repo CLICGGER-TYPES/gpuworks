@@ -150,6 +150,13 @@ func TestLocalRiskRules(t *testing.T) {
 			"trust_remote_code spec.args --tokenizer someone/x · --trust-remote-code"}},
 		"nested option": {ic.InferenceSpec{Weights: source("qwen/x"), Args: []string{"--speculative-config", `{"model": "someone/d", "trust_remote_code": true}`}}, []string{
 			"trust_remote_code spec.args --speculative-config someone/d · --trust-remote-code"}},
+		"dotted option": {ic.InferenceSpec{Weights: source("qwen/x"), Args: []string{"--trust-remote-code", "--speculative-config.model", "someone/d", "--hf-overrides.tokenizer=someone/t", "--seed", "someone/m"}}, []string{
+			"trust_remote_code spec.args --hf-overrides.tokenizer someone/t · --trust-remote-code", "trust_remote_code spec.args --speculative-config.model someone/d · --trust-remote-code"}},
+		"dotted consent": {ic.InferenceSpec{Weights: source("someone/x"), Args: []string{"--speculative-config.trust_remote_code", "true"}}, []string{
+			"trust_remote_code spec.args huggingface:someone/x · --trust-remote-code"}},
+		"dotted known model": {ic.InferenceSpec{Weights: source("qwen/x"), Args: []string{"--trust-remote-code", "--speculative-config.model", "qwen/d"}}, nil},
+		"dotted plugin": {ic.InferenceSpec{Args: []string{"--structured-outputs-config.reasoning_parser_plugin", "/opt/p.py"}}, []string{
+			"engine_plugin spec.args --structured-outputs-config.reasoning_parser_plugin /opt/p.py"}},
 		"callable": {ic.InferenceSpec{Engine: engines.Callable, Args: []string{"serve", "x"}}, []string{"custom_entrypoint spec.args serve x"}},
 		"environment": {ic.InferenceSpec{Env: map[string]string{"ld_preload": "/x.so", "HF_ENDPOINT": "https://x", "INDEX": "http://x", "HTTPS_PROXY": "x:1"}}, []string{
 			"code_loading_env spec.env ld_preload=/x.so", "download_source_env spec.env HF_ENDPOINT=https://x",
