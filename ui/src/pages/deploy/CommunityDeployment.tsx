@@ -119,17 +119,29 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
   const [busy, setBusy] = useState<"evaluate" | "create">();
   const [retry, setRetry] = useState(false);
   const [error, setError] = useState("");
-  const pending = useRef(false);
+  const launching = useRef(false);
+  // The running evaluation, always of the draft on screen: changing the draft
+  // cancels it, so an answer about older input can never enable Launch.
+  const evaluation = useRef<AbortController | undefined>(undefined);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+      evaluation.current?.abort();
+      evaluation.current = undefined;
+    };
   }, []);
   const fields = fieldsFor(spec.args ?? [], params);
-  const locked = Boolean(busy || retry);
+  // Evaluating never locks the form: disabling a field drops the focus and
+  // the keys still being typed into it.
+  const locked = busy === "create" || retry;
   const ready = review && review.check.risks.every(r => r.level !== "high" || accepted.includes(r.id));
 
   function invalidate() {
+    evaluation.current?.abort();
+    evaluation.current = undefined;
+    setBusy(undefined);
     setReview(undefined);
     setAccepted([]);
     setError("");
@@ -137,7 +149,10 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
 
   const evaluateRef = useRef<() => void>(() => {});
   useEffect(() => {
-    evaluateRef.current = () => void evaluate();
+    evaluateRef.current = () => {
+      // Evaluate may have been pressed before the timer ran out.
+      if (!evaluation.current && !review) void evaluate();
+    };
   });
   useEffect(() => {
     if (!embedded || !model) return;
@@ -146,7 +161,7 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
   }, [embedded, model, node, changes, served]);
 
   async function evaluate() {
-    if (pending.current || retry || !model) return;
+    if (launching.current || retry || !model) return;
     invalidate();
     const quick: Record<string, string | number> = {};
     for (const { param, original } of fields) {
@@ -166,11 +181,12 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
       ...(served.trim() && { served_name: served.trim() }),
       ...(Object.keys(quick).length && { quick_params: quick }),
     };
-    pending.current = true;
+    const current = new AbortController();
+    evaluation.current = current;
     setBusy("evaluate");
     try {
-      const plan = await api.evaluate(body);
-      if (!active.current) return;
+      const plan = await api.evaluate(body, current.signal);
+      if (evaluation.current !== current) return;
       if (node === "auto") setNodes(plan.candidates);
       const check = plan.community_check;
       if (!plan.ok || !check?.token || !sameRelease(copy, check) || check.source !== copy.source ||
@@ -182,16 +198,18 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
       setReview({ body, plan, check, key });
     } catch (failure) {
-      if (active.current) setError(failure instanceof APIError ? evaluationError(failure) : t("market.evaluateFailed"));
+      if (evaluation.current === current) setError(failure instanceof APIError ? evaluationError(failure) : t("market.evaluateFailed"));
     } finally {
-      pending.current = false;
-      if (active.current) setBusy(undefined);
+      if (evaluation.current === current) {
+        evaluation.current = undefined;
+        setBusy(undefined);
+      }
     }
   }
 
   async function launch() {
-    if (!review || !ready || pending.current) return;
-    pending.current = true;
+    if (!review || !ready || launching.current) return;
+    launching.current = true;
     setSaving(true);
     setBusy("create");
     setError("");
@@ -211,7 +229,7 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
         setError(failure.message);
       }
     } finally {
-      pending.current = false;
+      launching.current = false;
       if (active.current) { setSaving(false); setBusy(undefined); }
     }
   }
@@ -262,7 +280,8 @@ export default function CommunityDeployment({ copy, spec, params, weights, setSa
         <summary className="cursor-pointer text-fg-muted">{t("market.originalArgs")}</summary>
         <pre className="mt-2 whitespace-pre-wrap break-all">{spec.args.join(" ")}</pre>
       </details>}
-      <div><Button variant={review ? "secondary" : "primary"} disabled={locked || !model} onClick={() => void evaluate()}>
+      <div><Button variant={review ? "secondary" : "primary"} disabled={locked || !model} aria-busy={busy === "evaluate"}
+        onClick={() => { if (!evaluation.current) void evaluate(); }}>
         {t(busy === "evaluate" ? "market.evaluating" : review ? "market.reevaluate" : "market.evaluate")}
       </Button></div>
     </fieldset>

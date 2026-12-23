@@ -197,7 +197,12 @@ export interface CommunityCheck extends CommunityRelease {
 export type CommunityEvaluation = EvaluateResponse & { community_check?: CommunityCheck };
 
 // The ETag comes from the HTTP response, never from the uploaded manifest.
-export type CommunityReview = CommunityPreview & { etag?: string; resolution?: "catalog" | "release" };
+export type CommunityReview = CommunityPreview & {
+  etag?: string;
+  resolution?: "catalog" | "release";
+  /** performance.now() at which the ticket ends, when the server's answer was dated. */
+  deadline?: number;
+};
 
 // Paged reads use an explicit limit. The original plans(signal) remains available.
 export interface CommunityCatalogClient {

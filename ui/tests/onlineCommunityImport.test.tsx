@@ -203,13 +203,13 @@ test("only online administrators get the link option and the offline choice does
   assert.ok(await screen.findByRole("menuitem", { name: "导入离线包" }));
   assert.ok(screen.getByRole("menuitem", { name: "导入本地模板" }));
   assert.equal(screen.queryByRole("menuitem", { name: "从市场链接导入" }), null);
-  assert.equal(screen.queryByRole("menuitem", { name: "在线模板" }), null);
+  assert.ok(screen.getByRole("menuitem", { name: "在线模板" }), "the release channels do not depend on the marketplace");
   cleanup();
   const user = mount(imported);
   await user.click(screen.getByRole("button", { name: "导入模板" }));
   assert.ok(await screen.findByRole("menuitem", { name: "从市场链接导入" }));
   assert.ok(screen.getByRole("menuitem", { name: "导入本地模板" }));
-  assert.equal(screen.queryByRole("menuitem", { name: "在线模板" }), null);
+  assert.ok(screen.getByRole("menuitem", { name: "在线模板" }));
   await user.click(await screen.findByRole("menuitem", { name: "导入离线包" }));
   await screen.findByLabelText("签名文件");
   assert.equal(resolve.mock.callCount(), 0);
@@ -237,20 +237,14 @@ test("a direct handoff shows verified fields only and checks the same version ag
   assert.equal(ticket.mock.callCount(), 2);
 });
 
-async function assertReleaseCode(expected: string[]) {
-  await waitFor(() => assert.equal(document.querySelectorAll("zeron-code-container").length, expected.length));
-  const blocks = document.querySelectorAll("zeron-code-container");
-  for (const [index, block] of blocks.entries()) {
-    assert.equal(block.querySelector('[data-slot="code-block-toolbar"]'), null);
-    assert.equal(block.shadowRoot?.querySelector("[data-diffs-header]"), null);
-    assert.ok(block.classList.contains("rounded-none"));
-    assert.ok(block.classList.contains("border-0"));
-    assert.ok(block.classList.contains("overflow-auto"));
+function assertReleaseCode(expected: string[]) {
+  const blocks = [...document.querySelectorAll('[data-slot="code-viewer"]')];
+  assert.deepEqual(blocks.map(block => block.querySelector("pre")?.textContent), expected);
+  for (const block of blocks) {
+    assert.equal(block.querySelector('[data-slot="code-viewer-toolbar"]'), null);
+    assert.equal(block.querySelector("pre")?.tabIndex, 0, "keyboard users can scroll the code");
+    assert.ok(block.querySelector("pre")?.getAttribute("aria-label"));
     assert.ok(block.classList.contains("max-h-[min(45dvh,360px)]"));
-    const lines = block.shadowRoot!.querySelectorAll("[data-code] [data-line]");
-    // The code engine inserts a single newline as a placeholder on each empty row.
-    const source = Array.from(lines, line => line.textContent === "\n" ? "" : line.textContent);
-    assert.deepEqual(source, expected[index].split("\n"));
   }
 }
 
@@ -278,7 +272,7 @@ test("release details render publisher Markdown and headerless argument and scri
   assert.equal(markdown.querySelectorAll("a").length, 1);
   assert.equal(markdown.querySelector("img, b"), null);
   assert.ok(markdown.textContent?.includes("<b>literal</b>"));
-  await assertReleaseCode([JSON.stringify(details.args), script]);
+  assertReleaseCode([JSON.stringify(details.args), script]);
 });
 
 test("an explicit release preview reads the pinned version, cancels and rechecks without an import", async t => {
@@ -309,6 +303,45 @@ test("an explicit release preview reads the pinned version, cancels and rechecks
   assert.equal(confirm.mock.callCount(), 0);
 });
 
+const serverNow = Date.parse("2026-01-02T03:04:05Z");
+function serverPreview(t: import("node:test").TestContext, secondsLeft: number, dated = true) {
+  t.mock.method(api.community, "detail", async () => releaseDetail());
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url !== "/api/v1/community/imports/preview") return Response.json({ items: [], index_revision: 0, total: 0 });
+    return Response.json({ ...releaseReview, expires_at: new Date(serverNow + secondsLeft * 1000).toISOString() }, {
+      headers: { "X-Community-Resolution": "release", ...(dated ? { Date: new Date(serverNow).toUTCString() } : {}) },
+    });
+  });
+}
+
+for (const [clock, now, dated] of [
+  ["a day ahead", serverNow + 86_400_000, true],
+  ["a day behind", serverNow - 86_400_000, true],
+  ["a day ahead of an undated answer", serverNow + 86_400_000, false],
+] as const) {
+  test(`a fresh preview can be imported on a computer whose clock is ${clock}`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    serverPreview(t, 300, dated);
+    const confirm = t.mock.method(api.community, "confirm", async () => ({ copy_id: "new", release_id: ref.release_id, reused: false, next: "copies" as const }));
+    const user = mount();
+    await user.click(await screen.findByRole("button", { name: "仅导入模板" }));
+    await user.click(screen.getByRole("checkbox"));
+    assert.equal(screen.queryByText("请重新预览方案"), null);
+    await user.click(screen.getByRole("button", { name: "确认导入" }));
+    await waitFor(() => assert.equal(confirm.mock.callCount(), 1));
+  });
+}
+
+test("a preview ends when the server's time for it is over, whatever the computer's clock says", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: serverNow - 86_400_000 });
+  serverPreview(t, 1);
+  mount();
+  await screen.findByRole("button", { name: "仅导入模板" });
+  await screen.findByText("请重新预览方案", {}, { timeout: 4000 });
+  assert.equal(screen.queryByRole("button", { name: "仅导入模板" }), null);
+  assert.ok(screen.getByRole("button", { name: "重新预览" }));
+});
+
 test("upgrade preview shows both versions of arguments and scripts without headers", async t => {
   const local = { copy_id: "old", release_id: "R19", revision: 3 };
   const diff = [
@@ -319,7 +352,7 @@ test("upgrade preview shows both versions of arguments and scripts without heade
   t.mock.method(api.community, "preview", async () => ({ ...releaseReview, diff, expected_local_release_id: "R19", etag: '"3"' }));
   mount();
   await screen.findByRole("button", { name: "仅更新模板" });
-  await assertReleaseCode([...diff.flatMap(row => [row.from, row.to]), JSON.stringify(details.args)]);
+  assertReleaseCode([...diff.flatMap(row => [row.from, row.to]), JSON.stringify(details.args)]);
   assert.ok(screen.getByText("暂无使用说明"));
 });
 

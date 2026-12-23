@@ -14,9 +14,10 @@ import { releaseQuery, samePlan, validResolution } from "./communityLinks";
 import { ActionDialog, DeploymentStep } from "./DeploymentDialog";
 import { ReleaseContent } from "./ReleaseContent";
 
-export function LocalRelease({ copy, setSaving, onRemove, record, spec }: {
+/** onStale reloads the caller's copy after another administrator changed it. */
+export function LocalRelease({ copy, setSaving, onRemove, onStale, record, spec }: {
   record?: boolean; spec?: InferenceSpec;
-  copy: CommunityCopy; setSaving?: (value: boolean) => void; onRemove: () => void;
+  copy: CommunityCopy; setSaving?: (value: boolean) => void; onRemove: () => void; onStale: () => void;
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const admin = useIsAdmin();
@@ -42,7 +43,7 @@ export function LocalRelease({ copy, setSaving, onRemove, record, spec }: {
   return <>
     <ReleaseContent record={record ? { original: current ?? copy, spec: current ? spec : undefined, services,
       publication: current && !current.revoked && !error && online ? publication : undefined } : undefined} plan={current ?? copy} actions={<>
-      {admin && <CopyActions copy={copy} onRemove={onRemove} compact={record} inUse={!!services.count} setSaving={setSaving} />}
+      {admin && <CopyActions copy={copy} onRemove={onRemove} onStale={onStale} compact={record} inUse={!!services.count} setSaving={setSaving} />}
       {current?.can_deploy === true && !current.revoked && !error &&
         <Button leadingIcon={ConsoleIcon.deployments} onClick={() => setOpen(true)}>{t("detail.deploy")}</Button>}
     </>}>
@@ -53,7 +54,7 @@ export function LocalRelease({ copy, setSaving, onRemove, record, spec }: {
         {t("flow.updateTo", { version: current.update.version })}
       </Link>}
       {loading ? <Spinner label={t("flow.loading")} /> : error || !current ?
-        <Notice tone="warning" title={error?.message || t("market.changed")} action={<Button variant="secondary" onClick={() => void refetch()}>{t("flat.retry")}</Button>} /> :
+        <Notice tone="warning" title={error?.message || t("market.changed")} action={<Button variant="secondary" onClick={() => { if (error) void refetch(); else onStale(); }}>{t("flat.retry")}</Button>} /> :
         !record && <div className="grid gap-2"><div>{t("market.fields.image")} · {current.image}</div><div>{t("market.fields.weights")} · {current.weights}</div></div>}
     </ReleaseContent>
     {open && <ActionDialog busy={busy} title={t("detail.deploy")} subtitle={copy.spec_name + " · " + copy.version} onClose={() => setOpen(false)}>

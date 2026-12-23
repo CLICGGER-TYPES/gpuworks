@@ -239,7 +239,13 @@ Run the following commands in the actual installation directory on the control p
 
 ## Import an Inference Template From Another Channel
 
-You can reuse a model spec from another release channel without changing the platform’s update channel. In the source installation, open the model details and choose **Export template** to download a package containing all specs or a single spec. If names overlap, select by source. The package includes configurations, documentation, assets and component model metadata.
+You can reuse a model spec from another release channel without changing the platform’s update channel.
+
+If the management node can reach the release source, open **Inference templates → My Templates** or **Built-in Catalog** and choose **Import Templates → Online templates**. Select Release or Nightly and search by model, spec or engine. Choose **Details** to check the image, hardware requirements, API, monitoring, assets and documentation, then choose **Import**. Only the chosen user spec and its dependencies are added, and the platform keeps its update channel. Deployment details record the channel and version used at creation.
+
+Opening **Online templates** can contact the release source even when automatic update checks are off. Each channel's index is cached for one hour. After an index, download or parsing failure, wait five minutes before retrying. If the catalog changed during import, reload it and review the spec again.
+
+If the release source is out of reach, open the model details in the source installation and choose **Export template** to download a package containing all specs or a single spec. If names overlap, select by source. The package includes configurations, documentation, assets and component model metadata.
 
 In the target installation, an administrator can open **Inference Templates → My Templates** or **Built-in Catalog**, choose **Import Templates → Import local template**, and upload the `.gpuworks-catalog.tar.gz` package or a YAML file.
 
@@ -279,7 +285,7 @@ For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuwo
 
 <!-- translation-source-sha256: 7c03f26b70c06db46693728108f4bcbd28a32584f98a42db728a005751222e07 ### Rollback -->
 
-<!-- translation-source-sha256: 2ced4445e3613578f4c4431be500ceaac8c9b8e6b4e7423047c1630a85d043af ## Import an Inference Template From Another Channel -->
+<!-- translation-source-sha256: 474c51073c99722bc8e43e4dccd9720cf3e2cae8f7df759a9eeb51b3a808395f ## Import an Inference Template From Another Channel -->
 
 <!-- translation-localized-code-block: 3922c94b253dd971ff8ee6ae0ddcc7cfd4f7c28127fe2cdc7a322efe51808c1c 4afd6537a965876c65d49343fb5e1f684063bc8ac4f4c50eda0eac4ed077140b Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, usePolling, type CommunityCopy } from "../../api";
+import { APIError } from "../../apiError";
 import { ConfirmPopover } from "../../ui-kit/ConfirmPopover";
 import { message } from "../../ui-kit/feedback";
 import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
@@ -51,14 +52,20 @@ export function CommunityCopies({ modelKey }: { modelKey?: string }) {
         <Fingerprints plan={copy} />
         <Button onClick={() => navigate(configurePath(copy))}>{t("market.draft")}</Button>
         {admin && <CopyActions key={copy.copy_id + ":" + copy.revision} copy={copy}
-          onRemove={() => { open(); void refetch(); }} />}
+          onRemove={() => { open(); void refetch(); }} onStale={() => void refetch()} />}
       </div>
     </SideDrawer>}
   </section>;
 }
 
-export function CopyActions({ copy, onRemove, compact, inUse, setSaving }: {
-  copy: CommunityCopy; onRemove: () => void; compact?: boolean; inUse?: boolean; setSaving?: (value: boolean) => void;
+// The copy on screen is no longer the server's: repeating the request with
+// its revision can only fail again.
+function isStale(cause: unknown) {
+  return cause instanceof APIError && (cause.status === 412 || cause.code === "COMMUNITY_RELEASE_CONFLICT");
+}
+
+export function CopyActions({ copy, onRemove, onStale, compact, inUse, setSaving }: {
+  copy: CommunityCopy; onRemove: () => void; onStale: () => void; compact?: boolean; inUse?: boolean; setSaving?: (value: boolean) => void;
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const navigate = useNavigate();
@@ -90,6 +97,13 @@ export function CopyActions({ copy, onRemove, compact, inUse, setSaving }: {
         navigate(target ? "/inference-templates/" + target.model_id.split("/").map(encodeURIComponent).join("/") + "?edit=1" : "/inference-templates");
       }
     } catch (cause) {
+      if (isStale(cause)) {
+        keys.current = {};
+        // Reloading replaces this component, so the notice cannot live in it.
+        message.warning(t("market.stale"));
+        onStale();
+        return;
+      }
       setError(cause instanceof Error ? cause.message : t("market.changed"));
     } finally {
       setBusy(false);

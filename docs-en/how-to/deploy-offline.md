@@ -227,7 +227,7 @@ On a computer with internet access, obtain the signed index `<channel>/index.jso
 
 **Inference templates** Download the `catalog/templates/<sha256>.tar.gz` archive at `template_catalog.path` from the same source. Verify it against `template_catalog.sha256` before transferring it to the offline system.
 
-Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Local file** under Inference Templates.
+Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Import local template** under Inference Templates.
 
 **System image catalog** Download the file listed in the signed index at `image_catalog_v10.path` (use `image_catalog_v9.path` for schema 9, `image_catalog_v8.path` for schema 8, `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` if the server supports up to schema 4, such as v26.12.0, and `<channel>/manifest.json` if it supports up to schema 3, such as v26.11.4). Transfer the file to the offline system and select **Upload manifest** under **Settings → Version and updates**. See [Image Catalog](../reference/image-families.md#更新目录) for details.
 
@@ -239,7 +239,7 @@ A new standalone controller uses the [FlitAI template market](https://flitai.io/
 
 After an upgrade from a version without the template market, the public market stays off. The controller does not contact FlitAI until an administrator turns it on. To do so, read `revision` with `GET /api/v1/server/template-repository`, then send `{"revision":"<revision>","mode":"flitai","enabled":true}` in a `PUT` to the same path. The choice is saved and survives restarts.
 
-Settings currently hides the source selector. Existing private and offline selections remain in effect. High availability members are read-only.
+Settings currently hides the source selector. After installing an offline catalog, administrators can choose **Change market source** under **Inference templates → Marketplace** or on the import page. Existing private and offline selections remain in effect. High availability members are read-only.
 
 **Private installations** can create an empty `marketplace/private-only` file in the data directory before first startup. The controller checks this marker at every startup and blocks the public market even if FlitAI was previously enabled. For machine-wide isolation, also set `auto_check_updates: false` in `server.yaml`, turn off usage reports and external telemetry, configure model and image sources and restrict network egress.
 
@@ -265,7 +265,7 @@ snapshot/
 python3 scripts/pack_template_repository.py snapshot catalog.zip
 ```
 
-Transfer `catalog.zip` through an approved channel. Choose the ZIP under **Inference templates → Import templates → Import offline package**. If trust has not been provisioned, select `trust.json` separately. Choose **Install offline catalog** to stop network sync and switch to the snapshot. Both the ZIP and its expanded contents are limited to 128 MiB. The server replaces the previous catalog only after verifying signatures, expiration, revocations, revisions and original file digests. Install a fresh snapshot before expiration. Prepare model weights and container images separately before deploying.
+Transfer `catalog.zip` through an approved channel. Choose the ZIP under **Inference templates → Import templates → Import offline package**. If trust has not been provisioned, select `trust.json` separately. Choose **Install offline catalog** to stop network sync and switch to the snapshot. To go back online, choose **Change market source** and select FlitAI or enter the internal repository URL again. The offline catalog is kept. Both the ZIP and its expanded contents are limited to 128 MiB. The server replaces the previous catalog only after verifying signatures, expiration, revocations, revisions and original file digests. Install a fresh snapshot before expiration. Prepare model weights and container images separately before deploying.
 
 ## Offline Boundaries
 
@@ -311,9 +311,9 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 2b52ee21896a93065c94e0d039ec0f784fb9abc4ba4a9d37c828086bfd5e0aa9 ### Immediately Report Why an Image or Model Is Missing -->
 
-<!-- translation-source-sha256: 97995544607a512f464c946b433c6f9005cebdb0a6eaf54061557d69b24ab385 ### Update the Image Catalog and Inference Templates -->
+<!-- translation-source-sha256: 44b16ba2188263c6ec68a54430c3af681afbf41e8211aa0a0c5eeeda3a9735d4 ### Update the Image Catalog and Inference Templates -->
 
-<!-- translation-source-sha256: 64e6ff354218097a045e3301ed1ec3bc5dfbcae75de4b8ff0aeb8e13f290dd30 ### Configure the template market repository -->
+<!-- translation-source-sha256: edee2f1966d634c977b9c9ed0027b987e7986a799c1d153a6ea76778ca05dfcc ### Configure the template market repository -->
 
 <!-- translation-source-sha256: a3a925dcbbad8133b709314d36a4cc3ba4a8464bfa8cd5a3e7664bc959ffb4d4 ## Offline Boundaries -->
 

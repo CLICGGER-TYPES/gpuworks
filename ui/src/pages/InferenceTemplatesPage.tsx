@@ -17,6 +17,8 @@ import { Notice } from "../ui-kit/Notice";
 import { LibraryTable, libraryModels, type LibraryModel } from "./inferenceTemplates/LibraryTable";
 import { CommunityImportMenu, LinkDialog } from "./inferenceTemplates/CommunityImportMenu";
 import { catalogView, modelsForView, templateView, type TemplateView } from "./inferenceTemplates/communityLinks";
+import { MarketSourceButton } from "./inferenceTemplates/MarketSourceButton";
+import OnlineTemplatePicker from "./inferenceTemplates/OnlineTemplatePicker";
 import TemplateMarket from "./inferenceTemplates/TemplateMarket";
 import { useSessionUser } from "../components/sessionUser";
 import { Tabs, TabsList, TabItem, TabPanel } from "../components/ui/tabs";
@@ -80,6 +82,7 @@ export default function InferenceTemplatesPage() {
   const previous = useRef<Partial<Record<TemplateView, string>>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const [showLink, setShowLink] = useState(false);
+  const [showOnline, setShowOnline] = useState(false);
   const [addingChip, setAddingChip] = useState(false);
   const [importWarnings, setImportWarnings] = useState<InferenceTemplateIssue[]>([]);
   const [generation, setGeneration] = useState(0);
@@ -124,6 +127,7 @@ export default function InferenceTemplatesPage() {
 
   const controls = <div className="flex flex-wrap items-center gap-2">
     <Button variant="tertiary" onClick={() => setAddingChip(true)}>{t("chips.edit")}</Button>
+    {admin && view === "market" && !online && <MarketSourceButton />}
     {local ? <>
       <input ref={fileRef} aria-label={t("flat.importTemplates")} hidden type="file" accept={inferenceCatalogFileAccept}
         onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCatalog(file); event.target.value = ""; }} />
@@ -133,6 +137,7 @@ export default function InferenceTemplatesPage() {
           <MenuItem index={0} label={t("views.custom")} title={t("flat.importHint")} onSelect={() => fileRef.current?.click()} />
           <MenuItem index={1} label={t("views.file")} onSelect={() => navigate("/community/import")} />
           {online && <MenuItem index={2} label={t("importLink.title")} onSelect={() => setShowLink(true)} />}
+          <MenuItem index={online ? 3 : 2} label={t("online.browse")} onSelect={() => setShowOnline(true)} />
         </DropdownContent>
       </DropdownMenu>}
     </> : admin && <CommunityImportMenu allowLinks={online} key={[session?.tenant?.id, session?.id, view].join("|")} />}
@@ -151,11 +156,12 @@ export default function InferenceTemplatesPage() {
         </TabsList>
       </div>} />
     <TemplateWarnings warnings={importWarnings} onClose={() => setImportWarnings([])} /></>}
-    <TabPanel key={[view, generation, session?.tenant?.id, session?.id, session?.role].join("|")} value={view} className="min-w-0">
+    <TabPanel key={[view, generation, online, session?.tenant?.id, session?.id, session?.role].join("|")} value={view} className="min-w-0">
       {local ? <TemplateCatalog view={view} addingChip={addingChip} setAddingChip={setAddingChip} /> :
         <TemplateMarket compact={compact} addingChip={addingChip} setAddingChip={setAddingChip} />}
     </TabPanel>
     {showLink && admin && online && <LinkDialog onClose={() => setShowLink(false)} />}
+    {showOnline && admin && <OnlineTemplatePicker onClose={() => setShowOnline(false)} onImported={() => setGeneration(value => value + 1)} />}
   </Tabs>;
 }
 
@@ -345,7 +351,7 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
       <LocalRecordBar source="mine" query={catalogQuery} copy={selected} busy={saving} />
       {loading ? <Spinner label={t("flow.loading")} /> : error || !copy ?
         <Notice tone="warning" title={error || t("market.missing")} action={<Button variant="ghost" onClick={() => void reload()}>{t("flat.retry")}</Button>} /> :
-        <LocalRelease record key={copy.copy_id + ":" + copy.revision} copy={copy} spec={spec} setSaving={setSaving} onRemove={() => {
+        <LocalRelease record key={copy.copy_id + ":" + copy.revision} copy={copy} spec={spec} setSaving={setSaving} onStale={() => void reload()} onRemove={() => {
           const next = new URLSearchParams(catalogQuery);
           next.delete("copy_id");
           setURLSearch(next, { replace: true });

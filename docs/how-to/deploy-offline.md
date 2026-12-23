@@ -227,7 +227,7 @@ agent 程序本身由 server 下发和升级，平时升级 server 不用再导�
 
 **推理模板**　从同一发布源下载 `template_catalog.path` 指向的 `catalog/templates/<sha256>.tar.gz`，用 `template_catalog.sha256` 校验后将文件带到离线环境。
 
-管理员在「设置 → 版本与更新」选择「上传目录包」导入整个官方目录。此操作会替换内置档位并保留用户档位。如果只想导入其他集群单独导出的模型或档位，请在「推理模板」选择「导入模板 → 本地文件」。
+管理员在「设置 → 版本与更新」选择「上传目录包」导入整个官方目录。此操作会替换内置档位并保留用户档位。如果只想导入其他集群单独导出的模型或档位，请在「推理模板」选择「导入模板 → 导入本地模板」。
 
 **系统镜像目录**　下载签名索引中 `image_catalog_v10.path` 对应的文件（读 schema 9 的服务使用 `image_catalog_v9.path`，读 schema 8 的服务使用 `image_catalog_v8.path`，读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，最高支持 schema 4 的服务（如 v26.12.0）使用 `image_catalog_v4.path`，最高支持 schema 3 的服务（如 v26.11.4）使用 `<channel>/manifest.json`）。将文件带到离线环境，在「设置 → 版本与更新」选择「上传 manifest」。规则见[镜像目录](../reference/image-families.md#更新目录)。
 
@@ -239,7 +239,7 @@ agent 程序本身由 server 下发和升级，平时升级 server 不用再导�
 
 从没有模板市场的版本升级时，公网市场保持关闭，管理员启用前服务端不会连接 FlitAI。启用时先通过 `GET /api/v1/server/template-repository` 读取 `revision`，再向同一路径 `PUT` 提交 `{"revision":"<revision>","mode":"flitai","enabled":true}`。选择会保存，重启后仍有效。
 
-系统设置暂不展示仓库选择器。已有私有仓库和离线配置继续生效，高可用控制面只读。
+系统设置暂不展示仓库选择器。安装离线目录后，管理员可在「推理模板 → 模板市场」或导入页点击「切换市场来源」。已有私有仓库和离线配置继续生效，高可用控制面只读。
 
 **私有化安装** 可在首次启动前，在数据目录创建空文件 `marketplace/private-only`。每次启动都会检查此标记，即使之前已启用 FlitAI 也禁止访问公网市场。若需整机隔离，另在 `server.yaml` 设置 `auto_check_updates: false`，关闭使用报告和外部遥测，配置模型与镜像来源，并在网络层限制出口。
 
@@ -265,7 +265,7 @@ snapshot/
 python3 scripts/pack_template_repository.py snapshot catalog.zip
 ```
 
-通过受控介质传入 `catalog.zip`。在「推理模板 → 导入模板 → 导入离线包」选择 ZIP。首次导入且未预置信任文件时，再单独选择 `trust.json`。点击「安装离线目录」后会停止联网同步。ZIP 及其解压后内容各不超过 128 MiB。系统核验签名、有效期、撤回记录、版本和原件摘要，全部通过才替换旧目录。到期前按同一流程上传新版。目录包不含模型权重或容器镜像，部署前按上文分别准备。
+通过受控介质传入 `catalog.zip`。在「推理模板 → 导入模板 → 导入离线包」选择 ZIP。首次导入且未预置信任文件时，再单独选择 `trust.json`。点击「安装离线目录」后会停止联网同步。要恢复联网，点击「切换市场来源」，选择 FlitAI 或重新填写内网仓库地址。已有离线目录会保留。ZIP 及其解压后内容各不超过 128 MiB。系统核验签名、有效期、撤回记录、版本和原件摘要，全部通过才替换旧目录。到期前按同一流程上传新版。目录包不含模型权重或容器镜像，部署前按上文分别准备。
 
 ## 离线边界
 

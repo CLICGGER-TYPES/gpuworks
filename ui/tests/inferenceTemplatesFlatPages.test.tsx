@@ -8,7 +8,7 @@ import { I18nextProvider, initReactI18next } from "react-i18next";
 import { list } from "./helpers/listPage.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-for (const name of ["window", "customElements", "CSSStyleSheet", "document", "navigator", "HTMLElement", "SVGElement", "Element", "Node", "HTMLBodyElement", "HTMLHtmlElement", "HTMLInputElement", "HTMLTextAreaElement", "MutationObserver", "ShadowRoot", "File", "Blob"] as const) {
+for (const name of ["window", "document", "navigator", "HTMLElement", "SVGElement", "Element", "Node", "HTMLBodyElement", "HTMLHtmlElement", "HTMLInputElement", "HTMLTextAreaElement", "MutationObserver", "ShadowRoot", "File", "Blob"] as const) {
   Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
 }
 Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true });
@@ -51,6 +51,8 @@ const original = {
   inferenceTemplateChips: api.inferenceTemplateChips,
   detectedInferenceTemplateChips: api.detectedInferenceTemplateChips,
   importInferenceTemplates: api.importInferenceTemplates,
+  templateChannels: api.templateChannels,
+  onlineTemplates: api.onlineTemplates,
   cloneInferenceTemplate: api.cloneInferenceTemplate,
   deleteInferenceTemplate: api.deleteInferenceTemplate,
   deleteInferenceTemplateSpec: api.deleteInferenceTemplateSpec,
@@ -703,8 +705,13 @@ test("template import accepts a catalog package next to YAML and sends it as gzi
   assert.ok((await screen.findAllByText("Templates imported")).length > 0);
   await user.click(button);
   assert.ok(await screen.findByRole("menuitem", { name: "Import local template" }));
-  assert.equal(screen.queryByRole("menuitem", { name: "Online templates" }), null);
   assert.equal(screen.getAllByRole("menuitem", { name: "Import offline package" }).length, 1);
+  api.templateChannels = (async () => ({ default_channel: "release", channels: ["release", "nightly"] })) as never;
+  api.onlineTemplates = (async () => new Promise(() => {})) as never;
+  await user.click(screen.getByRole("menuitem", { name: "Online templates" }));
+  const picker = await screen.findByRole("dialog", { name: "Online templates" });
+  await user.click(within(picker).getByRole("button", { name: "Close" }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Online templates" }), null));
 
   const requests: Array<{ url: string; type: string | null }> = [];
   const originalFetch = globalThis.fetch;
@@ -1823,12 +1830,12 @@ test("YAML previews follow the exact source and spec while the editor keeps the 
   const user = userEvent.setup();
   await user.click(await screen.findByRole("tab", { name: "Files and YAML" }));
   const expectDefaultYaml = async () => {
-    const toolbar = (await screen.findByText("model.yaml")).closest<HTMLElement>('[data-slot="code-block-toolbar"]');
+    const toolbar = (await screen.findByText("model.yaml")).closest<HTMLElement>('[data-slot="code-viewer-toolbar"]');
     assert.ok(toolbar);
-    assert.ok(within(toolbar).getByRole("button", { name: "Wrap lines" }));
-    const block = toolbar.closest("zeron-code-container");
-    assert.ok(block && !block.classList.contains("border-0") && !block.classList.contains("rounded-none"));
-    assert.equal(document.querySelectorAll('[data-slot="code-block-toolbar"]').length, 1);
+    assert.ok(within(toolbar).getByRole("button", { name: "Wrap lines", pressed: false }));
+    assert.ok(within(toolbar).getByRole("button", { name: "Copy code" }));
+    assert.equal(screen.getByLabelText("model.yaml").textContent, serverYAML(upstreamModel.model_id));
+    assert.equal(document.querySelectorAll('[data-slot="code-viewer-toolbar"]').length, 1);
   };
   await expectDefaultYaml();
   await user.click(screen.getByRole("tab", { name: /More Plans/ }));

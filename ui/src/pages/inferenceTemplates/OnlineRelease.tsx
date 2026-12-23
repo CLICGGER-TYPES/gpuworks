@@ -20,7 +20,7 @@ function sameReview(detail: CommunityResolvedDetail, review: CommunityReview) {
   if (review.resolution && review.resolution !== (detail.resolution_source ?? "catalog")) return false;
   if (detail.resolution_source === "release" && (review.resolution !== "release" || review.can_deploy || !review.blockers?.includes("REQUIREMENT_UNKNOWN") ||
     !review.last_verified_at || !Number.isFinite(Date.parse(review.last_verified_at)))) return false;
-  return !!review.preview_token && !review.revocations_stale && Date.parse(review.expires_at) > Date.now() &&
+  return !!review.preview_token && !review.revocations_stale && Number.isFinite(Date.parse(review.expires_at)) &&
     (!detail.yaml || !review.yaml || detail.yaml === review.yaml) && samePlan(detail, review) && detail.format === review.format && detail.image === review.image && detail.weights === review.weights &&
     (detail.local?.release_id ?? null) === review.expected_local_release_id &&
     (detail.local ? review.etag === '"' + detail.local.revision + '"' : !review.etag) &&
@@ -113,7 +113,7 @@ function ReleaseSession({ release, expected, admin, setSaving }: Selection & { a
       {local}
     </div>
   </div>;
-  if (copy) return <LocalRelease copy={copy} record={!!expected} setSaving={setSaving} onRemove={() => navigate(copiesPath,{ replace: true })} />;
+  if (copy) return <LocalRelease copy={copy} record={!!expected} setSaving={setSaving} onStale={reloadDetail} onRemove={() => navigate(copiesPath,{ replace: true })} />;
   if (!detail) return <Spinner label={t("flow.loading")} />;
   const record = expected ? { detail, sectionState } : undefined;
   const details = <>

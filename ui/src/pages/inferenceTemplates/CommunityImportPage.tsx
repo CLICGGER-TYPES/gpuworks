@@ -6,6 +6,7 @@ import { APIError } from "../../apiError";
 import PageHeader from "../../components/PageHeader";
 import { Button } from "../../components/ui/button";
 import { useSessionUser } from "../../components/sessionUser";
+import { MarketSourceButton } from "./MarketSourceButton";
 import { LocalRelease } from "./LocalRelease";
 import { OnlineRelease } from "./OnlineRelease";
 import OfflineCatalogImport from "./OfflineCatalogImport";
@@ -28,7 +29,10 @@ export default function CommunityImportPage() {
   const showRelease = requested && requested !== "invalid" && online && !(admin && state?.localFile);
   return <div className="resource-page inference-templates-page">
     <PageHeader title={t(showRelease ? "releaseReview.title" : "market.import")} parents={[<Link key="templates" to="/inference-templates">{t("page.title")}</Link>]}
-      extra={<Link className="text-fg-brand hover:underline" to={copiesPath}>{t("market.copies")}</Link>} />
+      extra={<div className="flex flex-wrap items-center gap-4">
+        {admin && !requested && session && session.template_market_online !== true && <MarketSourceButton />}
+        <Link className="text-fg-brand hover:underline" to={copiesPath}>{t("market.copies")}</Link>
+      </div>} />
     {requested === "invalid" ? <Notice tone="warning" title={t("market.invalidLink")}
       action={<Link to="/community/import" replace>{t("market.local")}</Link>} /> :
       showRelease && requested ? <div className="mx-auto grid w-full min-w-0 max-w-5xl gap-5">
@@ -100,7 +104,7 @@ function ImportForm({ requested, online }: { requested: CommunityRelease | null;
     {selection?.error && <Notice role="alert" tone="danger" title={selection.error}
       action={<Button variant="secondary" onClick={() => void choose(selection.file)}>{t("market.recheck")}</Button>} />}
     {selection && !selection.error && !selection.review && <Spinner label={t("market.reading")} />}
-    {selection?.copy ? <LocalRelease copy={selection.copy} setSaving={setSaving} onRemove={() => setSelection(undefined)} /> : selection?.review ? <Confirmation key={selection.review.preview_token} review={selection.review} file={selection.file} setSaving={setSaving}
+    {selection?.copy ? <LocalRelease copy={selection.copy} setSaving={setSaving} onStale={() => void choose(selection.file)} onRemove={() => setSelection(undefined)} /> : selection?.review ? <Confirmation key={selection.review.preview_token} review={selection.review} file={selection.file} setSaving={setSaving}
       onCancel={() => setSelection(undefined)} recheck={() => void choose(selection.file)} /> :
       <div className="flex justify-end"><Button variant="secondary" onClick={() => navigate(copiesPath, { replace: true })}>{t("flat.cancel")}</Button></div>}
   </div>;
