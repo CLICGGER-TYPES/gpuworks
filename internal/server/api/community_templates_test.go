@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/marketplace"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -186,6 +188,26 @@ func TestCommunityCatalogErrors(t *testing.T) {
 		rec := httptest.NewRecorder()
 		communityError(rec, messages.NewProductError(code, "catalog error", nil))
 		checkCommunityStatus(t, rec, status, code)
+	}
+}
+
+// Docker args no import may state are a wrong request with their own code, not
+// a failure of the marketplace, wherever a market template is written.
+func TestCommunityWritesNameARefusedDockerArg(t *testing.T) {
+	refusal := inferencecatalog.ValidateWrittenDockerArgs(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{{
+		ModelID: "acme/x", Specs: []inferencecatalog.InferenceSpec{{Name: "a", DockerArgs: []string{"--init tool"}}},
+	}}})
+	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	for name, write := range map[string]func(http.ResponseWriter){
+		"import": func(w http.ResponseWriter) { communityError(w, refusal) },
+		"clone":  func(w http.ResponseWriter) { (&apiHandlers{}).writeCopyError(w, request, refusal) },
+		"save":   func(w http.ResponseWriter) { writeCatalogTemplateError(w, refusal) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			write(rec)
+			checkCommunityStatus(t, rec, http.StatusBadRequest, deploy.ErrorDockerArgNotAnOption)
+		})
 	}
 }
 

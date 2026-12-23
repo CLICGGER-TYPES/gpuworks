@@ -6,10 +6,16 @@ import (
 	"errors"
 	"io/fs"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/distribution/officialspec"
+	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
@@ -84,5 +90,64 @@ func TestConfirmationRechecksTrustBeforePublishing(t *testing.T) {
 	assertRefusal(viewer, messages.ErrorCommunityRevoked)
 	if len(target.guards) != 1 {
 		t.Fatal("published a withdrawn release")
+	}
+}
+
+// A release is read as a stored template, but adding one is an import: docker
+// args no import may state are refused with their own code, also when the
+// signature is right. The same release installed earlier stays usable.
+func TestImportRefusesAReleaseWithADockerArgThatIsNoOption(t *testing.T) {
+	ctx := t.Context()
+	db := testDB(t, ":memory:")
+	a := newAuthority(t)
+	pub, priv := keyPair(t)
+	a.keys.Keys = append(a.keys.Keys, onlineKey{ID: "platform", Public: b64.EncodeToString(pub), Purpose: releasePurpose, Status: "active", NotBefore: testNow.Add(-time.Hour), ExpiresAt: testNow.Add(time.Hour)})
+	s := a.service(t, db)
+	check(t, s.ImportKeys(ctx, "flitai", a.certificate(t, a.keys)))
+
+	original, err := splitArtifact(fixture(t, "signed/P2-R20.yaml"))
+	check(t, err)
+	var env envelope
+	check(t, strictJSON(original.env, &env))
+	payload, err := decode64(env.Payload)
+	check(t, err)
+	var declared officialspec.Manifest
+	check(t, json.Unmarshal(payload, &declared))
+	doc, err := ic.DecodeYAML(original.body)
+	check(t, err)
+	doc.Models[0].Specs[0].DockerArgs = []string{"--init tool"}
+	body, err := yaml.Marshal(doc)
+	check(t, err)
+	parsed, err := ic.ParseYAML(body)
+	check(t, err)
+	manifest, _, _, err := officialspec.Reconstruct(parsed, fstest.MapFS{"model.yaml": {Data: body}}, declared)
+	check(t, err)
+	var signed envelope
+	check(t, json.Unmarshal(signForTest(t, releasePurpose, "platform", priv, manifest), &signed))
+	data := reassemble(t, signed, body)
+
+	x, v, err := s.inspectOffline(ctx, "", data)
+	check(t, err)
+	p := NewPreviews(s, db, deployment.CommunityInventory{Store: db})
+	refused := func(err error) {
+		t.Helper()
+		var refusal *messages.ProductError
+		if !errors.As(err, &refusal) || refusal.Code() != deploy.ErrorDockerArgNotAnOption || ic.KindOf(err) != ic.KindInvalid {
+			t.Fatalf("err = %v, want %s", err, deploy.ErrorDockerArgNotAnOption)
+		}
+	}
+	_, _, err = p.PreviewFile(ctx, 7, 1, false, data)
+	refused(err)
+	// An online preview may not have shown the arguments.
+	confirm := func(current *marketstate.CommunityComparison) error {
+		in := dto.CommunityImport{AcceptedRiskIDs: []string{}, Intent: "import_only"}
+		_, err := p.verifiedGuard(ctx, marketstate.Attempt{}, Viewer{Account: 7, Tenant: 1}, in, x, v, current, ticketBinding{Mode: "offline"}, testNow.Add(time.Minute))
+		return err
+	}
+	refused(confirm(nil))
+	refused(confirm(&marketstate.CommunityComparison{CommunityCurrent: marketstate.CommunityCurrent{ReleaseID: "earlier"}}))
+	var refusal *messages.ProductError
+	if err := confirm(&marketstate.CommunityComparison{CommunityCurrent: marketstate.CommunityCurrent{ReleaseID: manifest.ReleaseID}}); !errors.As(err, &refusal) || refusal.Code() != messages.ErrorCommunityRisks {
+		t.Fatalf("an installed release: %v, want the ordinary risk review", err)
 	}
 }

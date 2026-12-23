@@ -219,6 +219,10 @@ func communityError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	if inferencecatalog.KindOf(err) == inferencecatalog.KindInvalid {
+		writeTemplateLibraryErr(w, err)
+		return
+	}
 	var product *messages.ProductError
 	if !errors.As(err, &product) {
 		writeProductError(w, http.StatusInternalServerError, messages.ErrorCommunityUnavailable, "template marketplace unavailable", nil)

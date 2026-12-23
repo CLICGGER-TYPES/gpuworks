@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
@@ -102,6 +103,9 @@ func previewError(err error) error {
 	var refusal *messages.Refusal
 	var product *messages.ProductError
 	if errors.As(err, &refusal) || (errors.As(err, &product) && product.Code() == messages.ErrorClusterWriteOutcomeUnknown) {
+		return err
+	}
+	if ic.KindOf(err) == ic.KindInvalid {
 		return err
 	}
 	switch {

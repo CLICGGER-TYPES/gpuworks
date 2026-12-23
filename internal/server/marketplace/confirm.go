@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store/marketstate"
 )
@@ -186,6 +187,15 @@ func risksRequired(high []dto.CommunityRisk, ids []string) error {
 	return messages.NewProductError(messages.ErrorCommunityRisks, "risk acknowledgement required", map[string]any{"required_risk_ids": ids, "risks": high})
 }
 
+// installable refuses to add a release whose docker args no import may state.
+// One that is installed already stays usable.
+func installable(v Verified, current *marketstate.CommunityComparison) error {
+	if current != nil && current.ReleaseID == v.Manifest.ReleaseID {
+		return nil
+	}
+	return ic.ValidateWrittenDockerArgs(v.Catalog)
+}
+
 // Both transports pass through the same final authorization on verified bytes.
 func (p *Previews) verifiedGuard(ctx context.Context, attempt marketstate.Attempt, who Viewer, in dto.CommunityImport, x snapshot, v Verified, current *marketstate.CommunityComparison, binding ticketBinding, expiry time.Time) (marketstate.ImportGuard, error) {
 	var guard marketstate.ImportGuard
@@ -205,6 +215,9 @@ func (p *Previews) verifiedGuard(ctx context.Context, attempt marketstate.Attemp
 	}
 	if x.keys.ExpiresAt.Before(expiry) {
 		expiry = x.keys.ExpiresAt
+	}
+	if err := installable(v, current); err != nil {
+		return guard, err
 	}
 	risks := make([]dto.CommunityRisk, 0, len(v.Risks))
 	for _, risk := range v.Risks {

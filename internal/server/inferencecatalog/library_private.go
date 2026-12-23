@@ -11,12 +11,16 @@ import (
 
 // ReadOneSpec decodes raw, the export of one deployment: a YAML document or a
 // package archive with one model of one spec. files is nil for a document.
-// Anything else is store.ErrCommunityConflict.
+// Docker args no import may state (ValidateWrittenDockerArgs) are KindInvalid;
+// anything else is store.ErrCommunityConflict.
 func (l *Library) ReadOneSpec(raw []byte) (catalog FlatCatalog, files fs.FS, err error) {
 	if isPackageArchive(raw) && l.packages == nil {
 		return FlatCatalog{}, nil, store.ErrCommunityConflict
 	}
 	catalog, files, err = l.readDocument(raw)
+	if refused := ValidateWrittenDockerArgs(catalog); refused != nil {
+		return FlatCatalog{}, nil, refused
+	}
 	if err != nil || len(catalog.Models) != 1 || len(catalog.Models[0].Specs) != 1 {
 		return FlatCatalog{}, nil, store.ErrCommunityConflict
 	}
@@ -26,8 +30,12 @@ func (l *Library) ReadOneSpec(raw []byte) (catalog FlatCatalog, files fs.FS, err
 // PrivateModel makes the one template of catalog a user's own under the next
 // free copy ID, with its assets, the files of the source's package, stored as
 // the change's package. No other version's mutable catalog selection is read.
-// The caller writes the row.
+// The caller writes the row. Docker args no import may state are KindInvalid:
+// a market release was only read as stored.
 func (l *Library) PrivateModel(change *Change, catalog FlatCatalog, files fs.FS) (*store.InferenceModel, error) {
+	if err := ValidateWrittenDockerArgs(catalog); err != nil {
+		return nil, err
+	}
 	model := &catalog.Models[0]
 	source := model.ModelID
 	target, err := l.nextCopyID(source)

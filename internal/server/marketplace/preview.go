@@ -105,6 +105,9 @@ func (p *Previews) Offline(ctx context.Context, viewer Viewer, raw []byte) (Prev
 	if err != nil {
 		return Preview{}, err
 	}
+	if err := installable(v, current); err != nil {
+		return Preview{}, err
+	}
 	model := v.Catalog.Models[0]
 	result := v.filePreview()
 	if current != nil {

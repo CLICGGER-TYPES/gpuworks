@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -116,6 +117,8 @@ func writeCatalogTemplateError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, err)
 	case errors.As(err, &product) && (product.Code() == messages.ErrorTemplateExportUnavailable || product.Code() == deploy.ErrorLaunchNotExportable):
 		writeErr(w, http.StatusConflict, err)
+	case inferencecatalog.KindOf(err) == inferencecatalog.KindInvalid:
+		writeTemplateLibraryErr(w, err)
 	default:
 		writeErr(w, http.StatusInternalServerError, err)
 	}

@@ -31,7 +31,8 @@ func validateDockerArgs(modelID string, spec *InferenceSpec) error {
 // ValidateWrittenDockerArgs judges the docker_args of a document being
 // imported or published exactly like a deployment's own on a write
 // (deploy.ValidateDockerArgs): every option the launch would run, wherever in
-// a row it is written, before a deployment ever selects the spec.
+// a row it is written, before a deployment ever selects the spec. The coded
+// refusal is KindInvalid.
 func ValidateWrittenDockerArgs(catalog FlatCatalog) error {
 	for _, model := range catalog.Models {
 		for _, spec := range model.Specs {
@@ -45,15 +46,14 @@ func ValidateWrittenDockerArgs(catalog FlatCatalog) error {
 
 func validateWrittenSpecDockerArgs(modelID, specName string, args []string, shmBytes int64) error {
 	if err := deploy.ValidateDockerArgs(args, shmBytes); err != nil {
-		return fmt.Errorf("model %s spec %s docker_args: %w", modelID, specName, err)
+		return invalid(fmt.Errorf("model %s spec %s docker_args: %w", modelID, specName, err))
 	}
 	return nil
 }
 
 // validateWrittenRows is ValidateWrittenDockerArgs for specs about to be
 // written as a user's own from what was only read as stored: a template being
-// cloned, or a spec chosen from an online channel. It answers a coded refusal
-// as KindInvalid.
+// cloned, or a spec chosen from an online channel.
 func validateWrittenRows(models []store.InferenceModel) error {
 	for _, model := range models {
 		for _, spec := range model.Specs {
@@ -62,7 +62,7 @@ func validateWrittenRows(models []store.InferenceModel) error {
 				return internal(err)
 			}
 			if err := validateWrittenSpecDockerArgs(model.ModelID, spec.Name, args, spec.ShmBytes); err != nil {
-				return invalid(err)
+				return err
 			}
 		}
 	}
