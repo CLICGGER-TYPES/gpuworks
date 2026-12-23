@@ -1,7 +1,9 @@
 package slurmboot
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,12 +28,32 @@ func (w *world) knownNodes(names ...string) {
 	w.write(filepath.Join(w.state, "nodes"), strings.Join(names, "\n")+"\n")
 }
 
-// awaitInstall waits for the background installer to finish.
+// awaitInstall waits for the background installer to finish and for the worker
+// that ran it to exit.
 func (w *world) awaitInstall() {
 	w.t.Helper()
 	w.waitFor("the installer to finish", func() bool { return w.exists(filepath.Join(w.state, "installer-done")) })
-	// let the worker release its lock and exit
-	time.Sleep(150 * time.Millisecond)
+	w.awaitWorkerExit()
+}
+
+// awaitWorkerExit waits until no install worker holds the lock. A worker holds
+// it until it exits, which is after it has logged its outcome and removed its
+// temporary file; a check that runs before that installs nothing. The caller
+// must have seen the worker do something first: a worker that has not started
+// yet holds no lock either.
+func (w *world) awaitWorkerExit() {
+	w.t.Helper()
+	lock := w.path("run/gpuworks-slurm-check.lock")
+	w.waitFor("the install worker to release its lock", func() bool {
+		cmd := exec.Command(filepath.Join(w.bin, "flock"), "-n", lock, "true")
+		cmd.Env = w.environ()
+		err := cmd.Run()
+		var ee *exec.ExitError
+		if err != nil && (!errors.As(err, &ee) || ee.ExitCode() != 1) { // 1: the lock is held
+			w.t.Fatalf("flock %s: %v", lock, err)
+		}
+		return err == nil
+	})
 }
 
 func TestCheckCPUNodeDoesNothingButChain(t *testing.T) {
@@ -573,7 +595,7 @@ func TestCheckInstallsOnlyWhileTheTokenIsActive(t *testing.T) {
 					t.Fatalf("exit %d, want the chained 2", r.code)
 				}
 				w.waitFor("the token question", func() bool { return w.stateFile("token-status-requests") != "" })
-				time.Sleep(300 * time.Millisecond)
+				w.awaitWorkerExit()
 				if w.stateFile("installer") != "" || strings.Contains(w.stateFile("curl"), "install.sh") {
 					t.Fatalf("installed for a token that is not active: %q", w.stateFile("installer"))
 				}
