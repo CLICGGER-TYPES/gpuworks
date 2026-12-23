@@ -44,7 +44,7 @@ store_global_unique_account_keys	0	max
 store_entities_without_ownership	0	max
 store_tenant_tables_outside_handles	0	max
 store_deployment_inserts_outside_use_cases	0	max
-store_default_tenant_uses	22	max
+store_default_tenant_uses	16	max
 store_credential_owner_reads	0	max
 tenant_scopes_built_outside_store	0	max
 account_state_reads_outside_refusal	0	max
