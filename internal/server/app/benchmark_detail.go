@@ -22,7 +22,7 @@ import (
 type benchmarkDetailStore interface {
 	GetBenchmarkRun(id uint) (*store.BenchmarkRun, error)
 	GetBenchmarkPoint(runID uint, seq int) (*store.BenchmarkPoint, error)
-	SetBenchmarkPointDetail(runID uint, seq int, path string) error
+	SetBenchmarkPointDetail(tenant store.TenantID, runID uint, seq int, path string) error
 	AddBenchmarkWarning(id uint, warning string) error
 }
 
@@ -238,7 +238,7 @@ func (d *agentBenchmarkDetailSink) settleLocked(run *store.BenchmarkRun, seq int
 	key := detailKey(run.ID, seq)
 	limit, raw := benchmarkDetailLimits(run)
 	if benchexec.DetailValid(staged, raw) {
-		if d.publish(run.ID, seq, staged) {
+		if d.publish(run, seq, staged) {
 			_ = os.Remove(staged)
 			delete(d.writeFailed, key)
 		}
@@ -262,7 +262,7 @@ func (d *agentBenchmarkDetailSink) settleLocked(run *store.BenchmarkRun, seq int
 		return
 	}
 	if salvaged != "" {
-		published := d.publish(run.ID, seq, salvaged)
+		published := d.publish(run, seq, salvaged)
 		_ = os.Remove(salvaged)
 		if !published {
 			return
@@ -277,8 +277,8 @@ func (d *agentBenchmarkDetailSink) settleLocked(run *store.BenchmarkRun, seq int
 // canonical material copies and replica index (ADR 0148 decision 4), and
 // commits the reference, reporting whether every step succeeded. The caller
 // still owns file.
-func (d *agentBenchmarkDetailSink) publish(runID uint, seq int, file string) bool {
-	path, err := benchexec.PublishDetail(d.root, runID, seq, file)
+func (d *agentBenchmarkDetailSink) publish(run *store.BenchmarkRun, seq int, file string) bool {
+	path, err := benchexec.PublishDetail(d.root, run.ID, seq, file)
 	if err == nil {
 		keepCtx, cancel := context.WithTimeout(context.Background(), agentDetailKeepTimeout)
 		err = benchexec.KeepPublishedDetail(keepCtx, d.materials, path)
@@ -287,10 +287,10 @@ func (d *agentBenchmarkDetailSink) publish(runID uint, seq int, file string) boo
 	if err == nil {
 		// The name alone: every member resolves it in its own artifact
 		// directory (ADR 0118 decision 12).
-		err = d.store.SetBenchmarkPointDetail(runID, seq, filepath.Base(path))
+		err = d.store.SetBenchmarkPointDetail(run.TenantID, run.ID, seq, filepath.Base(path))
 	}
 	if err != nil {
-		d.log.Warn("benchmark detail was not published", "run", runID, "point", seq, "err", err)
+		d.log.Warn("benchmark detail was not published", "run", run.ID, "point", seq, "err", err)
 		return false
 	}
 	return true

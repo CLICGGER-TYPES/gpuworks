@@ -78,13 +78,14 @@ func (s *Store) CreateLifecycleSchedule(sc *LifecycleSchedule) error {
 	if err := markTenant(s.db, tenant).Create(sc).Error; err != nil {
 		return err
 	}
-	s.Bus.PublishChange("deployment", uintKey(sc.DeploymentID), "schedule")
+	s.publishDeployment(tenant, sc.DeploymentID, "schedule")
 	return nil
 }
 
-// UpdateLifecycleSchedule rewrites one order of a deployment's schedule. A
+// UpdateLifecycleSchedule rewrites one order of the schedule of a
+// deployment of tenant, which the change is announced with. A
 // changed time is a new order: occurrences before now do not fire.
-func (s *Store) UpdateLifecycleSchedule(sc *LifecycleSchedule) error {
+func (s *Store) UpdateLifecycleSchedule(tenant TenantID, sc *LifecycleSchedule) error {
 	now := time.Now().UTC()
 	res := acrossTenants(s.db).db.Model(&LifecycleSchedule{}).Where("id = ? AND deployment_id = ?", sc.ID, sc.DeploymentID).Updates(map[string]any{
 		"action": sc.Action, "weekdays": sc.Weekdays, "minute": sc.Minute, "timezone": sc.Timezone,
@@ -97,12 +98,13 @@ func (s *Store) UpdateLifecycleSchedule(sc *LifecycleSchedule) error {
 		return ErrNotFound
 	}
 	sc.LastFiredAt = &now
-	s.Bus.PublishChange("deployment", uintKey(sc.DeploymentID), "schedule")
+	s.publishDeployment(tenant, sc.DeploymentID, "schedule")
 	return nil
 }
 
-// DeleteLifecycleSchedule removes one order of a deployment's schedule.
-func (s *Store) DeleteLifecycleSchedule(deploymentID, id uint) error {
+// DeleteLifecycleSchedule removes one order of the schedule of a deployment
+// of tenant.
+func (s *Store) DeleteLifecycleSchedule(tenant TenantID, deploymentID, id uint) error {
 	res := acrossTenants(s.db).db.Where("id = ? AND deployment_id = ?", id, deploymentID).Delete(&LifecycleSchedule{})
 	if res.Error != nil {
 		return res.Error
@@ -110,7 +112,7 @@ func (s *Store) DeleteLifecycleSchedule(deploymentID, id uint) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	s.Bus.PublishChange("deployment", uintKey(deploymentID), "schedule")
+	s.publishDeployment(tenant, deploymentID, "schedule")
 	return nil
 }
 

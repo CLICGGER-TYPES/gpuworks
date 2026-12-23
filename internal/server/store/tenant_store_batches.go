@@ -147,7 +147,7 @@ func (t *TenantStore) CreateBatch(b *Batch, metadata map[string]string) error {
 	if err != nil {
 		return err
 	}
-	t.s.Bus.PublishChange("batch", b.ID, b.Status)
+	t.s.publishOwned(t.id, "batch", b.ID, b.Status)
 	return nil
 }
 
@@ -301,7 +301,7 @@ func (t *TenantStore) RequestBatchCancel(id string, at time.Time) (*Batch, error
 		return &b, ErrBatchTerminal
 	}
 	if res.RowsAffected > 0 {
-		t.s.Bus.PublishChange("batch", id, BatchCancelling)
+		t.s.publishOwned(t.id, "batch", id, BatchCancelling)
 	}
 	return &b, nil
 }

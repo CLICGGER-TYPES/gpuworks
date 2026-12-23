@@ -36,7 +36,7 @@ var yieldPolicyColumns = []string{
 // SetDeploymentYieldPolicy stores the deployment's yield policy, normalized.
 func (s *Store) SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) error {
 	p = p.Normalize()
-	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{
+	tenant, res := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{
 		"yield_policy": p.Yield, "idle_sec": p.IdleSec, "sleep_level_pref": p.SleepLevel,
 		"max_serve_sec": p.MaxServeSec, "unfinished": p.Unfinished, "unfinished_wait_sec": p.UnfinishedWaitSec, "hold_max_sec": p.HoldMaxSec,
 	})
@@ -46,7 +46,7 @@ func (s *Store) SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "yield-policy")
+	s.publishDeployment(tenant, id, "yield-policy")
 	return nil
 }
 

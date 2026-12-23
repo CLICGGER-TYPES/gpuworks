@@ -20,7 +20,7 @@ import (
 // setPointDetail points the fixture's point at path (empty for none).
 func (f timelineHTTPFixture) setPointDetail(t *testing.T, path string) {
 	t.Helper()
-	if err := f.store.SetBenchmarkPointDetail(f.run.ID, 1, path); err != nil {
+	if err := f.store.SetBenchmarkPointDetail(f.run.TenantID, f.run.ID, 1, path); err != nil {
 		t.Fatal(err)
 	}
 }

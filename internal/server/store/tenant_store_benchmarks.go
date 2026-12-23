@@ -104,9 +104,7 @@ func (t *TenantStore) CreateBenchmarkRunContext(ctx context.Context, run *Benchm
 		*run = given
 		return nil, err
 	}
-	if t.s.Bus != nil {
-		t.s.Bus.PublishChange("benchmark", fmt.Sprint(run.ID), "created")
-	}
+	t.s.publishOwned(t.id, "benchmark", fmt.Sprint(run.ID), "created")
 	return run, nil
 }
 
@@ -325,8 +323,8 @@ func (t *TenantStore) CancelBenchmarkRun(id uint, reason string) error {
 	}); err != nil {
 		return err
 	}
-	if applied && t.s.Bus != nil {
-		t.s.Bus.PublishChange("benchmark", fmt.Sprint(id), "canceled")
+	if applied {
+		t.s.publishOwned(t.id, "benchmark", fmt.Sprint(id), "canceled")
 	}
 	return nil
 }
@@ -350,8 +348,6 @@ func (t *TenantStore) DeleteBenchmarkRun(id uint) error {
 	}); err != nil {
 		return err
 	}
-	if t.s.Bus != nil {
-		t.s.Bus.PublishChange("benchmark", fmt.Sprint(id), "deleted")
-	}
+	t.s.publishOwned(t.id, "benchmark", fmt.Sprint(id), "deleted")
 	return nil
 }

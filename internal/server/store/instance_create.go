@@ -82,7 +82,7 @@ func (s *Store) CreateInstancesWithWarnings(ctx context.Context, insts []*Instan
 		s.observe(ev, nil)
 	}
 	for _, inst := range insts {
-		s.Bus.PublishChange("instance", inst.UUID, "created")
+		s.publishOwned(inst.TenantID, "instance", inst.UUID, "created")
 	}
 	return nil
 }

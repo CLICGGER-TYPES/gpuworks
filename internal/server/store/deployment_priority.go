@@ -36,23 +36,26 @@ type PriorityOffReason struct {
 // is a no-op that changes nothing.
 func (s *Store) CompletePrioritySchedulingStep(reasons map[uint]PriorityOffReason) (int64, error) {
 	var changed []uint
+	var tenants map[uint]TenantID
 	ran, err := s.runDataStep(DataStepPriorityScheduling, func(tx *gorm.DB) error {
 		var err error
-		changed, err = turnOffPriorityScheduling(tx, reasons)
+		changed, tenants, err = turnOffPriorityScheduling(tx, reasons)
 		return err
 	})
 	if err != nil || !ran {
 		return 0, err
 	}
 	for _, id := range changed {
-		s.Bus.PublishChange("deployment", uintKey(id), DeploymentChangePriorityScheduling)
+		s.publishDeployment(tenants[id], id, DeploymentChangePriorityScheduling)
 	}
 	return int64(len(changed)), nil
 }
 
-func turnOffPriorityScheduling(tx *gorm.DB, reasons map[uint]PriorityOffReason) ([]uint, error) {
+// turnOffPriorityScheduling is CompletePrioritySchedulingStep's write in tx:
+// the deployments it changed, and each one's tenant.
+func turnOffPriorityScheduling(tx *gorm.DB, reasons map[uint]PriorityOffReason) ([]uint, map[uint]TenantID, error) {
 	if len(reasons) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ids := make([]uint, 0, len(reasons))
 	for id := range reasons {
@@ -64,10 +67,10 @@ func turnOffPriorityScheduling(tx *gorm.DB, reasons map[uint]PriorityOffReason) 
 	}
 	if err := acrossTenants(tx).db.Model(&Deployment{}).Select("id", "tenant_id").Where("id IN ? AND priority_scheduling = ?", ids, true).
 		Order("id").Scan(&rows).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	changed := make([]uint, len(rows))
 	tenants := make(map[uint]TenantID, len(rows))
@@ -75,7 +78,7 @@ func turnOffPriorityScheduling(tx *gorm.DB, reasons map[uint]PriorityOffReason) 
 		changed[i], tenants[row.ID] = row.ID, row.TenantID
 	}
 	if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id IN ?", changed).Update("priority_scheduling", false).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, id := range changed {
 		params := map[string]any{"reason": reasons[id].Code}
@@ -83,8 +86,8 @@ func turnOffPriorityScheduling(tx *gorm.DB, reasons map[uint]PriorityOffReason) 
 			params["reason_params"] = reasons[id].Params
 		}
 		if err := addEventTo(tx, tenants[id], &InstanceEvent{DeploymentID: id}, EventKindLifecycle, EventDeploymentPrioritySchedulingOff, params); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return changed, nil
+	return changed, tenants, nil
 }

@@ -1,6 +1,6 @@
 // Package bus is a tiny in-process event bus. Publishers (store methods, after
 // commit) fan out to subscribers over per-subscriber bounded channels. When a
-// subscriber's buffer is full, events for the same (topic,key) are coalesced
+// subscriber's buffer is full, events for the same (topic,key,tenant) are coalesced
 // rather than blocking the publisher — a slow SSE client must never stall a DB
 // write. A per-subscriber pump goroutine drains that coalesced backlog as soon
 // as the consumer makes room, so a burst's last state change per key lands
@@ -26,6 +26,18 @@ type Event struct {
 	Topic  string // e.g. "node"
 	Key    string // e.g. node UUID
 	Reason string // human hint: "registered", "status", "state:offline", "progress"
+	// Tenant is the id of the tenant that owns the row Key names, for a
+	// tenant-owned row (ADR 0094 decision 9.4); 0 says the publisher named
+	// none: platform data, or a row whose tenant it did not know.
+	Tenant uint
+}
+
+// pendingKey is what a subscriber's backlog merges events by. The tenant is
+// part of it, so an event that names a row's tenant is never replaced by one
+// that does not, nor by another tenant's.
+type pendingKey struct {
+	topic, key string
+	tenant     uint
 }
 
 type subscriber struct {
@@ -34,8 +46,8 @@ type subscriber struct {
 	// pending holds the latest event per coalesce-key while ch is full; the
 	// pump moves them onto ch as the consumer drains it.
 	mu      sync.Mutex
-	pending map[string]Event
-	order   []string
+	pending map[pendingKey]Event
+	order   []pendingKey
 	// inflight counts the keys in pending plus the one event the pump has
 	// claimed but not yet handed to ch. A publisher that reads 0 may deliver
 	// straight to ch; any other value means the pump is (or is about to be)
@@ -82,7 +94,7 @@ func (b *Bus) Subscribe(buffer int, topics ...string) *Subscription {
 	s := &subscriber{
 		topics:  make(map[string]bool, len(topics)),
 		ch:      make(chan Event, buffer),
-		pending: make(map[string]Event),
+		pending: make(map[pendingKey]Event),
 		wake:    make(chan struct{}, 1),
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
@@ -113,7 +125,13 @@ func (sub *Subscription) Close() {
 // CoalescedCount reports how many events were merged due to backpressure.
 func (sub *Subscription) CoalescedCount() int64 { return sub.sub.coalesce.Load() }
 
-// PublishChange is a convenience for the common (topic, key, reason) publish.
+// PublishTenantChange is PublishChange for a change of a row tenant owns.
+func (b *Bus) PublishTenantChange(tenant uint, topic, key, reason string) {
+	b.Publish(Event{Topic: topic, Key: key, Reason: reason, Tenant: tenant})
+}
+
+// PublishChange is a convenience for the common (topic, key, reason) publish
+// of platform data; a tenant-owned row's goes through PublishTenantChange.
 func (b *Bus) PublishChange(topic, key, reason string) {
 	b.Publish(Event{Topic: topic, Key: key, Reason: reason})
 }
@@ -168,7 +186,7 @@ func (s *subscriber) deliver(e Event) {
 		default:
 		}
 	}
-	key := e.Topic + "\x00" + e.Key
+	key := pendingKey{topic: e.Topic, key: e.Key, tenant: e.Tenant}
 	// Buffer full (or the pump is behind): coalesce by key. Newest wins, except
 	// that progress never displaces a state change.
 	s.mu.Lock()

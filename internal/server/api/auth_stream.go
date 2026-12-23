@@ -11,8 +11,16 @@ import (
 // ceiling for act again with the identity read now; auth.NoAction for a
 // stream that takes none.
 func (a *apiHandlers) managementStreamAllowed(r *http.Request, act auth.Action) bool {
+	_, ok := a.managementStreamClaims(r, act)
+	return ok
+}
+
+// managementStreamClaims is managementStreamAllowed that also answers the
+// caller as read now, for a stream whose content follows what the caller
+// may read.
+func (a *apiHandlers) managementStreamClaims(r *http.Request, act auth.Action) (auth.Claims, bool) {
 	id, err := a.authenticateIdentity(r)
-	return err == nil && streamMay(id.claims, act)
+	return id.claims, err == nil && streamMay(id.claims, act)
 }
 
 // streamAccess is what a long-lived stream's re-check found.

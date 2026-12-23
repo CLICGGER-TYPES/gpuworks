@@ -23,11 +23,13 @@ func (s *Store) OrderYieldSleeps(orders []YieldSleep) (int, error) {
 	for i, order := range orders {
 		prepared[i] = s.prepareDeploymentEvents([]EventRecord{order.Event})
 	}
+	tenants := make([]TenantID, len(orders))
 	index := 0
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		for i, order := range orders {
 			index = i
-			if err := orderInstancesSleep(tx, order.DeploymentID, order.Instances, order.Level, order.Mode, order.Held, true); err != nil {
+			var err error
+			if tenants[i], err = orderInstancesSleep(tx, order.DeploymentID, order.Instances, order.Level, order.Mode, order.Held, true); err != nil {
 				return err
 			}
 			if err := writePreparedEvents(tx, order.TenantID, order.DeploymentID, prepared[i]); err != nil {
@@ -40,7 +42,7 @@ func (s *Store) OrderYieldSleeps(orders []YieldSleep) (int, error) {
 		return index, err
 	}
 	for i, order := range orders {
-		s.publishInstancesSleep(order.DeploymentID, order.Instances)
+		s.publishInstancesSleep(tenants[i], order.DeploymentID, order.Instances)
 		s.observePreparedEvents(prepared[i])
 	}
 	return 0, nil
