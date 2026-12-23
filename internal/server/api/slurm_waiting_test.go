@@ -326,11 +326,11 @@ func oldSlurmEntry(t *testing.T, watchedFrom time.Duration) (*apiHandlers, *stor
 
 func slurmEntryView(t *testing.T, h *apiHandlers, c *store.SlurmCluster) dto.SlurmCluster {
 	t.Helper()
-	views, err := h.slurmViews(context.Background(), []store.SlurmCluster{*c})
+	views, err := h.slurmViews(context.Background(), []slurmcluster.Cluster{store.SlurmClusterModel(*c)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slurmClusterDTO(*c, views[c.ID], false)
+	return slurmClusterDTO(store.SlurmClusterModel(*c), views[c.ID], false)
 }
 
 // Nodes join within one to one and a half health-check intervals of the

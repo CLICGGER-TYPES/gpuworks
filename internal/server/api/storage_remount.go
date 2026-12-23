@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -45,6 +46,10 @@ func (a *apiHandlers) fillRemount(out *dto.Storage, nodes []store.Node) {
 	}
 	fill(out.Nodes.Problems)
 	fill(out.Nodes.All)
+}
+
+func (a *apiHandlers) nodeHasCap(nodeUUID, capability string) bool {
+	return a.d.NodeCaps != nil && slices.Contains(a.d.NodeCaps(nodeUUID), capability)
 }
 
 // remountStorage remounts a storage on the requested nodes and answers every

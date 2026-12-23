@@ -408,7 +408,7 @@ func TestOrdinaryLastLinesAreNotAReasonOutsideAStartupExit(t *testing.T) {
 		t.Fatalf("oom exit: %+v, message %q", oom, msg)
 	}
 	unhealthy := proto.RuntimeFailure{Code: proto.ErrorContainerUnhealthy, Phase: proto.PhaseHealthCheck}
-	e.attachOutput(t.Context(), "c", 0, &unhealthy, false)
+	e.attachOutput(t.Context(), "c", proto.InstanceDesiredState{}, &unhealthy, false)
 	if unhealthy.Evidence != nil {
 		t.Fatalf("running container: evidence %q", unhealthy.Evidence)
 	}

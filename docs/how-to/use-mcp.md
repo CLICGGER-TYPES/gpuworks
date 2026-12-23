@@ -91,5 +91,6 @@ MCP 客户端会把读到的平台数据交给它自己配置的模型。数据�
 |---|---|
 | 403 `MCP_DISABLED` | MCP 服务没开，请管理员在设置 → 集成的 MCP 服务卡片打开 |
 | 401 | 令牌错误、已吊销、已过期，或所属账号已删除 |
+| 403 `ASSISTANT_LAUNCH_SECRETS_REFUSED` | 经 MCP 另存为模板时点名了环境变量（`include_env`）。MCP 不读取部署的环境变量值，与令牌范围无关；去掉 `include_env`，或在控制台导出 |
 | 403 `PLATFORM_TOKEN_READ_ONLY` | 读操作令牌发了修改请求 |
 | 403 `PLATFORM_TOKEN_RECOVERABLE_ONLY` | 可恢复操作令牌发了不可恢复的请求（删除、卸载、升级、租机等），`params.effect` 为 `irreversible`；需要时换成所有操作范围的令牌 |

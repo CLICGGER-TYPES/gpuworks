@@ -50,7 +50,7 @@ func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, a.benchmarkAnswer(r, out))
 }
 
 func (a *apiHandlers) downloadBenchmarkDetail(w http.ResponseWriter, r *http.Request) {
@@ -187,29 +187,23 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	instanceUUID := ""
-	var targetDeployment *store.Deployment
-	var targetModel *store.Model
-	var targetInstance *store.Instance
-	var targetInstances []store.Instance
-	var targetNode *store.Node
-	entry := ""
+	var target benchexec.Target // of a managed target
 	if req.TargetKind == "instance" {
-		target, targetErr := a.resolveManagedBenchmarkTarget(r, req.DeploymentID, req.InstanceUUID, req.LoadOrigin)
-		if targetErr != nil {
-			targetErr.write(w)
+		target, err = a.benchmarkTarget(r, req.DeploymentID, req.InstanceUUID, req.LoadOrigin)
+		if err != nil {
+			writeBenchmarkErr(w, err)
 			return
 		}
-		targetDeployment, targetModel, targetInstances, targetInstance, targetNode = target.deployment, target.modelRow, target.instances, target.instance, target.node
-		req.BaseURL, req.Model, req.LoadOrigin, entry = target.baseURL, target.model, target.origin, target.entry
-		instanceUUID = target.instanceUUID
-		if target.apiKey != "" {
-			req.APIKey = target.apiKey
+		req.BaseURL, req.Model, req.LoadOrigin = target.BaseURL, target.Deployment.ServedName, target.Origin
+		instanceUUID = target.Instance.UUID
+		if target.APIKey != "" {
+			req.APIKey = target.APIKey
 		}
-		if target.numGPUs > 0 {
-			req.NumGPUs = target.numGPUs
+		if target.NumGPUs > 0 {
+			req.NumGPUs = target.NumGPUs
 		}
 	}
-	class, ok := a.benchmarkPriorityClass(w, r, req.PriorityClass, entry)
+	class, ok := a.benchmarkPriorityClass(w, r, req.PriorityClass, target.Entry)
 	if !ok {
 		return
 	}
@@ -234,9 +228,9 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.TokenizerSource) == "" {
 		// No source named: the client's own reference stands, and a managed
 		// target with no reference uses its declared tokenizer or model repository.
-		if req.TargetKind == "instance" && strings.TrimSpace(req.TokenizerRef) == "" && targetDeployment != nil && targetModel != nil {
-			req.TokenizerRef = tokenizerRefForModel(targetModel)
-			if declared := a.declaredBenchmarkTokenizer(targetDeployment, targetModel); declared != "" {
+		if req.TargetKind == "instance" && strings.TrimSpace(req.TokenizerRef) == "" && target.Deployment != nil && target.Model != nil {
+			req.TokenizerRef = tokenizerRefForModel(target.Model)
+			if declared := a.declaredBenchmarkTokenizer(target.Deployment, target.Model); declared != "" {
 				req.TokenizerRef = declared
 			}
 		}
@@ -246,8 +240,8 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 			Reference:  req.TokenizerRef,
 			TargetKind: req.TargetKind,
 			LoadOrigin: req.LoadOrigin,
-			Deployment: targetDeployment,
-			Node:       targetNode,
+			Deployment: target.Deployment,
+			Node:       target.Node,
 		})
 		if err != nil {
 			writeErr(w, 400, err)
@@ -274,9 +268,9 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeBenchmarkErr(w, err)
 		return
 	}
-	targetSnapshot, err := benchexec.TargetSnapshot(ctxSnapshotReader{ctx: r.Context(), st: a.d.Store}, benchexec.SnapshotInput{
-		TargetKind: req.TargetKind, Entry: entry, BaseURL: req.BaseURL, Model: req.Model, LoadOrigin: req.LoadOrigin, NumGPUs: req.NumGPUs,
-		Deployment: targetDeployment, Leader: targetInstance, Instances: targetInstances,
+	targetSnapshot, err := benchexec.TargetSnapshotContext(r.Context(), a.d.Store, benchexec.SnapshotInput{
+		TargetKind: req.TargetKind, Entry: target.Entry, BaseURL: req.BaseURL, Model: req.Model, LoadOrigin: req.LoadOrigin, NumGPUs: req.NumGPUs,
+		Deployment: target.Deployment, Leader: target.Instance, Instances: target.Instances,
 	})
 	if err != nil {
 		writeProductError(w, 500, ErrorBenchmarkTargetSnapshotFailed, fmt.Sprintf("snapshot benchmark target: %v", err), nil)
@@ -323,7 +317,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 202, out)
+	writeJSON(w, 202, a.benchmarkAnswer(r, out))
 }
 
 func (a *apiHandlers) probeExternalBenchmark(ctx context.Context, origin, baseURL, apiKey string) error {

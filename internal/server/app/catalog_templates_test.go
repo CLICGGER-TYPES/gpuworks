@@ -298,7 +298,7 @@ func TestCatalogTemplatesExportsAStoredDeployment(t *testing.T) {
 		sent = append(sent, fmt.Sprintf("%d %s max_tokens=%v", id, path, payload["max_tokens"]))
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: f.instance.UUID}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestCatalogTemplatesExportsAStoredDeployment(t *testing.T) {
 
 	f.update(t, "desired_state", store.DeployStopped)
 	sent = nil
-	if _, err := exporter.Export(context.Background(), f.deployment.ID, nil); err == nil || len(sent) != 0 {
+	if _, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true); err == nil || len(sent) != 0 {
 		t.Fatalf("stopped deployment: err %v, probes %q", err, sent)
 	}
 }
@@ -337,7 +337,7 @@ func TestCatalogTemplatesKeepsTheRunningAPIAfterModelEdit(t *testing.T) {
 		}
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
 	}}
-	out, err := exporter.Export(t.Context(), f.deployment.ID, nil)
+	out, err := exporter.Export(t.Context(), f.deployment.ID, nil, false, true)
 	mustCreateRow(t, err)
 	catalog, err := inferencecatalog.ParseYAML([]byte(out.YAML))
 	mustCreateRow(t, err)

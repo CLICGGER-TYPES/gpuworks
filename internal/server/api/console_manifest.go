@@ -17,7 +17,8 @@ import (
 // viewer may take (its role ceiling less the action restrictions, ADR 0101
 // decision 11), and whether the console names tenants to it: its own
 // tenant in the account menu and, to one who may manage tenants, the tenants
-// page (ADR 0136 decisions 11.7 and 11.10).
+// page (ADR 0136 decisions 11.7 and 11.10). It also says whether the
+// console raises a leader change to the viewer now (ADR 0120 decision 8).
 func (a *apiHandlers) consoleManifest(w http.ResponseWriter, r *http.Request) {
 	ext := a.d.Extensions
 	out := dto.ConsoleManifest{
@@ -49,6 +50,9 @@ func (a *apiHandlers) consoleManifest(w http.ResponseWriter, r *http.Request) {
 		out.Actions = claims.Actions()
 		out.TenantShown = a.tenancyInUse(r.Context(), claims)
 		out.TenantsAvailable = out.TenantShown && claims.May(auth.ActionTenantsManage)
+		if change := a.leaderChange(claims); change != nil {
+			out.LeaderChangeNotice = change.Notice
+		}
 	}
 	for _, b := range ext.Banners {
 		for _, banner := range b.Banners(r.Context(), claims) {

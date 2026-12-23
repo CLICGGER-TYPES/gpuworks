@@ -23,6 +23,10 @@ type instanceRecord struct {
 	process        *processFacts
 	servingEpoch   uint64
 	healthProbe    *healthProbeTask
+	// logMask is derived from the launches received for the instance's current
+	// container (log_mask.go). It does not keep the record alive: it goes
+	// with it.
+	logMask *LogMask
 }
 
 func (r *instanceRecord) empty() bool {
@@ -69,6 +73,10 @@ func (e *Engine) setDesiredLocked(spec proto.InstanceDesiredState) {
 	r := e.instanceLocked(spec.UUID)
 	r.hasDesired = true
 	r.desired = spec
+	if r.logMask == nil {
+		r.logMask = &LogMask{}
+	}
+	r.logMask.add(spec)
 }
 
 // clearDesiredLocked removes uuid's desired spec and prunes if empty. e.mu is held.

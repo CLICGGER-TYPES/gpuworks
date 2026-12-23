@@ -36,50 +36,29 @@ func slurmClusterCategory() (string, []dto.PlatformResource) {
 	return "", []dto.PlatformResource{}
 }
 
-// slurmView is what an entry's DTO needs besides the row: what the server
-// derives of it (slurmcluster.View) and what the handlers add from the cloud
-// account it was made from.
+// slurmView is what an entry's DTO needs besides the entry: what the server
+// derives of it and of the cloud account it was made from
+// (slurmcluster.EntryView), and the shared storage hint.
 type slurmView struct {
-	slurmcluster.View
-	canApply, canRemove bool
-	blocked             string
-	source              store.Provider // the cloud account of the entry's source
-	sharedStorage       *dto.SlurmSharedStorageHint
+	slurmcluster.EntryView
+	sharedStorage *dto.SlurmSharedStorageHint
 }
 
-// slurmViews derives the views of rows (slurmcluster.Memory.Views, grouped
-// queries however many entries and nodes there are) and adds each entry's
-// cloud account, the operations it allows, and the shared storage hint.
-func (a *apiHandlers) slurmViews(ctx context.Context, rows []store.SlurmCluster) (map[uint]slurmView, error) {
-	out := make(map[uint]slurmView, len(rows))
-	if len(rows) == 0 {
-		return out, nil
-	}
-	cloudCtx, cancelCloud := context.WithTimeout(ctx, slurmCloudListWait)
-	defer cancelCloud()
-	cloud := &slurmCloudNodes{a: a, ctx: cloudCtx}
-	views, err := a.slurm.Views(a.d.Store.SlurmClusterRepo(), store.SlurmClusterModels(rows), cloud.of)
+// slurmViews derives the views of rows (slurmcluster.Memory.EntryViews) and
+// adds the shared storage hint.
+func (a *apiHandlers) slurmViews(ctx context.Context, rows []slurmcluster.Cluster) (map[uint]slurmView, error) {
+	views, err := a.slurm.EntryViews(ctx, a.d.Store.SlurmClusterRepo(), a.slurmCloud(), rows)
 	if err != nil {
 		return nil, err
 	}
-	accounts := a.slurmSourceAccounts(rows)
-	accountTargets := map[uint]*slurmAccountTargets{}
-	defer func() {
-		for _, at := range accountTargets {
-			at.cancel()
-		}
-	}()
+	out := make(map[uint]slurmView, len(rows))
 	for _, c := range rows {
-		v := slurmView{View: views[c.ID]}
-		if c.ProviderID != nil {
-			v.source = accounts[*c.ProviderID]
-		}
-		v.canApply, v.canRemove, v.blocked = a.slurmOperations(ctx, c, accountTargets)
+		v := slurmView{EntryView: views[c.ID]}
 		sharedDir := ""
 		if a.d.Providers != nil && c.ProviderID != nil {
-			sharedDir = a.d.Providers.HPCSharedModelDir(v.source.Kind)
+			sharedDir = a.d.Providers.HPCSharedModelDir(v.Account.Kind)
 		}
-		if hint, ok := planning.SlurmSharedStorageFor(c, sharedDir, v.Nodes, v.HasSharedStorage); ok {
+		if hint, ok := planning.SlurmSharedStorageFor(store.SlurmClusterOf(c), sharedDir, v.Nodes, v.HasSharedStorage); ok {
 			v.sharedStorage = &dto.SlurmSharedStorageHint{Name: hint.Name, Type: proto.StorageSharedDir, Path: hint.Path, LabelKey: hint.LabelKey, LabelValue: hint.LabelValue}
 		}
 		out[c.ID] = v
@@ -87,25 +66,7 @@ func (a *apiHandlers) slurmViews(ctx context.Context, rows []store.SlurmCluster)
 	return out, nil
 }
 
-// slurmClustersIn are the entries of rows whose enrollment the filter keeps.
-func (a *apiHandlers) slurmClustersIn(rows []store.SlurmCluster, filter enrollmentFilter) ([]store.SlurmCluster, error) {
-	if len(filter) == 0 {
-		return rows, nil
-	}
-	states, err := a.slurm.States(a.d.Store.SlurmClusterRepo(), store.SlurmClusterModels(rows))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]store.SlurmCluster, 0, len(rows))
-	for _, c := range rows {
-		if filter.matches(states[c.ID]) {
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
-func slurmClusterDTO(c store.SlurmCluster, v slurmView, admin bool) dto.SlurmCluster {
+func slurmClusterDTO(c slurmcluster.Cluster, v slurmView, admin bool) dto.SlurmCluster {
 	out := dto.SlurmCluster{
 		ID: c.ID, UUID: c.UUID, Name: c.Name, ServerURL: c.ServerURL, SlurmClusterName: c.SlurmClusterName,
 		RunAs: c.RunAs, AccountUser: c.AccountUser, InstallDir: c.InstallDir, ScriptDir: c.ScriptDir,
@@ -119,14 +80,14 @@ func slurmClusterDTO(c store.SlurmCluster, v slurmView, admin bool) dto.SlurmClu
 	}
 	out.Category, out.Resources = slurmClusterCategory()
 	if c.ProviderID != nil {
-		out.Source = &dto.SlurmClusterSource{ProviderID: *c.ProviderID, ProviderName: v.source.Name, ProviderKind: v.source.Kind, ProviderClusterID: c.ProviderClusterID}
+		out.Source = &dto.SlurmClusterSource{ProviderID: *c.ProviderID, ProviderName: v.Account.Name, ProviderKind: v.Account.Kind, ProviderClusterID: c.ProviderClusterID}
 	}
-	out.CanApply, out.CanRemove, out.OperationBlocked = v.canApply, v.canRemove, v.blocked
+	out.CanApply, out.CanRemove, out.OperationBlocked = v.CanApply, v.CanRemove, v.Blocked
 	out.Waiting = slurmWaiting(v.Waiting)
 	out.SharedStorageHint = v.sharedStorage
 	out.DeleteWithNodesAllowed, out.DeleteWithNodesBlocker = v.DeleteAllowed, v.DeleteBlocker
 	if admin {
-		commands := slurmcluster.CommandsOf(store.SlurmClusterModel(c))
+		commands := slurmcluster.CommandsOf(c)
 		out.SetupCommand, out.CheckCommand = commands.Setup, commands.Check
 		out.RemoveCommand, out.UninstallAgentsCommand = commands.Remove, commands.UninstallAgents
 	}
@@ -134,8 +95,8 @@ func slurmClusterDTO(c store.SlurmCluster, v slurmView, admin bool) dto.SlurmClu
 }
 
 // slurmClusterView is one entry's DTO.
-func (a *apiHandlers) slurmClusterView(ctx context.Context, c store.SlurmCluster, admin bool) (dto.SlurmCluster, error) {
-	views, err := a.slurmViews(ctx, []store.SlurmCluster{c})
+func (a *apiHandlers) slurmClusterView(ctx context.Context, c slurmcluster.Cluster, admin bool) (dto.SlurmCluster, error) {
+	views, err := a.slurmViews(ctx, []slurmcluster.Cluster{c})
 	if err != nil {
 		return dto.SlurmCluster{}, err
 	}
@@ -143,8 +104,9 @@ func (a *apiHandlers) slurmClusterView(ctx context.Context, c store.SlurmCluster
 }
 
 // listSlurmClusters answers GET /slurm/clusters: every entry, or those in the
-// enrollment states state names (comma separated), as slurmcluster.States
-// says each stands; only the kept entries' views are derived.
+// enrollment states state names (comma separated), as
+// slurmcluster.Memory.States says each stands; only the kept entries' views
+// are derived.
 func (a *apiHandlers) listSlurmClusters(w http.ResponseWriter, r *http.Request) {
 	filter, err := enrollmentFilterOf(r.URL.Query())
 	if err != nil {
@@ -156,20 +118,21 @@ func (a *apiHandlers) listSlurmClusters(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if rows, err = a.slurmClustersIn(rows, filter); err != nil {
+	entries, err := a.slurm.InStates(a.d.Store.SlurmClusterRepo(), store.SlurmClusterModels(rows), filter)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	// The commands carry the enrollment token: they go only to whoever is
 	// offered it (enrollmentOffered), never to the assistant.
 	admin := a.enrollmentOffered(r)
-	views, err := a.slurmViews(r.Context(), rows)
+	views, err := a.slurmViews(r.Context(), entries)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	items := make([]dto.SlurmCluster, 0, len(rows))
-	for _, c := range rows {
+	items := make([]dto.SlurmCluster, 0, len(entries))
+	for _, c := range entries {
 		items = append(items, slurmClusterDTO(c, views[c.ID], admin))
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(items))
@@ -193,7 +156,7 @@ func (a *apiHandlers) createSlurmCluster(w http.ResponseWriter, r *http.Request)
 	if a.d.Log != nil {
 		a.d.Log.Info("slurm cluster created", "cluster", created.Name, "uuid", created.UUID)
 	}
-	view, err := a.slurmClusterView(r.Context(), store.SlurmClusterOf(created), a.enrollmentOffered(r))
+	view, err := a.slurmClusterView(r.Context(), created, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -216,7 +179,7 @@ func (a *apiHandlers) revokeSlurmCluster(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	view, err := a.slurmClusterView(r.Context(), *c, a.enrollmentOffered(r))
+	view, err := a.slurmClusterView(r.Context(), store.SlurmClusterModel(*c), a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

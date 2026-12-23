@@ -86,3 +86,22 @@ func TestRunDetachedLogsTheRunSoAShellReadsBackTheSameArguments(t *testing.T) {
 		t.Fatalf("logged args %q read back as %q, want %q", words, got, envArgv)
 	}
 }
+
+// The CLI quotes the command it could not start. Its text reaches the agent
+// log and the launch's failure reason without the secrets of the command.
+func TestRunDetachedMasksTheCommandsSecretsInTheCLIsText(t *testing.T) {
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	cli := fakeRunCLI(t, "echo 'cannot start: detached-value-1 and detached-value-2' >&2; exit 127")
+	_, err := RunDetached(context.Background(), DetachedRun{CLI: cli, Name: "gpuworks-x", Args: []string{
+		"run", "-e", "HF_TOKEN=detached-value-1", "img", "vllm serve --api-key detached-value-2",
+	}})
+	if err == nil || !strings.Contains(err.Error(), "cannot start: <redacted> and <redacted>") {
+		t.Fatalf("error %v", err)
+	}
+	if log := buf.String(); strings.Contains(log, "detached-value") || !strings.Contains(log, "cannot start") {
+		t.Fatalf("agent log: %s", log)
+	}
+}

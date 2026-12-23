@@ -115,6 +115,19 @@ func (r *SlurmClusterRepo) HasProvider(id uint) (bool, error) {
 	return err == nil, err
 }
 
+// CloudAccounts lists the cloud accounts, without their credentials.
+func (r *SlurmClusterRepo) CloudAccounts() ([]slurmmodel.Account, error) {
+	rows, err := r.st.ListProviders()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]slurmmodel.Account, len(rows))
+	for i, p := range rows {
+		out[i] = slurmmodel.Account{ID: p.ID, Name: p.Name, Kind: p.Kind}
+	}
+	return out, nil
+}
+
 func (r *SlurmClusterRepo) SlurmListRowCount(clusterID uint) (int, error) {
 	return r.st.SlurmListRowCount(clusterID)
 }

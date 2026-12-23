@@ -2,6 +2,7 @@ package commandlog
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,26 @@ func TestRedactStructuredRecursesByKeyAndStringValue(t *testing.T) {
 	}
 	if in["config"] == "<redacted>" {
 		t.Fatal("RedactStructured mutated input")
+	}
+}
+
+// A script that is one argv word is not a NAME=value pair, also when the shell
+// before it is stated apart, as an entrypoint.
+//
+//	go test ./internal/commandlog -run '^TestRedactArgvReadsAScriptThatIsOneWord$' -count=1
+func TestRedactArgvReadsAScriptThatIsOneWord(t *testing.T) {
+	for _, script := range []string{
+		"set -a\nvllm serve --api-key canary-one --hf-token=canary-two",
+		"set -a\nvllm serve --api-key canary-one\nexport HF_TOKEN=canary-two",
+	} {
+		for name, redact := range map[string]func([]string) []string{"argv": RedactArgv, "launch": RedactLaunchArgv} {
+			got := redact([]string{"-c", script})
+			if len(got) != 2 || got[0] != "-c" || strings.Contains(got[1], "canary") {
+				t.Errorf("%s of %q = %q", name, script, got)
+			}
+		}
+	}
+	if got := RedactArgv([]string{"--hf-token=canary", "HF_TOKEN=canary"}); got[0] != "--hf-token="+Redacted || got[1] != "HF_TOKEN="+Redacted {
+		t.Errorf("plain pairs = %q", got)
 	}
 }
