@@ -249,6 +249,20 @@ export function LogStream({
     if (follow && preRef.current) preRef.current.scrollTop = preRef.current.scrollHeight;
   }, [merged, follow, currentOutput]);
 
+  // Full screen, and a notice above the log, change its height. A log that
+  // showed its end still does; one being read further up keeps its place.
+  useEffect(() => {
+    const pre = preRef.current!;
+    let height = pre.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const atEnd = pre.scrollTop + height >= pre.scrollHeight - 1;
+      height = pre.clientHeight;
+      if (atEnd) pre.scrollTop = pre.scrollHeight;
+    });
+    observer.observe(pre);
+    return () => observer.disconnect();
+  }, []);
+
   const showEventsUnavailable = !!timeline?.error;
   const showEarlierHidden = !!timeline?.hasMore && !showEventsUnavailable;
   const showHistoryHint = !!range && !truncated;

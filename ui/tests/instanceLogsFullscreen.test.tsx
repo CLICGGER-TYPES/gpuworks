@@ -16,6 +16,14 @@ function supportFullscreen(enabled: boolean, refuse = false) {
 }
 afterEach(() => { onScreen = null; });
 
+const resized = new Map<Element, () => void>();
+Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class {
+  constructor(private readonly notify: () => void) {}
+  observe(element: Element) { resized.set(element, this.notify); }
+  unobserve() {}
+  disconnect() {}
+} });
+
 async function openLogs() {
   stub("deploymentsPage", async () => listPage([deployment()]));
   stub("deployment", async () => deployment());
@@ -54,6 +62,23 @@ test("Escape leaves full screen and keeps the drawer open", async () => {
   // Out of full screen the key closes the drawer, as before.
   fireEvent.keyDown(drawer(), { key: "Escape" });
   await waitFor(() => assert.ok(screen.queryByRole("dialog") === null, "the drawer closes"));
+});
+
+test("a change of height keeps the end of the log in view, or the place being read", async () => {
+  supportFullscreen(true);
+  const pre = (await openLogs()).querySelector("pre")!;
+  let height = 744;
+  Object.defineProperty(pre, "clientHeight", { configurable: true, get: () => height });
+  Object.defineProperty(pre, "scrollHeight", { configurable: true, value: 2735 });
+  const resize = (to: number) => { height = to; resized.get(pre)!(); };
+  resize(744);
+  pre.scrollTop = 2735 - 744;
+  resize(320);
+  assert.ok(pre.scrollTop >= 2735 - 320, "the last line is still in view");
+  pre.scrollTop = 600;
+  resize(744);
+  resize(320);
+  assert.equal(pre.scrollTop, 600);
 });
 
 test("a refused request leaves the page as it is", async () => {
