@@ -43,7 +43,10 @@ func TestW7900TemplateChatAndStop(t *testing.T) {
 
 func testAMDTemplateChatAndStop(t *testing.T, modelName, arch string, memoryMiB int, specName string, importProfile, largeModel bool) {
 	t.Helper()
-	env := testenv.New(t)
+	// A node without the model downloads it. The local hub does not hold the
+	// Qwen repositories, so such a download ends there with a 404 and never
+	// reaches the public hub.
+	env := testenv.NewWithModelEndpoint(t, testenv.FakeModelHub(t).Endpoint)
 	healthy := true
 	// The fake runtime reports Docker protocol identity for AMD admission.
 	// It runs an in-process HTTP listener and never contacts a Docker daemon.
@@ -315,5 +318,26 @@ func checkW7900MultiNodeRefusal(t *testing.T, env *testenv.Env, api *testenv.API
 	}
 	if created.TemplateSpecName != "bf16-vllm-amd-mi300" || !reflect.DeepEqual(created.NodeUUIDs, alternatives) {
 		t.Fatalf("automatic create picked %q on %v, want the MI325X pair %v", created.TemplateSpecName, created.NodeUUIDs, alternatives)
+	}
+
+	// Neither MI325X node has the model, so each tries to download it. Wait for
+	// both refusals: no download may outlive the test and write into its
+	// temporary directories.
+	for _, uuid := range alternatives {
+		node, err := env.Store().NodeByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file *store.ModelFile
+		var fileErr error
+		if !env.EventuallyNoFail(30*time.Second, func() bool {
+			file, fileErr = env.Store().ModelFileByModelNode(modelID, node.ID)
+			return fileErr == nil && file.State == proto.MFFailed
+		}) {
+			t.Fatalf("download on %s did not end: file=%+v err=%v", uuid, file, fileErr)
+		}
+		if file.TransferErrorCode != proto.ErrorModelDownloadSourceNotFound {
+			t.Fatalf("download on %s ended with %q, want the local hub's %s: %s", uuid, file.TransferErrorCode, proto.ErrorModelDownloadSourceNotFound, file.Message)
+		}
 	}
 }
