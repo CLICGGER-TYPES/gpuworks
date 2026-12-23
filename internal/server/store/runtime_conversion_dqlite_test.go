@@ -200,7 +200,7 @@ func TestInspectRuntimeSQLiteRefusesWhatWouldFailTheConversion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		latest := latestMigrationVersion()
+		latest := LatestMigration(false)
 		if err := st.db.Exec("INSERT INTO schema_migrations (version) VALUES (?)", latest+1).Error; err != nil {
 			t.Fatal(err)
 		}

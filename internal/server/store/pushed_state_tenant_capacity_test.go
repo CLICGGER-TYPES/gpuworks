@@ -23,7 +23,7 @@ func TestTenantCapacityMigrationCreatesTheTableOnceAndRollsBackWhole(t *testing.
 	s := newTestStore(t)
 	t.Cleanup(func() { _ = s.Close() })
 	m := migrationByName(t, "pushed_state_tenant_capacity")
-	if m.Version <= migrationByName(t, "pushed_state_count_limits").Version || m.Version > LatestMigration() {
+	if m.Version <= migrationByName(t, "pushed_state_count_limits").Version || m.Version > LatestMigration(false) {
 		t.Fatalf("version %d is not after the count limits, or past the head", m.Version)
 	}
 	if err := s.db.Migrator().DropTable(&pstate.TenantCapacity{}); err != nil {

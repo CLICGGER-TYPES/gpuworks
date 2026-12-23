@@ -315,7 +315,7 @@ func TestReplayedSchemaKeepsAutoincrementAndUniqueness(t *testing.T) {
 func TestAnInMemoryStoreThatAlreadyHasTablesRunsTheRealChain(t *testing.T) {
 	// Make sure the process-wide record exists before this database is
 	// opened, so markers stamped later can only come from a real run.
-	if _, err := migratedSchemaStatements(); err != nil {
+	if _, err := migratedSchemas.statements(false); err != nil {
 		t.Fatal(err)
 	}
 	keep := openRawMemory(t, "snapshot_nonempty")

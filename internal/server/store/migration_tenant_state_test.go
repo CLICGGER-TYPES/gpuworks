@@ -114,8 +114,8 @@ func assertTenantStateConstraints(t *testing.T, db *gorm.DB) {
 func TestTenantStateMigrationAddsTheStateAndRaisesTheMarker(t *testing.T) {
 	db := tenantDatabaseAt317(t)
 	m := migrationByName(t, "tenant_state")
-	if m.Version != 318 || LatestMigration() < m.Version {
-		t.Fatalf("tenant_state is migration %d, want 318 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 318 || LatestMigration(false) < m.Version {
+		t.Fatalf("tenant_state is migration %d, want 318 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	if got := accountStatesMarkers(t, db); len(got) != 1 || got[0].Version != AccountStatesLockVersion {
 		t.Fatalf("account_states marker at 317 = %+v, want version %d", got, AccountStatesLockVersion)

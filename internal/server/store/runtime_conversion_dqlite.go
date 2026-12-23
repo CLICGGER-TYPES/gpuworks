@@ -170,7 +170,7 @@ func InspectRuntimeSQLite(dataDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if latest := latestMigrationVersion(); version > latest {
+	if latest := LatestMigration(false); version > latest {
 		return false, &RuntimeConversionPreconditionError{Reason: ConversionSchemaNewer, Version: version, Current: latest}
 	}
 	var size uint64
@@ -290,23 +290,12 @@ func sqliteMissingMigrations(path string) (int, error) {
 		}
 	}
 	missing := 0
-	for _, m := range migrations {
+	for _, m := range coreMigrations(false) {
 		if !recorded[m.Version] {
 			missing++
 		}
 	}
 	return missing, nil
-}
-
-// latestMigrationVersion is the newest core migration this build knows.
-func latestMigrationVersion() int {
-	latest := 0
-	for _, m := range migrations {
-		if m.Version > latest {
-			latest = m.Version
-		}
-	}
-	return latest
 }
 
 func existsPath(path string) (bool, error) {

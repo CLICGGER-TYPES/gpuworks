@@ -82,7 +82,7 @@ func targetObjects(t *testing.T, st *Store) int {
 func TestRestoreDatabaseImageLoadsTheImageOnItsOwnSchema(t *testing.T) {
 	image := restoreImageFixture(t)
 	versions, err := ImageMigrationVersions(t.Context(), image)
-	if err != nil || len(versions) != len(migrations) || versions[len(versions)-1] != LatestMigration() {
+	if err != nil || len(versions) != len(migrations) || versions[len(versions)-1] != LatestMigration(false) {
 		t.Fatalf("image markers = %d (last %v), %v", len(versions), versions[len(versions)-1:], err)
 	}
 	if extensions, err := ImageExtensionMigrationVersions(t.Context(), image); err != nil || extensions != nil {

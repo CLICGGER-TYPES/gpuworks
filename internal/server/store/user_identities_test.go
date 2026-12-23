@@ -66,8 +66,8 @@ func TestUserIdentitiesMigrationAddsTheColumnAndTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := migrationByName(t, "user_identities_and_disabled")
-	if m.Version != 252 || LatestMigration() < m.Version {
-		t.Fatalf("user_identities_and_disabled is migration %d, want 252 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 252 || LatestMigration(false) < m.Version {
+		t.Fatalf("user_identities_and_disabled is migration %d, want 252 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	if err := migrateDB(db, []migration{m}); err != nil {
 		t.Fatal(err)

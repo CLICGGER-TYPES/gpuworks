@@ -27,8 +27,8 @@ var meteringTables = []string{"card_time_hourly", "card_time_daily", "metering_p
 func meteringMigration(t *testing.T, now time.Time) migration {
 	t.Helper()
 	m := migrationByName(t, "metering_facts")
-	if m.Version != 324 || LatestMigration() < m.Version {
-		t.Fatalf("metering_facts is migration %d, want 324 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 324 || LatestMigration(false) < m.Version {
+		t.Fatalf("metering_facts is migration %d, want 324 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	m.Apply = func(tx *gorm.DB) error { return addMeteringFactsAt(tx, now) }
 	return m

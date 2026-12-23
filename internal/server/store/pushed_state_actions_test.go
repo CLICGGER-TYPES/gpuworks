@@ -23,7 +23,7 @@ func TestActionRestrictionMigrationCreatesTheTableOnceAndRollsBackWhole(t *testi
 	s := newTestStore(t)
 	t.Cleanup(func() { _ = s.Close() })
 	m := migrationByName(t, "pushed_state_action_restrictions")
-	if m.Version <= migrationByName(t, "pushed_state_tables").Version || m.Version > LatestMigration() {
+	if m.Version <= migrationByName(t, "pushed_state_tables").Version || m.Version > LatestMigration(false) {
 		t.Fatalf("version %d is not after the pushed state tables, or past the head", m.Version)
 	}
 	if err := s.db.Migrator().DropTable(&pstate.ActionRestriction{}); err != nil {

@@ -151,8 +151,8 @@ func sequenceOf(t *testing.T, db *gorm.DB, table string) int64 {
 // nothing and leaves one marker.
 func TestDeploymentTenantsMigrationPutsResourcesInTheDefaultTenant(t *testing.T) {
 	m := migrationByName(t, "deployment_tenants")
-	if m.Version != 265 || LatestMigration() < m.Version {
-		t.Fatalf("deployment_tenants is migration %d, want 265 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 265 || LatestMigration(false) < m.Version {
+		t.Fatalf("deployment_tenants is migration %d, want 265 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	_, db := databaseThrough(t, m.Version-1)
 	seedResourceRows(t, db)

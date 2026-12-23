@@ -89,21 +89,22 @@ func retryableClassificationRead(err error) bool {
 
 func checkLegacyExpandedSchema(db *gorm.DB) error {
 	const legacyVersion = 114
+	known := coreMigrations(false)
 	var applied []SchemaMigration
-	if err := db.Select("version", "name").Order("version").Limit(len(migrations) + 1).Find(&applied).Error; err != nil {
+	if err := db.Select("version", "name").Order("version").Limit(len(known) + 1).Find(&applied).Error; err != nil {
 		return fmt.Errorf("%w: read migration markers: %w", ErrSchemaIncompatible, err)
 	}
 	legacyCount := 0
-	for _, migration := range migrations {
+	for _, migration := range known {
 		if migration.Version > legacyVersion {
 			break
 		}
 		legacyCount++
 	}
-	if legacyCount == 0 || migrations[legacyCount-1].Version != legacyVersion || len(applied) != legacyCount {
+	if legacyCount == 0 || known[legacyCount-1].Version != legacyVersion || len(applied) != legacyCount {
 		return fmt.Errorf("%w: legacy expanded runtime requires exactly v114 markers", ErrSchemaIncompatible)
 	}
-	for i, migration := range migrations[:legacyCount] {
+	for i, migration := range known[:legacyCount] {
 		if applied[i].Version != migration.Version || applied[i].Name != migration.Name {
 			return fmt.Errorf("%w: migration %d differs from v114", ErrSchemaIncompatible, migration.Version)
 		}

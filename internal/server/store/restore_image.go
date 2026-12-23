@@ -138,10 +138,11 @@ func validateRestoreImageMigrations(ctx context.Context, source *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	if len(applied) == 0 || len(applied) > len(migrations) {
-		return fmt.Errorf("%w: %d markers, this executable knows %d", ErrRestoreImageSchema, len(applied), len(migrations))
+	known := coreMigrations(false)
+	if len(applied) == 0 || len(applied) > len(known) {
+		return fmt.Errorf("%w: %d markers, this executable knows %d", ErrRestoreImageSchema, len(applied), len(known))
 	}
-	if _, err := missingMarkers(applied, listMarkers(migrations)); err != nil {
+	if _, err := missingMarkers(applied, listMarkers(known)); err != nil {
 		return fmt.Errorf("%w: %w", ErrRestoreImageSchema, err)
 	}
 	return nil

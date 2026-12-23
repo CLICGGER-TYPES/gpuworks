@@ -35,8 +35,8 @@ func signInTicketsDB(t *testing.T) *gorm.DB {
 func TestSignInTicketsMigrationAddsTheTableAndIndex(t *testing.T) {
 	db := signInTicketsDB(t)
 	m := migrationByName(t, "sign_in_tickets")
-	if m.Version != 253 || LatestMigration() < m.Version {
-		t.Fatalf("sign_in_tickets is migration %d, want 253 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 253 || LatestMigration(false) < m.Version {
+		t.Fatalf("sign_in_tickets is migration %d, want 253 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	if err := migrateDB(db, []migration{m}); err != nil {
 		t.Fatal(err)

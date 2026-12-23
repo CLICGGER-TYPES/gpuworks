@@ -53,8 +53,8 @@ func mfaSchema(t *testing.T, db *gorm.DB) string {
 func TestMFAFactorsMigrationCreatesTheTables(t *testing.T) {
 	db, _ := mfaFactorsDB(t)
 	m := migrationByName(t, "mfa")
-	if m.Version != 319 || LatestMigration() < m.Version {
-		t.Fatalf("mfa is migration %d, want 319 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 319 || LatestMigration(false) < m.Version {
+		t.Fatalf("mfa is migration %d, want 319 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	rows := accountRows(t, db)
 	if err := migrateDB(db, []migration{m}); err != nil {

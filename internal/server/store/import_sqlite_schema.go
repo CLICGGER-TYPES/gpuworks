@@ -127,9 +127,10 @@ func validateSQLiteImportMigrations(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("SQLite import requires current schema_migrations: %w", err)
 	}
 	defer rows.Close()
-	known := make(map[int]bool, len(migrations))
+	required := coreMigrations(false)
+	known := make(map[int]bool, len(required))
 	var latest int
-	for _, m := range migrations {
+	for _, m := range required {
 		known[m.Version] = false
 		if m.Version > latest {
 			latest = m.Version
@@ -157,7 +158,7 @@ func validateSQLiteImportMigrations(ctx context.Context, db *sql.DB) error {
 	if sourceVersion != latest {
 		return fmt.Errorf("SQLite schema version %d must be upgraded explicitly to %d before import", sourceVersion, latest)
 	}
-	for _, m := range migrations {
+	for _, m := range required {
 		if !known[m.Version] {
 			return fmt.Errorf("SQLite import requires applied migration %d (%s)", m.Version, m.Name)
 		}

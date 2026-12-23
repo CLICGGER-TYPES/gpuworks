@@ -13,9 +13,11 @@ import (
 // integrity check. Unknown application migration markers use ErrSchemaIncompatible.
 var ErrBackupSQLiteCorrupt = errors.New("backup SQLite database is corrupt")
 
-// InspectBackupSQLiteSchema checks physical integrity and an exact known
-// migration prefix in one read snapshot. Historical schemas are reported without
-// migrating or seeding them. Committed WAL is included; the caller owns the
+// InspectBackupSQLiteSchema checks physical integrity and that every migration
+// marker is one of this executable's, in one read snapshot, and returns the
+// highest. Markers may be missing anywhere in the list (ADR 0134): the schema of
+// an earlier release, or of a build without an optional step, is reported
+// without migrating or seeding it. Committed WAL is included; the caller owns the
 // offline scratch database and any sidecars, not a live serving Store.
 func InspectBackupSQLiteSchema(ctx context.Context, path string) (int, error) {
 	if ctx == nil {
@@ -56,7 +58,7 @@ func InspectBackupSQLiteSchema(ctx context.Context, path string) (int, error) {
 	if err := checkBackupSQLiteIntegrity(ctx, tx); err != nil {
 		return 0, err
 	}
-	version, err := readBackupSQLiteMigrationPrefix(ctx, tx)
+	version, err := readBackupSQLiteMigrations(ctx, tx, coreMigrations(false))
 	if err != nil {
 		return version, err
 	}
@@ -99,7 +101,9 @@ func checkBackupSQLiteIntegrity(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func readBackupSQLiteMigrationPrefix(ctx context.Context, tx *sql.Tx) (int, error) {
+// readBackupSQLiteMigrations returns the highest marker the backup records, and
+// an error unless every marker names a migration of known.
+func readBackupSQLiteMigrations(ctx context.Context, tx *sql.Tx, known []migration) (int, error) {
 	var exists int
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='schema_migrations'").Scan(&exists); err != nil {
 		return 0, backupSQLiteIntegrityError(ctx, err)
@@ -107,7 +111,7 @@ func readBackupSQLiteMigrationPrefix(ctx context.Context, tx *sql.Tx) (int, erro
 	if exists != 1 {
 		return 0, fmt.Errorf("%w: backup has no migration marker table", ErrSchemaIncompatible)
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT version, name FROM schema_migrations ORDER BY version LIMIT ?", len(migrations)+1)
+	rows, err := tx.QueryContext(ctx, "SELECT version, name FROM schema_migrations ORDER BY version LIMIT ?", len(known)+1)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, errors.Join(ctx.Err(), err)
@@ -115,21 +119,15 @@ func readBackupSQLiteMigrationPrefix(ctx context.Context, tx *sql.Tx) (int, erro
 		return 0, fmt.Errorf("%w: read backup migration markers: %w", ErrSchemaIncompatible, err)
 	}
 	defer rows.Close()
-	observed, count := 0, 0
-	mismatch := false
+	observed := 0
+	var applied []markerKey
 	for rows.Next() {
-		var version int
-		var name string
-		if err := rows.Scan(&version, &name); err != nil {
+		var marker markerKey
+		if err := rows.Scan(&marker.Version, &marker.Name); err != nil {
 			return observed, fmt.Errorf("%w: invalid backup migration marker: %w", ErrSchemaIncompatible, err)
 		}
-		if version > observed {
-			observed = version
-		}
-		if count >= len(migrations) || version != migrations[count].Version || name != migrations[count].Name {
-			mismatch = true
-		}
-		count++
+		observed = max(observed, marker.Version)
+		applied = append(applied, marker)
 	}
 	if err := rows.Err(); err != nil {
 		if ctx.Err() != nil {
@@ -137,8 +135,11 @@ func readBackupSQLiteMigrationPrefix(ctx context.Context, tx *sql.Tx) (int, erro
 		}
 		return observed, fmt.Errorf("%w: read backup migration markers: %w", ErrSchemaIncompatible, err)
 	}
-	if count == 0 || mismatch {
-		return observed, fmt.Errorf("%w: backup migration markers are not a complete known prefix", ErrSchemaIncompatible)
+	if len(applied) == 0 {
+		return observed, fmt.Errorf("%w: backup records no migration", ErrSchemaIncompatible)
+	}
+	if _, err := missingMarkers(applied, listMarkers(known)); err != nil {
+		return observed, fmt.Errorf("%w: backup: %w", ErrSchemaIncompatible, err)
 	}
 	return observed, nil
 }

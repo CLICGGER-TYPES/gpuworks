@@ -27,6 +27,10 @@ type migration struct {
 	Version int
 	Name    string
 	Apply   func(*gorm.DB) error
+	// Audit marks a step only a build that keeps audit events applies
+	// (ADR 0104). Another build leaves it out, wherever it sits in the list,
+	// and applies the steps numbered above it.
+	Audit bool
 }
 
 func migratePartitionCapabilityFramework(db *gorm.DB) error {
@@ -81,6 +85,8 @@ func renameDeploymentStateColumn(db *gorm.DB) error {
 	return db.Exec(`ALTER TABLE "deployments" RENAME COLUMN "state" TO "desired_state"`).Error
 }
 
+// migrations is every core step this source tree has. Only coreMigrations
+// reads it: a build applies and compares the steps it enables, not the list.
 var migrations = []migration{
 	{
 		Version: 1,
@@ -1705,8 +1711,25 @@ func parseStoredTime(value string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unsupported SQLite datetime format")
 }
 
+// coreMigrations is the core steps of a build, with or without those that keep
+// audit events. Every reader of the schema this build has goes through it.
+func coreMigrations(audit bool) []migration {
+	return enabledMigrations(migrations, audit)
+}
+
+// enabledMigrations is list without the steps the build leaves out.
+func enabledMigrations(list []migration, audit bool) []migration {
+	enabled := make([]migration, 0, len(list))
+	for _, m := range list {
+		if audit || !m.Audit {
+			enabled = append(enabled, m)
+		}
+	}
+	return enabled
+}
+
 func (s *Store) migrate() error {
-	return migrateDB(s.db, migrations)
+	return migrateDB(s.db, coreMigrations(false))
 }
 
 // Migrations run before either check of ADR 0094 decision 5 applies: they
@@ -1764,8 +1787,16 @@ func applyMigration(db *gorm.DB, m migration) error {
 	})
 }
 
-// LatestMigration is the database schema shipped by this build.
-func LatestMigration() int { return migrations[len(migrations)-1].Version }
+// LatestMigration is the highest core migration a build has, with or without
+// the steps that keep audit events. It does not tell two schemas apart
+// (SchemaInventoryOf does).
+func LatestMigration(audit bool) int {
+	latest := 0
+	for _, m := range coreMigrations(audit) {
+		latest = max(latest, m.Version)
+	}
+	return latest
+}
 
 // CurrentMigration returns the highest applied schema version.
 func (s *Store) CurrentMigration() (int, error) {

@@ -115,13 +115,7 @@ func checkKnownSchema(db *gorm.DB) error {
 	if err := db.Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Row().Scan(&current); err != nil {
 		return err
 	}
-	var supported int
-	for _, migration := range migrations {
-		if migration.Version > supported {
-			supported = migration.Version
-		}
-	}
-	if current > supported {
+	if supported := LatestMigration(false); current > supported {
 		return fmt.Errorf("database schema %d is newer than supported version %d; use a compatible server or explicit backup recovery", current, supported)
 	}
 	return nil

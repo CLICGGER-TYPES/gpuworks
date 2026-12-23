@@ -41,17 +41,18 @@ func (s *Store) CheckClusterCompatibility(ctx context.Context, expected ClusterI
 }
 
 func checkCurrentSchema(db *gorm.DB) error {
+	known := coreMigrations(false)
 	var applied []SchemaMigration
 	// One extra row suffices to reject newer/unknown schemas without loading an
 	// unbounded marker table. No AutoMigrate or write callback is used here.
-	if err := db.Select("version", "name").Order("version").Limit(len(migrations) + 1).Find(&applied).Error; err != nil {
+	if err := db.Select("version", "name").Order("version").Limit(len(known) + 1).Find(&applied).Error; err != nil {
 		return fmt.Errorf("%w: read migration markers: %w", ErrSchemaIncompatible, err)
 	}
-	if len(applied) != len(migrations) {
-		return fmt.Errorf("%w: require %d migration markers, found %d", ErrSchemaIncompatible, len(migrations), len(applied))
+	if len(applied) != len(known) {
+		return fmt.Errorf("%w: require %d migration markers, found %d", ErrSchemaIncompatible, len(known), len(applied))
 	}
-	expected := make(map[int]string, len(migrations))
-	for _, m := range migrations {
+	expected := make(map[int]string, len(known))
+	for _, m := range known {
 		expected[m.Version] = m.Name
 	}
 	for _, m := range applied {

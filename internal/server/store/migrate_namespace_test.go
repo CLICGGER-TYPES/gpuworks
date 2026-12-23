@@ -328,7 +328,7 @@ func TestInMemorySnapshotStaysCoreOnly(t *testing.T) {
 	if !s.db.Migrator().HasTable("ee_quota_items") || !s.db.Migrator().HasTable(&NamespaceMigration{}) {
 		t.Fatal("the extension did not run on the in-memory database")
 	}
-	stmts, err := migratedSchemaStatements()
+	stmts, err := migratedSchemas.statements(false)
 	if err != nil {
 		t.Fatal(err)
 	}

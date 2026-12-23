@@ -30,8 +30,8 @@ func makeTestQuality(reqs, errs int64, ttftMS float64) rollup.Quality {
 
 func TestMigration327ReplicatedStatsRollup(t *testing.T) {
 	m := migrationByName(t, "replicated_stats_rollup")
-	if m.Version != 327 || LatestMigration() < m.Version {
-		t.Fatalf("replicated_stats_rollup is migration %d, head %d", m.Version, LatestMigration())
+	if m.Version != 327 || LatestMigration(false) < m.Version {
+		t.Fatalf("replicated_stats_rollup is migration %d, head %d", m.Version, LatestMigration(false))
 	}
 
 	// Fresh DB (no instance_events before migration): sched_recompute_done = true.

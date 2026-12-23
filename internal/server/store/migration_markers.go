@@ -131,7 +131,7 @@ type MigrationInventory struct {
 // SchemaInventoryOf is this build's SchemaInventory with the extension sets
 // it includes.
 func SchemaInventoryOf(sets []MigrationSet) SchemaInventory {
-	inventory := SchemaInventory{Core: migrationInventory(listMarkers(migrations))}
+	inventory := SchemaInventory{Core: migrationInventory(listMarkers(coreMigrations(false)))}
 	for _, set := range sets {
 		if len(set.Migrations) == 0 {
 			continue

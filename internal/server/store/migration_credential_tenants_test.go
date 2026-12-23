@@ -130,8 +130,8 @@ func assertCredentialTables(t *testing.T, schema map[string]string) {
 // marker.
 func TestCredentialTenantsMigrationPutsCredentialsInTheDefaultTenant(t *testing.T) {
 	m := migrationByName(t, "credential_tenants")
-	if m.Version != 310 || LatestMigration() < m.Version {
-		t.Fatalf("credential_tenants is migration %d, want 310 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 310 || LatestMigration(false) < m.Version {
+		t.Fatalf("credential_tenants is migration %d, want 310 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	_, db := databaseThrough(t, m.Version-1)
 	seedCredentialRows(t, db)

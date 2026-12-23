@@ -35,8 +35,8 @@ func openBeforeSleepOrderGen(t *testing.T, name string) *gorm.DB {
 // and rolls back cleanly on failure.
 func TestMigration329InstanceSleepOrderGen(t *testing.T) {
 	m := migrationByName(t, "instance_sleep_order_gen")
-	if m.Version != 329 || LatestMigration() < m.Version {
-		t.Fatalf("instance_sleep_order_gen is migration %d, want 329 at or before head (%d)", m.Version, LatestMigration())
+	if m.Version != 329 || LatestMigration(false) < m.Version {
+		t.Fatalf("instance_sleep_order_gen is migration %d, want 329 at or before head (%d)", m.Version, LatestMigration(false))
 	}
 
 	db := openBeforeSleepOrderGen(t, "sleep-order-gen-329")

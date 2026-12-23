@@ -115,8 +115,8 @@ func indexUnique(t *testing.T, db *gorm.DB, table, name string) bool {
 func TestTenantsMigrationPutsAccountsAndIdentitiesInTheDefaultTenant(t *testing.T) {
 	db := tenantsDB(t)
 	m := migrationByName(t, "tenants")
-	if m.Version != 257 || LatestMigration() < m.Version {
-		t.Fatalf("tenants is migration %d, want 257 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 257 || LatestMigration(false) < m.Version {
+		t.Fatalf("tenants is migration %d, want 257 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	before := accountRows(t, db)
 	if err := migrateDB(db, []migration{m}); err != nil {

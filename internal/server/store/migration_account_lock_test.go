@@ -69,8 +69,8 @@ func accountLockDB(t *testing.T) *gorm.DB {
 func TestAccountLockMigrationAddsTheLockAndItsMarker(t *testing.T) {
 	db := accountLockDB(t)
 	m := migrationByName(t, "account_lock")
-	if m.Version != 261 || LatestMigration() < m.Version {
-		t.Fatalf("account_lock is migration %d, want 261 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 261 || LatestMigration(false) < m.Version {
+		t.Fatalf("account_lock is migration %d, want 261 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	before := accountRows(t, db)
 	if err := migrateDB(db, []migration{m}); err != nil {

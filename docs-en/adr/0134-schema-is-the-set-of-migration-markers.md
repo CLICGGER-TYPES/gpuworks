@@ -19,7 +19,7 @@ Three places treated "the schema" as one number:
    - every marker of the database is one of the program's migrations and the program has some not yet applied (wherever they sit in its list): **behind**, and the missing migrations are applied under the rules of a single server's start or of the cluster upgrade window;
    - the database has a marker that is not one of the program's migrations (the program has no such version, or the same version under another name), or records one version twice: **incompatible**, naming that version. When a single server applies migrations at start (`migrateDB`), a marker under another name for the same number is still only warned about and skipped as applied: master has renamed migrations it had already shipped (48, 49, 52, 135), and this decision does not change that.
 
-   Every place in `store` that checked for a prefix (member join classification, upgrade status and window, restore image validation) follows this rule through one function. The backup archive's check is not part of this decision; it still requires a prefix and is handled separately.
+   Every place in `store` that checked for a prefix (member join classification, upgrade status and window, restore image validation) follows this rule through one function. The backup archive's check is not part of this decision; item 2 of the revision of [ADR 0104](0104-audit-events.md) later made it judge by the set as well.
 
 2. **Whether two schemas are the same is answered by the marker digest.** The digest is the first 16 bytes (32 hex digits) of the SHA-256 over each marker's version and name in version order; the order of a list does not change it. The position in cluster upgrade member reports and in the window's `base` gains `digest`, and two positions are the same only when their digests are. Older records without a digest: a member's report does not count as this program's (it waits for the member to report again with the new program); when the window's `base` has none, the abort check compares count and highest migration, so a window an older program opened can still be aborted before anything ran.
 
@@ -58,7 +58,7 @@ Three places treated "the schema" as one number:
 
 <!-- translation-source-sha256: 27fe3376ae758439af27ef77a2588fbb5d182a7b61bbf7cf6b5ede1fc8c783b1 ## Context -->
 
-<!-- translation-source-sha256: 65ab2db187ebfb77edb515531ae35393bd629142f36ff0fe9b4a1dfd5f34577d ## Decision -->
+<!-- translation-source-sha256: b8d4462c3833f4de090d02629b1b23f83b6612a7687a9f0ee114f3603f5290dd ## Decision -->
 
 <!-- translation-source-sha256: d088db4d1110c03ee857c6977af53b7eec5ad8c5fd2c34e27ff31614346ccb37 ## Trade-offs -->
 

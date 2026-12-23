@@ -36,8 +36,8 @@ func explainMaterialPlan(t *testing.T, db *gorm.DB, sql string, vars ...any) str
 // non-empty material predicate.
 func TestMaterialWantedIndexesMigration(t *testing.T) {
 	m := migrationByName(t, "material_wanted_indexes")
-	if m.Version != 328 || LatestMigration() < m.Version {
-		t.Fatalf("material_wanted_indexes is migration %d, want 328 at or before head (%d)", m.Version, LatestMigration())
+	if m.Version != 328 || LatestMigration(false) < m.Version {
+		t.Fatalf("material_wanted_indexes is migration %d, want 328 at or before head (%d)", m.Version, LatestMigration(false))
 	}
 
 	open := func(suffix string) *gorm.DB {
