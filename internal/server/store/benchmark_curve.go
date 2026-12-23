@@ -116,7 +116,8 @@ func (s *Store) AddBenchmarkWarningContext(ctx context.Context, id uint, warning
 	if warning == "" {
 		return nil
 	}
-	if _, err := s.GetBenchmarkRun(id); err != nil {
+	run, err := s.GetBenchmarkRun(id)
+	if err != nil {
 		return err
 	}
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -124,9 +125,7 @@ func (s *Store) AddBenchmarkWarningContext(ctx context.Context, id uint, warning
 	}); err != nil {
 		return err
 	}
-	if s.Bus != nil {
-		s.Bus.PublishChange("benchmark", fmt.Sprint(id), "warning")
-	}
+	s.publishOwned(run.TenantID, "benchmark", fmt.Sprint(id), "warning")
 	return nil
 }
 

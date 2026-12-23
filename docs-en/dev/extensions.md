@@ -221,6 +221,7 @@ A module reads the tenants with `Host.Tenants` and `Host.TenantBySlug`, to map i
 - `TenantBySlug(ctx, slug)` returns one tenant by its slug; `store.ErrTenantNotFound` when there is none, and the read's own error when the read fails, which `errors.Is` tells apart.
 - Each is one indexed query on the read pool (the primary-key range and the slug's unique index); never call them from inside a hook.
 - After a tenant is disabled or enabled, an event is published on the bus topic `store.TenantStateTopic` once the write commits, keyed by the tenant id; read it with `store.TenantStateChangeOf(ev)` into `{Tenant, State}` (`TenantStateEnabled`, `TenantStateDisabled`) and do not parse the key or the reason. A repeated request that changes no state publishes nothing. As on every bus topic, a subscriber that falls behind gets only each tenant's latest event, so take an event as a hint and read the tenant again. Every refusal of a disabled tenant (sign-in, credentials, new work, placement) is in the core; a module need not, and cannot, judge it in its stead ([ADR 0100](../adr/0100-account-and-tenant-states.md) decision 5).
+- Bus events of tenant-owned rows (deployments, instances, batches, benchmark runs, API keys) carry the id of the row's tenant (`bus.Event.Tenant`); 0 means the publisher named none, and must not be taken for the default tenant. The raw bus does not filter by tenant: a subscriber filters by it itself. A module that publishes on a topic with tenant data uses `Bus().PublishTenantChange`: the console's event stream then sends the key only to accounts of that tenant, while the key of an event published with `PublishChange` goes to every account of the default tenant.
 
 ## Tables and migrations
 
@@ -677,7 +678,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: 967c9d2742004fac83ef10a9a94fa17d65f43847c01859a6016f938b7937ba01 ### The management server's host identity -->
 
-<!-- translation-source-sha256: 4253e8702e9eaeeae135db818a6eb483298d5691bc86c96eb2057989dfbacfee ## Tenants -->
+<!-- translation-source-sha256: 63b1fad827c71af8350cfc32563f2ef3626aa24fa245cf3c10575c00bf753d6e ## Tenants -->
 
 <!-- translation-source-sha256: 4ae6c783942232690aaca56e9e4a5788c45162e113ef31e26f3d30165bb45d96 ## Tables and migrations -->
 

@@ -193,11 +193,11 @@ func (s *Store) DeploymentsByServedName(tenant TenantID, name string) ([]Deploym
 }
 
 func (s *Store) SetDeploymentRoutingPolicy(id uint, policy string) error {
-	err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Update("routing_policy", policy).Error
-	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "routing")
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{"routing_policy": policy})
+	if result.Error == nil {
+		s.publishDeployment(tenant, id, "routing")
 	}
-	return err
+	return result.Error
 }
 
 // A deployment's health check threshold: how long a check waits for its
@@ -217,22 +217,22 @@ func ValidHealthCheckThresholdSec(seconds int) bool {
 // SetDeploymentHealthCheck turns a deployment's health check on or off and
 // sets how long a check waits.
 func (s *Store) SetDeploymentHealthCheck(id uint, enabled bool, thresholdSec int) error {
-	err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{"health_check": enabled, "health_check_threshold_sec": thresholdSec}).Error
-	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "health_check")
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{"health_check": enabled, "health_check_threshold_sec": thresholdSec})
+	if result.Error == nil {
+		s.publishDeployment(tenant, id, "health_check")
 	}
-	return err
+	return result.Error
 }
 
 // SetDeploymentTokenize opens or closes the gateway's tokenize routes for a
 // deployment. The change reaches the gateway's route table through the
 // published change; nothing restarts.
 func (s *Store) SetDeploymentTokenize(id uint, enabled bool) error {
-	err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Update("tokenize_disabled", !enabled).Error
-	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "tokenize")
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{"tokenize_disabled": !enabled})
+	if result.Error == nil {
+		s.publishDeployment(tenant, id, "tokenize")
 	}
-	return err
+	return result.Error
 }
 
 // HealthCheckedDeployments are the deployments with the health check on,
@@ -251,8 +251,8 @@ func (s *Store) HealthCheckedDeployments() ([]Deployment, error) {
 // write changed meanwhile is ErrStateChanged and writes nothing, and a
 // deployment deleted meanwhile is ErrNotFound.
 func (s *Store) SetDeploymentPlacement(id uint, from, placement, nodeIDs string, nodeID uint) error {
-	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND placement = ?", id, from).
-		Updates(map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID})
+	tenant, res := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND placement = ?", id, from),
+		map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -266,7 +266,7 @@ func (s *Store) SetDeploymentPlacement(id uint, from, placement, nodeIDs string,
 		}
 		return ErrStateChanged
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "placement")
+	s.publishDeployment(tenant, id, "placement")
 	return nil
 }
 
@@ -276,11 +276,11 @@ func (s *Store) SetDeploymentPlacement(id uint, from, placement, nodeIDs string,
 // the route table to refresh because desired state carries serving identity
 // and eligibility fields used by the proxy candidate snapshot.
 func (s *Store) UpdateInstanceDesiredState(uuid, desiredStateJSON string) error {
-	err := acrossTenants(s.db).db.Model(&Instance{}).Where("uuid = ?", uuid).Update("spec", desiredStateJSON).Error
-	if err == nil {
-		s.Bus.PublishChange("instance", uuid, "desired-state")
+	tenant, result := updateReturningTenant[Instance](acrossTenants(s.db).db.Model(&Instance{}).Where("uuid = ?", uuid), map[string]any{"spec": desiredStateJSON})
+	if result.Error == nil {
+		s.publishOwned(tenant, "instance", uuid, "desired-state")
 	}
-	return err
+	return result.Error
 }
 
 // SetDeploymentState flips active/stopped/deleting. Taking the typed state
@@ -302,6 +302,7 @@ func (s *Store) DeleteDeployment(id uint) error {
 // deletedDeployment is what deleting a deployment's rows leaves to announce
 // once the transaction commits.
 type deletedDeployment struct {
+	tenant     TenantID
 	instances  []string
 	scopedKeys []string
 	removals   []InstanceEvent
@@ -323,9 +324,9 @@ func (s *Store) publishDeletedDeployment(id uint, gone deletedDeployment) {
 		s.observe(ev, nil)
 	}
 	for _, uuid := range gone.instances {
-		s.Bus.PublishChange("instance", uuid, "deleted")
+		s.publishOwned(gone.tenant, "instance", uuid, "deleted")
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "deleted")
+	s.publishDeployment(gone.tenant, id, "deleted")
 }
 
 // UpdateDeploymentLaunchConfig rewrites the three columns that together are a
@@ -338,8 +339,10 @@ func (s *Store) publishDeletedDeployment(id uint, gone deletedDeployment) {
 // The values are computed by the deploy package; store deliberately knows only
 // that these three columns move together.
 func (s *Store) UpdateDeploymentLaunchConfig(id uint, quickParamsJSON, extraArgs, snapshotJSON string) error {
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{
+		var result *gorm.DB
+		tenant, result = updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{
 			"quick_params": quickParamsJSON,
 			"extra_args":   extraArgs,
 			// The snapshot's physical column keeps its historical name.
@@ -354,7 +357,7 @@ func (s *Store) UpdateDeploymentLaunchConfig(id uint, quickParamsJSON, extraArgs
 		return nil
 	})
 	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "launch_config")
+		s.publishDeployment(tenant, id, "launch_config")
 	}
 	return err
 }
@@ -414,7 +417,7 @@ func (s *Store) CreateInstance(i *Instance) (*Instance, error) {
 		return nil, err
 	}
 	s.observe(created, nil)
-	s.Bus.PublishChange("instance", i.UUID, "created")
+	s.publishOwned(i.TenantID, "instance", i.UUID, "created")
 	return i, nil
 }
 
@@ -619,8 +622,8 @@ func (s *Store) applyInstanceStatus(inst *Instance, st proto.InstanceStatus, ski
 			return res.Error
 		}
 		if res.RowsAffected > 0 {
-			s.Bus.PublishChange("instance", inst.UUID, "status")
-			s.Bus.PublishChange("deployment", uintKey(inst.DeploymentID), "status")
+			s.publishOwned(inst.TenantID, "instance", inst.UUID, "status")
+			s.publishDeployment(inst.TenantID, inst.DeploymentID, "status")
 		}
 		return nil
 	}
@@ -712,7 +715,7 @@ func (s *Store) applyInstanceStatus(inst *Instance, st proto.InstanceStatus, ski
 		s.AddInstanceEventCode(inst, "sleep", instanceEventSleepResult, map[string]any{"result": "applied", "level": st.SleepLevel})
 	}
 	if rolledBack {
-		s.Bus.PublishChange("deployment", uintKey(inst.DeploymentID), "sleep-rollback")
+		s.publishDeployment(inst.TenantID, inst.DeploymentID, "sleep-rollback")
 	}
 	// An event is a milestone, not a sample. A pull emits thousands of reports
 	// whose only difference is the message text and the byte counters; those
@@ -733,14 +736,14 @@ func (s *Store) applyInstanceStatus(inst *Instance, st proto.InstanceStatus, ski
 		if st.State == proto.InstFailed && st.RuntimeFailure != nil && st.RuntimeFailure.Code == proto.ErrorModelPathMissing {
 			s.retractMissingModelFiles(inst, st.RuntimeFailure.Resource)
 		}
-		s.Bus.PublishChange("instance", st.UUID, st.State)
+		s.publishOwned(inst.TenantID, "instance", st.UUID, st.State)
 		return nil
 	}
 	if st.State != "" && ((!staleSleepGen && st.SleepLevel != prevSleep) || observedSleepGenChanged) {
-		s.Bus.PublishChange("instance", st.UUID, "sleep")
+		s.publishOwned(inst.TenantID, "instance", st.UUID, "sleep")
 		return nil
 	}
-	s.Bus.PublishChange("instance", st.UUID, bus.ReasonProgress)
+	s.publishOwned(inst.TenantID, "instance", st.UUID, bus.ReasonProgress)
 	return nil
 }
 
@@ -789,7 +792,7 @@ func (s *Store) DeleteInstance(uuid string) error {
 	for _, ev := range removals {
 		s.observe(ev, nil)
 	}
-	s.Bus.PublishChange("instance", uuid, "deleted")
+	s.publishOwned(inst.TenantID, "instance", uuid, "deleted")
 	return nil
 }
 

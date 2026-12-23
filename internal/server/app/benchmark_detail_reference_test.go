@@ -64,7 +64,7 @@ func TestDetailSinkReferencesThePublishedName(t *testing.T) {
 
 func (f detailFixture) setDetail(t *testing.T, reference string) {
 	t.Helper()
-	if err := f.store.SetBenchmarkPointDetail(f.run.ID, 1, reference); err != nil {
+	if err := f.store.SetBenchmarkPointDetail(f.run.TenantID, f.run.ID, 1, reference); err != nil {
 		t.Fatal(err)
 	}
 }

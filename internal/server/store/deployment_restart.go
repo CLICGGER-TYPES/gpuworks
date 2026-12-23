@@ -65,9 +65,9 @@ func (s *Store) InstancesWithEvent(code string, uuids []string) (map[string]bool
 // FinishRollingRestart clears the rolling restart asked for at at. A newer
 // request made meanwhile is left in place.
 func (s *Store) FinishRollingRestart(id uint, at time.Time) error {
-	result := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND restart_requested_at = ?", id, at).Update("restart_requested_at", nil)
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND restart_requested_at = ?", id, at), map[string]any{"restart_requested_at": nil})
 	if result.Error == nil && result.RowsAffected > 0 {
-		s.Bus.PublishChange("deployment", uintKey(id), "restart-done")
+		s.publishDeployment(tenant, id, "restart-done")
 	}
 	return result.Error
 }

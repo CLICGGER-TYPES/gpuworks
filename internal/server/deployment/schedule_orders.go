@@ -27,8 +27,8 @@ type ScheduleReader interface {
 // the ScheduleReader found it.
 type ScheduleWriter interface {
 	CreateLifecycleSchedule(order *store.LifecycleSchedule) error
-	UpdateLifecycleSchedule(order *store.LifecycleSchedule) error
-	DeleteLifecycleSchedule(deploymentID, id uint) error
+	UpdateLifecycleSchedule(tenant store.TenantID, order *store.LifecycleSchedule) error
+	DeleteLifecycleSchedule(tenant store.TenantID, deploymentID, id uint) error
 }
 
 // Schedules is the use cases of deployments' schedules: the orders given in
@@ -105,7 +105,7 @@ func (o *ScheduledOrder) Replace(req dto.LifecycleScheduleRequest) (*store.Lifec
 		return nil, err
 	}
 	row.ID = o.id
-	if err := o.schedule.s.write.UpdateLifecycleSchedule(row); err != nil {
+	if err := o.schedule.s.write.UpdateLifecycleSchedule(o.schedule.dep.TenantID, row); err != nil {
 		return nil, scheduleWriteError(err)
 	}
 	return row, nil
@@ -114,7 +114,7 @@ func (o *ScheduledOrder) Replace(req dto.LifecycleScheduleRequest) (*store.Lifec
 // Delete removes one order of the schedule; KindNotFound when it has none
 // with this id.
 func (d *Schedule) Delete(id uint) error {
-	if err := d.s.write.DeleteLifecycleSchedule(d.dep.ID, id); err != nil {
+	if err := d.s.write.DeleteLifecycleSchedule(d.dep.TenantID, d.dep.ID, id); err != nil {
 		return scheduleWriteError(err)
 	}
 	return nil

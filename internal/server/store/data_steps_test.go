@@ -154,7 +154,7 @@ func TestThePriorityStepRollsBackWholeAndIsRedone(t *testing.T) {
 	reasons := map[uint]PriorityOffReason{dep.ID: {Code: "PRIORITY_SCHEDULING_TARGET_UNVERIFIED"}}
 	want := errors.New("injected")
 	_, err = st.runDataStep(DataStepPriorityScheduling, func(tx *gorm.DB) error {
-		if _, err := turnOffPriorityScheduling(tx, reasons); err != nil {
+		if _, _, err := turnOffPriorityScheduling(tx, reasons); err != nil {
 			return err
 		}
 		return want

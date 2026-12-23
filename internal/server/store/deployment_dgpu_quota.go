@@ -23,8 +23,10 @@ const EventDeploymentDGPUQuotaChanged = "DEPLOYMENT_DGPU_QUOTA_CHANGED"
 // charges, so an instance left out keeps its limit until it is replaced.
 func (s *Store) SetDeploymentDGPUQuota(id uint, vramLimitBytes int64, live []string) error {
 	var rewritten []string
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("VRAMLimitBytes", vramLimitBytes)
+		var result *gorm.DB
+		tenant, result = updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{"VRAMLimitBytes": vramLimitBytes})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -59,9 +61,9 @@ func (s *Store) SetDeploymentDGPUQuota(id uint, vramLimitBytes int64, live []str
 	if err != nil {
 		return err
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), DeploymentChangeDGPUQuota)
+	s.publishDeployment(tenant, id, DeploymentChangeDGPUQuota)
 	for _, uuid := range rewritten {
-		s.Bus.PublishChange("instance", uuid, "desired-state")
+		s.publishOwned(tenant, "instance", uuid, "desired-state")
 	}
 	return nil
 }

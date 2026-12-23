@@ -53,7 +53,7 @@ func TestOnlyTheServerCommitsADetailReference(t *testing.T) {
 	if got := stored(agentRun.ID); got != "" {
 		t.Fatalf("an agent's point result committed detail_path %q", got)
 	}
-	if err := st.SetBenchmarkPointDetail(agentRun.ID, 1, name(agentRun.ID)); err != nil {
+	if err := st.SetBenchmarkPointDetail(agentRun.TenantID, agentRun.ID, 1, name(agentRun.ID)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ApplyBenchmarkStatus(node.ID, proto.BenchmarkStatus{ID: agentRun.ID, State: "running", PointIndex: 1, Point: point(agentRun.ID, "/elsewhere/benchmark-artifacts/x")}); err != nil {
@@ -133,7 +133,7 @@ func TestACanceledPointKeepsOnlyTheServersDetailReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tc.sink {
-			if err := st.SetBenchmarkPointDetail(run.ID, 1, name(run.ID)); err != nil {
+			if err := st.SetBenchmarkPointDetail(run.TenantID, run.ID, 1, name(run.ID)); err != nil {
 				t.Fatal(err)
 			}
 		}

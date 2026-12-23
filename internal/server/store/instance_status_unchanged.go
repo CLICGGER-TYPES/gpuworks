@@ -35,7 +35,7 @@ func (s *Store) skippedUnchanged(inst *Instance, st proto.InstanceStatus, update
 	if slices.Contains(blockedStates, inst.State) || !reportChangesNothing(inst, st, updates) {
 		return false
 	}
-	s.Bus.PublishChange("instance", st.UUID, bus.ReasonProgress)
+	s.publishOwned(inst.TenantID, "instance", st.UUID, bus.ReasonProgress)
 	return true
 }
 

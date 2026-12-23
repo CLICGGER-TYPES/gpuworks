@@ -91,7 +91,10 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 	// would take the stream for dead.
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	tenant := requestTenant(r)
+	// Who the caller is decides which rows an event may name to it. The
+	// login checks below read it again, so a role or a restriction changed
+	// while the stream is open counts from the next check.
+	caller := streamCallerOf(viewer.claims)
 	sub := a.d.Bus.Subscribe(128) // all topics
 	defer sub.Close()
 
@@ -124,17 +127,21 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 		case <-authTicker.C:
 			// The clock catches what no event here announces: a login
 			// that expires, and one revoked by another process (reset-password).
-			if !a.managementStreamAllowed(r, auth.NoAction) {
+			claims, ok := a.managementStreamClaims(r, auth.NoAction)
+			if !ok {
 				return
 			}
+			caller = streamCallerOf(claims)
 		case ev := <-sub.C():
 			// Only a change to a login can revoke this one: re-reading it
 			// for every other change made the session table's read rate the
 			// fleet's change rate times the open consoles.
 			if ev.Topic == "management-session" {
-				if !a.managementStreamAllowed(r, auth.NoAction) {
+				claims, ok := a.managementStreamClaims(r, auth.NoAction)
+				if !ok {
 					return
 				}
+				caller = streamCallerOf(claims)
 				continue
 			}
 			if ev.Topic == "node" && ev.Reason == store.NodeChangeStatus {
@@ -147,7 +154,7 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 				}
 				lastStatus = time.Now().UTC()
 			}
-			ev, ok := tenantStreamEvent(tenant, ev)
+			ev, ok := tenantStreamEvent(caller, ev)
 			if !ok {
 				continue
 			}

@@ -188,6 +188,7 @@ type BenchmarkAdmissionOutcome struct {
 // queue is every tenant's runs (ADR 0099 decision 6).
 func (s *Store) AdmitBenchmarkRuns(round BenchmarkAdmissionRound) (BenchmarkAdmissionOutcome, error) {
 	var out BenchmarkAdmissionOutcome
+	var tenants map[uint]TenantID
 	now := round.Now.UTC()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		out = BenchmarkAdmissionOutcome{}
@@ -195,6 +196,8 @@ func (s *Store) AdmitBenchmarkRuns(round BenchmarkAdmissionRound) (BenchmarkAdmi
 		if err != nil {
 			return err
 		}
+		// A run that ends below was queued, so it is among the open ones.
+		tenants = tenantsOf(open)
 		for _, run := range open {
 			if run.State != "queued" || run.CreatedAt.After(now.Add(-round.MaxWait)) {
 				continue
@@ -267,13 +270,11 @@ func (s *Store) AdmitBenchmarkRuns(round BenchmarkAdmissionRound) (BenchmarkAdmi
 	if err != nil {
 		return BenchmarkAdmissionOutcome{}, err
 	}
-	if s.Bus != nil {
-		for _, run := range out.Admitted {
-			s.Bus.PublishChange("benchmark", fmt.Sprint(run.ID), "admitted")
-		}
-		for _, id := range append(append([]uint(nil), out.Expired...), out.Failed...) {
-			s.Bus.PublishChange("benchmark", fmt.Sprint(id), "status")
-		}
+	for _, run := range out.Admitted {
+		s.publishOwned(run.TenantID, "benchmark", fmt.Sprint(run.ID), "admitted")
+	}
+	for _, id := range append(append([]uint(nil), out.Expired...), out.Failed...) {
+		s.publishOwned(tenants[id], "benchmark", fmt.Sprint(id), "status")
 	}
 	return out, nil
 }

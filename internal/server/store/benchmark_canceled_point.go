@@ -52,8 +52,8 @@ func (s *Store) preserveCanceledBenchmarkPoint(tenant TenantID, runID uint, raw 
 	}); err != nil {
 		return err
 	}
-	if changed && s.Bus != nil {
-		s.Bus.PublishChange("benchmark", fmt.Sprint(runID), "point")
+	if changed {
+		s.publishOwned(tenant, "benchmark", fmt.Sprint(runID), "point")
 	}
 	return nil
 }

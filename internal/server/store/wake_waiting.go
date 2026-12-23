@@ -21,19 +21,26 @@ func (s *Store) MarkWakeWaiting(depID uint, uuids []string, at time.Time) error 
 	if len(uuids) == 0 {
 		return nil
 	}
+	// Asking again changes neither column, and the notice then names no
+	// tenant: there is nothing new to tell it.
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := acrossTenants(tx).db.Model(&Instance{}).
-			Where("deployment_id = ? AND uuid IN ? AND wake_waiting_since IS NULL", depID, uuids).
-			Update("wake_waiting_since", at.UTC()).Error; err != nil {
-			return err
+		waits, result := updateReturningTenant[Instance](acrossTenants(tx).db.Model(&Instance{}).
+			Where("deployment_id = ? AND uuid IN ? AND wake_waiting_since IS NULL", depID, uuids),
+			map[string]any{"wake_waiting_since": at.UTC()})
+		if result.Error != nil {
+			return result.Error
 		}
-		return acrossTenants(tx).db.Model(&Instance{}).Where("deployment_id = ? AND uuid IN ? AND sleep_held = ?", depID, uuids, true).
-			Update("sleep_held", false).Error
+		lifted, result := updateReturningTenant[Instance](acrossTenants(tx).db.Model(&Instance{}).
+			Where("deployment_id = ? AND uuid IN ? AND sleep_held = ?", depID, uuids, true),
+			map[string]any{"sleep_held": false})
+		tenant = max(waits, lifted)
+		return result.Error
 	})
 	if err != nil {
 		return err
 	}
-	s.Bus.PublishChange("deployment", uintKey(depID), "wake-waiting")
+	s.publishDeployment(tenant, depID, "wake-waiting")
 	return nil
 }
 
@@ -43,14 +50,14 @@ func (s *Store) EndWakeWaiting(depID uint, uuids []string) error {
 	if len(uuids) == 0 {
 		return nil
 	}
-	res := acrossTenants(s.db).db.Model(&Instance{}).
-		Where("deployment_id = ? AND uuid IN ? AND wake_waiting_since IS NOT NULL", depID, uuids).
-		Update("wake_waiting_since", nil)
+	tenant, res := updateReturningTenant[Instance](acrossTenants(s.db).db.Model(&Instance{}).
+		Where("deployment_id = ? AND uuid IN ? AND wake_waiting_since IS NOT NULL", depID, uuids),
+		map[string]any{"wake_waiting_since": nil})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected > 0 {
-		s.Bus.PublishChange("deployment", uintKey(depID), "wake-waiting")
+		s.publishDeployment(tenant, depID, "wake-waiting")
 	}
 	return nil
 }

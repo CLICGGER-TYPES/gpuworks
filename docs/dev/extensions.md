@@ -221,6 +221,7 @@ type LeaderHandover interface {
 - `TenantBySlug(ctx, slug)` 按 slug 返回一个租户；没有这个 slug 时返回 `store.ErrTenantNotFound`，读失败时返回那个错误，两者可以用 `errors.Is` 区分。
 - 两者都是读池上一次带索引的查询（主键范围与 slug 的唯一索引），不要在钩子里调用。
 - 租户停用或启用之后，提交之后在总线主题 `store.TenantStateTopic` 上发一个事件，以租户 id 为键；用 `store.TenantStateChangeOf(ev)` 读出 `{Tenant, State}`（`TenantStateEnabled`、`TenantStateDisabled`），不要解析键与原因。状态没有变化的重复请求不发。和所有总线主题一样，跟不上的订阅者只收到每个租户最新的一个事件，所以把事件当作提示，重读租户。停用租户的拒绝（登录、凭据、新的工作、放置）都在核心里，模块不必、也不能替它判断（[ADR 0100](../adr/0100-account-and-tenant-states.md) 决策 5）。
+- 租户拥有的行（部署、实例、批处理、基准测试、API key）的总线事件带上该行的租户 id（`bus.Event.Tenant`）；为 0 表示发布者没有说明，不能当成默认租户的。原始总线不按租户过滤，订阅方自己按它过滤。模块为携带租户数据的主题发事件时用 `Bus().PublishTenantChange`：控制台的事件流只把这样的事件的 key 发给该租户的账号；用 `PublishChange` 发的，默认租户的每个账号都收到 key。
 
 ## 表与迁移
 
