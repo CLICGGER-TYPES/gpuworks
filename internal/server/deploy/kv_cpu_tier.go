@@ -108,7 +108,9 @@ func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveComma
 //     measured against the tier. An explicit deployment size together with a
 //     template's --ipc=host is refused rather than silently dropped: the
 //     deployment's own args not stating --ipc=host means
-//     ValidateDockerArgs never saw this combination.
+//     ValidateDockerArgs never saw this combination. The launch of a stored
+//     deployment (storedLaunch) whose template states it where the checks did
+//     not look before is not refused (ADR 0129 decision 6): it states no size.
 //   - an explicit override wins, but one smaller than the CPU tier can never
 //     start, so it is refused here, where preflight and evaluation see it.
 //   - otherwise the larger of the engine default plus the CPU tier, and the
@@ -119,9 +121,9 @@ func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveComma
 //     needs in total, so it is a floor, not an addition. It never reaches the
 //     explicit-override branch: a deployer who states a size has chosen it, and
 //     only the CPU tier can refuse it.
-func launchShmBytes(profileDefault, templateBytes int64, templateDockerArgs []string, overrides ContainerOverrides, tierBytes int64) (int64, error) {
-	templateHostIPC := DockerArgsShareHostIPC(templateDockerArgs)
-	if overrides.ShmBytes > 0 && templateHostIPC {
+func launchShmBytes(profileDefault, templateBytes int64, templateDockerArgs []string, overrides ContainerOverrides, tierBytes int64, storedLaunch bool) (int64, error) {
+	templateHostIPC, late := dockerArgsHostIPC(templateDockerArgs)
+	if overrides.ShmBytes > 0 && templateHostIPC && !(storedLaunch && late) {
 		return 0, shmSizeWithTemplateHostIPC()
 	}
 	if templateHostIPC || DockerArgsShareHostIPC(overrides.DockerArgs) {

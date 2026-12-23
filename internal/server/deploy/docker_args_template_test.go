@@ -129,6 +129,44 @@ func TestResolveLaunchRefusesOwnShmWithTemplateHostIPC(t *testing.T) {
 	}
 }
 
+// A deployment stored with a size while its template's --ipc=host stood where
+// the checks did not look (inside a row, or quoted) still launches, without a
+// size (ADR 0129 decision 6); the same request is refused when it is written,
+// and one that begins its row is refused either way, as before.
+func TestStoredLaunchKeepsOwnShmWithHiddenTemplateHostIPC(t *testing.T) {
+	resolve := func(templateArgs []string, stored bool) (ResolvedLaunch, error) {
+		return ResolveLaunch(ResolveLaunchInput{
+			Engine: launchTestEngine{}, Params: Params{ModelPath: "/model", APIPort: 30000, AssignedGPUs: 1, TensorParallel: 1},
+			TemplateDockerArgs: templateArgs, ContainerOverrides: ContainerOverrides{ShmBytes: 32 << 30}, StoredLaunch: stored,
+		})
+	}
+	refused := func(err error) bool {
+		var productErr *messages.ProductError
+		return errors.As(err, &productErr) && productErr.Code() == ErrorShmSizeWithHostIPC
+	}
+	for _, args := range [][]string{{"--init --ipc=host"}, {"--init --ipc", "host"}, {`--ipc="host"`}} {
+		if launch, err := resolve(args, true); err != nil || launch.ShmBytes != 0 {
+			t.Errorf("%q: stored launch = %d (%v), want no size", args, launch.ShmBytes, err)
+		}
+		if _, err := resolve(args, false); !refused(err) {
+			t.Errorf("%q: written launch: %v, want %s", args, err, ErrorShmSizeWithHostIPC)
+		}
+	}
+	for _, args := range [][]string{{"--ipc=host"}, {"--init --ipc=host", "--ipc=host"}} {
+		if _, err := resolve(args, true); !refused(err) {
+			t.Errorf("%q: stored launch: %v, want %s", args, err, ErrorShmSizeWithHostIPC)
+		}
+	}
+	// The deployment's own hidden --ipc=host launches the same way.
+	for _, own := range []string{"--init --ipc=host", `--ipc="host"`} {
+		launch, err := ResolveLaunch(ResolveLaunchInput{Engine: launchTestEngine{}, StoredLaunch: true,
+			ContainerOverrides: ContainerOverrides{DockerArgs: []string{own}, ShmBytes: 32 << 30}})
+		if err != nil || launch.ShmBytes != 0 {
+			t.Errorf("%q: stored launch = %d (%v), want no size", own, launch.ShmBytes, err)
+		}
+	}
+}
+
 // ValidateDockerArgs is the one function a deployment's own
 // container_overrides.docker_args and a template spec's docker_args both call:
 // it refuses a platform-managed restatement and --ipc=host together with the

@@ -40,6 +40,10 @@ const (
 	// ErrorBenchmarkInstanceOrigin: a named instance was to be measured from
 	// elsewhere than its own node.
 	ErrorBenchmarkInstanceOrigin = "BENCHMARK_INSTANCE_ORIGIN"
+	// ErrorBenchmarkNodeOriginNotAllowed: a caller outside the default tenant asked
+	// for an evaluation, or a probe of its target, from a node; it runs them from
+	// the server only (ADR 0136).
+	ErrorBenchmarkNodeOriginNotAllowed = "BENCHMARK_NODE_ORIGIN_NOT_ALLOWED"
 	// ErrorBenchmarkServerOriginUnavailable: the server cannot send the load to its
 	// own gateway: it binds no port it can reach, or signs no credential.
 	ErrorBenchmarkServerOriginUnavailable = "BENCHMARK_SERVER_ORIGIN_UNAVAILABLE"

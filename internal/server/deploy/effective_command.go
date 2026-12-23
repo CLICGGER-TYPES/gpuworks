@@ -20,8 +20,9 @@ type EffectiveCommand struct {
 // ResolveEffectiveCommand applies the command-mode and entrypoint precedence
 // ResolveLaunch uses: engine mode unless the deployment chose otherwise, and
 // the template entrypoint as a starting point the deployment override replaces.
+// The overrides may be a stored row's (ValidateStoredDockerArgs).
 func ResolveEffectiveCommand(overrides ContainerOverrides, templateEntrypoint []string) (EffectiveCommand, error) {
-	if err := overrides.Validate(); err != nil {
+	if err := overrides.validate(ValidateStoredDockerArgs); err != nil {
 		return EffectiveCommand{}, fmt.Errorf("invalid container overrides: %w", err)
 	}
 	mode := CommandMode(overrides.CommandMode)

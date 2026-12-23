@@ -243,7 +243,7 @@ A port written as a number is the chosen port, and a node where it is taken cann
 | `docker_args` | Appended to `docker run` in order, after the template spec's own `docker_args`; the final arguments also include platform-appended RDMA options and `--ulimit memlock=-1:-1` from the template spec's `memlock_unlimited`; see "The three-layer order of docker run arguments" | See the table below |
 | `entrypoint_display`, `cmd_display`, `command_mode`, `command_includes_preparation` | See command modes | — |
 
-Declare extra mounts in `container_overrides.extra_mounts`. If NFS is already mounted on the compute node, set `host_path` to its absolute path on that node and `container_path` to the path inside the container.
+Declare extra mounts in `container_overrides.extra_mounts`. If NFS is already mounted on the compute node, set `host_path` to its absolute path on that node and `container_path` to the path inside the container. Only deployments of the default tenant may state `host_path` or `volume`, see [Items That Take Host Access](#取得宿主访问的项).
 Preview, create and edit reject `container_overrides.mounts` or a mount row's `storage` with `REQUEST_FIELD_MISPLACED`. The `params.field` and `params.use` values give the rejected and supported paths. Edit drafts for existing deployments omit these ignored fields and keep the effective mount settings.
 
 ### `/dev/shm` Size
@@ -336,8 +336,10 @@ The platform's own docker arguments (RDMA) are exempt from these restrictions; t
 | `--cpus`, `--cpu-quota`, `--cpu-period`, `-m`/`--memory`, `--memory-swap`, `--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | The CPU and memory limit fields (pinning with `--cpuset-cpus` is not restricted) |
 | `--ipc=host` together with this same layer's own non-zero `shm_bytes` | `SHM_SIZE_WITH_HOST_IPC` | Clear that layer's `shm_bytes`, or remove `--ipc=host` |
 
+What is judged is the arguments the launch runs: a row that begins with an option is split into two arguments at its first space, so the `--network` of `--init --network=host` is refused too; a second half that is certainly an option's value does not count (`--ulimit memlock=-1:-1`), except `--gpus`, `--runtime` and `--device`, which the agent looks up by text. `arg` in the error is the row as written. An existing deployment that stores such an item must drop it on an edit, which is refused otherwise, and so is a clone; one written inside a row, which was not found before, still runs on restart, wake and scaling. An `--ipc=host` inside a row stored together with `shm_bytes` is treated the same way, and the launch states no shared memory size.
+
 The evaluation API reports every refused argument at once, beside the docker arguments or shared memory control in the deployment form; the creation API returns 400. The udocker runtime only parses `--device` among these arguments.
-A template spec's `docker_args` that fails this validation is rejected on import, so it is never discovered only at deployment time.
+A template spec's `docker_args` that fails this validation is rejected on import, so it is never discovered only at deployment time. A template imported earlier with such an option inside a row stays readable, and cluster members still copy it from each other.
 
 ### Items That Take Host Access
 
@@ -347,6 +349,7 @@ While the security setting `container_host_access` (off by default, changed by a
 | Item | When it counts |
 |---|---|
 | `--privileged` | Anything but `--privileged=false` |
+| `--use-api-socket` (docker mounts the node's API socket and registry credentials into the container) | Anything but `--use-api-socket=false` |
 | `--pid` | Any value |
 | `--ipc` | `host`, `container:<name>` |
 | `--uts`, `--userns`, `--cgroupns` | `host` |
@@ -360,12 +363,24 @@ While the security setting `container_host_access` (off by default, changed by a
 | `--annotation`, and `--label`/`-l` (nerdctl hands labels to the runtime as annotations) | The key asks for CDI devices: its prefix before the first `/` ends with `cdi.k8s.io`, such as `cdi.k8s.io/<name>` or `nvidia.cdi.k8s.io/<name>`, whatever the case |
 | A mount row's `host_path` | Cleaned as written, it equals, lies inside or is a parent of one of these directories: `/etc`, `/root`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/var/lib`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/opt/gpuworks` (not `/opt/gpuworks/models` or below) |
 
+- As in the section above, the arguments the launch runs are judged: `--init --privileged` in one row counts, and `arg` is the row as written.
 - When refused, evaluation reports `DOCKER_ARG_HOST_ACCESS_REFUSED` (`arg`, `option`) beside the docker arguments control and `MOUNT_HOST_PATH_HOST_ACCESS_REFUSED` (`host_path`, `protected`) beside the mount rows, all at once; create, edit and clone return 400 with the same code and params.
 - When accepted, the warnings are `DOCKER_ARG_HOST_ACCESS` and `MOUNT_HOST_PATH_HOST_ACCESS`.
 - A template spec's own `docker_args` stating these items is not refused, only warned about: only a platform administrator can write templates. Arguments the platform adds itself (RDMA, memlock) do not count.
 - Deployments already carrying these items keep running, and restart, wake and the like do not judge them again; an edit may keep the items the deployment already has (another spelling is the same item), items it adds are judged by the switch; a clone is judged as a new deployment.
 - Mounts are judged by the path as written; symlinks on the node are not resolved.
 - Other annotations are not refused; the deployment layer and the template layer both get the warning `DOCKER_ARG_ANNOTATION` (`arg`). An annotation asking for CDI devices is judged by the table above: when the node's runtime reads such annotations (the nvidia runtime, containerd's CRI), one row such as `cdi.k8s.io/<name>=nvidia.com/gpu=all` gives the container every GPU on the node, see ADR 0129 decision 2.
+
+**Deployments outside the default tenant**: the setting does not allow these items, and an edit keeps none ([ADR 0129](../adr/0129-container-host-access-refused-by-default.md) decision 9). Besides every item of the table above, any `host_path`, any named volume, any other docker argument whose value names a path of the node (`--workdir`, `--tmpfs` and `--health-cmd`, whose paths are inside the container, do not count), and any docker option not on the list of options known to be safe are refused (`--ulimit`, `--security-opt`, `--link` and unknown options are among these; `--log-opt` takes only the listed keys), as is an argument that is neither an option nor the value of one.
+
+| Item | Code | Params |
+|---|---|---|
+| A docker argument | `DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED` | `arg`, `option` |
+| A mount row's `host_path` | `MOUNT_HOST_PATH_TENANT_REFUSED` | `host_path` |
+| A mount row's `volume` | `MOUNT_VOLUME_TENANT_REFUSED` | `volume` |
+| The device switches of the next section | `ENV_HOST_ACCESS_TENANT_REFUSED` | `key` |
+
+Mounting a registered model by `model_id` and a template spec's own arguments stay available.
 
 ### Environment Variables Vendor Runtimes Read
 
@@ -512,7 +527,7 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: 664fde9b4ce449988b267389ecc3aafa36c21e7f7d4bae9fbe8c609144b8ebc0 ### Command Modes -->
 
-<!-- translation-source-sha256: d1b10084dee37f3464b89b6431733bfeaf1b48124507a513139752e47d84b98c ### Container Override Fields -->
+<!-- translation-source-sha256: a0972672c84de991da5e5042e70e077092a7d80c5e72c846b90100297a990a2f ### Container Override Fields -->
 
 <!-- translation-source-sha256: ebc0bbe8d8e2014e7059972042e4bc30016dcc3764faed0ea2e1e7639bdad8f5 ### `/dev/shm` Size -->
 
@@ -522,9 +537,9 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: eff371b0fb65c4ff21140a51c92e187284d66a31bf159ce7c23c8b83f580eed6 ### The three-layer order of docker run arguments -->
 
-<!-- translation-source-sha256: c030419fbac669d444e937e6a59a9ab381818dc1cdd03428c23a5d7f343f166c ### Disallowed Docker Arguments -->
+<!-- translation-source-sha256: c20a6e70966233279fff226affb72624a28c0dc208aea2b7dd81f5ddfdff2d6c ### Disallowed Docker Arguments -->
 
-<!-- translation-source-sha256: acbc9c6908e312c1b2a3b3c5106c95e4bf6b9511665a6bf1c5020647865f72d2 ### Items That Take Host Access -->
+<!-- translation-source-sha256: f059ac172dbdefb310fbc1b52e338f807bef018d573f61a34dab803b6aad085f ### Items That Take Host Access -->
 
 <!-- translation-source-sha256: 13ed96d4f837d2c998271123794b6045552ece0b226e2d96380f21679b47211e ### Environment Variables Vendor Runtimes Read -->
 

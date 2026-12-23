@@ -325,6 +325,7 @@ const (
 	ErrorBenchmarkChatRequired             = messages.ErrorBenchmarkChatRequired
 	ErrorBenchmarkLeaderNotRunning         = messages.ErrorBenchmarkLeaderNotRunning
 	ErrorBenchmarkInstanceOrigin           = messages.ErrorBenchmarkInstanceOrigin
+	ErrorBenchmarkNodeOriginNotAllowed     = messages.ErrorBenchmarkNodeOriginNotAllowed
 	ErrorBenchmarkPriorityClassGateway     = messages.ErrorBenchmarkPriorityClassGateway
 	ErrorBenchmarkExternalURLRequired      = "BENCHMARK_EXTERNAL_URL_REQUIRED"
 	ErrorBenchmarkServerActive             = "BENCHMARK_SERVER_ACTIVE"

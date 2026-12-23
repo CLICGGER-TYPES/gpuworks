@@ -62,7 +62,7 @@ func (c *createState) checkRequest() error {
 	if err != nil {
 		return invalid(err)
 	}
-	if err := c.s.CheckContainerHostAccess(overrides, nil); err != nil {
+	if err := c.s.CheckContainerHostAccess(c.caller.Tenant, overrides, nil); err != nil {
 		return err
 	}
 	c.pdReq, err = c.s.preparePDDeployRequest(c.req, "")

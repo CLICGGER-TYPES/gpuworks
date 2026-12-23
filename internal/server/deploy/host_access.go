@@ -27,6 +27,8 @@ type HostAccess struct {
 	// written and the protected directory it hits.
 	HostPath  string
 	Protected string
+	// Volume names a named volume item, which only TenantHostAccess lists.
+	Volume string
 	// EnvKey names an environment item. Owned: the key is the platform's
 	// own, refused whatever the setting says (decision 8, tier one).
 	EnvKey string
@@ -107,24 +109,28 @@ var safeSysctls = []string{
 
 // hostAccessValue answers whether the option at args[index], whose value is
 // value, takes host access, and the normalized value its key carries. Every
-// option of ADR 0129 decision 2 has a case, docker's and the ones only
+// option of ADR 0129 decision 2 has a case, docker's (--use-api-socket mounts
+// the node's API socket and registry credentials) and the ones only
 // nerdctl has (--pidfile, --rootfs, --init-binary, a binary:// log driver,
-// a json-file log-path); any other option is not host access.
+// a json-file log-path); any other option is not host access. The options the
+// Kubernetes runtime driver translates (--pid, --ipc, --cap-add, --device)
+// are read without the quotes around their value, as that driver reads them.
 func hostAccessValue(option, value string) (string, bool) {
+	unquoted := strings.Trim(value, `"'`)
 	switch option {
-	case "--privileged", "--rootfs":
+	case "--privileged", "--rootfs", "--use-api-socket":
 		return "", !strings.EqualFold(value, "false")
 	case "--pid":
-		return strings.ToLower(value), value != ""
+		return strings.ToLower(unquoted), value != ""
 	case "--ipc":
-		lower := strings.ToLower(value)
+		lower := strings.ToLower(unquoted)
 		return lower, lower == "host" || strings.HasPrefix(lower, "container:")
 	case "--uts", "--userns", "--cgroupns":
 		lower := strings.ToLower(value)
 		return lower, lower == "host"
 	case "--cap-add":
 		var refused []string
-		for _, capability := range strings.Split(value, ",") {
+		for _, capability := range strings.Split(unquoted, ",") {
 			name := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(capability)), "CAP_")
 			if name != "" && !slices.Contains(defaultCapabilities, name) {
 				refused = append(refused, name)
@@ -147,7 +153,9 @@ func hostAccessValue(option, value string) (string, bool) {
 	case "--log-opt":
 		key, _, _ := strings.Cut(value, "=")
 		return value, strings.EqualFold(strings.TrimSpace(key), "log-path")
-	case "--device", "--device-cgroup-rule", "--volumes-from", "--cgroup-parent", "--cidfile", "--label-file",
+	case "--device":
+		return unquoted, value != ""
+	case "--device-cgroup-rule", "--volumes-from", "--cgroup-parent", "--cidfile", "--label-file",
 		"--pidfile", "--init-binary":
 		return value, value != ""
 	case "--annotation", "--label":
@@ -191,32 +199,36 @@ func shortLabelValue(token string) (value string, inline, label bool) {
 }
 
 // DockerArgHostAccess lists the docker args of the closed set in ADR 0129
-// decision 2, in argument order. A value may follow "=", a space in the same
-// row, or be the next argument; --privileged and --rootfs are flags and only
-// read a value written in their own token. An annotation, or a label (which
-// nerdctl passes on as one), is in the set when its key asks for CDI
-// devices.
+// decision 2, in argument order. It judges the arguments the launch runs
+// (launchedDockerArgs); an item names the row its option is written in, and a
+// row with two such options is two items. --privileged, --rootfs and
+// --use-api-socket are flags and only read a value after "=". An annotation,
+// or a label (which nerdctl passes on as one), is in the set when its key
+// asks for CDI devices.
 func DockerArgHostAccess(args []string) []HostAccess {
 	var items []HostAccess
-	for index, arg := range args {
-		token := strings.TrimSpace(arg)
-		option := dockerOptionName(token)
-		value, inline := writtenOptionValue(token)
+	launched := launchedDockerArgs(args)
+	for index, arg := range launched {
+		option := dockerOptionName(arg.option())
+		value, next := launchedOptionValue(launched, index)
 		if option == "" {
-			var label bool
-			if value, inline, label = shortLabelValue(token); !label {
+			short, inline, label := shortLabelValue(arg.option())
+			if !label {
 				continue
 			}
 			option = "--label"
+			if inline {
+				value = short
+			}
 		}
-		if !inline && option != "--privileged" && option != "--rootfs" && index+1 < len(args) {
-			value = strings.TrimSpace(args[index+1])
+		if next && flagDockerOptions[option] {
+			value = ""
 		}
 		normalized, hostAccess := hostAccessValue(option, value)
 		if !hostAccess {
 			continue
 		}
-		items = append(items, HostAccess{Index: index, Arg: token, Option: option, key: option + "=" + normalized})
+		items = append(items, HostAccess{Index: arg.row, Arg: strings.TrimSpace(args[arg.row]), Option: option, key: option + "=" + normalized})
 	}
 	return items
 }
@@ -224,7 +236,7 @@ func DockerArgHostAccess(args []string) []HostAccess {
 // writtenOptionValue answers the value a token carries itself: everything
 // after the first "=" or space that follows the option name, so a row such as
 // "--security-opt no-new-privileges=true" reads as docker would read the two
-// arguments it is split into (splitDockerArgRows).
+// arguments it is split into (launchedDockerArgs).
 func writtenOptionValue(token string) (string, bool) {
 	at := strings.IndexAny(token, " =")
 	if at < 0 {

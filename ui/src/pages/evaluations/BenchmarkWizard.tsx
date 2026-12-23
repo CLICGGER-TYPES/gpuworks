@@ -182,7 +182,7 @@ export default function BenchmarkWizard({ open, meta, deployments, nodes, onSear
 			// Runs never store "auto" — the server resolves it at creation — but a
 			// legacy row that does falls back to the server origin, the only
 			// behavior "auto" has there anyway.
-			load_origin: source?.load_origin && source.load_origin !== "auto" ? source.load_origin : "server",
+			load_origin: !meta.server_origin_only && source?.load_origin && source.load_origin !== "auto" ? source.load_origin : "server",
 			priority_class: source?.priority_class || DEFAULT_CLASS,
 			num_gpus: source?.num_gpus || undefined,
 			dataset: initialDataset,
@@ -294,6 +294,7 @@ export default function BenchmarkWizard({ open, meta, deployments, nodes, onSear
 		// which is also the only end-to-end path for multi-instance and PD
 		// deployments. A node is chosen to measure one of its instances directly.
 		const options: Array<{ value: string; label: string; disabled?: boolean }> = [{ value: "server", label: "Server" }];
+		if (meta.server_origin_only) return options;
 		// The target's own node and the chosen origin lead, whether or not the
 		// current search page holds them.
 		const pinned = [...targetNodeUUIDs, loadOrigin].map((uuid) => (uuid ? knownNodes.get(uuid) : undefined)).filter((node): node is Node => !!node);
@@ -304,7 +305,7 @@ export default function BenchmarkWizard({ open, meta, deployments, nodes, onSear
 			options.push({ value: node.uuid, label: `${t(targetNodeUUIDs.includes(node.uuid) ? "wizard.targetNode" : "wizard.computeNode")} · ${node.name || node.hostname || node.uuid}`, disabled: !node.caps?.includes("bench") });
 		}
 		return options;
-	}, [nodes, knownNodes, targetNodeUUIDs, targetKind, loadOrigin, t]);
+	}, [nodes, knownNodes, targetNodeUUIDs, targetKind, loadOrigin, meta.server_origin_only, t]);
 
 	useEffect(() => {
 		if (!open || targetKind !== "instance" || originLoading || (!originError && (!deploymentDetail || deploymentDetail.id !== deploymentID))) return;
