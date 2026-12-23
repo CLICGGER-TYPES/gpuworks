@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -13,29 +14,49 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// The lifecycle must drain normal cancellation through catalog-style wrappers
-// while preserving independent failures joined to the same cancellation.
+// The lifecycle must drain normal cancellation through catalog-style and
+// network-dial wrappers while preserving independent failures joined to the
+// same cancellation.
 func TestJoinedMaterialLifecycleCancellationErrorTree(t *testing.T) {
 	failure := errors.New("material directory cleanup failed")
+	canceledDial := func(ctx context.Context) error {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:1")
+		if conn != nil {
+			_ = conn.Close()
+			return errors.New("canceled dial unexpectedly succeeded")
+		}
+		if err == nil {
+			return errors.New("canceled dial returned nil error")
+		}
+		return err
+	}
 	for _, test := range []struct {
 		name        string
-		wrap        func(error) error
+		makeErr     func(context.Context) error
 		wantFailure bool
 		wantErr     error
 	}{
-		{name: "direct", wrap: func(err error) error { return err }},
-		{name: "wrapped", wrap: func(err error) error { return fmt.Errorf("read model asset: %w", err) }},
-		{name: "nested", wrap: func(err error) error {
-			return fmt.Errorf("install catalog: %w", fmt.Errorf("read model asset: %w", err))
+		{name: "direct", makeErr: func(ctx context.Context) error { return ctx.Err() }},
+		{name: "wrapped", makeErr: func(ctx context.Context) error {
+			return fmt.Errorf("read model asset: %w", ctx.Err())
 		}},
-		{name: "joined cancellation", wrap: func(err error) error {
-			return fmt.Errorf("close catalog: %w", errors.Join(err, fmt.Errorf("read model asset: %w", err)))
+		{name: "nested", makeErr: func(ctx context.Context) error {
+			return fmt.Errorf("install catalog: %w", fmt.Errorf("read model asset: %w", ctx.Err()))
 		}},
-		{name: "different cancellation", wantErr: context.DeadlineExceeded, wrap: func(error) error {
+		{name: "joined cancellation", makeErr: func(ctx context.Context) error {
+			return fmt.Errorf("close catalog: %w", errors.Join(ctx.Err(), fmt.Errorf("read model asset: %w", ctx.Err())))
+		}},
+		{name: "canceled dial", makeErr: func(ctx context.Context) error {
+			return fmt.Errorf("fetch material: %w", canceledDial(ctx))
+		}},
+		{name: "different cancellation", wantErr: context.DeadlineExceeded, makeErr: func(context.Context) error {
 			return fmt.Errorf("read model asset: %w", context.DeadlineExceeded)
 		}},
-		{name: "joined cleanup failure", wantFailure: true, wrap: func(err error) error {
-			return fmt.Errorf("install catalog: %w", errors.Join(err, fmt.Errorf("close directory: %w", failure)))
+		{name: "joined cleanup failure", wantFailure: true, makeErr: func(ctx context.Context) error {
+			return fmt.Errorf("install catalog: %w", errors.Join(ctx.Err(), fmt.Errorf("close directory: %w", failure)))
+		}},
+		{name: "canceled dial joined with cleanup failure", wantFailure: true, makeErr: func(ctx context.Context) error {
+			return fmt.Errorf("fetch material: %w", errors.Join(canceledDial(ctx), fmt.Errorf("close directory: %w", failure)))
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -43,7 +64,7 @@ func TestJoinedMaterialLifecycleCancellationErrorTree(t *testing.T) {
 			session := &classifiedJoinedSession{classify: func(ctx context.Context, _ *bus.Bus) (*store.Store, bool, error) {
 				close(entered)
 				<-ctx.Done()
-				return nil, false, test.wrap(ctx.Err())
+				return nil, false, test.makeErr(ctx)
 			}}
 			a := joinedClassificationApp(t, session)
 			t.Cleanup(func() {

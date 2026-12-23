@@ -24,5 +24,5 @@ func OnlyCancellation(err, cancellation error) bool {
 	if wrapped := errors.Unwrap(err); wrapped != nil {
 		return OnlyCancellation(wrapped, cancellation)
 	}
-	return err == cancellation
+	return errors.Is(err, cancellation)
 }
