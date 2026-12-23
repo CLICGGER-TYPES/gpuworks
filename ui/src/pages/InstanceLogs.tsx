@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../api";
 import TimeRangePicker, { type TimeRangeValue } from "../components/TimeRangePicker";
 import { Button } from "../components/ui/button";
+import { Switch } from "../components/ui/switch";
 import { PortalContainerProvider, usePortalContainer } from "../lib/portal-container-context";
 import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { Checkbox } from "./DeploymentControls";
@@ -11,41 +12,56 @@ import { StartupLogExportButton, StartupLogExportStatus } from "./StartupLogExpo
 import type { useInstanceEvents } from "./useInstanceEvents";
 import type { StartupLogExport } from "./useStartupLogExport";
 
-/** An instance's log with its controls, which can fill the screen. */
+// Wrapping is a per-browser preference, like the collapsed menu, so that it holds
+// for the next instance too.
+const wrapLogsKey = "gpuworks.wrapLogs";
+
+function readWrapLogs() {
+  try {
+    return localStorage.getItem(wrapLogsKey) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function writeWrapLogs(wrap: boolean) {
+  try {
+    localStorage.setItem(wrapLogsKey, wrap ? "1" : "0");
+  } catch {
+    // Storage blocked: the choice lasts until another instance is opened.
+  }
+}
+
+/** An instance's log with its controls, which can fill the page. */
 export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExport }: {
   inst: Instance; live: boolean; timeline: ReturnType<typeof useInstanceEvents>; runtimeLine?: string; logExport?: StartupLogExport;
 }) {
   const { t } = useTranslation("deployments");
   const [follow, setFollow] = useState(true);
-  const [wrap, setWrap] = useState(true);
+  const [wrap, setWrap] = useState(readWrapLogs);
   const [range, setRange] = useState<TimeRangeValue>(null);
   const section = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState<HTMLElement | null>(null);
   const outerPortal = usePortalContainer();
-  useEffect(() => {
-    const changed = () => setFullscreen(document.fullscreenElement === section.current ? section.current : null);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
+  // The section itself is shown above the page, as a popover, so the stream
+  // stays connected and the log keeps its place. The desktop is left alone.
+  useLayoutEffect(() => { fullscreen?.showPopover(); }, [fullscreen]);
   // Escape leaves full screen and nothing else: the drawer the log is in, which
-  // also closes on it, stays open.
+  // also closes on it, stays open. An open menu closes first.
   useEffect(() => {
     if (!fullscreen) return;
     const leave = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || fullscreen.querySelector('[role="combobox"][aria-expanded="true"]')) return;
       event.stopPropagation();
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      setFullscreen(null);
     };
     document.addEventListener("keydown", leave, true);
     return () => document.removeEventListener("keydown", leave, true);
   }, [fullscreen]);
-  // The section itself goes full screen, so the stream stays connected and
-  // the log keeps its place. A refusal leaves the page as it is.
-  const toggleFullscreen = () => (fullscreen ? document.exitFullscreen() : section.current!.requestFullscreen()).catch(() => {});
   const ScreenIcon = fullscreen ? ConsoleIcon.exitFullscreen : ConsoleIcon.fullscreen;
   return (
     <PortalContainerProvider value={fullscreen ?? outerPortal}>
-      <section ref={section} className="deployment-logs" aria-label={t("instance.tab.logs")}>
+      <section ref={section} popover={fullscreen ? "manual" : undefined} className="deployment-logs" aria-label={t("instance.tab.logs")}>
         <header className="deployment-log-toolbar">
           <h4 className="deployment-section-title">{t("instance.tab.logs")}</h4>
           <div className="deployment-log-controls">
@@ -54,12 +70,11 @@ export default function InstanceLogs({ inst, live, timeline, runtimeLine, logExp
             <Checkbox checked={follow} onChange={(e) => setFollow(e.target.checked)}>
               {t("instance.followLogs")}
             </Checkbox>
-            <Checkbox checked={wrap} onChange={(e) => setWrap(e.target.checked)}>
-              {t("instance.wrapLogs")}
-            </Checkbox>
+            <Switch className="p-0" label={t("instance.wrapLogs")} checked={wrap}
+              onCheckedChange={(on) => { setWrap(on); writeWrapLogs(on); }} />
             {logExport && <StartupLogExportButton logExport={logExport} />}
-            {document.fullscreenEnabled && (
-              <Button size="sm" variant="ghost" iconOnly onClick={() => void toggleFullscreen()}
+            {"showPopover" in HTMLElement.prototype && (
+              <Button size="sm" variant="ghost" iconOnly onClick={() => setFullscreen(fullscreen ? null : section.current)}
                 aria-label={t(fullscreen ? "instance.exitFullscreen" : "instance.fullscreen")}
                 title={t(fullscreen ? "instance.exitFullscreen" : "instance.fullscreen")}>
                 <ScreenIcon size={16} />

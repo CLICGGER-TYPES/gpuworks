@@ -11,6 +11,8 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http:
 for (const name of ["window", "document", "navigator", "HTMLElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot"] as const) {
   Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
 }
+const useStorage = (get: () => Storage) => Object.defineProperty(globalThis, "localStorage", { get, configurable: true });
+useStorage(() => dom.window.localStorage);
 Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
 Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
@@ -193,15 +195,40 @@ test("changing metric groups preserves the independent log controls", async () =
 
 });
 
-test("long lines wrap until the reader turns it off", () => {
-  api.instanceEvents = async () => cursorPage([]);
-  const { container } = render(<I18nextProvider i18n={i18n}><InstanceLogs inst={{ uuid: "inst-1" } as never} live={false} timeline={{ events: [], error: false, hasMore: false, reload: () => {} }} /></I18nextProvider>);
-  const log = container.querySelector("pre")!;
-  assert.ok(log.hasAttribute("data-wrap"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Wrap lines", checked: true }));
-  assert.ok(screen.getByRole("checkbox", { name: "Wrap lines", checked: false }));
-  assert.ok(!log.hasAttribute("data-wrap"));
-  assert.ok(container.querySelector("pre") === log, "the log keeps its element");
+const showLogs = (uuid: string) => render(<I18nextProvider i18n={i18n}><InstanceLogs inst={{ uuid } as never} live={false} timeline={{ events: [], error: false, hasMore: false, reload: () => {} }} /></I18nextProvider>);
+const wraps = () => document.querySelector("pre")!.hasAttribute("data-wrap");
+const wrapSwitch = (checked: boolean) => screen.getByRole("switch", { name: "Wrap lines", checked });
+
+test("long lines wrap until the reader turns it off, for the next instance too", () => {
+  const first = showLogs("inst-1");
+  const log = first.container.querySelector("pre")!;
+  assert.ok(wraps());
+  fireEvent.click(wrapSwitch(true));
+  assert.ok(wrapSwitch(false));
+  assert.ok(!wraps());
+  assert.ok(first.container.querySelector("pre") === log, "the log keeps its element");
+  first.unmount();
+
+  const second = showLogs("inst-2");
+  assert.ok(!wraps(), "the choice holds for another instance");
+  fireEvent.click(wrapSwitch(false));
+  assert.ok(wraps());
+  second.unmount();
+  showLogs("inst-1");
+  assert.ok(wrapSwitch(true));
+});
+
+test("the wrap switch works in a browser that blocks storage", () => {
+  useStorage(() => { throw new Error("blocked"); });
+  try {
+    showLogs("inst-1");
+    assert.ok(wraps());
+    fireEvent.click(wrapSwitch(true));
+    assert.ok(wrapSwitch(false));
+    assert.ok(!wraps());
+  } finally {
+    useStorage(() => dom.window.localStorage);
+  }
 });
 
 test("progress notifications do not refetch the instance event history; milestones do", async () => {

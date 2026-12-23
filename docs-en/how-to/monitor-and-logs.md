@@ -172,8 +172,8 @@ Open instance details on the deployments page. Events (state changes, scheduling
 
 The top right of the log adjusts how it is shown and exports it:
 
-- **Wrap lines**: on by default. A long line folds into rows, indented from the second one. Clear it for output aligned in columns, such as an `nvidia-smi` table, and the log scrolls sideways instead. Only the display changes: what you copy or export stays the same.
-- **Full screen**: the log fills the screen, which makes a long stack trace easier to read; a live log is not interrupted, and Esc returns to the place you were reading.
+- **Wrap lines**: on by default. A long line folds into rows, indented from the second one. Turn it off for output aligned in columns, such as an `nvidia-smi` table, and the log scrolls sideways instead; the browser remembers the choice. Only the display changes: what you copy or export stays the same.
+- **Full screen**: the log fills the browser page, which makes a long stack trace easier to read; a live log is not interrupted, and Esc returns to the place you were reading.
 - **Export logs** (administrators): collects the logs and records of the whole deployment and downloads them when ready. They cover the startup until it succeeds, then the last hour. A deployment without instances can be exported too. For what the archive holds and how to read it, see [Instance Startup Failure](troubleshooting.md#实例启动失败反复重启或-oom).
 
 ## 4. Search on the Logs Page
@@ -267,7 +267,7 @@ For startup methods without automatic injection, reasons multi-GPU logs may stil
 
 <!-- translation-source-sha256: 7d5e2242c0ef91ec54ea427f20d7ba12e20e07cfaa81e7b560b10e8211a2476e ### Missing Requests or Data -->
 
-<!-- translation-source-sha256: 8f157f14603850f04b023b6879fba709342c7d12900d9c8e689be6f6b64f7932 ## 3. View Instance Events and Live Logs -->
+<!-- translation-source-sha256: 8c0739983f4f0e38a459201cd45151e8fb3ba9113ac03213bc197d9a436144d9 ## 3. View Instance Events and Live Logs -->
 
 <!-- translation-source-sha256: d14a1e56807746052a36ac5a0657ad59d647974acb85f756dce8aa2eafc104a1 ## 4. Search on the Logs Page -->
 

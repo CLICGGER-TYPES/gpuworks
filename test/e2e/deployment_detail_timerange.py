@@ -157,7 +157,7 @@ def check_narrow_detail(page: Page, capture) -> None:
             assert log.evaluate("e => e.scrollWidth <= e.clientWidth"), "Long log lines must wrap"
             logs.scroll_into_view_if_needed()
             capture("narrow-instance-log-wrapped")
-            logs.get_by_role("checkbox", name="Wrap lines", exact=True).uncheck()
+            logs.get_by_role("switch", name="Wrap lines", exact=True).uncheck()
             expect(log).to_have_css("white-space", "pre")
             expect(log).to_have_css("overflow-x", "auto")
             if log.evaluate("e => e.scrollWidth > e.clientWidth"):

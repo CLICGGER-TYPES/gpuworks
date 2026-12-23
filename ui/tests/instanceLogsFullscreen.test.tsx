@@ -1,20 +1,21 @@
-// The instance log fills the screen in place: its stream stays connected and
-// what the toolbar opens is inside the element on screen.
+// The instance log fills the browser page in place: its stream stays connected
+// and what the toolbar opens is inside the element that fills it.
 import { afterEach } from "node:test";
 import { assert, test, screen, waitFor, within, fireEvent, listPage, locale, stub, deployment, openDetail, drawer, dom, selectInstance } from "./helpers/deploymentLifecycle.tsx";
 
-let onScreen: Element | null = null;
-const changed = () => document.dispatchEvent(new dom.window.Event("fullscreenchange"));
-function supportFullscreen(enabled: boolean, refuse = false) {
-  Object.defineProperty(document, "fullscreenEnabled", { configurable: true, value: enabled });
-  Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => onScreen });
-  Object.defineProperty(document, "exitFullscreen", { configurable: true, value: async () => { onScreen = null; changed(); } });
-  Object.defineProperty(dom.window.HTMLElement.prototype, "requestFullscreen", { configurable: true, value: async function (this: Element) {
-    if (refuse) throw new TypeError("not allowed");
-    onScreen = this; changed();
+// A popover is shown until it is hidden or its attribute is taken away.
+let shown: HTMLElement | null = null;
+const filling = () => (shown?.isConnected && shown.hasAttribute("popover") ? shown : null);
+function supportPopovers(supported: boolean) {
+  const prototype = dom.window.HTMLElement.prototype as Partial<HTMLElement>;
+  if (!supported) { delete prototype.showPopover; return; }
+  Object.defineProperty(prototype, "showPopover", { configurable: true, value: function (this: HTMLElement) {
+    assert.equal(this.getAttribute("popover"), "manual", "only a manual popover ignores clicks beside it");
+    shown = this;
+    this.style.display = "block"; // jsdom's stylesheet hides a popover, shown or not
   } });
 }
-afterEach(() => { onScreen = null; });
+afterEach(() => { shown = null; });
 
 const resized = new Map<Element, () => void>();
 Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class {
@@ -33,31 +34,37 @@ async function openLogs() {
 }
 
 test("the log enters and leaves full screen without being replaced", async () => {
-  supportFullscreen(true);
+  supportPopovers(true);
   const logs = await openLogs();
   const stream = logs.querySelector("pre");
   fireEvent.click(screen.getByRole("button", { name: locale.instance.fullscreen }));
   const exit = await screen.findByRole("button", { name: locale.instance.exitFullscreen });
-  assert.ok(onScreen === logs, "the log section is what fills the screen");
+  assert.ok(filling() === logs, "the log section is what fills the page");
   assert.ok(logs.querySelector("pre") === stream, "the stream keeps its element");
 
   fireEvent.click(within(logs).getByRole("combobox", { name: locale.timeRange.ariaLabel }));
   const option = await screen.findByRole("option", { name: locale.timeRange.custom });
-  assert.ok(logs.contains(option), "the range options open inside the element on screen");
+  assert.ok(logs.contains(option), "the range options open inside the element that fills the page");
 
   fireEvent.click(exit);
   await screen.findByRole("button", { name: locale.instance.fullscreen });
+  assert.ok(filling() === null, "nothing fills the page");
   assert.ok(document.querySelector(".deployment-logs pre") === stream, "leaving keeps it too");
 });
 
-test("Escape leaves full screen and keeps the drawer open", async () => {
-  supportFullscreen(true);
-  await openLogs();
+test("Escape closes an open menu, then full screen, then the drawer", async () => {
+  supportPopovers(true);
+  const logs = await openLogs();
   fireEvent.click(screen.getByRole("button", { name: locale.instance.fullscreen }));
   await screen.findByRole("button", { name: locale.instance.exitFullscreen });
+  fireEvent.click(within(logs).getByRole("combobox", { name: locale.timeRange.ariaLabel }));
+  fireEvent.keyDown(await screen.findByRole("option", { name: locale.timeRange.custom }), { key: "Escape" });
+  await waitFor(() => assert.ok(screen.queryByRole("listbox") === null, "the menu closes"));
+  assert.ok(filling() === logs, "the log still fills the page");
+
   fireEvent.keyDown(drawer(), { key: "Escape" });
   await screen.findByRole("button", { name: locale.instance.fullscreen });
-  assert.ok(onScreen === null, "nothing fills the screen");
+  assert.ok(filling() === null, "nothing fills the page");
   assert.ok(drawer(), "the drawer is still open");
   // Out of full screen the key closes the drawer, as before.
   fireEvent.keyDown(drawer(), { key: "Escape" });
@@ -65,7 +72,6 @@ test("Escape leaves full screen and keeps the drawer open", async () => {
 });
 
 test("a change of height keeps the end of the log in view, or the place being read", async () => {
-  supportFullscreen(true);
   const pre = (await openLogs()).querySelector("pre")!;
   let height = 744;
   Object.defineProperty(pre, "clientHeight", { configurable: true, get: () => height });
@@ -82,16 +88,8 @@ test("a change of height keeps the end of the log in view, or the place being re
   assert.equal(pre.scrollTop, 600);
 });
 
-test("a refused request leaves the page as it is", async () => {
-  supportFullscreen(true, true);
-  await openLogs();
-  fireEvent.click(screen.getByRole("button", { name: locale.instance.fullscreen }));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(screen.getByRole("button", { name: locale.instance.fullscreen }));
-});
-
-test("a browser without full screen shows no button", async () => {
-  supportFullscreen(false);
+test("a browser without popovers shows no button", async () => {
+  supportPopovers(false);
   await openLogs();
   assert.ok(screen.queryByRole("button", { name: locale.instance.fullscreen }) === null, "no full screen button");
 });
