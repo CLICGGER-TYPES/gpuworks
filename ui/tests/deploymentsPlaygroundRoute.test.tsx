@@ -488,12 +488,14 @@ test("a deployment the server lets nobody clone offers neither clone, and says w
     const button = await scope.findByRole("button", { name: i18n.t(more) });
     if (more === "page.more") await user.click(button);
     else { button.focus(); await user.keyboard("{ArrowDown}"); }
+    // The list's menu puts the icon's own name before the label.
+    const menuItem = (key: string) => screen.findByRole("menuitem", { name: (name) => name.endsWith(i18n.t(key)) });
     for (const action of ["page.clone", "page.cloneModify"]) {
-      const item = await screen.findByRole("menuitem", { name: i18n.t(action) });
+      const item = await menuItem(action);
       assert.equal(item.getAttribute("aria-disabled"), "true", `${entry}: ${action}`);
       assert.equal(item.getAttribute("title"), reason, `${entry}: ${action} says why`);
     }
-    assert.notEqual((await screen.findByRole("menuitem", { name: i18n.t("page.edit") })).getAttribute("aria-disabled"), "true");
+    assert.notEqual((await menuItem("page.edit")).getAttribute("aria-disabled"), "true");
     view.unmount();
   }
 });
