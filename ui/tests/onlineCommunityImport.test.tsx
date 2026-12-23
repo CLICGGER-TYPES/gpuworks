@@ -203,13 +203,13 @@ test("only online administrators get the link option and the offline choice does
   assert.ok(await screen.findByRole("menuitem", { name: "导入离线包" }));
   assert.ok(screen.getByRole("menuitem", { name: "导入本地模板" }));
   assert.equal(screen.queryByRole("menuitem", { name: "从市场链接导入" }), null);
-  assert.equal(screen.queryByRole("menuitem", { name: "在线模板" }), null);
+  assert.ok(screen.getByRole("menuitem", { name: "在线模板" }), "the release channels do not depend on the marketplace");
   cleanup();
   const user = mount(imported);
   await user.click(screen.getByRole("button", { name: "导入模板" }));
   assert.ok(await screen.findByRole("menuitem", { name: "从市场链接导入" }));
   assert.ok(screen.getByRole("menuitem", { name: "导入本地模板" }));
-  assert.equal(screen.queryByRole("menuitem", { name: "在线模板" }), null);
+  assert.ok(screen.getByRole("menuitem", { name: "在线模板" }));
   await user.click(await screen.findByRole("menuitem", { name: "导入离线包" }));
   await screen.findByLabelText("签名文件");
   assert.equal(resolve.mock.callCount(), 0);

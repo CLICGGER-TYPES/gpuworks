@@ -51,6 +51,8 @@ const original = {
   inferenceTemplateChips: api.inferenceTemplateChips,
   detectedInferenceTemplateChips: api.detectedInferenceTemplateChips,
   importInferenceTemplates: api.importInferenceTemplates,
+  templateChannels: api.templateChannels,
+  onlineTemplates: api.onlineTemplates,
   cloneInferenceTemplate: api.cloneInferenceTemplate,
   deleteInferenceTemplate: api.deleteInferenceTemplate,
   deleteInferenceTemplateSpec: api.deleteInferenceTemplateSpec,
@@ -703,8 +705,13 @@ test("template import accepts a catalog package next to YAML and sends it as gzi
   assert.ok((await screen.findAllByText("Templates imported")).length > 0);
   await user.click(button);
   assert.ok(await screen.findByRole("menuitem", { name: "Import local template" }));
-  assert.equal(screen.queryByRole("menuitem", { name: "Online templates" }), null);
   assert.equal(screen.getAllByRole("menuitem", { name: "Import offline package" }).length, 1);
+  api.templateChannels = (async () => ({ default_channel: "release", channels: ["release", "nightly"] })) as never;
+  api.onlineTemplates = (async () => new Promise(() => {})) as never;
+  await user.click(screen.getByRole("menuitem", { name: "Online templates" }));
+  const picker = await screen.findByRole("dialog", { name: "Online templates" });
+  await user.click(within(picker).getByRole("button", { name: "Close" }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Online templates" }), null));
 
   const requests: Array<{ url: string; type: string | null }> = [];
   const originalFetch = globalThis.fetch;

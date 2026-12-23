@@ -17,6 +17,7 @@ import { Notice } from "../ui-kit/Notice";
 import { LibraryTable, libraryModels, type LibraryModel } from "./inferenceTemplates/LibraryTable";
 import { CommunityImportMenu, LinkDialog } from "./inferenceTemplates/CommunityImportMenu";
 import { catalogView, modelsForView, templateView, type TemplateView } from "./inferenceTemplates/communityLinks";
+import OnlineTemplatePicker from "./inferenceTemplates/OnlineTemplatePicker";
 import TemplateMarket from "./inferenceTemplates/TemplateMarket";
 import { useSessionUser } from "../components/sessionUser";
 import { Tabs, TabsList, TabItem, TabPanel } from "../components/ui/tabs";
@@ -80,6 +81,7 @@ export default function InferenceTemplatesPage() {
   const previous = useRef<Partial<Record<TemplateView, string>>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const [showLink, setShowLink] = useState(false);
+  const [showOnline, setShowOnline] = useState(false);
   const [addingChip, setAddingChip] = useState(false);
   const [importWarnings, setImportWarnings] = useState<InferenceTemplateIssue[]>([]);
   const [generation, setGeneration] = useState(0);
@@ -133,6 +135,7 @@ export default function InferenceTemplatesPage() {
           <MenuItem index={0} label={t("views.custom")} title={t("flat.importHint")} onSelect={() => fileRef.current?.click()} />
           <MenuItem index={1} label={t("views.file")} onSelect={() => navigate("/community/import")} />
           {online && <MenuItem index={2} label={t("importLink.title")} onSelect={() => setShowLink(true)} />}
+          <MenuItem index={online ? 3 : 2} label={t("online.browse")} onSelect={() => setShowOnline(true)} />
         </DropdownContent>
       </DropdownMenu>}
     </> : admin && <CommunityImportMenu allowLinks={online} key={[session?.tenant?.id, session?.id, view].join("|")} />}
@@ -156,6 +159,7 @@ export default function InferenceTemplatesPage() {
         <TemplateMarket compact={compact} addingChip={addingChip} setAddingChip={setAddingChip} />}
     </TabPanel>
     {showLink && admin && online && <LinkDialog onClose={() => setShowLink(false)} />}
+    {showOnline && admin && <OnlineTemplatePicker onClose={() => setShowOnline(false)} onImported={() => setGeneration(value => value + 1)} />}
   </Tabs>;
 }
 
