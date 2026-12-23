@@ -41,6 +41,8 @@ export interface Network {
   interface: string;
   /** The management network: read-only, listed as id 0. */
   builtin: boolean;
+  /** Management only: roles carried on at least one node. Older servers omit this. */
+  carried_roles?: NetworkRole[];
   attachments: NetworkAttachment[];
   resolved_node_count: number;
   warning_node_count: number;

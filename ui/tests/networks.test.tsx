@@ -472,6 +472,22 @@ test("an RDMA network is created with nothing filled in", async () => {
   assert.deepEqual(bodies[0], { name: "weiw1", description: "", roles: ["compute"], type: "host_rdma", cidr: "", interface: "" });
 });
 
+test("network type choices expose every label and support keyboard selection", async () => {
+  const types = ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"] as const;
+  stub("networks", async () => ({ items: [], roles: ["compute"], types: [...types], type_roles: typeRoles }));
+  const user = userEvent.setup();
+  renderAt("/networks", <NetworksPage />);
+  await user.click(await screen.findByRole("button", { name: n.actions.create }));
+  const dialog = within(await modalDialog());
+  const group = dialog.getByRole("radiogroup", { name: n.form.type });
+  const choices = within(group).getAllByRole("radio");
+  assert.deepEqual(choices.map(choice => choice.textContent), types.map(type => n.type[type]));
+  choices[0].focus();
+  await user.keyboard("{End}");
+  assert.equal(choices.at(-1)?.getAttribute("aria-checked"), "true");
+  assert.equal(document.activeElement === choices.at(-1), true, "focus follows the selected type");
+});
+
 for (const networkType of ["accelerator_rdma", "accelerator_hccs", "accelerator_ub"] as const) {
   test(`an accelerator network carries compute traffic only and asks for a bootstrap subnet at most (${networkType})`, async () => {
     const bodies: unknown[] = [];
@@ -552,7 +568,9 @@ for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
     assert.equal(within(cards).getByRole("img", { name: n.rail.gap.inactive }).style.color, "var(--warning)");
     assert.equal(within(row).queryByText(fabric, { exact: true }), null, "the field label already names the fabric");
     assert.ok(screen.getByText(`${n.node.card.name} · npu3`));
-    await user.click(within(row).getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu3" }) }));
+    const remove = within(row).getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu3" }) });
+    assert.equal(remove.textContent, i18n.t("common:actions.remove"), "show the action beside the card");
+    await user.click(remove);
     assert.ok(await screen.findByText(i18n.t("networks:rail.removeCardTitle", { hca: "npu3" })));
     await user.click(screen.getByRole("button", { name: n.actions.cancel }));
     await user.click(within(row).getByRole("button", { name: new RegExp(n.rail.addCard) }));
@@ -568,6 +586,27 @@ for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
     assert.deepEqual((calls[0] as [number, { op: string; hca: string }])[1].hca, "npu4");
   });
 }
+
+test("UB cards have visible remove actions and cancelling leaves the network unchanged", async () => {
+  // TestUBNetworkAttachmentAndTP in internal/server/api/network_ub_test.go resolves UB cards without IPs.
+  const hcas = ["npu0", "npu1"].map(name => ({ name, link_layer: "ub", ip: "", netdev: "", state: "UP", speed_gbps: 400 }));
+  const node = { ...detailFixture.nodes[0], link_layer: "ub", hcas, warnings: [] };
+  const network = { ...detailFixture, type: "accelerator_ub", nodes: [node], resolved_node_count: 1 };
+  stub("network", async () => network);
+  let writes = 0;
+  stub("editNetworkHCAs", async () => { writes++; return network; });
+  const user = userEvent.setup();
+  renderAt("/networks/1", <NetworkDetailPage />, "/networks/:id");
+  await expandNodeRows();
+  for (const { name } of hcas) {
+    const action = screen.getByRole("button", { name: i18n.t("networks:rail.remove", { hca: name }) });
+    assert.equal(action.textContent, i18n.t("common:actions.remove"));
+  }
+  await user.click(screen.getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu1" }) }));
+  await screen.findByText(i18n.t("networks:rail.removeCardTitle", { hca: "npu1" }));
+  await user.click(screen.getByRole("button", { name: n.actions.cancel }));
+  assert.equal(writes, 0);
+});
 
 test("network detail lists each node's bootstrap and HCAs with their IPs", async () => {
   stub("network", async () => detailFixture);

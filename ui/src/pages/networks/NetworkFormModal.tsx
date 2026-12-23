@@ -1,6 +1,6 @@
 import { Checkbox } from "../../components/ui/checkbox";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../../components/ui/accordion";
-import { Segmented } from "../../ui-kit/Segmented";
+import { RadioGroup, RadioItem } from "../../components/ui/radio-group";
 import { useForm } from "react-hook-form";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../../components/ui/dialog";
 import { Button } from "../../components/ui/button";
@@ -80,7 +80,14 @@ export default function NetworkFormModal({
             {roleOptions.map(role => <label key={role} className="inline-flex items-center gap-2 text-body"><Checkbox aria-label={t(`role.${role}`)} checked={(field.value ?? []).includes(role)} disabled={!allowed(type, role)}
               onCheckedChange={checked => field.onChange(checked ? [...(field.value ?? []), role] : (field.value ?? []).filter(value => value !== role))} /><span>{t(`role.${role}`)}</span>{!allowed(type, role) && <span tabIndex={0} aria-label={`${t(`role.${role}`)}: ${t("form.roleNotOnType")}`}><HelpTip content={t("form.roleNotOnType")} /></span>}</label>)}
           </div>}</FormField>
-          <FormField control={form.control} name="type" label={t("form.type")} description={<span className="inline-flex items-center gap-1">{t("form.typeHint")}<HelpTip content={t("form.typeHelp")} /></span>}>{field => <Segmented label={t("form.type")} value={field.value} onChange={field.onChange} options={typeOptions.map(value => ({ value, label: t(`type.${value}`, { defaultValue: value }) }))} />}</FormField>
+          <FormField control={form.control} name="type" label={t("form.type")} description={<span className="inline-flex items-center gap-1">{t("form.typeHint")}<HelpTip content={t("form.typeHelp")} /></span>}>{field => (
+            <RadioGroup aria-label={t("form.type")} aria-describedby={field["aria-describedby"]} value={field.value} onValueChange={field.onChange}
+              className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))]">
+              {typeOptions.map((value, index) => (
+                <RadioItem key={value} index={index} value={value} label={t(`type.${value}`, { defaultValue: value })} />
+              ))}
+            </RadioGroup>
+          )}</FormField>
           {railsType ? <>
             <Notice title={t(acceleratorType ? "form.acceleratorInferred" : "form.rdmaInferred")} />
             <Accordion type="single" collapsible defaultValue={network?.cidr ? "advanced" : undefined}><AccordionItem value="advanced">

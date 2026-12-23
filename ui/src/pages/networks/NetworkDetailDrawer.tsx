@@ -126,7 +126,7 @@ function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged
       open={open}
       onClose={onClose}
       title={name}
-      subtitle={<span className="inline-flex flex-wrap gap-1"><RoleTags roles={current.roles} /><TypeTag type={current.type} /></span>}
+      subtitle={<span className="inline-flex flex-wrap gap-1"><RoleTags roles={current.carried_roles ?? current.roles} /><TypeTag type={current.type} /></span>}
       // The management network cannot be edited or deleted; what changes is
       // which roles it carries on each node (its node table).
       extra={
@@ -148,7 +148,7 @@ function OpenNetworkDetail({ id, open, tab: requested, onTab, onClose, onChanged
               {/* What the network is, point by point; what its switches do is said beside them (ManagementNodesTable). */}
               <Notice className="mb-4" title={t("management.intro.title")}><ul className="detail-points">{(["source", "fixed", "roles"] as const).map((key) => <li key={key}>{t(`management.intro.${key}`)}</li>)}</ul></Notice>
               <DetailSection title={t("detail.resolved", { count: current.nodes.length })}>
-                <ManagementNodesTable nodes={current.nodes} onChanged={load} />
+                <ManagementNodesTable nodes={current.nodes} onChanged={() => { load(); onChanged(); }} />
               </DetailSection>
             </>
           ) : (

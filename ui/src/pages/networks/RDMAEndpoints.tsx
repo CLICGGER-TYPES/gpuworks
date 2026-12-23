@@ -1,7 +1,7 @@
 import { Button as ActionButton } from "../../components/ui/button";
 import { useState } from "react";
 import { Button, Checkbox, Popconfirm, Select, Space, Tag, Tooltip, Typography, message } from "antd";
-import { CloseOutlined, ExclamationCircleFilled, PlusOutlined } from "@ant-design/icons";
+import { ExclamationCircleFilled, PlusOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import type { NetworkDetail, NetworkNode, NetworkRail, NetworkType, NodeNetworks } from "../../networkTypes";
@@ -53,7 +53,9 @@ export function RemoveHCAButton({ network, hca, nodeUUID, nodeName, onChanged, l
     >
       {label
         ? <Button size="small" danger>{label}</Button>
-        : <Button type="text" size="small" danger icon={<CloseOutlined />} aria-label={t("rail.remove", { hca })} />}
+        : <ActionButton variant="link" size="sm" aria-label={t("rail.remove", { hca })}>
+            {t("actions.remove", { ns: "common" })}
+          </ActionButton>}
     </Popconfirm>
   );
 }

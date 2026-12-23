@@ -286,6 +286,33 @@ test("network pair dialogs restore their trigger after Escape and Close without 
   }
 });
 
+test("management badges in the list and drawer follow successful changes, including no carried roles", async () => {
+  // TestManagementNetworkCarriedRoles covers these two list/detail states on the server.
+  let carries = true;
+  const item = () => ({ ...managementItem, resolved_node_count: 1, carried_roles: carries ? ["compute"] : [] });
+  stub("me", async () => ({ role: "admin" }) as never);
+  stub("networks", async () => ({ items: [item()], roles: managementItem.roles, types: ["host_ethernet"], type_roles: typeRoles }) as never);
+  stub("network", async () => ({
+    ...item(), role_options: managementItem.roles, type_options: ["host_ethernet"], test_supported: true, latest_test: null,
+    nodes: [{ ...mgmtNodes[0], roles: item().carried_roles, roles_off: carries ? ["storage_sync", "serving"] : managementItem.roles }],
+  }) as never);
+  stub("updateManagementRoles", async (_nodes, allow) => {
+    carries = allow.includes("compute");
+    return { updated: 1 };
+  });
+  wrap(<NetworksPage />, "/networks?network=0", "/networks");
+  await screen.findByRole("link", { name: "gpu-a" });
+  const badges = (label: string) => screen.queryAllByText(label, { selector: '[data-slot="badge-label"]' }).length;
+  await waitFor(() => assert.equal(badges(n.role.compute), 2));
+  assert.equal(badges(n.role.serving), 0);
+  for (const enabled of [false, true]) {
+    await waitFor(() => assert.equal(roleSwitch("gpu-a", "compute").hasAttribute("disabled"), false));
+    await userEvent.click(roleSwitch("gpu-a", "compute"));
+    await waitFor(() => assert.equal(badges(n.role.compute), enabled ? 2 : 0));
+    assert.equal(roleSwitch("gpu-a", "compute").getAttribute("aria-checked"), String(enabled));
+  }
+});
+
 test("an administrator flips one node's role in place", async () => {
   const loads = stubManagement("admin");
   const calls: unknown[][] = [];
