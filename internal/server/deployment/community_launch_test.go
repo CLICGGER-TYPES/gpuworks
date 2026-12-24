@@ -46,8 +46,8 @@ func highExposures(risks []officialspec.Exposure) []string {
 
 const testImage = "gpuworks/gpuworks-runner:test"
 
-// unplaced is a template without a placement resolver (resolverVariables).
-var unplaced = []map[string]any{nil}
+// unplaced is a template without a placement resolver.
+var unplaced = resolverReading{}
 
 func judged(t *testing.T, launch editedLaunch, snapshot deploy.CatalogSelection) judgedLaunch {
 	t.Helper()

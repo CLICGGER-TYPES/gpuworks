@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -145,9 +144,13 @@ func (r *evaluateState) judgedLaunches() ([]judgedLaunch, error) {
 	if err != nil {
 		return nil, err
 	}
+	var resolver resolverReading
+	if template.Placement != nil {
+		resolver = readResolver(template.Placement.Resolver)
+	}
 	out := make([]judgedLaunch, 0, len(r.out.launches))
 	for _, input := range r.out.launches {
-		out = append(out, judgedLaunch{template: template, input: input, mounted: mounted})
+		out = append(out, judgedLaunch{template: template, input: input, mounted: mounted, resolver: resolver})
 	}
 	return out, nil
 }
@@ -161,31 +164,29 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen, parts := map[string]bool{}, map[string]string{}
+	seen := map[string]bool{}
 	risks := []officialspec.Exposure{}
-	for _, launch := range launches {
-		own, err := launch.highRiskParts()
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(parts, own)
-	}
-	for _, launch := range launches {
-		found, err := launch.risks()
-		if err != nil {
-			return nil, err
-		}
-		elsewhere, err := launch.placedElsewhere(parts)
-		if err != nil {
-			return nil, err
-		}
-		found = append(found, elsewhere...)
+	add := func(found []officialspec.Exposure) {
 		for _, risk := range found {
 			if !seen[risk.ID] {
 				risks = append(risks, risk)
 				seen[risk.ID] = true
 			}
 		}
+	}
+	for _, launch := range launches {
+		found, err := launch.risks()
+		if err != nil {
+			return nil, err
+		}
+		add(found)
+	}
+	for _, launch := range launches {
+		found, err := launch.placedElsewhere(seen)
+		if err != nil {
+			return nil, err
+		}
+		add(found)
 	}
 	slices.SortFunc(risks, func(a, b officialspec.Exposure) int { return strings.Compare(a.ID, b.ID) })
 	return risks, nil

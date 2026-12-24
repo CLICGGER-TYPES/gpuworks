@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -10,226 +9,198 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
-// maxVariableSets bounds how many launches one template is judged as. A
-// resolver that combines more texts than that is judged as one whose texts
-// are not known.
-const maxVariableSets = 64
-
-// templateTexts are the texts of a template that can refer to variables.
-func templateTexts(args []string, env map[string]string, entrypoint, preStartArgv []string, preStartScript string) []string {
-	return slices.Concat(args, slices.Collect(maps.Values(env)), entrypoint, preStartArgv, []string{preStartScript})
+// resolverReading is what the source of a template's placement resolver says
+// about its variables. The cards of the next replica, or of an instance that
+// is placed again, are not known when a launch is judged, and nothing judges
+// it later, so a launch is not judged by the cards it was previewed with
+// alone. A request reads the source once for all its ranks.
+type resolverReading struct {
+	present bool
+	numbers bool     // no variable can hold a text (placement.NumbersOnly)
+	names   []string // the variables it can answer with
+	all     bool     // it has no others (placement.VariableNames)
 }
 
-// resolverVariables are the variables a launch can get from the template's
-// placement resolver on any node and cards, one set per answer that differs in
-// what the texts of the template and of the deployment's commands refer to.
-// The cards of the next replica, or of an instance that is placed again, are
-// not known when a launch is judged, and nothing judges it later. A number is
-// the planned one, else 1, because its size is no risk. A variable whose texts
-// are not known is left out, so the launch keeps the reference
-// (judgedLaunch.unresolvedParts). planned are the variables of a launch that
-// is judged already, whose own set is not repeated. Without a resolver there
-// is the one set nil.
-func resolverVariables(resolver string, planned map[string]any, template, commands []string) []map[string]any {
-	resolver = strings.TrimSpace(resolver)
-	if resolver == "" {
-		return []map[string]any{nil}
+func readResolver(source string) resolverReading {
+	if source = strings.TrimSpace(source); source == "" {
+		return resolverReading{}
 	}
-	answers, known := placement.Answers(resolver)
-	if !known {
-		return []map[string]any{{}}
-	}
-	// What the launch states is not the resolver's to answer.
-	stated := func(texts []string) []string {
-		var names []string
-		for _, name := range placement.References(texts...) {
-			if name = placement.Canonical(name); !placement.LaunchOwned(name) && !slices.Contains(names, name) {
-				names = append(names, name)
-			}
-		}
-		return names
-	}
-	required, names := stated(template), stated(slices.Concat(template, commands))
-	// A template does not start with an answer that leaves out a variable it
-	// refers to. In a command such a name is the shell's.
-	answers = slices.DeleteFunc(answers, func(answer map[string]placement.Values) bool {
-		return slices.ContainsFunc(required, func(name string) bool {
-			_, given := answer[name]
-			return !given && !placement.PlatformVariable(name)
-		})
-	})
-	sets, ok := expandAnswers(answers, names, planned, false)
-	if !ok {
-		sets, ok = expandAnswers(answers, names, planned, true)
-	}
-	if !ok {
-		return []map[string]any{{}} // too many answers: no value is known
-	}
-	if planned == nil {
-		return sets
-	}
-	return slices.DeleteFunc(sets, func(set map[string]any) bool {
-		return !slices.ContainsFunc(names, func(name string) bool {
-			// The plan leaves a count the resolver does not state to the launch.
-			own, held := planned[name]
-			return set[name] != own && (held || set[name] != int64(1) || !placement.PlatformVariable(name))
-		})
-	})
-}
-
-// expandAnswers is false when the answers make more than maxVariableSets;
-// with coarse a variable with several values that are not numbers is left out.
-func expandAnswers(answers []map[string]placement.Values, names []string, planned map[string]any, coarse bool) ([]map[string]any, bool) {
-	var out []map[string]any
-	for _, answer := range answers {
-		sets := []map[string]any{{}}
-		for _, name := range names {
-			values, given := answer[name]
-			if !given {
-				if !placement.PlatformVariable(name) {
-					continue
-				}
-				values = placement.Values{Known: []any{int64(1)}} // a count the platform fills in
-			}
-			choices := variableChoices(values, planned[name])
-			if values.Open || coarse && len(choices) > 1 {
-				continue
-			}
-			if len(sets)*len(choices) > maxVariableSets {
-				return nil, false
-			}
-			var next []map[string]any
-			for _, set := range sets {
-				for _, choice := range choices {
-					grown := maps.Clone(set)
-					grown[name] = choice
-					next = append(next, grown)
-				}
-			}
-			sets = next
-		}
-		for _, set := range sets {
-			if !slices.ContainsFunc(out, func(known map[string]any) bool { return maps.Equal(known, set) }) {
-				out = append(out, set)
-			}
-		}
-		if len(out) > maxVariableSets {
-			return nil, false
-		}
-	}
-	if len(out) == 0 {
-		out = []map[string]any{{}}
-	}
-	return out, true
-}
-
-// variableChoices are the values to judge for one variable: every text, and
-// one number for all of them. Zero counts only where there is no other number:
-// it is what turns a setting off.
-func variableChoices(values placement.Values, planned any) []any {
-	var out []any
-	for _, value := range values.Known {
-		number, ok := value.(int64)
-		if !ok {
-			out = append(out, value)
-			continue
-		}
-		if number == 0 && slices.Contains(values.Known, any(int64(1))) {
-			continue
-		}
-		if number != 0 && isNumber(planned) {
-			out = append(out, planned)
-			continue
-		}
-		out = append(out, number)
-	}
+	out := resolverReading{present: true, numbers: placement.NumbersOnly(source)}
+	out.names, out.all = placement.VariableNames(source)
 	return out
 }
 
-// isNumber reports whether a resolver's value is a number other than zero.
-func isNumber(value any) bool {
-	if text, ok := value.(string); ok {
-		number, zero := placement.ReadNumber(text)
-		return number && !zero
-	}
-	held := reflect.ValueOf(value)
-	return held.IsValid() && held.CanInt() && held.Int() != 0
+// states reports whether the resolver can give a reference to name its value
+// (placement.Lookup). The number of cards is the platform's whatever a
+// resolver answers (placement.RuntimeVariables).
+func (r resolverReading) states(name string) bool {
+	return !placement.LaunchOwned(name) && slices.ContainsFunc([]string{name, placement.Canonical(name)}, func(key string) bool {
+		return key != placement.VarGPUCount && (!r.all || slices.Contains(r.names, key))
+	})
 }
 
-// with is the launch with a set of variables, and its high risk parts. An
-// answer for other cards may not fit the number of the planned ones, and a
-// text may make no launch at all; it then counts as not known, because the
-// launch may still start on the cards it is for.
-func (l judgedLaunch) with(variables map[string]any) (judgedLaunch, map[string]string, error) {
-	numbers := maps.Clone(variables)
-	maps.DeleteFunc(numbers, func(_ string, value any) bool {
-		_, isText := value.(string)
-		return isText
-	})
+// sets are the variables a launch is judged with beside the planned ones. A
+// number is no text that could be a risk, but it can switch a setting on, so
+// every variable is 1, and then true; no combinations are judged. With a
+// resolver that can answer with a text the set is empty and the launch keeps
+// its references (judgedLaunch.openSettings). planned is nil for a launch
+// without a placement.
+func (r resolverReading) sets(planned map[string]any) []map[string]any {
+	if !r.present {
+		return []map[string]any{nil}
+	}
+	if !r.numbers {
+		return []map[string]any{{}}
+	}
+	ones := map[string]any{placement.VarGPUCount: int64(1), placement.VarTPSize: int64(1)}
+	maps.Copy(ones, planned)
+	switched := maps.Clone(ones)
+	for _, name := range r.names {
+		if !r.states(name) {
+			continue
+		}
+		ones[name], switched[name] = int64(1), true
+		if placement.Canonical(name) == placement.VarTPSize {
+			switched[name] = int64(1) // a launch needs a number here
+		}
+	}
+	return []map[string]any{ones, switched}
+}
+
+// with is the launch with a set of variables. The values may not fit the
+// number of the planned cards, or make no launch at all; the launch then keeps
+// its references, because it may still start on the cards they are for.
+func (l judgedLaunch) with(variables map[string]any) (judgedLaunch, error) {
+	l.input.AllowUnresolved, l.input.StoredLaunch = true, true
+	sets := []map[string]any{variables}
+	if len(variables) > 0 {
+		sets = append(sets, map[string]any{})
+	}
 	var err error
-	for _, set := range []map[string]any{variables, numbers} {
+	for _, set := range sets {
 		l.input.PlacementVariables = set
 		unplaced := l
 		unplaced.input.Params.AssignedGPUs, unplaced.input.Params.TensorParallel, unplaced.input.Params.PipelineParallel = 0, 0, 0
 		for _, launch := range []judgedLaunch{l, unplaced} {
-			parts, failed := launch.highRiskParts()
+			_, _, failed := launch.spec()
 			if failed == nil {
-				return launch, parts, nil
+				return launch, nil
 			}
 			if err == nil {
 				err = failed
 			}
 		}
 	}
-	return l, nil, err
+	return l, err
 }
 
-// placedElsewhere are the high risks the launch has on other cards than the
-// ones it was planned on: found are its own parts, which grow by the ones
-// returned.
-func (l judgedLaunch) placedElsewhere(found map[string]string) ([]officialspec.Exposure, error) {
-	if l.template.Placement == nil {
+// plannedVariables are the variables the launch was planned with, the counts
+// the platform fills in included. A judged launch keeps its references to the
+// other values of the platform (deploy.StatedLaunch).
+func (l judgedLaunch) plannedVariables() map[string]any {
+	out := map[string]any{
+		placement.VarGPUCount: int64(max(l.input.Params.AssignedGPUs, 1)),
+		placement.VarTPSize:   int64(max(l.input.Params.TensorParallel, 1)),
+	}
+	maps.Copy(out, l.input.PlacementVariables)
+	maps.DeleteFunc(out, func(name string, _ any) bool { return placement.LaunchOwned(name) })
+	return out
+}
+
+// placedElsewhere are the high risks the launch can have on other cards than
+// the planned ones. shown are the IDs of the risks that are listed already.
+func (l judgedLaunch) placedElsewhere(shown map[string]bool) ([]officialspec.Exposure, error) {
+	if !l.resolver.present {
 		return nil, nil
 	}
-	params := l.input.Params
-	sets := resolverVariables(l.template.Placement.Resolver, l.input.PlacementVariables,
-		templateTexts(params.TemplateArgs, params.TemplateEnv, l.input.Entrypoint, l.input.PreStartArgv, l.input.PreStartScript),
-		[]string{l.input.ContainerOverrides.CmdDisplay})
-	l.input.AllowUnresolved, l.input.StoredLaunch = true, true
+	planned := l.plannedVariables()
+	written, err := l.with(map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	open, err := written.openRisks(planned)
+	if err != nil || !l.resolver.numbers {
+		return open, err
+	}
+	references, err := written.risks()
+	if err != nil {
+		return nil, err
+	}
+	shown = maps.Clone(shown)
+	earlier := []map[string]any{planned}
 	var out []officialspec.Exposure
-	for _, set := range sets {
-		if set == nil {
-			continue
-		}
-		launch, parts, err := l.with(set)
+	for _, set := range l.resolver.sets(planned) {
+		launch, err := l.with(set)
 		if err != nil {
 			return nil, err
 		}
-		added := map[string]bool{}
-		for part, field := range parts {
-			if _, ok := found[part]; ok {
-				continue
-			}
-			found[part] = field
-			if text, ok := strings.CutPrefix(part, unresolvedPart(field, "")); ok {
-				out = append(out, officialspec.UnresolvedRisk(field, text))
-				continue
-			}
-			code, _, _ := strings.Cut(part, "|")
-			added[code+"|"+field] = true
-		}
-		if len(added) == 0 {
-			continue
+		if len(launch.input.PlacementVariables) == 0 {
+			return append(out, open...), nil // these values make no launch
 		}
 		risks, err := launch.risks()
 		if err != nil {
 			return nil, err
 		}
+		// A setting that is listed with one number is not listed again with
+		// another, unless the first one may switch it off.
+		repeated := map[string]bool{}
+		for _, risk := range references {
+			for _, known := range earlier {
+				if id, on := filledIn(risk, known); on && shown[id] {
+					id, _ = filledIn(risk, set)
+					repeated[id] = true
+				}
+			}
+		}
 		for _, risk := range risks {
-			if risk.Level == "high" && added[risk.Code+"|"+risk.Field] {
+			if risk.Level != "high" || shown[risk.ID] {
+				continue
+			}
+			shown[risk.ID] = true
+			if !repeated[risk.ID] {
 				out = append(out, risk)
 			}
 		}
+		earlier = append(earlier, set)
+	}
+	return out, nil
+}
+
+// filledIn is the ID of a risk whose value has references, with the variables
+// in their place, and whether none of them is zero, false or empty.
+func filledIn(risk officialspec.Exposure, variables map[string]any) (string, bool) {
+	for _, name := range placement.References(risk.Value) {
+		value, ok := placement.Lookup(variables, name)
+		text, isText := value.(string)
+		if ok && (value == false || value == int64(0) || isText && strings.Trim(text, "0.,") == "") {
+			return "", false
+		}
+	}
+	return risk.WithValue(expanded(risk.Value, variables)).ID, true
+}
+
+func expanded(text string, variables map[string]any) string {
+	out, err := placement.Expand([]string{text}, variables, true)
+	if err != nil {
+		return text
+	}
+	return out[0]
+}
+
+// openRisks are the risks of the settings that kept their references, each
+// with the planned value beside it.
+func (l judgedLaunch) openRisks(planned map[string]any) ([]officialspec.Exposure, error) {
+	spec, _, err := l.spec()
+	if err != nil {
+		return nil, err
+	}
+	var out []officialspec.Exposure
+	for _, setting := range l.openSettings(spec) {
+		value := setting.name + setting.text
+		if now := expanded(setting.text, planned); now != setting.text {
+			value += " -> " + now
+		}
+		out = append(out, officialspec.UnresolvedRisk(setting.field, value))
 	}
 	return out, nil
 }

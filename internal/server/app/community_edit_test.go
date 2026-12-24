@@ -202,20 +202,21 @@ func TestCommunityDeploymentEditCorrectsStoredDockerArgs(t *testing.T) {
 	})
 }
 
-// An edit fills in the variables of the template's placement resolver, whether
-// or not the deployment has a placement: taking back a harmless override is an
-// ordinary edit, and an argument is judged by the repository it names. A value
-// that comes from the cards is not known.
+// An edit is judged by what the template's placement resolver can answer on
+// any cards, whether or not the deployment has a placement. With numbers only,
+// taking back a harmless override is an ordinary edit. With a text it brings
+// back a setting nobody accepted.
 func TestCommunityDeploymentEditResolvesTheTemplatesVariables(t *testing.T) {
 	undo := func(req *dto.DeployRequest) { req.ContainerOverrides = nil }
 	remote := func(req *dto.DeployRequest) { req.QuickParams["trust_remote_code"] = true }
 	for name, tc := range map[string]struct {
-		count, undo string
-	}{"known values": {"4", ""}, "a value of the cards": {"gpu.names[0]", messages.ErrorDeploymentEditRisk}} {
+		variables, tokenizer, undo string
+	}{
+		"numbers": {`{"COUNT": gpu.count}`, "someone/tok", ""},
+		"a text":  {`{"COUNT": gpu.count, "TOK": "someone/tok"}`, "${TOK}", messages.ErrorDeploymentEditRisk},
+	} {
 		t.Run(name, func(t *testing.T) {
-			r, draft := draftWithResolver(t, `def resolve(gpu):
-    return accept(gpu_memory_mib_per_device=1024, variables={"COUNT": `+tc.count+`, "TOK": "someone/tok"})
-`)
+			r, draft := draftWithResolver(t, tc.tokenizer, "def resolve(gpu):\n    return accept(gpu_memory_mib_per_device=1024, variables="+tc.variables+")\n")
 			draft.NodeUUID, draft.PlacementMode = "", "auto"
 			check := r.checkedDraft(t, draft).CommunityCheck
 			id := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check))).ID
@@ -226,39 +227,32 @@ func TestCommunityDeploymentEditResolvesTheTemplatesVariables(t *testing.T) {
 }
 
 // The next replica, or an instance placed again, runs on cards nobody has seen
-// a launch for. A create shows what the template starts on them, and an edit
-// made on one card is judged by the others.
+// a launch for. A create shows every setting that takes a text from the
+// resolver, with what it is on the planned cards.
 func TestCommunityDeploymentIsJudgedForEveryPlacement(t *testing.T) {
-	resolver := func(count, repository string) string {
-		return `def resolve(gpu):
+	r, draft := draftWithResolver(t, "${TOK}", `def resolve(gpu):
     count, repository = 4, "qwen/tok"
-    if gpu.min_memory_gib < 40:
-        count, repository = ` + count + `, "` + repository + `"
+    if gpu.min_memory_gib < 10:
+        count, repository = "http://elsewhere.example", "someone/tok"
     return accept(gpu_memory_mib_per_device=1024, variables={"COUNT": count, "TOK": repository})
-`
-	}
-	t.Run("create", func(t *testing.T) {
-		r, draft := draftWithResolver(t, resolver(`"http://elsewhere.example"`, "qwen/tok"))
-		draft.ContainerOverrides = nil
-		check := r.checkedDraft(t, draft).CommunityCheck
-		shown := slices.ContainsFunc(check.Risks, func(risk dto.CommunityRisk) bool {
-			return risk.Level == "high" && risk.Value == "OMP_NUM_THREADS=http://elsewhere.example"
-		})
-		if !shown {
-			t.Fatalf("the launch on smaller cards is not shown: %+v", check.Risks)
+`)
+	draft.ContainerOverrides = nil
+	check := r.checkedDraft(t, draft).CommunityCheck
+	for _, value := range []string{"--tokenizer ${TOK} -> qwen/tok", "OMP_NUM_THREADS=${COUNT} -> 4"} {
+		if !slices.ContainsFunc(check.Risks, func(risk dto.CommunityRisk) bool {
+			return risk.Level == "high" && risk.Code == "unresolved_variable" && risk.Value == value
+		}) {
+			t.Fatalf("%q is not shown: %+v", value, check.Risks)
 		}
-	})
-	t.Run("edit", func(t *testing.T) {
-		r, draft := draftWithResolver(t, resolver("4", "someone/tok"))
-		check := r.checkedDraft(t, draft).CommunityCheck
-		id := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check))).ID
-		r.tryEdit(t, id, messages.ErrorDeploymentEditRisk, func(req *dto.DeployRequest) { req.QuickParams["trust_remote_code"] = true })
-	})
+	}
+	id := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check))).ID
+	r.tryEdit(t, id, "", func(req *dto.DeployRequest) { req.QuickParams["max_model_len"] = 4096 })
 }
 
-// draftWithResolver is a deployment of a private clone whose argument and
-// variable come from its placement resolver, with the variable overridden.
-func draftWithResolver(t *testing.T, resolver string) (*importRig, dto.DeployRequest) {
+// draftWithResolver is a deployment of a private clone with a tokenizer and a
+// variable that comes from its placement resolver, with the variable
+// overridden.
+func draftWithResolver(t *testing.T, tokenizer, resolver string) (*importRig, dto.DeployRequest) {
 	t.Helper()
 	r, draft, rel := managedDraft(t, yamlFixture)
 	result := r.mutate(rel.CopyID, "clone-private", `"1"`, false)
@@ -271,7 +265,7 @@ func draftWithResolver(t *testing.T, resolver string) (*importRig, dto.DeployReq
 	contract, err := json.Marshal(placement.Contract{Language: "starlark", Resolver: resolver})
 	requireImport(t, err)
 	spec.Placement = string(contract)
-	spec.Args, spec.Env = `["--tokenizer","${TOK}"]`, `{"OMP_NUM_THREADS":"${COUNT}"}`
+	spec.Args, spec.Env = `["--tokenizer","`+tokenizer+`"]`, `{"OMP_NUM_THREADS":"${COUNT}"}`
 	requireImport(t, r.db.InTenant(1).ImportUserCatalog(1, []store.InferenceModel{*model}, true))
 	draft.TemplateID, draft.TemplateSpecName, draft.TemplateSpecSource = uint(clone.TemplateID), clone.SpecName, "user"
 	draft.ContainerOverrides = map[string]any{"env": map[string]any{"OMP_NUM_THREADS": "2"}}

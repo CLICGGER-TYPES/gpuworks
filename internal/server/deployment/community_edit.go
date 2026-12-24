@@ -140,13 +140,11 @@ func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, 
 	if err != nil {
 		return err
 	}
-	variables := resolverVariables(snapshot.PlacementResolver(), nil,
-		templateTexts(snapshot.ExtraArgs, snapshot.Env, snapshot.Entrypoint, snapshot.PreStartArgv, snapshot.PreStartScript),
-		[]string{before.Overrides.CmdDisplay, after.Overrides.CmdDisplay})
+	resolver := readResolver(snapshot.PlacementResolver())
 	// A stored launch that cannot be built any more has nothing to compare
 	// with: every high risk of the edited one then counts as added.
-	confirmed, _ := before.highRisks(snapshot, mountedBefore, variables)
-	wanted, err := after.highRisks(snapshot, mountedAfter, variables)
+	confirmed, _ := before.highRisks(snapshot, mountedBefore, resolver)
+	wanted, err := after.highRisks(snapshot, mountedAfter, resolver)
 	if err != nil {
 		return invalid(err)
 	}
@@ -224,15 +222,21 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 }
 
 // highRisks are the high risks of the launch with any of the sets of variables
-// (resolverVariables), judged as a create of it is (judgedLaunch).
-func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights, variables []map[string]any) (map[string]string, error) {
+// it is judged with (resolverReading.sets), judged as a create of it is
+// (judgedLaunch).
+func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights, resolver resolverReading) (map[string]string, error) {
 	launch, err := l.judged(snapshot, mounted)
 	if err != nil {
 		return nil, err
 	}
+	launch.resolver = resolver
 	out := map[string]string{}
-	for _, set := range variables {
-		_, parts, err := launch.with(set)
+	for _, set := range resolver.sets(nil) {
+		placed, err := launch.with(set)
+		if err != nil {
+			return nil, err
+		}
+		parts, err := placed.highRiskParts()
 		if err != nil {
 			return nil, err
 		}

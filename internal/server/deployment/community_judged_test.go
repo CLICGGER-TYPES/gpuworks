@@ -91,7 +91,11 @@ func TestCreateAndEditJudgeTheSameLaunch(t *testing.T) {
 				ExtraArgs: tc.args, Entrypoint: tc.entrypoint, PreStartArgv: tc.prepare, PreStartScript: tc.script, Env: env}
 			edited := func(overrides deploy.ContainerOverrides) map[string]string {
 				t.Helper()
-				parts, err := editedLaunch{Image: testImage, Overrides: overrides}.highRisks(snapshot, nil, []map[string]any{variables})
+				launch, err := judged(t, editedLaunch{Overrides: overrides}, snapshot).with(variables)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parts, err := launch.highRiskParts()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -113,40 +117,68 @@ func TestCreateAndEditJudgeTheSameLaunch(t *testing.T) {
 	}
 }
 
-// What an override kept out of the launch is judged by the values it comes
-// back with.
-func TestEditJudgesTheValuesOfTheResolver(t *testing.T) {
-	snapshot := deploy.CatalogSelection{Engine: "vllm", WeightProvider: "huggingface", WeightRepoID: "qwen/x",
-		ExtraArgs: []string{"--tokenizer", "${TOK}"}, Env: map[string]string{"HF_ENDPOINT": "${SITE}"}}
-	parts := func(launch editedLaunch, placements ...map[string]any) map[string]string {
-		t.Helper()
-		launch.Image = testImage
-		out, err := launch.highRisks(snapshot, nil, placements)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
+// What an override kept out of the launch is judged by what the resolver can
+// answer: a number is harmless where no number is a risk, a text never is.
+func TestEditJudgesTheVariablesOfTheResolver(t *testing.T) {
+	const numbers = `return {"COUNT": gpu.count, "GPUWORKS_LIMIT": 0}`
+	const texts = `return {"COUNT": gpu.count, "GPUWORKS_LIMIT": 0, "TOK": "qwen/tok"}`
+	plain := deploy.CatalogSelection{Engine: "vllm", WeightProvider: "huggingface", WeightRepoID: "someone/x",
+		ExtraArgs: []string{"--seed", "${COUNT}"},
+		Env:       map[string]string{"THREADS": "${GPUWORKS_COUNT}", "LIMIT": "${GPUWORKS_LIMIT}", "CARDS": "${GPU_COUNT}"}}
+	tokenizer := plain
+	tokenizer.ExtraArgs, tokenizer.WeightRepoID = []string{"--tokenizer", "${TOK}"}, "qwen/x"
+	switched := plain
+	switched.Env = map[string]string{"VLLM_USE_MODELSCOPE": "${COUNT}"}
+	scripted := plain
+	scripted.PreStartScript = "export LD_LIBRARY_PATH=/opt/lib:${LD_LIBRARY_PATH} N=${COUNT}"
+	env := func(name, value string) editedLaunch {
+		return editedLaunch{Overrides: deploy.ContainerOverrides{Env: map[string]string{name: value}}}
 	}
-	trusted := map[string]any{"TOK": "qwen/tok", "SITE": "off"}
-	foreign := map[string]any{"TOK": "someone/tok", "SITE": "https://mirror.example"}
-	on := editedLaunch{Quick: deploy.LaunchConfig{TrustRemote: true}}
-	replaced := editedLaunch{Quick: on.Quick, Overrides: deploy.ContainerOverrides{CmdDisplay: "--trust-remote-code"}}
+	command := editedLaunch{Overrides: deploy.ContainerOverrides{CmdDisplay: "--seed 1"}}
+	script := func(text string) editedLaunch {
+		return editedLaunch{Overrides: deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: text}}
+	}
 	for name, tc := range map[string]struct {
+		template      deploy.CatalogSelection
+		body          string
 		before, after editedLaunch
-		placements    []map[string]any
 		want          string
 	}{
-		"remote code, trusted repository":  {editedLaunch{}, on, []map[string]any{trusted}, ""},
-		"remote code, unknown repository":  {editedLaunch{}, on, []map[string]any{foreign}, "spec.args"},
-		"remote code on one placement":     {editedLaunch{}, on, []map[string]any{trusted, foreign}, "spec.args"},
-		"argument again, trusted":          {replaced, on, []map[string]any{trusted}, ""},
-		"argument again, unknown":          {replaced, on, []map[string]any{foreign}, "spec.args"},
-		"argument again, values not known": {replaced, on, unplaced, "spec.args"},
+		"number again":                      {plain, numbers, env("THREADS", "2"), editedLaunch{}, ""},
+		"number again, prefixed name":       {plain, numbers, env("LIMIT", "2"), editedLaunch{}, ""},
+		"command with a number again":       {plain, numbers, command, editedLaunch{}, "spec.manual_command"},
+		"number that switches something on": {switched, numbers, editedLaunch{Overrides: deploy.ContainerOverrides{EnvUnset: []string{"VLLM_USE_MODELSCOPE"}}}, editedLaunch{}, "spec.env"},
+		"text again":                        {plain, texts, env("THREADS", "2"), editedLaunch{}, "spec.env"},
+		"text again, prefixed name":         {plain, texts, env("LIMIT", "2"), editedLaunch{}, "spec.env"},
+		"count of the platform again":       {plain, texts, env("CARDS", "2"), editedLaunch{}, ""},
+		"repository beside remote code":     {tokenizer, texts, editedLaunch{}, editedLaunch{Quick: deploy.LaunchConfig{TrustRemote: true}}, "spec.args"},
+		"another edit beside a text":        {tokenizer, texts, editedLaunch{}, editedLaunch{Quick: deploy.LaunchConfig{MaxModelLen: 1024}}, ""},
+		"another edit beside a script":      {scripted, texts, editedLaunch{}, env("OTHER", "1"), ""},
+		"script with a text":                {plain, texts, script("exec serve"), script("exec serve ${GPUWORKS_TOK}"), "spec.args"},
 	} {
-		err := refuseAddedRisks(parts(tc.before, tc.placements...), parts(tc.after, tc.placements...))
-		if refusedFields(err) != tc.want {
-			t.Errorf("%s: refused for %q, want %q", name, refusedFields(err), tc.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			reading := readResolver("def resolve(gpu):\n    " + tc.body + "\n")
+			parts := func(launch editedLaunch) map[string]string {
+				t.Helper()
+				launch.Image = testImage
+				out, err := launch.highRisks(tc.template, nil, reading)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			got := refusedFields(refuseAddedRisks(parts(tc.before), parts(tc.after)))
+			if tc.want == "spec.manual_command" {
+				// Taking back a command is no risk; stating it is.
+				if got != "" {
+					t.Errorf("taking it back is refused for %q", got)
+				}
+				got = refusedFields(refuseAddedRisks(parts(tc.after), parts(tc.before)))
+			}
+			if !strings.Contains(got, tc.want) || (got == "") != (tc.want == "") {
+				t.Errorf("refused for %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

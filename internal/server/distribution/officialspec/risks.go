@@ -38,6 +38,9 @@ func newExposure(level, code, field, value string) Exposure {
 	return Exposure{Risk{"risk-" + hash([]byte(code + "|" + field + "|" + value))[:12], code, level, field}, value}
 }
 
+// WithValue is the same risk of the field with another value.
+func (e Exposure) WithValue(value string) Exposure { return newExposure(e.Level, e.Code, e.Field, value) }
+
 func imageRisk(image string) string {
 	if strings.Contains(image, "@sha256:") {
 		return "third_party_image"

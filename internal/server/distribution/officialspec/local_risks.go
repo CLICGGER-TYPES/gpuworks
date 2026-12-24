@@ -189,9 +189,9 @@ func HostMountRisk(source, target string, readOnly bool) Exposure {
 	return newExposure("high", "host_mount", "container_overrides.extra_mounts", value)
 }
 
-// UnresolvedRisk is the risk of an argument or a variable, text, that refers to
-// a value the template's placement resolver takes from the cards, so that
-// nobody can say what a later instance starts with.
+// UnresolvedRisk is the risk of a setting, text, that refers to a variable of
+// the template's placement resolver, which may answer with another text on
+// other cards.
 func UnresolvedRisk(field, text string) Exposure {
 	return newExposure("high", "unresolved_variable", field, text)
 }

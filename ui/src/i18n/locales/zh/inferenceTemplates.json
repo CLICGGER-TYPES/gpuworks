@@ -279,7 +279,7 @@
       "docker_option": "不能确定无害的容器参数",
       "host_access_env": "可能影响节点的环境变量",
       "model_mount": "挂载到模型目录之外的模型",
-      "unresolved_variable": "取值取决于显卡、无法预先确定的变量"
+      "unresolved_variable": "由模板放置解析器给出、换显卡可能改变的变量"
     },
     "revealedRisks": "下载的原件还有预览时未能列出的高危风险，请逐项核对并接受后重新导入。",
     "acknowledge": "我已核对并接受「{{name}}」风险",

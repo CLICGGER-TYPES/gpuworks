@@ -279,7 +279,7 @@
       "docker_option": "Container option not known to be harmless",
       "host_access_env": "Environment variable that may reach the node",
       "model_mount": "Model mounted outside the model directories",
-      "unresolved_variable": "Variable whose value depends on the cards and is not known in advance"
+      "unresolved_variable": "Variable from the placement resolver that may differ on other cards"
     },
     "revealedRisks": "The downloaded original has high risks the preview could not show. Review and accept them, then import again.",
     "acknowledge": "I have reviewed and accept this risk ({{name}})",

@@ -23,6 +23,7 @@ type judgedLaunch struct {
 	template ic.InferenceSpec // the template's content that input does not carry: weights, components, attachments
 	input    deploy.ResolveLaunchInput
 	mounted  map[uint]ic.Weights // the registered models the deployment mounts (mountedModels)
+	resolver resolverReading     // the placement resolver of the template
 }
 
 // risks are the risks of the launch (officialspec.LaunchRisks) and of what it
@@ -63,49 +64,96 @@ func (l judgedLaunch) highRiskParts() (map[string]string, error) {
 	return out, nil
 }
 
-// unresolvedParts are the parts of a launch whose template has variables with
-// values nobody can state: those the resolver takes from the cards
-// (resolverVariables), or all of them where there is no resolver to read. Each
-// argument and variable that holds such a reference is a part. Since the
-// reference may also stand for a repository or for the option that allows
-// remote code, the arguments are judged as if it did.
-func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
+// openSetting is a setting of a launch that refers to variables of the
+// placement resolver.
+type openSetting struct {
+	field string
+	name  string // what the reference belongs to: "KEY=" of a variable, "--option " of an argument
+	text  string // as the template or the deployment wrote it
+}
+
+func (o openSetting) part() string { return "unresolved|" + o.field + "|" + o.name + o.text }
+
+// opens reports whether a setting of the launch gets a value nobody can state
+// for all cards where its text refers to name. With a resolver that is any
+// variable the platform does not state itself; in a script it is one the
+// resolver can answer with, because another name belongs to the shell. So does
+// a bare name in a command of the deployment that the template does not use.
+func (l judgedLaunch) opens(script bool) func(name string) bool {
 	params := l.input.Params
-	names := placement.References(slices.Concat(params.TemplateArgs, slices.Collect(maps.Values(params.TemplateEnv)), l.input.Entrypoint)...)
-	platform := func(name string) bool {
-		// A resolver may state the counts in place of the platform. With one,
-		// only a count it states from the cards is left as a reference.
-		return placement.LaunchOwned(name) || l.input.PlacementVariables == nil && placement.PlatformVariable(name)
+	names := placement.References(slices.Concat(params.TemplateArgs, slices.Collect(maps.Values(params.TemplateEnv)), l.input.Entrypoint, l.input.PreStartArgv)...)
+	return func(name string) bool {
+		switch {
+		case l.resolver.present && (script || placement.PlatformVariable(name)):
+			return l.resolver.states(name)
+		case placement.PlatformVariable(name):
+			return false
+		}
+		return strings.HasPrefix(name, placement.VariablePrefix) || slices.Contains(names, name) || l.resolver.present && l.resolver.states(name)
 	}
-	open := func(text string) bool {
-		return slices.ContainsFunc(placement.References(text), func(name string) bool {
-			// A bare name in a script the template does not use is the shell's.
-			return !platform(name) && (strings.HasPrefix(name, placement.VariablePrefix) || slices.Contains(names, name))
-		})
-	}
-	out := map[string]string{}
-	add := func(field, text string) { out[unresolvedPart(field, text)] = field }
-	for key, value := range spec.Env {
-		if open(value) {
-			add("spec.env", key+"="+value)
+}
+
+// openSettings are the settings of a launch, spec, whose references are still
+// there. A script is one setting for each variable it refers to.
+func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
+	var out []openSetting
+	add := func(field, name, text string) {
+		if slices.ContainsFunc(placement.References(text), l.opens(false)) {
+			out = append(out, openSetting{field, name, text})
 		}
 	}
-	command := slices.Concat(spec.Entrypoint, spec.Args)
-	if !slices.ContainsFunc(command, open) {
+	script := func(field, text string) {
+		for _, name := range placement.References(text) {
+			if l.opens(true)(name) {
+				out = append(out, openSetting{field, "", "${" + name + "}"})
+			}
+		}
+	}
+	list := func(field string, args []string) {
+		for i, arg := range args {
+			option := ""
+			if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.HasPrefix(arg, "-") && !strings.Contains(args[i-1], "=") {
+				option = args[i-1] + " "
+			}
+			add(field, option, arg)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(spec.Env)) {
+		add("spec.env", key+"=", spec.Env[key])
+	}
+	list("spec.entrypoint", spec.Entrypoint)
+	if len(spec.Args) == 1 && spec.Args[0] == spec.ManualCommand {
+		script("spec.args", spec.ManualCommand)
+	} else {
+		list("spec.args", spec.Args)
+	}
+	list("spec.pre_start_argv", spec.PreStartArgv)
+	script("spec.pre_start_script", spec.PreStartScript)
+	return out
+}
+
+// unresolvedParts are the parts of a launch for the settings whose value
+// nobody can state (openSettings). Since a reference in the command may also
+// stand for a repository or for the option that allows remote code, the
+// arguments are judged as if it did.
+func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
+	out := map[string]string{}
+	command := false
+	for _, setting := range l.openSettings(spec) {
+		out[setting.part()] = setting.field
+		command = command || setting.field == "spec.args" || setting.field == "spec.entrypoint"
+	}
+	if !command {
 		return out
 	}
-	for _, arg := range command {
-		if open(arg) {
-			add("spec.args", arg)
-		}
-	}
+	opens := l.opens(false)
 	for _, value := range []string{"unresolved", "unresolved/unresolved"} {
 		stand := func(args []string) []string {
 			args = slices.Clone(args)
 			for i, arg := range args {
 				for _, name := range placement.References(arg) {
-					if reference := "${" + name + "}"; open(reference) {
-						arg = strings.ReplaceAll(arg, reference, value)
+					if opens(name) {
+						arg = strings.ReplaceAll(arg, "${"+name+"}", value)
 					}
 				}
 				args[i] = arg
@@ -124,8 +172,6 @@ func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
 	}
 	return out
 }
-
-func unresolvedPart(field, text string) string { return "unresolved|" + field + "|" + text }
 
 // modelMountRisks are the risks of where the deployment itself mounts weights:
 // its own model at another path, and further registered models.
