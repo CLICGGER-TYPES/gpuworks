@@ -28,6 +28,14 @@ func (s RecordlessSources) InstanceLogs(context.Context, string, time.Time, time
 func (RecordlessSources) InstanceNodes([]string) ([]string, error)     { return nil, nil }
 func (RecordlessSources) DeploymentInstances([]uint) ([]string, error) { return nil, nil }
 
+func (s RecordlessSources) DeploymentStartup(uint) (StartupRecords, error) {
+	return StartupRecords{}, s.Why
+}
+
+func (s RecordlessSources) EventInstances(uint, time.Time, time.Time, int) ([]StartupInstance, error) {
+	return nil, s.Why
+}
+
 func (s RecordlessSources) Snapshot(context.Context, SnapshotScope) (map[string]any, error) {
 	return nil, s.Why
 }

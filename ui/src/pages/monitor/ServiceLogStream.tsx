@@ -38,7 +38,7 @@ function shortId(uuid: string): string {
   return uuid.slice(0, 8);
 }
 
-// mergeSystemLines rebuilds each log line from only {timeMS, text, level}
+// mergeSystemLines rebuilds each log line from only {timeMS, text, level, id}
 // (instanceTimeline.ts), dropping any extra field - so which replica a line
 // came from has to survive as literal text; this prefix bakes in and parses
 // back out.

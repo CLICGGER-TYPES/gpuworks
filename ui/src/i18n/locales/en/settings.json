@@ -637,7 +637,7 @@
     "bundle": {
       "title": "Collect diagnostics",
       "description": "Packs logs and related records for a time range into one archive to download and send to support. Archives are kept for {{days}} days.",
-      "descriptionHelp": "Includes the server log, the related nodes' agent logs and diagnosis reports, instance logs, debug collection records, and the related nodes, deployments, events, images, storages, settings and request records. Credentials keep only their first 8 characters; prompts and replies are not included (except in requests a debug collection recorded).",
+      "descriptionHelp": "Includes the server log, the related nodes' agent logs and diagnosis reports, instance logs, debug collection records, and the related nodes, deployments, events, images, model files, storages, settings and request records. Credentials keep only their first 8 characters; prompts and replies are not included (except in requests a debug collection recorded).",
       "window": "Time range",
       "lastHours_one": "Last {{count}} hour",
       "lastHours_other": "Last {{count}} hours",

@@ -479,6 +479,26 @@
       }
     }
   },
+  "logExport": {
+    "action": "导出日志",
+    "sinceInstance": "从实例启动开始",
+    "sinceDeployment": "从部署创建开始",
+    "sinceAtMost": "{{since}}（最长 {{days}} 天）",
+    "last": "最近 {{range}}",
+    "custom": "自定义时间",
+    "customTitle": "自定义时间（最长 {{days}} 天）",
+    "start": "导出",
+    "adminOnly": "仅管理员可导出",
+    "wait": "正在收集日志，完成后自动下载，也可稍后在「设置 → 诊断」下载",
+    "ready": "日志已导出",
+    "missing": "{{count}} 项未收集到，见 manifest.json",
+    "again": "重新下载",
+    "failed": "日志导出失败",
+    "gap": {
+      "empty": "这段时间没有实例日志，可改选「{{since}}」",
+      "expired": "实例日志只保留 {{hours}} 小时，更早的已清理"
+    }
+  },
   "instance": {
     "field": {
       "instance": "实例 ID",
@@ -692,6 +712,9 @@
     "hostMemory": "宿主内存",
     "selectedGpu": "调度选中 GPU",
     "followLogs": "自动跳到最新日志",
+    "wrapLogs": "自动换行",
+    "fullscreen": "全屏",
+    "exitFullscreen": "退出全屏",
     "logsHistoryHint": "显示所选时间段的持久化日志（时间前缀为服务端采集时刻）。",
     "logsTruncated": "该范围日志超过 {{count}} 行，仅显示最新 {{count}} 行；可缩小时间范围，或在日志页用关键词检索。",
     "noLogsInRange": "所选时间段内没有日志",

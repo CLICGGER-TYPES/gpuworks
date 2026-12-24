@@ -49,6 +49,9 @@ import LinkSquare02 from "@hugeicons/core-free-icons/LinkSquare02Icon";
 import MoreHorizontal from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Copy01 from "@hugeicons/core-free-icons/Copy01Icon";
 import GitBranch from "@hugeicons/core-free-icons/GitBranchIcon";
+import Download01 from "@hugeicons/core-free-icons/Download01Icon";
+import ArrowExpand01 from "@hugeicons/core-free-icons/ArrowExpand01Icon";
+import ArrowShrink01 from "@hugeicons/core-free-icons/ArrowShrink01Icon";
 
 /**
  * The console's own icons (side menu, top bar), drawn from the same
@@ -107,4 +110,7 @@ export const ConsoleIcon = {
   copy: createHugeIcon(Copy01),
   decision: createHugeIcon(GitBranch),
   locked: createHugeIcon(Locked),
+  download: createHugeIcon(Download01),
+  fullscreen: createHugeIcon(ArrowExpand01),
+  exitFullscreen: createHugeIcon(ArrowShrink01),
 };

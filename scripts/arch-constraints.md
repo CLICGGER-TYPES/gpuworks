@@ -748,7 +748,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `decision_events.go` `HasInstanceEvent`（c）：PD 校验按实例 uuid 查是否已有校验结论事件。
 - `decision_events.go` `RecordPDVerification`（c）：PD 校验在事务里按实例 uuid 查实例并在该实例所属租户下写校验结论事件。
 - `decision_events.go` `RetireInstancesWithEvents`（c）：controller 在同一事务里把失联节点上的池副本置为移除并写 `NODE_REPLACED` 事件。
-- `deploy.go` `DeploymentEvents`（c）：诊断快照与监控按部署读事件。
+- `deploy.go` `DeploymentEvents`（c）：测试按部署读整条时间线。
 - `deploy.go` `DesiredStateForNode`（c）：给节点下发期望状态时读所有租户在这个节点发压的运行。
 - `deploy.go` `GetDeployment`（c）：调度、controller、平台视图（节点的副本与驱逐、调度看板）与 AI 助手的上下文（提问点名的部署已在提问者租户里读出）按 id 读部署；接口读请求点名的部署经租户句柄的 `Deployment`。
 - `deploy.go` `HealthCheckedDeployments`（c）：健康检查器读所有开着检查的部署，经网关发请求。
@@ -800,6 +800,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `deployment_sleep.go` `writeSleepHeld`（c）：写实例的保持睡眠标记。
 - `deployment_sleep.go` `writeSleepIntent`（c）：写实例的睡眠目标。
 - `deployments_on_nodes.go` `DeploymentsOnNodes`（c）：agent 升级读节点上的部署（`agentupgrade/slots.go`，决策 6）。
+- `diagnostics_repo.go` `deploymentEventsIn`（c）：诊断收集按部署读所选时间段内最新的事件，也从中得到已删除的实例。
 - `event_retention.go` `deleteEventsOlderThan`（c）：保留期按时间成批删所有租户的事件（`DeleteEventsBefore`，决策 6）。
 - `event_retention.go` `readEventsSize`（c）：保留期读事件表的大小。
 - `event_retention.go` `trimEventsToBytes`（c）：保留期按大小删最旧的事件。
