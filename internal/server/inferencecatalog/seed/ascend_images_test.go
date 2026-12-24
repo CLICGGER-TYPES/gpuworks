@@ -33,8 +33,6 @@ var upstreamAscendImages = map[string]string{
 	"quay.io/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1": "910B",
 	// The qwen4-35b-a3b-a3 tag, the Qwen4-35B-A3B recipe for Atlas A3, measured on 910C.
 	"quay.io/ascend/vllm-ascend@sha256:fd7cf649218cb648b44723623e84264495744a0e076cc737c76e16b25e8a4f82": "910C",
-	// The vllm-ascend Atlas A2 (910B) build pinned for GLM-5.4 W4A8 + DFlash2/MTP.
-	"quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f": "910B",
 }
 
 func TestBuiltinAscendSpecsRunReviewedImages(t *testing.T) {

@@ -95,7 +95,7 @@ func TestADisabledTenantStartsNoNewWork(t *testing.T) {
 	refused("start", err)
 	refused("more replicas", st.ScaleDeploymentReplicas(r.active.ID, 2, 3, nil))
 	refused("more scheduled replicas", st.ScheduleDeploymentReplicas(context.Background(), r.active.ID, 2, 3))
-	refused("more listed replicas", st.SetDeploymentReplicaUnits(r.active.ID, ReplicaUnitsPatch{Placement: `{"tp":1,"units":[{},{},{}]}`, NodeIDs: "[]", Replicas: 3}))
+	refused("more listed replicas", st.SetDeploymentReplicaUnits(r.active.ID, ReplicaUnitsPatch{From: r.active.Placement, Placement: `{"tp":1,"units":[{},{},{}]}`, NodeIDs: "[]", Replicas: 3}))
 	refused("a wake", st.OrderWake(r.active, []string{"awake-a"}, false, WakeRecord{Code: EventWakeOrdered}))
 	refused("a whole wake", st.OrderWake(r.active, []string{"awake-a", "awake-b"}, true, WakeRecord{Code: "AUTO_WAKE"}))
 	refused("a batch", tenant.CreateBatch(r.batch("batch_after"), nil))
@@ -124,7 +124,7 @@ func TestADisabledTenantStartsNoNewWork(t *testing.T) {
 	if err := st.ScaleDeploymentReplicas(r.active.ID, 2, 1, nil); err != nil {
 		t.Fatalf("fewer replicas = %v", err)
 	}
-	if err := st.SetDeploymentReplicaUnits(r.active.ID, ReplicaUnitsPatch{Placement: `{"tp":1,"units":[{}]}`, NodeIDs: "[]", Replicas: 1}); err != nil {
+	if err := st.SetDeploymentReplicaUnits(r.active.ID, ReplicaUnitsPatch{From: r.active.Placement, Placement: `{"tp":1,"units":[{}]}`, NodeIDs: "[]", Replicas: 1}); err != nil {
 		t.Fatalf("a list of as many units = %v", err)
 	}
 	if err := st.OrderDeploymentSleep(r.active.ID, 1, proto.SleepModeWait); err != nil {
@@ -269,7 +269,7 @@ func TestADisabledTenantsEditsStartNoNewWork(t *testing.T) {
 	if err := edit(r.active.ID, func(d *Deployment, _ *DeploymentEdit) { d.Placement = moved }); !errors.Is(err, ErrTenantDisabled) {
 		t.Fatalf("an edit moving the PD units = %v, want ErrTenantDisabled", err)
 	}
-	if err := st.SetDeploymentReplicaUnits(r.active.ID, ReplicaUnitsPatch{Placement: moved, NodeIDs: "[]", Replicas: 1}); !errors.Is(err, ErrTenantDisabled) {
+	if err := st.SetDeploymentReplicaUnits(r.active.ID, ReplicaUnitsPatch{From: pdUnits(1, 1), Placement: moved, NodeIDs: "[]", Replicas: 1}); !errors.Is(err, ErrTenantDisabled) {
 		t.Fatalf("a list of moved units = %v, want ErrTenantDisabled", err)
 	}
 	if err := st.RollReplica(r.active.ID, "awake-a"); !errors.Is(err, ErrTenantDisabled) {

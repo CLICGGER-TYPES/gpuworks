@@ -90,20 +90,23 @@ func TestSetDeploymentUnitsAuto(t *testing.T) {
 	if dep.UnitsAuto {
 		t.Fatal("a new deployment is automatic without saying so")
 	}
-	if err := st.SetDeploymentUnitsAuto(dep.ID, true, `{"tp":1,"pp":2,"units":[]}`); err != nil {
+	if err := st.SetDeploymentUnitsAuto(dep.ID, true, dep.Placement, `{"tp":1,"pp":2,"units":[]}`); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := st.GetDeployment(dep.ID)
 	if !got.UnitsAuto || got.Placement != `{"tp":1,"pp":2,"units":[]}` {
 		t.Fatalf("after switch = auto %v placement %s", got.UnitsAuto, got.Placement)
 	}
-	if err := st.SetDeploymentUnitsAuto(dep.ID, false, ""); err != nil {
+	if err := st.SetDeploymentUnitsAuto(dep.ID, false, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.GetDeployment(dep.ID); got.UnitsAuto || got.Placement != `{"tp":1,"pp":2,"units":[]}` {
 		t.Fatalf("switch back = auto %v placement %s, want the placement kept", got.UnitsAuto, got.Placement)
 	}
-	if err := st.SetDeploymentUnitsAuto(9999, true, ""); !errors.Is(err, ErrNotFound) {
+	if err := st.SetDeploymentUnitsAuto(9999, true, "", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown deployment = %v", err)
+	}
+	if err := st.SetDeploymentUnitsAuto(9999, true, "{}", "{}"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown deployment with a placement = %v", err)
 	}
 }

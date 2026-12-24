@@ -30,6 +30,8 @@ type settingsFake struct {
 	fail    map[string]error
 	calls   []string
 	asked   []uint // the deployments whose instances were read together
+
+	beforeUnitsAuto func() // runs before the placement mode is written
 }
 
 func (f *settingsFake) Deployment(id uint) (*store.Deployment, error) {
@@ -139,7 +141,13 @@ func (f *settingsFake) SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) e
 	return f.writeFound(id, func(d *store.Deployment) { d.SetPolicy(p) })
 }
 
-func (f *settingsFake) SetDeploymentUnitsAuto(id uint, auto bool, placement string) error {
+func (f *settingsFake) SetDeploymentUnitsAuto(id uint, auto bool, from, placement string) error {
+	if f.beforeUnitsAuto != nil {
+		f.beforeUnitsAuto()
+	}
+	if placement != "" && f.dep.Placement != from {
+		return store.ErrStateChanged
+	}
 	return f.writeFound(id, func(d *store.Deployment) {
 		d.UnitsAuto = auto
 		if placement != "" {

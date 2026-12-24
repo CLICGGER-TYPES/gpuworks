@@ -179,7 +179,8 @@ func (c *Controller) chooseDrainSurge(ctx context.Context, deployment *unitDeplo
 
 // completeDrainSurge rewrites a unit onto its running replacement: the old
 // generation no longer fills any unit and drains, the replacement already
-// runs the rewritten one. It reports whether it rewrote the placement.
+// runs the rewritten one. It reports whether the placement was rewritten, by
+// it or by another write meanwhile (placementMoved).
 func (c *Controller) completeDrainSurge(ctx context.Context, deployment *unitDeployment, match planning.UnitMatch) (bool, error) {
 	dep := deployment.dep
 	surges := c.failover.surges(dep.ID)
@@ -205,6 +206,9 @@ func (c *Controller) completeDrainSurge(ctx context.Context, deployment *unitDep
 		return false, nil
 	}
 	if err := c.writeUnits(ctx, dep, deployment, current); err != nil {
+		if c.placementMoved(dep, err) {
+			return true, nil
+		}
 		if staleTerm(err) {
 			return false, err
 		}

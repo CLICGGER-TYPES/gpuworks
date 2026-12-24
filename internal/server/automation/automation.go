@@ -345,11 +345,7 @@ func (e *Evaluator) fire(s Schedule, at time.Time) {
 func (e *Evaluator) carry(s Schedule, at time.Time) {
 	var err error
 	params := map[string]any{"trigger": TriggerSchedule, "schedule_id": s.ID, "scheduled_at": at.UTC().Format(time.RFC3339)}
-	if code, skip := e.skipped(s); skip {
-		skipped := copyParams(params)
-		skipped["action"] = s.Action
-		skipped["reason_code"] = code
-		e.actions.Record(s.DeploymentID, EventScheduleActionSkipped, skipped)
+	if e.skip(s, params) {
 		return
 	}
 	switch s.Action {
@@ -366,17 +362,40 @@ func (e *Evaluator) carry(s Schedule, at time.Time) {
 			}
 		}
 	case "replicas":
+		err = e.actions.ScaleReplicas(s.DeploymentID, s.Role, s.Replicas)
+		if errors.Is(err, ErrOrderOvertaken) {
+			// Judged again as the other write left the deployment, once: an
+			// order that lowered the count may raise it now.
+			if e.skip(s, params) {
+				return
+			}
+			err = e.actions.ScaleReplicas(s.DeploymentID, s.Role, s.Replicas)
+		}
 		params["replicas"] = s.Replicas
 		if s.Role != "" {
 			params["role"] = s.Role
 		}
-		if err = e.actions.ScaleReplicas(s.DeploymentID, s.Role, s.Replicas); err == nil {
+		if err == nil {
 			e.actions.Record(s.DeploymentID, EventAutoScale, params)
 		}
 	default:
 		return
 	}
 	e.carried(s, params, err)
+}
+
+// skip records schedule s's order as skipped when the server's limit refuses
+// it now, and reports whether it did. params are those of its occurrence.
+func (e *Evaluator) skip(s Schedule, params map[string]any) bool {
+	code, refused := e.skipped(s)
+	if !refused {
+		return false
+	}
+	skipped := copyParams(params)
+	skipped["action"] = s.Action
+	skipped["reason_code"] = code
+	e.actions.Record(s.DeploymentID, EventScheduleActionSkipped, skipped)
+	return true
 }
 
 // carried records a scheduled order that failed; one cut short by a new
@@ -406,6 +425,11 @@ func copyParams(in map[string]any) map[string]any {
 	return out
 }
 
+// ErrOrderOvertaken is the error of a replica order whose deployment another
+// write changed between the order's read and its write: nothing of the order
+// was written.
+var ErrOrderOvertaken = errors.New("the deployment changed while the order was carried out")
+
 // ErrOrderCut is the error of an order the leadership term could no longer
 // carry out because another member's term has begun (the scheduling
 // generation it began with is no longer current). Like an order cut short
@@ -422,16 +446,12 @@ var ErrWakeLanding = errors.New("a wake ordered for the instances has not landed
 // coded is an error with a stable product code (messages.ProductError).
 type coded interface{ Code() string }
 
+// codeOf is the first product code in err's tree, also one an order's own
+// sentinel is wrapped beside (ErrOrderOvertaken).
 func codeOf(err error) (string, bool) {
-	for e := err; e != nil; {
-		if c, ok := e.(coded); ok && c.Code() != "" {
-			return c.Code(), true
-		}
-		u, ok := e.(interface{ Unwrap() error })
-		if !ok {
-			return "", false
-		}
-		e = u.Unwrap()
+	var c coded
+	if !errors.As(err, &c) || c.Code() == "" {
+		return "", false
 	}
-	return "", false
+	return c.Code(), true
 }
