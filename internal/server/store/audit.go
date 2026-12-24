@@ -178,7 +178,7 @@ func (s *Store) AppendAudit(ctx context.Context, a Audit, obj AuditObject, resul
 	if err != nil {
 		return s.audit.counters.drop(ctx, a, AuditDropInvalid, 1, err)
 	}
-	e, err := a.event(time.Now(), obj, result, code)
+	e, err := a.event(time.Now().UTC(), obj, result, code)
 	if err != nil {
 		return s.audit.counters.drop(ctx, a, AuditDropInvalid, 1, err)
 	}

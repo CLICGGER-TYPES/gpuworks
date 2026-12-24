@@ -95,7 +95,7 @@ func (r *auditTx) record(result, code string, objs ...AuditObject) error {
 	if r.s.audit.inner {
 		return errAuditBound
 	}
-	at := time.Now()
+	at := time.Now().UTC()
 	for _, obj := range objs {
 		e, err := r.audit.event(at, obj, result, code)
 		if err != nil {
