@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -137,15 +138,91 @@ func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, 
 	if err != nil {
 		return err
 	}
-	confirmed, err := before.highRisks(snapshot, mountedBefore)
+	placements, err := s.placementVariables(ctx, stored, snapshot)
 	if err != nil {
-		return internal(err)
+		return err
 	}
-	wanted, err := after.highRisks(snapshot, mountedAfter)
+	// A stored launch that cannot be built any more has nothing to compare
+	// with: every high risk of the edited one then counts as added.
+	confirmed, _ := before.highRisks(snapshot, mountedBefore, placements)
+	wanted, err := after.highRisks(snapshot, mountedAfter, placements)
 	if err != nil {
 		return invalid(err)
 	}
 	return refuseAddedRisks(confirmed, wanted)
+}
+
+// placementVariables are the variables the template's placement resolver
+// states for the deployment, one set per placement: those its instances were
+// launched with, else the resolver's answer for the cards the deployment
+// names on the nodes it names. It has neither while it has no instance, being
+// stopped or not placed yet, and leaves the choice of a card to the scheduler;
+// the one set is then empty and the launch keeps the references
+// (judgedLaunch.unresolvedParts).
+func (s *Service) placementVariables(ctx context.Context, dep *store.Deployment, snapshot deploy.CatalogSelection) ([]map[string]any, error) {
+	none := []map[string]any{nil}
+	resolver := snapshot.PlacementResolver()
+	if resolver == "" {
+		return none, nil
+	}
+	var out []map[string]any
+	add := func(variables map[string]any) {
+		if len(variables) > 0 && !slices.ContainsFunc(out, func(known map[string]any) bool { return maps.Equal(known, variables) }) {
+			out = append(out, variables)
+		}
+	}
+	tenant := s.d.Store.InTenant(dep.TenantID)
+	instances, err := tenant.InstancesForDeploymentContext(ctx, dep.ID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	for i := range instances {
+		launched, err := instances[i].DesiredState()
+		if err != nil {
+			continue // an instance without a launch says nothing about it
+		}
+		for name, value := range launched.PlacementVariables {
+			if number, ok := value.(float64); ok {
+				// A resolver states integers; the stored JSON reads as floats.
+				launched.PlacementVariables[name] = int64(number)
+			}
+		}
+		add(launched.PlacementVariables)
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	requirements, err := tenant.DeploymentRequirements(dep.ID)
+	if err != nil {
+		return nil, internal(err)
+	}
+	for _, uuid := range planning.NamedNodes(requirements) {
+		node, err := s.d.Store.NodeWithGPUs(uuid)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, internal(err)
+		}
+		launch, _, _, err := planning.DeploymentLaunch(dep, requirements, node, nil, nil)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if len(launch.Placement.GPUIndexes) == 0 {
+			continue
+		}
+		parallel, err := planning.DeploymentParallelism(dep, launch.Placement)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if variables, err := planning.ResolveRankPlacement(ctx, node, launch.Placement, launch.Placement.GPUIndexes, parallel, resolver); err == nil {
+			add(variables)
+		}
+	}
+	if len(out) == 0 {
+		return none, nil
+	}
+	return out, nil
 }
 
 // verifyPinned checks the release a managed deployment runs again: its
@@ -218,20 +295,36 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 	return bytes.Equal(a, b), err
 }
 
-// highRisks are the high risks of the launch, judged as a create of it is
-// (judgedLaunch), on the arguments the engine gets for its parameters. Of what
-// the template fixes, it holds only what an edit can turn into a risk: remote
-// code is one or not by the weights it is loaded from, those of the components
-// and of the mounted models too, and a complete command may stand in for the
-// template's preparation.
-func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights) (map[string]string, error) {
+// highRisks are the high risks of the launch on any of the placements, judged
+// as a create of it is (judgedLaunch).
+func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights, placements []map[string]any) (map[string]string, error) {
+	launch, err := l.judged(snapshot, mounted)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, variables := range placements {
+		launch.input.PlacementVariables = variables
+		parts, err := launch.highRiskParts()
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, parts)
+	}
+	return out, nil
+}
+
+// judged is the launch without the settings that belong to a node, which an
+// edit is not judged by. Of what the template fixes beside the command, it
+// holds only what an edit can turn into a risk: remote code is one or not by
+// the weights it is loaded from, those of the components included.
+func (l editedLaunch) judged(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights) (judgedLaunch, error) {
+	engine, err := deploy.SelectEngine(snapshot.Engine)
+	if err != nil {
+		return judgedLaunch{}, err
+	}
 	template := ic.InferenceSpec{
-		Engine:         snapshot.Engine,
-		Env:            snapshot.Env,
-		Entrypoint:     snapshot.Entrypoint,
-		PreStartArgv:   snapshot.PreStartArgv,
-		PreStartScript: snapshot.PreStartScript,
-		DockerArgs:     snapshot.DockerArgs,
+		Engine: snapshot.Engine,
 		Weights: ic.Weights{Sources: []ic.WeightSource{{
 			Provider: snapshot.WeightProvider, RepoID: snapshot.WeightRepoID, Revision: snapshot.WeightRevision, Subfolder: snapshot.WeightSubfolder,
 		}}},
@@ -241,13 +334,17 @@ func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[ui
 			Provider: component.Provider, RepoID: component.RepoID, Revision: component.Revision, Subfolder: component.Subfolder,
 		}}}})
 	}
-	command, err := deploy.EngineCommand(snapshot.Engine, l.Quick, snapshot.ExtraArgs, l.ExtraArgs)
-	if err != nil {
-		return nil, err
+	input := deploy.ResolveLaunchInput{
+		Engine: engine, Image: l.Image, ContainerOverrides: l.Overrides,
+		Params:     deploy.Params{Quick: l.Quick, TemplateArgs: snapshot.ExtraArgs, TemplateEnv: snapshot.Env, ExtraArgs: l.ExtraArgs},
+		Entrypoint: snapshot.Entrypoint, PreStartArgv: snapshot.PreStartArgv, PreStartScript: snapshot.PreStartScript,
+		TemplateDockerArgs: snapshot.DockerArgs, TemplateShmBytes: snapshot.ShmBytes,
+		AllowUnresolved: true, StoredLaunch: true,
 	}
-	return judgedLaunch{
-		template: template, image: l.Image, engine: engineCommandOf(snapshot.Engine, command), overrides: l.Overrides, mounted: mounted,
-	}.highRiskParts()
+	if primary, ok := deploy.PrimaryComponent(snapshot.Components); ok {
+		input.ComponentModelMount = primary.MountPath
+	}
+	return judgedLaunch{template: template, input: input, mounted: mounted}, nil
 }
 
 // checkRefreshedSources is CheckManagedEdit for a refresh of the image

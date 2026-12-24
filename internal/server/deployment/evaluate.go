@@ -74,6 +74,7 @@ type evaluation struct {
 	tenant          store.TenantID
 	account         uint
 	ranks           []communityRank
+	launches        []deploy.ResolveLaunchInput // of ranks, for deploymentRisks
 	confirmedParams string
 	resp            dto.EvaluateResponse
 	err             error

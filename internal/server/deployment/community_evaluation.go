@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -125,9 +124,9 @@ func communityDigest(value any) (string, error) {
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(encoded)), nil
 }
 
-// Recompute risk values using the final commands, not the UI's summary or
-// the import acknowledgements. Several ranks may have the same exposure.
-func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
+// judgedLaunches are the launches the ranks were planned with, as the risk
+// rules read them.
+func (r *evaluateState) judgedLaunches() ([]judgedLaunch, error) {
 	local, err := ic.FromFlatStoreModel(r.s.target.Model)
 	if err != nil || len(local.Specs) != 1 {
 		return nil, productError(messages.ErrorCommunityInvalid, "cannot reconstruct the selected spec", nil)
@@ -141,30 +140,27 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 			template.Components[i].Weights.Sources = template.Weights.Sources
 		}
 	}
-	written := template.Env
-	ownEntrypoint := len(local.Specs[0].Entrypoint) > 0 || strings.TrimSpace(r.requestOverrides.EntrypointDisplay) != ""
 	mounted, err := r.s.mountedModels(r.requestOverrides)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]judgedLaunch, 0, len(r.out.launches))
+	for _, input := range r.out.launches {
+		out = append(out, judgedLaunch{template: template, input: input, mounted: mounted})
+	}
+	return out, nil
+}
+
+// deploymentRisks are the risks of the ranks' launches, not the UI's summary
+// or the import acknowledgements. Several ranks may have the same exposure.
+func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
+	launches, err := r.judgedLaunches()
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
 	risks := []officialspec.Exposure{}
-	for _, cmd := range r.resp.RankCommands {
-		template.PreStartArgv, template.PreStartScript = cmd.PreStartArgv, cmd.PreStartScript
-		template.Env = launchedEnv(written, cmd.EnvLayers)
-		launch := judgedLaunch{template: template, image: cmd.Image, launchedDockerArgs: cmd.DockerArgs, overrides: r.requestOverrides, mounted: mounted}
-		if !ownEntrypoint {
-			// The engine's own command (vllm serve, SGLang's launch_server) is
-			// not a custom entrypoint, but may hold the arguments.
-			launch.engine = engineCommandOf(template.Engine, deploy.ResolvedLaunch{Entrypoint: cmd.Entrypoint, Argv: cmd.Argv})
-		} else if len(template.Entrypoint) > 0 && deploy.CommandMode(cmd.CommandMode) != deploy.CommandManual {
-			// The template's entrypoint with its variables filled in; an
-			// entrypoint of the deployment's own replaces it.
-			launch.template.Entrypoint = cmd.Entrypoint
-		}
-		if ownEntrypoint {
-			launch.engine.args = cmd.Argv
-		}
+	for _, launch := range launches {
 		found, err := launch.risks()
 		if err != nil {
 			return nil, err
@@ -180,24 +176,8 @@ func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	return risks, nil
 }
 
-// launchedEnv are the variables the template states with the values the rank
-// gets: a value may hold variables of the launch, which the template's
-// placement resolver can choose. A variable the platform adds is not in it.
-func launchedEnv(written map[string]string, layers *dto.EnvLayers) map[string]string {
-	out := maps.Clone(written)
-	if layers == nil {
-		return out
-	}
-	for key := range out {
-		if value, ok := layers.Template[key]; ok {
-			out[key] = value
-		}
-	}
-	return out
-}
-
 func (r *evaluateState) communityCheck() (*dto.CommunityCheck, error) {
-	if r.editing || r.resp.Skipped || len(r.out.ranks) == 0 || len(r.out.ranks) != r.req.NNodes || len(r.resp.RankCommands) != len(r.out.ranks) ||
+	if r.editing || r.resp.Skipped || len(r.out.ranks) == 0 || len(r.out.ranks) != r.req.NNodes || len(r.out.launches) != len(r.out.ranks) || len(r.resp.RankCommands) != len(r.out.ranks) ||
 		r.resp.Preflight != nil && !r.resp.Preflight.OK || len(r.resp.Eviction) != 0 {
 		return nil, productError(messages.ErrorCommunityBlocked, "a complete new deployment plan is required", nil)
 	}

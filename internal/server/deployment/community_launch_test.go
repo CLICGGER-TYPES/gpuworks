@@ -8,7 +8,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/distribution/officialspec"
-	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
 // riskyOverrides are the container settings of a deployment that can change
@@ -45,6 +44,21 @@ func highExposures(risks []officialspec.Exposure) []string {
 	return out
 }
 
+const testImage = "gpuworks/gpuworks-runner:test"
+
+// unplaced is a deployment without a placement (Service.placementVariables).
+var unplaced = []map[string]any{nil}
+
+func judged(t *testing.T, launch editedLaunch, snapshot deploy.CatalogSelection) judgedLaunch {
+	t.Helper()
+	launch.Image = testImage
+	out, err := launch.judged(snapshot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func TestEveryContainerOverrideIsClassifiedForRisk(t *testing.T) {
 	var fields []string
 	overrides := reflect.TypeFor[deploy.ContainerOverrides]()
@@ -65,13 +79,12 @@ func TestEveryContainerOverrideIsClassifiedForRisk(t *testing.T) {
 	if len(fields) != len(riskyOverrides)+len(plainOverrides) {
 		t.Errorf("a classified field no longer exists: %v", fields)
 	}
-	launch := judgedLaunch{image: "gpuworks/gpuworks-runner:test", template: ic.InferenceSpec{Engine: "vllm",
-		Weights: ic.Weights{Sources: []ic.WeightSource{{Provider: "huggingface", RepoID: "someone/x"}}}}}
+	launch := judged(t, editedLaunch{}, deploy.CatalogSelection{Engine: "vllm", WeightProvider: "huggingface", WeightRepoID: "someone/x"})
 	if plain, err := launch.risks(); err != nil || len(highExposures(plain)) != 0 {
 		t.Fatalf("the launch without overrides has high risks: %v %v", plain, err)
 	}
 	for field, stated := range riskyOverrides {
-		launch.overrides = stated
+		launch.input.ContainerOverrides = stated
 		created, err := launch.risks()
 		if err != nil {
 			t.Fatal(field, err)
@@ -104,6 +117,7 @@ func TestTheCompleteCommandIsARisk(t *testing.T) {
 			"python3 serve.py"},
 		"entrypoint in image mode": {wrapper, deploy.ContainerOverrides{CommandMode: "image-entry", CmdDisplay: `["exec serve"]`},
 			"/bin/bash -c 'exec serve'"},
+		"image's own command":  {nil, deploy.ContainerOverrides{CommandMode: "image-entry"}, "<image entrypoint>"},
 		"image mode":           {nil, deploy.ContainerOverrides{CommandMode: "image-entry", CmdDisplay: "serve.py --port 1"}, "<image entrypoint> serve.py --port 1"},
 		"manual arguments":     {nil, deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: `["python3","serve.py"]`}, "python3 serve.py"},
 		"manual on entrypoint": {wrapper, deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: `["exec serve"]`}, "/bin/bash -c 'exec serve'"},
@@ -111,9 +125,7 @@ func TestTheCompleteCommandIsARisk(t *testing.T) {
 		"engine arguments":     {nil, deploy.ContainerOverrides{CmdDisplay: "--seed 1"}, "vllm serve --seed 1"},
 	} {
 		snapshot := deploy.CatalogSelection{Engine: "vllm", Entrypoint: tc.entrypoint, WeightProvider: "huggingface", WeightRepoID: "qwen/x"}
-		launch := judgedLaunch{image: "gpuworks/gpuworks-runner:test", template: ic.InferenceSpec{Engine: "vllm", Entrypoint: tc.entrypoint}, overrides: tc.overrides,
-			engine: engineCommand{program: []string{"vllm", "serve"}}}
-		created, err := launch.risks()
+		created, err := judged(t, editedLaunch{Overrides: tc.overrides}, snapshot).risks()
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -122,7 +134,7 @@ func TestTheCompleteCommandIsARisk(t *testing.T) {
 		}
 		parts := func(overrides deploy.ContainerOverrides) map[string]string {
 			t.Helper()
-			out, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", Overrides: overrides}.highRisks(snapshot, nil)
+			out, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", Overrides: overrides}.highRisks(snapshot, nil, unplaced)
 			if err != nil {
 				t.Fatal(name, err)
 			}
@@ -148,7 +160,7 @@ func TestTheCompleteCommandIsARisk(t *testing.T) {
 func TestTheEngineCommandKeepsItsParameters(t *testing.T) {
 	for engine, want := range map[string]bool{"sglang": true, "vllm": false} {
 		parts, err := editedLaunch{Quick: deploy.LaunchConfig{TrustRemote: true}, Overrides: deploy.ContainerOverrides{CmdDisplay: "--seed 1"}}.highRisks(
-			deploy.CatalogSelection{Engine: engine, WeightProvider: "huggingface", WeightRepoID: "someone/x"}, nil)
+			deploy.CatalogSelection{Engine: engine, WeightProvider: "huggingface", WeightRepoID: "someone/x"}, nil, unplaced)
 		if err != nil {
 			t.Fatal(engine, err)
 		}
@@ -167,10 +179,10 @@ func TestTheEngineCommandKeepsItsParameters(t *testing.T) {
 func TestThePreparationIsJudgedUnlessAScriptReplacesIt(t *testing.T) {
 	for _, tc := range []struct {
 		mode, command string
-		want          bool
-	}{{"", "--seed 1", true}, {"manual", `["vllm","serve"]`, true}, {"manual", "exec vllm serve", false}} {
-		launch := judgedLaunch{image: "gpuworks/gpuworks-runner:test", template: ic.InferenceSpec{Engine: "vllm", PreStartArgv: []string{"prepare"}, PreStartScript: "prepare"},
-			overrides: deploy.ContainerOverrides{CommandMode: tc.mode, CmdDisplay: tc.command, CommandIncludesPreparation: true}}
+		owns, want    bool
+	}{{"", "--seed 1", false, true}, {"manual", `["vllm","serve"]`, true, true}, {"manual", "exec vllm serve", true, false}, {"manual", "exec vllm serve", false, true}} {
+		launch := judged(t, editedLaunch{Overrides: deploy.ContainerOverrides{CommandMode: tc.mode, CmdDisplay: tc.command, CommandIncludesPreparation: tc.owns}},
+			deploy.CatalogSelection{Engine: "vllm", PreStartArgv: []string{"prepare"}, PreStartScript: "prepare"})
 		risks, err := launch.risks()
 		if err != nil {
 			t.Fatal(err)

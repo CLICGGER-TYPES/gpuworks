@@ -51,18 +51,6 @@ func ResolveEffectiveCommand(overrides ContainerOverrides, templateEntrypoint []
 	}, nil
 }
 
-// CompleteCommand reads the complete command a deployment states itself
-// (cmd_display) as the launch runs it: script is a manual shell script, which
-// /bin/sh runs in place of any entrypoint, and argv the arguments that follow
-// the entrypoint in every other mode. Both are empty when none is stated.
-func (o ContainerOverrides) CompleteCommand() (script string, argv []string, err error) {
-	if script = manualScriptOf(o); script != "" {
-		return script, nil, nil
-	}
-	argv, err = parseOptionalCommand(ParamFieldContainerCmd, o.CmdDisplay)
-	return "", argv, err
-}
-
 // HasCustomCommand reports whether the effective command overrides the
 // platform-managed engine launch (non-engine mode, or an explicit command or
 // entrypoint override).

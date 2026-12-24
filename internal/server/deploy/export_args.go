@@ -80,32 +80,11 @@ func ExportLaunchArgs(engine string, quick LaunchConfig, templateArgs, userArgs 
 	return ExportedArgs{Args: args, Dropped: dropped}, nil
 }
 
-// EngineCommand is the command engine runs for a stored launch configuration
-// and its residual layers. What only a node decides (paths, port, parallelism)
-// is a placeholder, so this is for judging what the configuration itself puts
-// on the command line.
-func EngineCommand(engine string, quick LaunchConfig, templateArgs, userArgs []string) (ResolvedLaunch, error) {
-	selected, err := SelectEngine(engine)
-	if err != nil {
-		return ResolvedLaunch{}, err
-	}
-	quick.ServedModelName = nil
-	return exportLaunch(selected, quick, templateArgs, userArgs), nil
-}
-
-// exportBuild is the whole command of exportLaunch.
-func exportBuild(engine Engine, quick LaunchConfig, templateArgs, userArgs []string) []string {
-	launch := exportLaunch(engine, quick, templateArgs, userArgs)
-	// SGLang writes its whole command as the entrypoint and vLLM splits it;
-	// the command is the two together either way.
-	return append(append([]string(nil), launch.Entrypoint...), launch.Argv...)
-}
-
-// exportLaunch builds a placeholder launch: one GPU, fixed paths and port, no
+// exportBuild builds a placeholder launch: one GPU, fixed paths and port, no
 // sleep, no distribution. Only the configuration and the residual layers vary
 // between the builds ExportLaunchArgs compares, so the placeholders cancel out.
-func exportLaunch(engine Engine, quick LaunchConfig, templateArgs, userArgs []string) ResolvedLaunch {
-	return engine.Build(Params{
+func exportBuild(engine Engine, quick LaunchConfig, templateArgs, userArgs []string) []string {
+	launch := engine.Build(Params{
 		ModelPath:       "/model",
 		ServedName:      "model",
 		APIPort:         30000,
@@ -116,6 +95,9 @@ func exportLaunch(engine Engine, quick LaunchConfig, templateArgs, userArgs []st
 		ExtraArgs:       userArgs,
 		PositionalModel: true,
 	})
+	// SGLang writes its whole command as the entrypoint and vLLM splits it;
+	// the command is the two together either way.
+	return append(append([]string(nil), launch.Entrypoint...), launch.Argv...)
 }
 
 // flagValues reads an argv as the set of flags and the values they carry,

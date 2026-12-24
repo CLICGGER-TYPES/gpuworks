@@ -121,6 +121,9 @@ type ResolveLaunchInput struct {
 	// from (ADR 0121): the deployment's, its template snapshot's and the
 	// site default per card, resolved for Params.AssignedGPUs cards.
 	Resources ResourceLayers
+
+	// stated is filled in for ResolveStatedLaunch, nil for any other caller.
+	stated *StatedLaunch
 }
 
 // ResolveLaunch is the only public path that merges catalog facts, image
@@ -170,6 +173,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		params.Host = "0.0.0.0"
 	}
 	variables := launchVariables(input.Engine, params, modelMount, input.PlacementVariables, input.AllowUnresolved)
+	if input.stated != nil {
+		variables[placementeval.VarModelPath] = params.ModelPath
+	}
 	expand := func(values []string) ([]string, error) {
 		if params.Symbolic {
 			// The rank-owned names stay ${NAME}: the manual script they end
@@ -243,6 +249,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 		commandArgv = expandManualCommand(commandArgv, variables)
 	}
+	if input.stated != nil {
+		input.stated.Script = manualScript
+	}
 	launch := AssembleCommand(input.Engine, built, ImageCommand{
 		Mode:          mode,
 		Entrypoint:    finalEntrypoint,
@@ -312,6 +321,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	launch.CommandMode = string(mode)
 	launch.PreStartArgv = preStartArgv
 	launch.PreStartScript = preStartScript
+	if input.stated != nil {
+		input.stated.PreStartScript = preStartScript
+	}
 	launch.RuntimeAssets = append([]proto.RuntimeAsset(nil), input.RuntimeAssets...)
 	launch.EnvLayers = proto.LaunchEnvLayers{
 		System:   cloneEnv(built.Env),

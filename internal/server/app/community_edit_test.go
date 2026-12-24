@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -198,4 +200,57 @@ func TestCommunityDeploymentEditCorrectsStoredDockerArgs(t *testing.T) {
 	r.tryEdit(t, created.ID, "", func(req *dto.DeployRequest) {
 		req.ContainerOverrides = map[string]any{"docker_args": []any{"--init"}}
 	})
+}
+
+// An edit fills in the variables of the template's placement resolver from the
+// placement the deployment has: the cards it names, or its instances. Taking
+// back a harmless override is then an ordinary edit, and an argument is judged
+// by the repository it names. Without a placement the values are unknown.
+func TestCommunityDeploymentEditResolvesTheTemplatesVariables(t *testing.T) {
+	undo := func(req *dto.DeployRequest) { req.ContainerOverrides = nil }
+	remote := func(req *dto.DeployRequest) { req.QuickParams["trust_remote_code"] = true }
+
+	t.Run("named cards", func(t *testing.T) {
+		r, draft := draftWithResolver(t)
+		draft.Placement = &placement.Document{GPUIndexes: []int{0}}
+		check := r.checkedDraft(t, draft).CommunityCheck
+		id := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check))).ID
+		r.tryEdit(t, id, "", undo)
+		r.tryEdit(t, id, messages.ErrorDeploymentEditRisk, remote)
+	})
+	t.Run("placed by the scheduler", func(t *testing.T) {
+		r, draft := draftWithResolver(t)
+		node, err := r.db.NodeWithGPUs(draft.NodeUUID)
+		requireImport(t, err)
+		draft.NodeUUID, draft.PlacementMode = "", "auto"
+		check := r.checkedDraft(t, draft).CommunityCheck
+		id := launched(t, r.deploymentPost(t, "deployments", draft, check.Token, highIDs(check))).ID
+		r.tryEdit(t, id, messages.ErrorDeploymentEditRisk, undo)
+		r.tryEdit(t, id, messages.ErrorDeploymentEditRisk, remote)
+		_, err = r.db.CreateInstance(&store.Instance{UUID: "placed-0", DeploymentID: id, NodeID: node.ID, State: proto.InstStopped, GPUIndexes: "[0]", NNodes: 1,
+			DesiredStateJSON: `{"uuid":"placed-0","launch":{"placement_variables":{"COUNT":4,"TOK":"someone/tok"}}}`})
+		requireImport(t, err)
+		r.tryEdit(t, id, "", undo)
+		r.tryEdit(t, id, messages.ErrorDeploymentEditRisk, remote)
+	})
+}
+
+// draftWithResolver is a deployment of a private clone whose argument and
+// variable come from its placement resolver, with the variable overridden.
+func draftWithResolver(t *testing.T) (*importRig, dto.DeployRequest) {
+	t.Helper()
+	r, draft, rel := managedDraft(t, yamlFixture)
+	result := r.mutate(rel.CopyID, "clone-private", `"1"`, false)
+	expectImport(t, result, 201, "")
+	var clone dto.CommunityCloneResult
+	requireImport(t, json.Unmarshal(result.Body.Bytes(), &clone))
+	model, err := r.db.InferenceModelByID(uint(clone.TemplateID))
+	requireImport(t, err)
+	spec := &model.Specs[0]
+	spec.Placement = `{"language":"starlark","resolver":"def resolve(gpu):\n    return accept(gpu_memory_mib_per_device=1024, variables={\"COUNT\": 4, \"TOK\": \"someone/tok\"})\n"}`
+	spec.Args, spec.Env = `["--tokenizer","${TOK}"]`, `{"OMP_NUM_THREADS":"${COUNT}"}`
+	requireImport(t, r.db.InTenant(1).ImportUserCatalog(1, []store.InferenceModel{*model}, true))
+	draft.TemplateID, draft.TemplateSpecName, draft.TemplateSpecSource = uint(clone.TemplateID), clone.SpecName, "user"
+	draft.ContainerOverrides = map[string]any{"env": map[string]any{"OMP_NUM_THREADS": "2"}}
+	return r, draft
 }

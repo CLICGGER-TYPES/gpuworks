@@ -1,13 +1,13 @@
 package deployment
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	ic "gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -23,12 +23,12 @@ func TestEditedLaunchRisksCoverComponentWeights(t *testing.T) {
 			Components: []deploy.ComponentBinding{{Name: "encoder", Role: "text_encoder", Provider: "huggingface", RepoID: repo}},
 		}
 		launch := editedLaunch{Image: "gpuworks/gpuworks-runner:test"}
-		before, err := launch.highRisks(snapshot, nil)
+		before, err := launch.highRisks(snapshot, nil, unplaced)
 		if err != nil {
 			t.Fatal(err)
 		}
 		launch.Quick.TrustRemote = true
-		after, err := launch.highRisks(snapshot, nil)
+		after, err := launch.highRisks(snapshot, nil, unplaced)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,10 +87,10 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 		"limit changed":                         {"vllm", nil, launch{docker: []string{"--ulimit", "nofile=1"}}, launch{docker: []string{"--ulimit", "nofile=2"}}, "spec.docker_args"},
 		"value with a space":                    {"vllm", nil, launch{docker: []string{"--device", "/dev/a b"}}, launch{docker: []string{"--device", "/dev/a c"}}, "spec.docker_args"},
 		"attached short option":                 {"vllm", nil, launch{docker: []string{"-u0"}}, launch{docker: []string{"-u0", "--label", "team=a"}}, ""},
-		"callable size":                         {"callable", []string{"serve.py", "--mode", "a"}, launch{}, launch{extra: []string{"--batch", "8"}}, ""},
-		"callable option removed":               {"callable", []string{"serve.py"}, launch{extra: []string{"--mode", "a"}}, launch{}, ""},
-		"callable module":                       {"callable", []string{"serve.py"}, launch{}, launch{extra: []string{"--module", "x"}}, "spec.args"},
-		"callable program":                      {"callable", []string{"serve.py"}, launch{}, launch{extra: []string{"other.py"}}, "spec.args"},
+		"callable size":                         {"callable", []string{"serve.py", "--port", "${API_PORT}", "--mode", "a"}, launch{}, launch{extra: []string{"--batch", "8"}}, ""},
+		"callable option removed":               {"callable", []string{"serve.py", "--port", "${API_PORT}"}, launch{extra: []string{"--mode", "a"}}, launch{}, ""},
+		"callable module":                       {"callable", []string{"serve.py", "--port", "${API_PORT}"}, launch{}, launch{extra: []string{"--module", "x"}}, "spec.args"},
+		"callable program":                      {"callable", []string{"serve.py", "--port", "${API_PORT}"}, launch{}, launch{extra: []string{"other.py"}}, "spec.args"},
 		"complete command of the image": {"vllm", nil, launch{},
 			launch{overrides: deploy.ContainerOverrides{CommandMode: "image-entry", CmdDisplay: `["python3","-c","pass"]`}}, "spec.manual_command"},
 		"positional model": {"vllm", nil, launch{},
@@ -103,17 +103,24 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})}, "container_overrides.extra_mounts"},
 		"mount made read-only": {"vllm", nil, launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x"})},
 			launch{overrides: mounts(deploy.ContainerMount{HostPath: "/srv/a", ContainerPath: "/x", ReadOnly: true})}, ""},
-		"environment set again":         {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"HF_ENDPOINT"}}}, launch{}, "spec.env"},
-		"resolver's variable set again": {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"PACKAGE_INDEX"}}}, launch{}, "spec.env"},
-		"platform's variable set again": {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"RANK"}}}, launch{}, ""},
-		"resolver's variable kept":      {"vllm", nil, launch{}, launch{extra: []string{"--seed", "1"}}, ""},
+		"environment set again":            {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"HF_ENDPOINT"}}}, launch{}, "spec.env"},
+		"resolver's variable set again":    {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"PACKAGE_INDEX"}}}, launch{}, "spec.env"},
+		"platform's variable set again":    {"vllm", nil, launch{overrides: deploy.ContainerOverrides{EnvUnset: []string{"RANK"}}}, launch{}, ""},
+		"resolver's variable kept":         {"vllm", nil, launch{}, launch{extra: []string{"--seed", "1"}}, ""},
+		"beside a resolver's argument":     {"vllm", []string{"--tokenizer", "${TOK}"}, launch{}, launch{extra: []string{"--seed", "1"}}, ""},
+		"remote code beside one":           {"vllm", []string{"--tokenizer", "${TOK}"}, launch{}, launch{trust: true}, "spec.args"},
+		"remote code beside a part of one": {"vllm", []string{"--tokenizer=${ORG}/x"}, launch{}, launch{trust: true}, "spec.args"},
+		"repository beside one":            {"vllm", []string{"${EXTRA}"}, launch{}, launch{extra: []string{"--tokenizer", "someone/x"}}, "spec.args"},
+		"resolver's argument set again":    {"vllm", []string{"--tokenizer", "${TOK}"}, launch{overrides: deploy.ContainerOverrides{CmdDisplay: "--seed 1"}}, launch{}, "spec.args"},
+		"platform's argument set again":    {"vllm", []string{"--tensor-parallel-size", "${GPU_COUNT}"}, launch{overrides: deploy.ContainerOverrides{CmdDisplay: "--seed 1"}}, launch{}, ""},
+		"script's own variable":            {"vllm", []string{"--tokenizer", "${TOK}"}, launch{overrides: deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: "exec serve ${PORT}"}}, launch{overrides: deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: "exec serve ${GPUWORKS_EXTRA}"}}, "spec.args"},
 	} {
 		snapshot := deploy.CatalogSelection{Engine: tc.engine, ExtraArgs: tc.template, WeightProvider: "huggingface", WeightRepoID: "qwen/main",
 			Env: map[string]string{"HF_ENDPOINT": "https://mirror.example", "PACKAGE_INDEX": "${SITE}", "RANK": "${GPUWORKS_NODE_RANK}"}}
 		risks := func(l launch) map[string]string {
 			t.Helper()
 			l.overrides.DockerArgs = l.docker
-			out, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", ExtraArgs: l.extra, Quick: deploy.LaunchConfig{TrustRemote: l.trust}, Overrides: l.overrides}.highRisks(snapshot, nil)
+			out, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", ExtraArgs: l.extra, Quick: deploy.LaunchConfig{TrustRemote: l.trust}, Overrides: l.overrides}.highRisks(snapshot, nil, unplaced)
 			if err != nil {
 				t.Fatal(name, err)
 			}
@@ -129,25 +136,9 @@ func TestEditComparesTheRiskyOptions(t *testing.T) {
 // SGLang's whole command is its entrypoint. The arguments in it are judged
 // like any other engine's.
 func TestCreateJudgesArgumentsInTheEngineCommand(t *testing.T) {
-	model := store.InferenceModel{ModelID: "qwen/x", Specs: []store.InferenceSpecRow{{
-		Name: "npu", Engine: "sglang", Quantization: "bf16", Image: "gpuworks/gpuworks-runner:test", GPUs: `{"vendor":"ascend"}`,
-		WeightSources: `[{"provider":"huggingface","repo_id":"qwen/x"}]`, Args: `["--device","npu"]`, Env: `{}`, PreStartArgv: `[]`,
-	}}}
-	r := &evaluateState{s: &Service{target: &store.DeploymentTemplate{Model: model}}}
-	r.selection.Weight = ic.WeightSource{Provider: "huggingface", RepoID: "qwen/x"}
-	r.resp.RankCommands = []dto.EvaluateRankCommand{{Image: "gpuworks/gpuworks-runner:test",
-		Entrypoint: []string{"python", "-m", "sglang.launch_server", "--model-path", "/model", "--device", "npu"}}}
-	risks, err := r.deploymentRisks()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var high []string
-	for _, risk := range risks {
-		if risk.Level == "high" {
-			high = append(high, risk.Code+" "+risk.Value)
-		}
-	}
-	if !slices.Equal(high, []string{"privileged_args --model-path /model --device npu"}) {
+	high := createdHighRisks(t, store.InferenceSpecRow{Engine: "sglang", WeightSources: `[{"provider":"huggingface","repo_id":"qwen/x"}]`, Args: `["--device","npu"]`},
+		"qwen/x", deploy.ContainerOverrides{}, nil)
+	if len(high) != 1 || !strings.HasPrefix(high[0], "privileged_args --model-path ${GPUWORKS_MODEL_PATH} ") || !strings.HasSuffix(high[0], " --device npu") {
 		t.Fatalf("risks %q", high)
 	}
 }
@@ -158,14 +149,7 @@ func TestEditAndCreateJudgeTheSameParameters(t *testing.T) {
 	const value = `{"trust_remote_code":true,"model":"someone/x"}`
 	config := reflect.TypeFor[deploy.LaunchConfig]()
 	for _, name := range []string{"vllm", "sglang"} {
-		engine, err := deploy.SelectEngine(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		model := store.InferenceModel{ModelID: "someone/x", Specs: []store.InferenceSpecRow{{
-			Name: "a", Engine: name, Quantization: "bf16", Image: "gpuworks/gpuworks-runner:test", GPUs: `{"vendor":"nvidia"}`,
-			WeightSources: `[{"provider":"huggingface","repo_id":"someone/x"}]`, Args: `[]`, Env: `{}`, PreStartArgv: `[]`,
-		}}}
+		row := store.InferenceSpecRow{Engine: name, WeightSources: `[{"provider":"huggingface","repo_id":"someone/x"}]`}
 		snapshot := deploy.CatalogSelection{Engine: name, WeightProvider: "huggingface", WeightRepoID: "someone/x"}
 		var risky []string
 		for i := range config.NumField() {
@@ -179,13 +163,15 @@ func TestEditAndCreateJudgeTheSameParameters(t *testing.T) {
 			default:
 				continue
 			}
-			launch := engine.Build(deploy.Params{ModelPath: "/model", ServedName: "m", APIPort: 8000, AssignedGPUs: 1, TensorParallel: 1, Quick: quick})
-			r := &evaluateState{s: &Service{target: &store.DeploymentTemplate{Model: model}}}
-			r.selection.Weight = ic.WeightSource{Provider: "huggingface", RepoID: "someone/x"}
-			r.resp.RankCommands = []dto.EvaluateRankCommand{{Image: "gpuworks/gpuworks-runner:test", Entrypoint: launch.Entrypoint, Argv: launch.Argv}}
+			r := createOf(t, row, "someone/x", deploy.ContainerOverrides{}, nil)
+			r.out.launches[0].Params.Quick = quick
 			risks, err := r.deploymentRisks()
 			if err != nil {
-				t.Fatal(field.Name, err)
+				// The value is no launch at all.
+				if _, edit := (editedLaunch{Image: testImage, Quick: quick}).highRisks(snapshot, nil, unplaced); edit == nil {
+					t.Errorf("%s %s: a create refuses the value, an edit does not: %v", name, field.Name, err)
+				}
+				continue
 			}
 			created := map[string]bool{}
 			for _, risk := range risks {
@@ -193,7 +179,7 @@ func TestEditAndCreateJudgeTheSameParameters(t *testing.T) {
 					created[risk.Code+"|"+risk.Field] = true
 				}
 			}
-			parts, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", Quick: quick}.highRisks(snapshot, nil)
+			parts, err := editedLaunch{Image: "gpuworks/gpuworks-runner:test", Quick: quick}.highRisks(snapshot, nil, unplaced)
 			if err != nil {
 				t.Fatal(field.Name, err)
 			}
@@ -221,23 +207,48 @@ func TestEditAndCreateJudgeTheSameParameters(t *testing.T) {
 	}
 }
 
-// createdHighRisks are the high risks the evaluation of a create shows for a
-// template and the command of its only rank.
-func createdHighRisks(t *testing.T, spec store.InferenceSpecRow, weight string, overrides deploy.ContainerOverrides, cmd dto.EvaluateRankCommand) []string {
+// createOf is the evaluation of a create of the template with the deployment's
+// overrides, up to the launch planned for its only rank.
+func createOf(t *testing.T, spec store.InferenceSpecRow, weight string, overrides deploy.ContainerOverrides, variables map[string]any) *evaluateState {
 	t.Helper()
-	spec.Name, spec.Engine, spec.Quantization, spec.Image, spec.GPUs = "a", "vllm", "bf16", "gpuworks/gpuworks-runner:test", `{"vendor":"nvidia"}`
-	if spec.Env == "" {
-		spec.Env = `{}`
+	spec.Name, spec.Quantization, spec.Image, spec.GPUs = "a", "bf16", testImage, `{"vendor":"nvidia"}`
+	if spec.Engine == "" {
+		spec.Engine = "vllm"
 	}
-	if spec.PreStartArgv == "" {
-		spec.PreStartArgv = `[]`
+	input := deploy.ResolveLaunchInput{
+		Image: testImage, ContainerOverrides: overrides, PreStartScript: spec.PreStartScript, PlacementVariables: variables,
+		Params: deploy.Params{ModelPath: "/model", ServedName: "m", APIPort: 8000, AssignedGPUs: 1, TensorParallel: 1},
 	}
-	spec.Args = `[]`
-	cmd.Image = spec.Image
-	r := &evaluateState{s: &Service{target: &store.DeploymentTemplate{Model: store.InferenceModel{ModelID: "qwen/x", Specs: []store.InferenceSpecRow{spec}}}}, requestOverrides: overrides}
+	var err error
+	if input.Engine, err = deploy.SelectEngine(spec.Engine); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []struct {
+		raw   *string
+		empty string
+		out   any
+	}{{&spec.Args, "[]", &input.Params.TemplateArgs}, {&spec.Env, "{}", &input.Params.TemplateEnv},
+		{&spec.PreStartArgv, "[]", &input.PreStartArgv}, {&spec.Entrypoint, "[]", &input.Entrypoint}} {
+		if *field.raw == "" {
+			*field.raw = field.empty
+		}
+		if err := json.Unmarshal([]byte(*field.raw), field.out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := deploy.ResolveLaunch(input); err != nil {
+		t.Fatal("the launch itself does not resolve: ", err)
+	}
+	r := &evaluateState{s: &Service{target: &store.DeploymentTemplate{Model: store.InferenceModel{ModelID: "qwen/x", Specs: []store.InferenceSpecRow{spec}}}},
+		out: &evaluation{launches: []deploy.ResolveLaunchInput{input}}, requestOverrides: overrides}
 	r.selection.Weight = ic.WeightSource{Provider: "huggingface", RepoID: weight}
-	r.resp.RankCommands = []dto.EvaluateRankCommand{cmd}
-	risks, err := r.deploymentRisks()
+	return r
+}
+
+// createdHighRisks are the high risks the evaluation of that create shows.
+func createdHighRisks(t *testing.T, spec store.InferenceSpecRow, weight string, overrides deploy.ContainerOverrides, variables map[string]any) []string {
+	t.Helper()
+	risks, err := createOf(t, spec, weight, overrides, variables).deploymentRisks()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,49 +270,9 @@ func TestCreateJudgesTheSelectedModelAtThePrimaryMount(t *testing.T) {
 		got := createdHighRisks(t, store.InferenceSpecRow{
 			WeightSources: `[{"provider":"huggingface","repo_id":"someone/x"},{"provider":"huggingface","repo_id":"qwen/x"}]`,
 			Components:    `[{"name":"main","role":"primary","mount_path":"` + engine + `","weights":{"sources":[{"provider":"huggingface","repo_id":"` + tc.declared + `"}]}}]`,
-		}, tc.selected, deploy.ContainerOverrides{}, dto.EvaluateRankCommand{Entrypoint: []string{"vllm", "serve"}, Argv: []string{engine}})
+		}, tc.selected, deploy.ContainerOverrides{}, nil)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s in place of %s: risks %q, want %q", tc.selected, tc.declared, got, want)
-		}
-	}
-}
-
-// The template's variables and its preparation are shown with the values its
-// placement resolver chose. One the deployment replaces or removes is not
-// shown, nor is what the platform sets itself.
-func TestCreateJudgesTheValuesOfTheResolver(t *testing.T) {
-	engine, err := deploy.SelectEngine("vllm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := map[string]string{"HF_ENDPOINT": "${SITE}", "PACKAGE_INDEX": "${SITE}", "THREADS": "${COUNT}"}
-	prepare := []string{"fetch", "${SITE}"}
-	for name, tc := range map[string]struct {
-		overrides deploy.ContainerOverrides
-		want      []string
-	}{
-		"as the template states them": {deploy.ContainerOverrides{}, []string{
-			"download_source_env HF_ENDPOINT=https://mirror.example", "download_source_env PACKAGE_INDEX=https://mirror.example",
-			"pre_start_argv fetch https://mirror.example"}},
-		"replaced and removed": {deploy.ContainerOverrides{Env: map[string]string{"PACKAGE_INDEX": "off"}, EnvUnset: []string{"HF_ENDPOINT"}}, []string{
-			"pre_start_argv fetch https://mirror.example"}},
-	} {
-		launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
-			Engine: engine, Image: "gpuworks/gpuworks-runner:test", PreStartArgv: prepare, ContainerOverrides: tc.overrides,
-			Params:             deploy.Params{ModelPath: "/model", ServedName: "m", APIPort: 8000, AssignedGPUs: 1, TensorParallel: 1, TemplateEnv: env},
-			PlacementVariables: map[string]any{"SITE": "https://mirror.example", "COUNT": int64(4)},
-		})
-		if err != nil {
-			t.Fatal(name, err)
-		}
-		got := createdHighRisks(t, store.InferenceSpecRow{
-			WeightSources: `[{"provider":"huggingface","repo_id":"qwen/x"}]`, PreStartArgv: `["fetch","${SITE}"]`,
-			Env: `{"HF_ENDPOINT":"${SITE}","PACKAGE_INDEX":"${SITE}","THREADS":"${COUNT}"}`,
-		}, "qwen/x", tc.overrides, dto.EvaluateRankCommand{Entrypoint: launch.Entrypoint, Argv: launch.Argv, CommandMode: launch.CommandMode,
-			PreStartArgv: launch.PreStartArgv, Env: launch.Env, EnvLayers: evaluateEnvLayers(launch)})
-		slices.Sort(got)
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("%s: risks %q, want %q", name, got, tc.want)
 		}
 	}
 }

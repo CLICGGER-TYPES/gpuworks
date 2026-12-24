@@ -137,6 +137,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 				return false
 			}
 			out.ranks = append(out.ranks, ready)
+			out.launches = append(out.launches, plan.LaunchInput)
 		}
 		res := plan.Resolved
 		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
