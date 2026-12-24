@@ -85,6 +85,13 @@ func tenantMFAChallenges(db *gorm.DB, tenant TenantID) *gorm.DB {
 	return db.Model(&MFAChallenge{}).Where("tenant_id = ?", tenant)
 }
 
+// tenantAuditEvents is db limited to the audit events of tenant.
+func tenantAuditEvents(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&AuditEvent{}).Where("tenant_id = ?", tenant)
+}
+
+func (t *TenantStore) auditEvents(db *gorm.DB) *gorm.DB { return tenantAuditEvents(db, t.id) }
+
 func (t *TenantStore) mfaChallenges(db *gorm.DB) *gorm.DB { return tenantMFAChallenges(db, t.id) }
 func (t *TenantStore) mfaFactors(db *gorm.DB) *gorm.DB    { return tenantMFAFactors(db, t.id) }
 func (t *TenantStore) totpFactors(db *gorm.DB) *gorm.DB   { return tenantTOTPFactors(db, t.id) }

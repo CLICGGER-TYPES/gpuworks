@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,9 @@ type Harness struct {
 	// Break makes every later call of op meet a failing database, until
 	// repair is called.
 	Break func(op Op) (repair func())
+	// WithoutPrune leaves out the cases of Prune, for a storage that has none
+	// yet.
+	WithoutPrune bool
 }
 
 // Run holds an implementation to the contract of auditlog.Storage. open
@@ -25,7 +29,13 @@ type Harness struct {
 func Run(t *testing.T, open func(testing.TB) Harness) {
 	t.Helper()
 	for _, c := range contract {
-		t.Run(c.name, func(t *testing.T) { c.check(t, open(t)) })
+		t.Run(c.name, func(t *testing.T) {
+			h := open(t)
+			if h.WithoutPrune && strings.HasPrefix(c.name, "prune ") {
+				t.Skip("the storage has no prune yet")
+			}
+			c.check(t, h)
+		})
 	}
 }
 

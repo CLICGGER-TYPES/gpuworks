@@ -46,6 +46,24 @@ func (a *auditState) bound() *auditState {
 // by hand without shared state keeps none.
 func (s *Store) keepsAudit() bool { return s.storeState != nil && s.audit.enabled() }
 
+// auditStorage is where s's audit events are.
+func (s *Store) auditStorage() (auditlog.Storage, error) {
+	switch {
+	case !s.keepsAudit():
+		return nil, errAuditOff
+	case s.audit.inner:
+		return nil, errAuditBound
+	case s.audit.storage != nil:
+		return s.audit.storage, nil
+	}
+	return mainAuditStorage{s}, nil
+}
+
+var (
+	errAuditOff   = errors.New("this store keeps no audit events")
+	errAuditBound = errors.New("a store inside another one's transaction does not use the audit storage; the store that made it records the events")
+)
+
 // transactionalAudit is what a storage that declares Transactional must also
 // be: one that writes on the business transaction's own handle.
 type transactionalAudit interface {

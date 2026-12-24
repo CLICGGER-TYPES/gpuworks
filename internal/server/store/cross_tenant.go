@@ -34,3 +34,6 @@ func acrossTenants(db *gorm.DB) crossTenantDB { return crossTenantDB{db: markAcr
 
 // users is the handle on users, every tenant's.
 func (c crossTenantDB) users() *gorm.DB { return c.db.Model(&User{}) }
+
+// auditEvents is the handle on audit_events, every tenant's.
+func (c crossTenantDB) auditEvents() *gorm.DB { return c.db.Model(&AuditEvent{}) }
