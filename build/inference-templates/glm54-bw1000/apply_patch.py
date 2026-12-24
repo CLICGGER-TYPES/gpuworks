@@ -451,8 +451,24 @@ def apply_sglang_patches(sgl_root: Path) -> None:
             "            return output, topk_indices",
         )
 
-    # 6. models/glm5_next.py (hooks + skip_rope + final-layer aux capture)
+    # 6. models/glm5_next.py (hooks + skip_rope + final-layer aux capture + vision swiglu_clamped)
     glm5_p = srt / "models/glm5_next.py"
+    patch_once(
+        glm5_p,
+        "def swiglu_clamped(y: torch.Tensor, limit: Optional[float]):",
+        "@torch.compile\n"
+        "def swiglu_clamped(y: torch.Tensor, limit: float):\n"
+        "    gate, up = torch.chunk(y, 2, dim=-1)\n"
+        "    gate = torch.clamp(gate, max=limit)\n"
+        "    up = torch.clamp(up, min=-limit, max=limit)\n"
+        "    return F.silu(gate) * up",
+        "def swiglu_clamped(y: torch.Tensor, limit: Optional[float]):\n"
+        "    gate, up = torch.chunk(y, 2, dim=-1)\n"
+        "    if limit is not None:\n"
+        "        gate = torch.clamp(gate, max=limit)\n"
+        "        up = torch.clamp(up, min=-limit, max=limit)\n"
+        "    return F.silu(gate) * up",
+    )
     patch_once(
         glm5_p,
         "skip_rope=config.qk_rope_head_dim == 0,",
@@ -872,6 +888,71 @@ def apply_sglang_patches(sgl_root: Path) -> None:
         "        local_expert_mapping[topk_ids.clamp(0, local_expert_mapping.numel() - 1)],\n"
         "    )",
     )
+
+    # 15. mem_cache/pool_host/dsa.py (sparse indexer_layer_ids mapping for Host DRAM HiCache)
+    dsa_host_p = srt / "mem_cache/pool_host/dsa.py"
+    patch_once(
+        dsa_host_p,
+        '_active_idx_layers = getattr(device_pool, "indexer_layer_id_to_index", None)',
+        "        self._live_target_layers = [\n"
+        "            layer\n"
+        "            for layer in range(owned_start, owned_end)\n"
+        "            if declared is None or layer in declared\n"
+        "        ]",
+        '        _active_idx_layers = getattr(device_pool, "indexer_layer_id_to_index", None)\n'
+        "        self._live_target_layers = [\n"
+        "            layer\n"
+        "            for layer in range(owned_start, owned_end)\n"
+        "            if (declared is None or layer in declared)\n"
+        "            and (_active_idx_layers is None or layer in _active_idx_layers)\n"
+        "        ]",
+    )
+    patch_once(
+        dsa_host_p,
+        '_idx_map = getattr(self.device_pool, "indexer_layer_id_to_index", None)',
+        "        self.packed_device_index_buffers = [\n"
+        "            self._get_device_index_k_cache_for_transfer(self.device_pool)[layer]\n"
+        "            for layer in self._live_target_layers\n"
+        "        ]",
+        '        _idx_map = getattr(self.device_pool, "indexer_layer_id_to_index", None)\n'
+        "        self.packed_device_index_buffers = [\n"
+        "            self._get_device_index_k_cache_for_transfer(self.device_pool)[\n"
+        "                _idx_map[layer] if _idx_map is not None else layer\n"
+        "            ]\n"
+        "            for layer in self._live_target_layers\n"
+        "        ]",
+    )
+    dsa_host_src = dsa_host_p.read_text()
+    _per_layer_old = (
+        "        host_layer_id = (\n"
+        "            self._draft_host_layer(layer_id)\n"
+        "            if is_draft\n"
+        "            else self._host_layer_index(layer_id)\n"
+        "        )\n"
+        "        device_layer_id = 0 if is_draft else layer_id"
+    )
+    _per_layer_new = (
+        "        if not is_draft and layer_id not in self._device_to_host_layer:\n"
+        "            return\n"
+        "        host_layer_id = (\n"
+        "            self._draft_host_layer(layer_id)\n"
+        "            if is_draft\n"
+        "            else self._host_layer_index(layer_id)\n"
+        "        )\n"
+        '        _idx_map = getattr(device_pool, "indexer_layer_id_to_index", None)\n'
+        "        device_layer_id = (\n"
+        "            0\n"
+        "            if is_draft\n"
+        "            else (_idx_map[layer_id] if _idx_map is not None else layer_id)\n"
+        "        )"
+    )
+    if "if not is_draft and layer_id not in self._device_to_host_layer:" not in dsa_host_src:
+        if dsa_host_src.count(_per_layer_old) != 2:
+            raise RuntimeError(
+                f"Expected 2 per-layer DSA host transfer sites in {dsa_host_p}, "
+                f"found {dsa_host_src.count(_per_layer_old)}"
+            )
+        dsa_host_p.write_text(dsa_host_src.replace(_per_layer_old, _per_layer_new))
 
 
 def prepare_dflash2_tp8(src_dir: Path, dst_dir: Path, tp_size: int = 8) -> None:

@@ -21,7 +21,8 @@ python3 -B -m unittest discover -s build/inference-templates/glm54-bw1000 -p 'te
 
 容器启动前由 `pre_start_script` 执行 `python3 /opt/gpuworks/glm54-bw1000/apply_patch.py`（DFlash2 规格附加 `--prepare-dflash2 /models/draft /tmp/glm54-dflash2-tp8`），对 `dtk26.04-sglang0.5.23-r5` 容器内 Python 源码做幂等锚点补丁：
 
-- **GLM-5.4 LoopLM 与 NextN 适配**：补齐 `glm_loop` 配置注册、共享循环层权重释放与重绑定（消除 repack 峰值 +15.75 GiB OOM）、MRoPE 3D 非连续 MLA 切片原地算子、`glm_loop_nextn` 1D/2D 位置编码保护。
+- **GLM-5.4 LoopLM、视觉与 NextN 适配**：补齐 `glm_loop` 配置注册、共享循环层权重释放与重绑定（消除 repack 峰值 +15.75 GiB OOM）、MRoPE 3D 非连续 MLA 切片原地算子、`glm_loop_nextn` 1D/2D 位置编码保护，以及视觉编码器 `swiglu_clamped` 的 `limit=None` 空值守卫与去 `@torch.compile`（消除 8 卡并发首次编译竞争 `hipErrorNoBinaryForGpu`）。
+- **Host DRAM 二层分级 KV 缓存（HiCache）兼容**：修复 `mem_cache/pool_host/dsa.py` 在 GLM-5.4 稀疏 `indexer_layer_ids` 下的主存索引池层映射，支持按需通过 `--enable-hierarchical-cache --hicache-ratio 4.0 --hicache-write-policy write_through` 挂接 200K Host DRAM 二层缓存。
 - **DFlash2 TP8 适配与双向块注意力**：启动时将 `Inferact/GLM-5.4-DFlash2` 的 12 个 KV head 无损扩展为 24 个（`repeat_interleave(2)`，整除 TP=8），启用 `sliding_window_non_causal -> AttentionType.ENCODER_ONLY`，并下调 `hcu_lmhead.py` 阈值至 `>= 8192` 命中 TP8 分片。
 - **BW1000 定制 Triton 内核与 HIPC W4A8 MoE**：
   - `hcu_dsa_loop.py`：Split-K (`BK=32, SA=64, SB=4`) 单/双 bank 稀疏 MLA Decode；

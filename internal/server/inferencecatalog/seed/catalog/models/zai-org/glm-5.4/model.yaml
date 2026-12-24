@@ -1882,8 +1882,8 @@ specs:
     name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
   assets:
   - file: assets/glm54-bw1000.tar.gz
-    sha256: 3cb95c985ead7f7695a8693fc696fe7e5bd3267030dccc35da17490fcfe968f9
-    size_bytes: 31386
+    sha256: b295ef92633bcc14e03e93d0a12026b3834fbe2dd2ec3f945c907503db180728
+    size_bytes: 32064
     unpack_to: /opt/gpuworks/glm54-bw1000
   args:
   - --trust-remote-code
@@ -2023,8 +2023,8 @@ specs:
     name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
   assets:
   - file: assets/glm54-bw1000.tar.gz
-    sha256: 3cb95c985ead7f7695a8693fc696fe7e5bd3267030dccc35da17490fcfe968f9
-    size_bytes: 31386
+    sha256: b295ef92633bcc14e03e93d0a12026b3834fbe2dd2ec3f945c907503db180728
+    size_bytes: 32064
     unpack_to: /opt/gpuworks/glm54-bw1000
   args:
   - --trust-remote-code
