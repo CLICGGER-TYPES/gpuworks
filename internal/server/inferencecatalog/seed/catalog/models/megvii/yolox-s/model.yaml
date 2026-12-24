@@ -45,14 +45,14 @@ specs:
     PYTHONDONTWRITEBYTECODE: '1'
   assets:
   - file: assets/gpuworks-yolo-runtime.tar.gz
-    sha256: 4ffffd3828cbb91920665a5e8debaa798e35a16f788aebfc41fecf617beaae5a
+    sha256: 6b0b94f695ee6c6421fbe1f1a46a73332eaa1bae0d918ba63994a1c39892a641
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3
   - /opt/gpuworks/runtime/yolo_serve.py
   placement:
     language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.count != 1:\n        return reject(\"runs on one GPU\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
+    resolver: "def resolve(gpu):\n    if gpu.count != 1 or gpu.nnodes != 1:\n        return reject(\"runs on one GPU on one node\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
   api:
     health_endpoint: /health
     routes:
@@ -106,14 +106,14 @@ specs:
     PYTHONDONTWRITEBYTECODE: '1'
   assets:
   - file: assets/gpuworks-yolo-runtime.tar.gz
-    sha256: 4ffffd3828cbb91920665a5e8debaa798e35a16f788aebfc41fecf617beaae5a
+    sha256: 6b0b94f695ee6c6421fbe1f1a46a73332eaa1bae0d918ba63994a1c39892a641
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3
   - /opt/gpuworks/runtime/yolo_serve.py
   placement:
     language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
+    resolver: "def resolve(gpu):\n    if gpu.count != 1 or gpu.nnodes != 1:\n        return reject(\"runs on one GPU on one node\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
   api:
     health_endpoint: /health
     routes:
@@ -167,14 +167,14 @@ specs:
     PYTHONDONTWRITEBYTECODE: '1'
   assets:
   - file: assets/gpuworks-yolo-runtime.tar.gz
-    sha256: 4ffffd3828cbb91920665a5e8debaa798e35a16f788aebfc41fecf617beaae5a
+    sha256: 6b0b94f695ee6c6421fbe1f1a46a73332eaa1bae0d918ba63994a1c39892a641
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3
   - /opt/gpuworks/runtime/yolo_serve.py
   placement:
     language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.count != 1:\n        return reject(\"runs on one GPU\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
+    resolver: "def resolve(gpu):\n    if gpu.count != 1 or gpu.nnodes != 1:\n        return reject(\"runs on one GPU on one node\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
   api:
     health_endpoint: /health
     routes:

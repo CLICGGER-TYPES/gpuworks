@@ -143,7 +143,8 @@
       "async": "Asynchronous",
       "realtime": "Realtime"
     },
-    "example": "Example request"
+    "example": "Example request",
+    "routeBodyNote": "Request body depends on the model; see the model guide."
   },
   "facts": {
     "parameters": "Parameters",

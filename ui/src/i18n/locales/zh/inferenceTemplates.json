@@ -143,7 +143,8 @@
       "async": "异步任务",
       "realtime": "实时连接"
     },
-    "example": "调用示例"
+    "example": "调用示例",
+    "routeBodyNote": "请求体格式因模型而异，请参考模型说明。"
   },
   "facts": {
     "parameters": "参数规模",

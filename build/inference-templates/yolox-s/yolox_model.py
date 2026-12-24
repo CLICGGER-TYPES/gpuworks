@@ -9,6 +9,7 @@ Supports both:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import struct
@@ -289,6 +290,26 @@ def _load_safetensors_fallback(path: Path) -> dict[str, torch.Tensor]:
         return state
 
 
+# Pinned ModelScope EasyCV YOLOX-S legacy (non-zip) checkpoint that predates
+# PyTorch's weights_only=True format. Only this verified digest may fall back
+# to weights_only=False; any other checkpoint must pass weights_only=True or
+# use .safetensors.
+_PINNED_LEGACY_CHECKPOINT_SHA256: frozenset[str] = frozenset({
+    "5030c0db639a959df54eb11f57013e3fdc6bd27329958302cad6df48f223d29e",
+})
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _load_state_dict(model_dir: Path) -> tuple[dict[str, torch.Tensor], str]:
     candidates = [
         model_dir / "model.safetensors",
@@ -308,14 +329,22 @@ def _load_state_dict(model_dir: Path) -> tuple[dict[str, torch.Tensor], str]:
     if weight_path.suffix == ".safetensors":
         raw = _load_safetensors_fallback(weight_path)
     else:
-        # Prefer PyTorch's safe weights_only loader; fall back only for legacy
-        # checkpoints (e.g. EasyCV/ModelScope YOLOX-S .pt) whose metadata dict
-        # contains non-tensor globals from older torch.save formats.
+        # Prefer PyTorch's safe weights_only loader. Fall back to
+        # weights_only=False only for the pinned legacy ModelScope EasyCV
+        # checkpoint whose SHA-256 is verified above.
         try:
             raw = torch.load(str(weight_path), map_location="cpu", weights_only=True)
-        except TypeError:
+        except TypeError as exc:
+            if _sha256_file(weight_path) not in _PINNED_LEGACY_CHECKPOINT_SHA256:
+                raise RuntimeError(
+                    f"PyTorch does not support weights_only=True and {weight_path.name} is not a pinned legacy checkpoint; convert weights to .safetensors"
+                ) from exc
             raw = torch.load(str(weight_path), map_location="cpu")
-        except Exception:
+        except Exception as exc:
+            if _sha256_file(weight_path) not in _PINNED_LEGACY_CHECKPOINT_SHA256:
+                raise RuntimeError(
+                    f"refusing unsafe pickle fallback for unpinned checkpoint {weight_path.name}; convert weights to .safetensors"
+                ) from exc
             raw = torch.load(str(weight_path), map_location="cpu", weights_only=False)
 
     if isinstance(raw, dict):

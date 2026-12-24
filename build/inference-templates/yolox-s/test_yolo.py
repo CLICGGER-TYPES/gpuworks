@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import io
 import json
 from pathlib import Path
 import sys
 import tarfile
+import tempfile
 import threading
 import types
 import unittest
@@ -112,21 +114,38 @@ class YoloServeTest(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
-    def _request(self, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
+    def _request_raw(self, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
             conn.request(method, path, body=body, headers=headers or {})
             resp = conn.getresponse()
             data = json.loads(resp.read().decode("utf-8"))
-            return resp.status, data
+            return resp.status, data, resp.getheader("Server") or ""
         finally:
             conn.close()
 
+    def _request(self, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
+        status, data, _ = self._request_raw(method, path, body=body, headers=headers)
+        return status, data
+
     def test_health_and_classes(self):
-        status, body = self._request("GET", "/health")
+        status, body, server_hdr = self._request_raw("GET", "/health")
         self.assertEqual(status, 200)
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["classes"], 3)
+        self.assertEqual(server_hdr.split()[0], "GPUWorksCallable/1")
+
+        # Terminal init failure must report 503 with status="failed" and GPUWorksCallable/1
+        # so the agent ends startup early with ErrorCallableInitFailed.
+        self.service.status = "failed"
+        self.service.error = "missing weights"
+        status, body, server_hdr = self._request_raw("GET", "/health")
+        self.assertEqual(status, 503)
+        self.assertEqual(body["status"], "failed")
+        self.assertEqual(body["error"], "missing weights")
+        self.assertEqual(server_hdr.split()[0], "GPUWorksCallable/1")
+        self.service.status = "ready"
+        self.service.error = None
 
         status, body = self._request("GET", "/classes")
         self.assertEqual(status, 200)
@@ -251,6 +270,85 @@ class YoloServeTest(unittest.TestCase):
             self.assertEqual((resp.getheader("Connection") or "").lower(), "close")
         finally:
             conn.close()
+
+
+class YoloModelLoaderTest(unittest.TestCase):
+    def _import_yolox_model_with_stubs(self, fake_load):
+        saved = {}
+        for mod in ("numpy", "torch", "torch.nn", "PIL", "PIL.Image", "yolox_model"):
+            if mod in sys.modules:
+                saved[mod] = sys.modules[mod]
+
+        class FakeTensor:
+            pass
+
+        class FakeModule:
+            pass
+
+        fake_np = types.ModuleType("numpy")
+        fake_np.ndarray = object
+        fake_torch = types.ModuleType("torch")
+        fake_torch.Tensor = FakeTensor
+        fake_torch.device = object
+        fake_torch.load = fake_load
+        fake_nn = types.ModuleType("torch.nn")
+        fake_nn.Module = FakeModule
+        fake_torch.nn = fake_nn
+        fake_pil = types.ModuleType("PIL")
+        fake_image = types.ModuleType("PIL.Image")
+        fake_pil.Image = fake_image
+
+        sys.modules["numpy"] = fake_np
+        sys.modules["torch"] = fake_torch
+        sys.modules["torch.nn"] = fake_nn
+        sys.modules["PIL"] = fake_pil
+        sys.modules["PIL.Image"] = fake_image
+        sys.modules.pop("yolox_model", None)
+
+        try:
+            import yolox_model  # type: ignore
+            return yolox_model, FakeTensor
+        finally:
+            for mod in ("numpy", "torch", "torch.nn", "PIL", "PIL.Image", "yolox_model"):
+                sys.modules.pop(mod, None)
+            sys.modules.update(saved)
+
+    def test_load_state_dict_refuses_unpinned_unsafe_fallback_and_allows_pinned(self):
+        calls: list[dict] = []
+        tensor_cls_holder: list[type] = []
+
+        def fake_load(path, map_location="cpu", **kwargs):
+            calls.append({"path": path, **kwargs})
+            if kwargs.get("weights_only", False):
+                raise RuntimeError("legacy format rejected by weights_only=True")
+            return {"state_dict": {"module.w": tensor_cls_holder[0]()}}
+
+        mod, fake_tensor_cls = self._import_yolox_model_with_stubs(fake_load)
+        tensor_cls_holder.append(fake_tensor_cls)
+
+        with tempfile.TemporaryDirectory() as td:
+            pt = Path(td) / "pytorch_model.pt"
+            pt.write_bytes(b"untrusted-legacy-bytes")
+            with self.assertRaises(RuntimeError) as ctx:
+                mod._load_state_dict(Path(td))
+            self.assertIn("refusing unsafe pickle fallback", str(ctx.exception))
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0]["weights_only"])
+
+            # Pinning the file's digest allows the legacy weights_only=False fallback.
+            calls.clear()
+            digest = hashlib.sha256(b"untrusted-legacy-bytes").hexdigest()
+            orig = mod._PINNED_LEGACY_CHECKPOINT_SHA256
+            mod._PINNED_LEGACY_CHECKPOINT_SHA256 = frozenset({digest})
+            try:
+                state, name = mod._load_state_dict(Path(td))
+            finally:
+                mod._PINNED_LEGACY_CHECKPOINT_SHA256 = orig
+            self.assertEqual(name, "pytorch_model.pt")
+            self.assertIn("w", state)
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(calls[0]["weights_only"])
+            self.assertFalse(calls[1]["weights_only"])
 
 
 if __name__ == "__main__":

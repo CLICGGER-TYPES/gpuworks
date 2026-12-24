@@ -237,6 +237,7 @@ def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, Any], by
 def make_handler(service: DetectionService, max_body_bytes: int):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        server_version = "GPUWorksCallable/1"
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Keep stdout quiet for /health probes; log errors and detections

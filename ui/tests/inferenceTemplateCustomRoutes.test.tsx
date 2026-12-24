@@ -93,6 +93,16 @@ const yoloxModel = {
               python: 'response = requests.request("POST", base_url + "/serve/%3Cserved-model%3E/v1/detect")',
             },
           },
+          {
+            name: "classes",
+            path: "/classes",
+            methods: ["GET"],
+            example: {
+              request: { method: "GET", endpoint: "/serve/%3Cserved-model%3E/classes" },
+              curl: 'curl "$GPUWORKS_URL/serve/%3Cserved-model%3E/classes"',
+              python: 'response = requests.request("GET", base_url + "/serve/%3Cserved-model%3E/classes")',
+            },
+          },
         ],
       },
     },
@@ -182,7 +192,9 @@ for (const locale of ["zh", "en"] as const) {
     assert.ok(await screen.findByText("/detect"));
     assert.ok(screen.getByText("/v1/detect"));
     assert.ok(screen.getByText("→ /detect"));
+    assert.ok(screen.getByText("/classes"));
     assert.ok(screen.getByText(/\/serve\/%3Cserved-model%3E\/detect/));
+    assert.equal(screen.getAllByText(inferenceTemplates.usageGuide.routeBodyNote).length, 2);
     assert.equal(screen.queryByText(inferenceTemplates.detail.noOperations), null);
   });
 }

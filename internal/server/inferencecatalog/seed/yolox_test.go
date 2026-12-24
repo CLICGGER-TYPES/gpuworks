@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/engines"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
 func TestYOLOXSCatalogSpecsUseCallableRoutesAndVerifiedHardware(t *testing.T) {
@@ -56,6 +57,35 @@ func TestYOLOXSCatalogSpecsUseCallableRoutesAndVerifiedHardware(t *testing.T) {
 			for _, wantPath := range []string{"/detect", "/v1/detect", "/classes", "/v1/classes"} {
 				if !slices.Contains(paths, wantPath) {
 					t.Errorf("%s missing route path %q in %v", spec.Name, wantPath, paths)
+				}
+			}
+			if spec.Placement == nil {
+				t.Fatalf("%s missing placement resolver", spec.Name)
+			}
+			for _, tc := range []struct {
+				name       string
+				count      int
+				nnodes     int
+				memGiB     float64
+				wantAccept bool
+			}{
+				{name: "single_gpu_single_node", count: 1, nnodes: 1, memGiB: 2, wantAccept: true},
+				{name: "multi_gpu_rejected", count: 4, nnodes: 1, memGiB: 24, wantAccept: false},
+				{name: "multi_node_rejected", count: 1, nnodes: 2, memGiB: 24, wantAccept: false},
+				{name: "low_vram_rejected", count: 1, nnodes: 1, memGiB: 1, wantAccept: false},
+			} {
+				res, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{
+					Count: tc.count, NNodes: tc.nnodes, Vendor: wantVendor, MinMemoryGiB: tc.memGiB,
+				})
+				if err != nil {
+					t.Fatalf("%s %s: %v", spec.Name, tc.name, err)
+				}
+				accepted := res.Reason == ""
+				if accepted != tc.wantAccept {
+					t.Errorf("%s %s: accepted=%v (reason=%q), want %v", spec.Name, tc.name, accepted, res.Reason, tc.wantAccept)
+				}
+				if tc.wantAccept && res.GPUMemoryMiBPerDevice != 2048 {
+					t.Errorf("%s %s: gpu_memory_mib_per_device=%d, want 2048", spec.Name, tc.name, res.GPUMemoryMiBPerDevice)
 				}
 			}
 		}

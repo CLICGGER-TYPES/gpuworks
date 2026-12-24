@@ -39,15 +39,18 @@ export default function SpecUsage({ spec, templateID }: { spec: InferenceSpec; t
     })}
     {routes.map((route) => {
       const example = route.example;
+      const methods = route.methods ?? [];
+      const expectsBody = methods.some((method) => method === "POST" || method === "PUT" || method === "PATCH");
       return <section key={`route:${route.name}`} aria-label={route.name} className="template-operation-usage grid min-w-0 gap-2 border-b border-border-subtle pb-5 last:border-b-0 last:pb-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h3 className="m-0 min-w-0 text-base font-semibold text-fg-default [overflow-wrap:anywhere]"><code>{route.name}</code></h3>
-          {(route.methods ?? []).map((method) => <Badge key={method} size="sm">{method}</Badge>)}
+          {methods.map((method) => <Badge key={method} size="sm">{method}</Badge>)}
           <Badge size="sm" status="info" className="h-auto! min-h-badge-sm whitespace-normal [overflow-wrap:anywhere]">{route.path}</Badge>
           {route.upstream && route.upstream !== route.path && (
             <Badge size="sm" className="h-auto! min-h-badge-sm whitespace-normal [overflow-wrap:anywhere]">→ {route.upstream}</Badge>
           )}
         </div>
+        {example && expectsBody && <p className="m-0 text-label text-fg-muted">{t("usageGuide.routeBodyNote")}</p>}
         {example && <Tabs defaultValue="curl" variant="underline" className="min-w-0">
           <TabsList aria-label={t("usageGuide.example")} className="mx-0 mt-0 mb-4 gap-6 px-0">
             <TabItem value="curl" label="curl" className="h-control-md px-0" />
