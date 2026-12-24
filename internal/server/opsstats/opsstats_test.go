@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/opsstats/opsmodel"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
@@ -28,6 +29,14 @@ type fakeOpsStore struct {
 	tokenErr     error
 	statsErr     error
 	snap         GPUTimeSnapshot
+	audit        *opsmodel.AuditCounters // nil in a build without audit events
+}
+
+func (f *fakeOpsStore) AuditCounters() (opsmodel.AuditCounters, bool) {
+	if f.audit == nil {
+		return opsmodel.AuditCounters{}, false
+	}
+	return *f.audit, true
 }
 
 func newFakeOpsStore(now time.Time) *fakeOpsStore {

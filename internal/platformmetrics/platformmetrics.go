@@ -122,6 +122,8 @@ var definitions = []Definition{
 	{"gpuworks_cluster_material_missing", SourceCluster, Gauge, "files", []string{"node", "class"}, "Wanted data-tier material files currently missing on this control-plane member, by class."},
 	{"gpuworks_cluster_material_missing_oldest_seconds", SourceCluster, Gauge, "seconds", []string{"node", "class"}, "Age in seconds of the oldest currently missing data-tier material file on this control-plane member, by class."},
 	{"gpuworks_stats_rows_dropped_total", SourceCluster, Counter, "rows", []string{"node", "reason"}, "Replicated statistics rows this server dropped without writing, by reason."},
+	{"gpuworks_audit_dropped_total", SourceCluster, Counter, "events", []string{"node", "reason"}, "Audit events of changes that happened but were not stored, by reason. Only a build that keeps audit events writes it."},
+	{"gpuworks_audit_unreported_total", SourceCluster, Counter, "requests", []string{"node"}, "Successful management writes that reported no audit event, a server defect. Only a build that keeps audit events writes it."},
 }
 
 var bySeries = func() map[string]Definition {
