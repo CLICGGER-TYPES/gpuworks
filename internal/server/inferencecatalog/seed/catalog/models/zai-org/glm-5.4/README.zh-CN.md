@@ -112,16 +112,18 @@ KV offload：9 份 12 万 token 的文档，总量超过显存里的 KV 池，�
 
 ## 平头哥 PPU-ZW810E 档位与实测（2026-12-24）
 
-以下 4 个档位直接加载官方原生 MXFP8 权重（`ZhipuAI/GLM-5.4` / `zai-org/GLM-5.4`，726.69 GiB），无需离线量化或重新上传权重。内置 `glm54-ppu-sm80.tar.gz` 运行时适配包在加载期按 EP Rank 预过滤并在 GPU 上直接完成转换（Dense/Attention/DSA/共享专家转 BF16 `acblas` Tensor Core，路由专家流式转 MSE-W4A8 或每通道 INT8，全量 744B 本地 NVMe 加载仅需 106–126 秒），并内置 `Inferact/GLM-5.4-DFlash2` 完整兼容支持（Speculators 配置规范化、12→48 数学等价 GQA 扩展、LoopLM 末层 106 特征采集）。
+三个 W4A8 档位默认直接复用 ModelScope 开源共享的 **365 GiB** 每通道 INT4/INT8 权重 [`gpuworks/GLM-5.4-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/GLM-5.4-Channel-INT4-w4a8)（较 726.69 GiB 原生 MXFP8 磁盘与下载体积减少 49.8%，并与海光 BW1000 档位共享同一版本缓存）；全 8-bit 档位 `int8-sglang-ppu-810e-tp16-dflash2` 加载官方原生 MXFP8 权重（`ZhipuAI/GLM-5.4` / `zai-org/GLM-5.4`，726.69 GiB）。内置 `glm54-ppu-sm80.tar.gz` 运行时适配包同时兼容两种权重格式：在单线程与多线程 safetensors 加载路径上均按 EP Rank 预过滤非本卡路由专家，对 `compressed-tensors` INT4 路由专家通过单条 `uint8 ^ 0x88` 零精度损失位级映射直入 PPU DeepGEMM（或对 MXFP8 在 GPU 上实时流式转换），将 Dense/Attention/DSA/共享专家转为 BF16 运行于 `acblas` Tensor Core，并内置 `Inferact/GLM-5.4-DFlash2` 完整兼容支持（Speculators 配置规范化、12→48 数学等价 GQA 扩展、LoopLM 末层 106 特征采集）。
 
 | 档位 | 硬件 | 精度与投机 | KV 池 | 适合 |
 | --- | --- | --- | ---: | --- |
-| `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + DFlash2 | 252K | **8 卡单机低延迟极速单路**（单 Socket ICN + CustomAllreduce） |
-| `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + DFlash2 | 506K | **16 卡极速单路 + 256K–500K 长上下文** |
-| `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 INT8 MegaMoE + DFlash2 | 200K | **全 8-bit 精度 + 极速单路** |
-| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + 内置 MTP（3 步） | ~4.2M | **高并发大吞吐服务（最高 224 并发）与多路并发冷 Prefill** |
+| `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E（96 GB）** | 365 GiB W4A8 + BF16 Dense + DFlash2 | 250K | **8 卡单机低延迟极速单路**（单 Socket ICN + CustomAllreduce） |
+| `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | 365 GiB W4A8 + BF16 Dense + DFlash2 | 506K | **16 卡极速单路 + 256K–500K 长上下文** |
+| `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | 727 GiB MXFP8 → 实时 INT8 MegaMoE + DFlash2 | 200K | **全 8-bit 精度 + 极速单路** |
+| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E（96 GB）** | 365 GiB W4A8 + BF16 Dense + 内置 MTP（3 步） | ~4.2M | **高并发大吞吐服务（最高 224 并发）与多路并发冷 Prefill** |
 
-**PPU-ZW810E 真实权重实测**（镜像 `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`，`temperature=0`）：
+- **365 GiB 共享权重 `gpuworks/GLM-5.4-Channel-INT4-w4a8` 真机实测（8 × PPU-ZW810E，`tp8-dflash2`，`temperature=0`，默认深度思考模式）**：单卡权重 `55.40 + 0.75 GB`（NFS 加载 `245–274 s`），BF16 KV 池 **250,240 tokens**，数学深度推理 **122.1 tok/s**（C++ 代码 `63.6 tok/s`、Python 异步调度 `60.2 tok/s`、中文技术长文 `50.6 tok/s`，4 场景思考均值 **74.14 tok/s**，`spec_accept_length=5.175`），20 题数学评测 **20/20（100%）**，并行工具调用 **2/2 通过**，多模态视觉识别通过，32K 冷预填充 **2,069.9 tok/s**（缓存命中 TTFT 从 `13.85 s` 降至 `0.58 s`，**23.7×** 提速）。
+
+**PPU-ZW810E 四档位全量矩阵实测**（镜像 `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`，`temperature=0`，本地 NVMe MXFP8 基线）：
 
 | 档位 | 卡数 | 单卡权重 | 加载耗时 | 单路均值（4 场景 1024 tok） | 代码单路 / 峰值 | 并发总吞吐 | 数学评测（30 题） |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |

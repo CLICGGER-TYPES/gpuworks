@@ -1339,8 +1339,8 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 - name: w4a8-sglang-ppu-810e-tp8-dflash2
-  display_name_zh_cn: PPU 810E · 实时 W4A8 · 8 卡 · DFlash-2 极速单路
-  display_name_en: PPU 810E · Load-time W4A8 · 8 GPUs · DFlash-2 Low Latency
+  display_name_zh_cn: PPU 810E · W4A8 · 8 卡 · DFlash-2 极速单路
+  display_name_en: PPU 810E · W4A8 · 8 GPUs · DFlash-2 Low Latency
   scenario: latency
   engine: sglang
   image: lmsysorg/sglang-ppu:glm-5.4
@@ -1348,17 +1348,13 @@ specs:
   - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
   - docker.io/lmsysorg/sglang-ppu:glm-5.4
   weights:
-    quantization: mxfp8
+    quantization: w4a8
     sources:
     - modelscope:
-        repo_id: ZhipuAI/GLM-5.4
-        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
-    - huggingface:
-        repo_id: zai-org/GLM-5.4
-        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
-  weight_bytes: 780272120286
-  # Measured 55.30 GB target + 0.88 GB DFlash-2 per card across 8 x PPU-ZW810E.
-  runtime_weight_bytes: 482580000000
+        repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+        revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+  weight_bytes: 391322652556
+  # Measured 55.40 GB target + 0.75 GB DFlash-2 per card across 8 x PPU-ZW810E.
   gpus:
     vendor: ppu
     name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
@@ -1374,8 +1370,8 @@ specs:
     limit_bytes: 10737418240
   assets:
   - file: assets/glm54-ppu-sm80.tar.gz
-    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
-    size_bytes: 7966
+    sha256: 8ce31aea3de60c9cf0c9cbd3067ddd4d9075cbbacc5dd0ddd8cb4bc048f33163
+    size_bytes: 8678
     unpack_to: /opt/gpuworks/glm54-ppu-sm80
   args:
   - --trust-remote-code
@@ -1433,15 +1429,12 @@ specs:
   - name: target
     role: primary
     weights:
-      quantization: mxfp8
+      quantization: w4a8
       sources:
       - modelscope:
-          repo_id: ZhipuAI/GLM-5.4
-          revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
-      - huggingface:
-          repo_id: zai-org/GLM-5.4
-          revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
-    weight_bytes: 780272120286
+          repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+          revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+    weight_bytes: 391322652556
     mount_path: /models/target
   - name: draft
     role: speculative_draft
@@ -1474,8 +1467,8 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 - name: w4a8-sglang-ppu-810e-tp16-dflash2
-  display_name_zh_cn: PPU 810E · 实时 W4A8 · 16 卡 · DFlash-2 + 500K 长上下文
-  display_name_en: PPU 810E · Load-time W4A8 · 16 GPUs · DFlash-2 + 500K KV
+  display_name_zh_cn: PPU 810E · W4A8 · 16 卡 · DFlash-2 + 500K 长上下文
+  display_name_en: PPU 810E · W4A8 · 16 GPUs · DFlash-2 + 500K KV
   scenario: balanced
   engine: sglang
   image: lmsysorg/sglang-ppu:glm-5.4
@@ -1483,17 +1476,13 @@ specs:
   - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
   - docker.io/lmsysorg/sglang-ppu:glm-5.4
   weights:
-    quantization: mxfp8
+    quantization: w4a8
     sources:
     - modelscope:
-        repo_id: ZhipuAI/GLM-5.4
-        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
-    - huggingface:
-        repo_id: zai-org/GLM-5.4
-        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
-  weight_bytes: 780272120286
+        repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+        revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+  weight_bytes: 391322652556
   # Measured 32.12 GB target + 0.73 GB DFlash-2 per card across 16 x PPU-ZW810E.
-  runtime_weight_bytes: 564350000000
   gpus:
     vendor: ppu
     name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
@@ -1509,8 +1498,8 @@ specs:
     limit_bytes: 10737418240
   assets:
   - file: assets/glm54-ppu-sm80.tar.gz
-    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
-    size_bytes: 7966
+    sha256: 8ce31aea3de60c9cf0c9cbd3067ddd4d9075cbbacc5dd0ddd8cb4bc048f33163
+    size_bytes: 8678
     unpack_to: /opt/gpuworks/glm54-ppu-sm80
   args:
   - --trust-remote-code
@@ -1568,15 +1557,12 @@ specs:
   - name: target
     role: primary
     weights:
-      quantization: mxfp8
+      quantization: w4a8
       sources:
       - modelscope:
-          repo_id: ZhipuAI/GLM-5.4
-          revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
-      - huggingface:
-          repo_id: zai-org/GLM-5.4
-          revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
-    weight_bytes: 780272120286
+          repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+          revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+    weight_bytes: 391322652556
     mount_path: /models/target
   - name: draft
     role: speculative_draft
@@ -1642,8 +1628,8 @@ specs:
     limit_bytes: 10737418240
   assets:
   - file: assets/glm54-ppu-sm80.tar.gz
-    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
-    size_bytes: 7966
+    sha256: 8ce31aea3de60c9cf0c9cbd3067ddd4d9075cbbacc5dd0ddd8cb4bc048f33163
+    size_bytes: 8678
     unpack_to: /opt/gpuworks/glm54-ppu-sm80
   args:
   - --trust-remote-code
@@ -1743,8 +1729,8 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 - name: w4a8-sglang-ppu-810e-dep16
-  display_name_zh_cn: PPU 810E · 实时 W4A8 · 16 卡 · DEP16 + MTP 高并发
-  display_name_en: PPU 810E · Load-time W4A8 · 16 GPUs · DEP16 + MTP High Throughput
+  display_name_zh_cn: PPU 810E · W4A8 · 16 卡 · DEP16 + MTP 高并发
+  display_name_en: PPU 810E · W4A8 · 16 GPUs · DEP16 + MTP High Throughput
   scenario: throughput
   engine: sglang
   image: lmsysorg/sglang-ppu:glm-5.4
@@ -1752,15 +1738,12 @@ specs:
   - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1
   - docker.io/lmsysorg/sglang-ppu:glm-5.4
   weights:
-    quantization: mxfp8
+    quantization: w4a8
     sources:
     - modelscope:
-        repo_id: ZhipuAI/GLM-5.4
-        revision: 0ebcba39ddd6c5ba06fbcf2cc50cafc15450eb87
-    - huggingface:
-        repo_id: zai-org/GLM-5.4
-        revision: e123c583d8cea643b7fec941d9b4b925a4ca4c2b
-  weight_bytes: 780272120286
+        repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+        revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+  weight_bytes: 391322652556
   gpus:
     vendor: ppu
     name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
@@ -1776,8 +1759,8 @@ specs:
     limit_bytes: 10737418240
   assets:
   - file: assets/glm54-ppu-sm80.tar.gz
-    sha256: ecd5d8f50b2b8d9ea2e67bff7f6be4d342d2f8b74edba49d3d4c21c947431d21
-    size_bytes: 7966
+    sha256: 8ce31aea3de60c9cf0c9cbd3067ddd4d9075cbbacc5dd0ddd8cb4bc048f33163
+    size_bytes: 8678
     unpack_to: /opt/gpuworks/glm54-ppu-sm80
   args:
   - --trust-remote-code
