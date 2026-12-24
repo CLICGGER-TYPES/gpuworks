@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,20 +91,43 @@ func TestInspectorUsesBoundedRangesAndExactTensorShapes(t *testing.T) {
 }
 
 func TestInspectorCanStopAtIndexedWeightMetadata(t *testing.T) {
+	for _, tt := range []struct {
+		size         json.Number
+		wantBytes    int64
+		wantRequests int32
+	}{
+		{"123456", 123456, 0},
+		{"123456.0", 123456, 0},
+		{"123456.5", 20, 2}, // Read the shard length and header instead.
+	} {
+		t.Run(tt.size.String(), func(t *testing.T) {
+			checkIndexedWeightMetadata(t, tt.size, tt.wantBytes, tt.wantRequests)
+		})
+	}
+}
+
+func checkIndexedWeightMetadata(t *testing.T, size json.Number, wantBytes int64, wantRequests int32) {
+	t.Helper()
 	config := []byte(`{"architectures":["FixtureForCausalLM"],"max_position_embeddings":4096}`)
 	index, _ := json.Marshal(map[string]any{
-		"metadata":   map[string]any{"total_size": 123456},
+		"metadata":   map[string]any{"total_size": size},
 		"weight_map": map[string]string{"model.weight": "model-00001-of-00001.safetensors"},
 	})
-	shardRequests := 0
+	shard := safetensorsFixture(t, map[string]safetensorsTestTensor{
+		"model.weight": {Dtype: "BF16", Shape: []int64{10}},
+	})
+	var shardRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/config.json"):
 			http.ServeContent(w, r, "config.json", time.Unix(0, 0), bytes.NewReader(config))
 		case strings.HasSuffix(r.URL.Path, "/model.safetensors.index.json"):
 			http.ServeContent(w, r, "index.json", time.Unix(0, 0), bytes.NewReader(index))
+		case strings.HasSuffix(r.URL.Path, "/model-00001-of-00001.safetensors"):
+			shardRequests.Add(1)
+			http.ServeContent(w, r, "part.safetensors", time.Unix(0, 0), bytes.NewReader(shard))
 		default:
-			shardRequests++
+			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
 	}))
@@ -115,8 +139,9 @@ func TestInspectorCanStopAtIndexedWeightMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Metadata.WeightBytes != 123456 || report.Inconclusive || shardRequests != 0 {
-		t.Fatalf("indexed metadata report=%+v shard requests=%d", report, shardRequests)
+	if report.Metadata.WeightBytes != wantBytes || report.Inconclusive || shardRequests.Load() != wantRequests {
+		t.Fatalf("weight bytes = %d, inconclusive = %t, shard requests = %d, want %d, false, %d",
+			report.Metadata.WeightBytes, report.Inconclusive, shardRequests.Load(), wantBytes, wantRequests)
 	}
 }
 

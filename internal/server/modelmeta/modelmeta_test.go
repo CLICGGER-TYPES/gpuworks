@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +53,50 @@ func TestObjectIDTimeFallback(t *testing.T) {
 	got := objectIDTime("680da79d48c19d19cf82ab5e")
 	if got == nil || got.Unix() != 0x680da79d {
 		t.Fatalf("objectIDTime = %v", got)
+	}
+}
+
+func TestFetchModelScopeIndexTotal(t *testing.T) {
+	// GWKS-1258: the Qwen4-35B-A3B index and listing totals differ.
+	// Collapse the listing to one file and pin the revision so only the
+	// weight fallback can request it.
+	for _, tt := range []struct {
+		size     string
+		want     int64
+		listings int32
+	}{
+		{"113646523896.0", 113646523896, 0},
+		{"113646523896.5", 113646722552, 1},
+	} {
+		t.Run(tt.size, func(t *testing.T) {
+			var listings atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/models/acme/model":
+					_, _ = w.Write([]byte(`{"Code":200,"Data":{"Name":"model"}}`))
+				case "/models/acme/model/resolve/rev/config.json":
+					_, _ = w.Write([]byte(`{"model_type":"qwen3"}`))
+				case "/models/acme/model/resolve/rev/README.md":
+					_, _ = w.Write([]byte("# Model"))
+				case "/models/acme/model/resolve/rev/model.safetensors.index.json":
+					_, _ = w.Write([]byte(`{"metadata":{"total_size":` + tt.size + `},"weight_map":{"x":"part.safetensors"}}`))
+				case "/api/v1/models/acme/model/repo/files":
+					listings.Add(1)
+					_, _ = w.Write([]byte(`{"Code":200,"Success":true,"Data":{"Files":[{"Type":"blob","Path":"part.safetensors","Size":113646722552}]}}`))
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			meta, err := Fetch(t.Context(), modelrepo.SourceMS, "acme/model", "rev", "", srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if meta.WeightBytes != tt.want || listings.Load() != tt.listings {
+				t.Fatalf("weight bytes = %d, listings = %d, want %d and %d", meta.WeightBytes, listings.Load(), tt.want, tt.listings)
+			}
+		})
 	}
 }
 
