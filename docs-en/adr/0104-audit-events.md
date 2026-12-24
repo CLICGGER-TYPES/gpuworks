@@ -186,10 +186,15 @@ Adding audit after the fact fails the way adding tenants after the fact does: ea
 
 Partly implemented (2026-12-24). In place: the storage interface, table, chain and verification of step 1; `store.Audit`, the per-request mark and the settings writes of step 2; the coverage checks of step 3. Only the four routes of request priority classes and `PUT /api/v1/settings/{key}` write events. Every other write route is listed in `auditRoutesPending` or `memberRoutesPending`, which the budget `audit_routes_pending` guards and which take no new route.
 
-The coverage checks differ from step 3 below in two ways:
+The coverage checks differ from decision 2 and amendment item 5 above and from step 3 below in these ways:
 
 - There is one list of exemptions, `auditExemptRoutes` (`internal/server/api/audit_exempt.go`), each with a category and a reason; it takes in `auditNoEffect` and `auditRetiredRoutes` below. The per-request mark reads it too, so an exempt route does not count in `gpuworks_audit_unreported_total`. The routes between members are in `memberProtocolRoutes`, checked by `TestMemberRouteSourcesAreClassified`, which has no build tag and only reads the sources.
-- Besides the budgets on the counts, `scripts/auditroutes` compares the names with the baseline: a new route cannot join the pending lists, and a new exemption needs a record in `scripts/arch-constraints.md`.
+- Besides the budgets on the counts, `scripts/auditroutes` compares the names with the baseline: a new route cannot join the pending lists; a new exemption, an exemption that allows more than before, and an audited GET that leaves its list each need a record in `scripts/arch-constraints.md`. So "an addition needs a `- 放宽` line" in amendment item 5 becomes: every addition needs a `- 豁免` line, and a `- 放宽` line only when the count exceeds the limit.
+- Every GET has its place too: `TestReadRoutesSendNothing` proves that it changes nothing, or it is in `auditedReads` or `auditedGets`, or it says why it leaves no event (`TestEveryGetIsAuditedOrSaysWhyNot`). Those that change something and leave no event are in `auditUnrecordedGets`, which counts towards `audit_exempt_routes`.
+- `memberForward.serveOwn` is still a `switch`, and the routes of the local socket have not moved into a table: `TestMemberRouteSourcesAreClassified` reads their sources directly. The table that both the dispatch and the test read, which amendment item 5 asks for, has not been built.
+- The failure injection of decision 2 happens as the event is stored: every case runs once more, and when its event cannot be stored the write must fail and leave the database unchanged; a case whose effect is outside the main database must instead keep its write and count one lost event. An event that commits on its own before the write is not seen.
+
+Cases still missing: the two request-level narrow skips (the `?dry_run=1` preview and a repeated enrollment with `created == false`), batch routes with every item and with some items refused, and "nothing changed" leaving no row. They are added when the routes concerned are converted. Extension routes are on none of the lists; the route-level fallback event of step 4 covers them.
 
 This ADR adds no table kind, so it does not wait for steps 1 and 2 of ADR 0084; it depends on the tenant handles of ADR 0094 step 1 (implemented) and on the actions ADR 0101 gives every core route. Order:
 
@@ -291,6 +296,6 @@ Under the 2026-12-20 product boundary decision, this ADR keeps every core mechan
 
 <!-- translation-source-sha256: 818f70980212ddb4540044fe49935c6f4959450f2baacc395c6149283d89cf7a ## Trade-offs -->
 
-<!-- translation-source-sha256: 7a6ad90a0dc530025f8855e4899766f67c78197c3c0d2202b2404d607a8d5473 ## Implementation status -->
+<!-- translation-source-sha256: dbe6b71b9309ab92b51e2e3b8858905984b20c47d7e7ed09c137167920fff95c ## Implementation status -->
 
 <!-- translation-source-sha256: f86dd4c9e1af0090eda4ebaede9252fa14fcaef434164257df9f8783fe9e96f8 ## Amendment (2026-12-20): Core Audit Substrate Activated by Compiled Modules -->

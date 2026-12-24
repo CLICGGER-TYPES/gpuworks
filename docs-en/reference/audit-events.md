@@ -38,7 +38,9 @@ When an event cannot be stored, what happens to the write depends on where the e
 - **An event in the same transaction as the write** (a change in the main database, with the events in the main database too): the whole write is rolled back with it, the request gets an error, and the change is not in effect. This is not a lost event, and no metric counts it.
 - **An event appended after the write has taken effect**: when the append fails or takes more than 2 seconds, neither the write nor the answer of the request changes; the server logs one Error line and counts the event in the metric `gpuworks_audit_dropped_total{reason}`. On a single server this applies to the settings stored in `server.yaml` (`auth_policy` and `session_policy`); when the events are in a storage outside the main database, it applies to every write.
 
-When a write request answers 2xx without having recorded an event, the answer does not change either: the server logs one Error line and counts the request in the metric `gpuworks_audit_unreported_total`. Write routes that do not record audit events yet count in it as well; routes that leave no event by rule (a closed list: inference, probes, requests that only compute and the like, [ADR 0104](../adr/0104-audit-events.md) decision 4) do not.
+When a write request answers 2xx without having recorded an event, the answer does not change either: the server logs one Error line and counts the request in the metric `gpuworks_audit_unreported_total`. Management write routes under `/api/v1` that do not record audit events yet count in it as well; routes that leave no event by rule (a closed list: inference, probes, requests that only compute and the like, [ADR 0104](../adr/0104-audit-events.md) decision 4) do not.
+
+A value of 0 does not mean that nothing is missing. The following requests currently leave no event and do not count in it either: writes of batches and files on `/v1`; cluster invitations, enrollment and changes of members; calls between cluster members; `gpuworks admin-session` on the local socket; and the GETs that act (opening a node's terminal, signing in through an identity source, downloading a file from a storage).
 
 Both counters start with the process and are sampled once a minute. Only a build that keeps audit events has these two metrics; the metric catalog of other builds does not list them.
 
@@ -114,7 +116,7 @@ The first two are found with a chain head kept outside the database (the `id` an
 
 <!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
 
-<!-- translation-source-sha256: 8ebc80d1147aa008c2145d92618ba6f692a5e8704398b45f420a6f64add625c9 ## Events that were not recorded -->
+<!-- translation-source-sha256: 6dd235ab7f902d677cb30f03bd243a85a571b9a2ee057beb1fcd3f45771e7596 ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 

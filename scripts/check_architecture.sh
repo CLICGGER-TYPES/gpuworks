@@ -1046,8 +1046,9 @@ measure() {
     CGO_ENABLED=0 go run ./scripts/auditroutes -count pending 2>/dev/null || echo NOTFOUND
     ;;
   audit_exempt_routes)
-    # Write routes that leave no audit event: the entries of
-    # auditExemptRoutes and memberProtocolRoutes.
+    # Routes that change or may change something and leave no audit event:
+    # the entries of auditExemptRoutes, memberProtocolRoutes and
+    # auditUnrecordedGets.
     CGO_ENABLED=0 go run ./scripts/auditroutes -count exempt 2>/dev/null || echo NOTFOUND
     ;;
   read_routes_excluded_for_a_missing_fixture)
@@ -1457,8 +1458,9 @@ else
   rm -f "$baseline_tmp"
 fi
 
-# The two audit budgets count routes; this compares their names, so that a
-# covered route cannot make room for a new one that records nothing.
+# The two audit budgets count routes; this compares their names and what each
+# exemption allows, so that a covered route cannot make room for a new one that
+# records nothing.
 echo "audit routes vs baseline (scripts/auditroutes):"
 if [ -z "$baseline_sha" ]; then
   # A strict run has already failed for the missing baseline.

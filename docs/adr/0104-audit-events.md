@@ -186,10 +186,15 @@ ADR 0071 已经承诺了审计：限制覆盖「持久化、审计」（决策 1
 
 部分实施（2026-12-24）。已有：步骤 1 的存储接口、表、链与校验；步骤 2 的 `store.Audit`、请求记号与设置的写入；步骤 3 的覆盖检查。写事件的只有请求优先级类的四条路由与 `PUT /api/v1/settings/{key}`，其余写入路由逐条列在 `auditRoutesPending` 与 `memberRoutesPending` 里，由预算 `audit_routes_pending` 守护，不收新路由。
 
-覆盖检查落地时与下文步骤 3 的写法有两处不同：
+覆盖检查落地时与上文决策 2、修订第 5 条和下文步骤 3 的写法有这些不同：
 
 - 豁免只有一份清单 `auditExemptRoutes`（`internal/server/api/audit_exempt.go`），每条带类别与理由，下文的 `auditNoEffect` 与 `auditRetiredRoutes` 都并在里面；请求记号也读它，豁免的路由不计入 `gpuworks_audit_unreported_total`。成员之间的路由在 `memberProtocolRoutes`，由不带构建标签、只读源码的 `TestMemberRouteSourcesAreClassified` 核对。
-- 除条数预算外，`scripts/auditroutes` 与基线逐名比较：新路由不能进待办清单，新豁免要在 `scripts/arch-constraints.md` 留记录。
+- 除条数预算外，`scripts/auditroutes` 与基线逐名比较：新路由不能进待办清单；新豁免、豁免允许的内容变宽、照样审计的 GET 离开清单，都要在 `scripts/arch-constraints.md` 留记录。所以修订第 5 条说的「新增要一行 `- 放宽`」改为：每条新增都要一行 `- 豁免`，条数超过限额时才另写 `- 放宽`。
+- 每条 GET 也要有归属：由 `TestReadRoutesSendNothing` 证明不改动什么，或在 `auditedReads`、`auditedGets` 里，或写明为什么不留事件（`TestEveryGetIsAuditedOrSaysWhyNot`）；有副作用而不留事件的列在 `auditUnrecordedGets`，计入 `audit_exempt_routes`。
+- `memberForward.serveOwn` 仍是 `switch`，本机套接字的路由也没有移进表：`TestMemberRouteSourcesAreClassified` 直接读它们的源码。修订第 5 条要的「分派与测试读同一张表」没有做。
+- 决策 2 的失败注入在事件写入时进行：每个用例再跑一次，事件存不下时写入必须失败且数据库不变；效果在主库之外的用例则要求写入保留、丢失计数加一。写入之前就单独提交的事件看不出来。
+
+还没有的用例：请求级窄跳过的两条（`?dry_run=1` 的预览、`created == false` 的重复入网），批量路由的全部拒绝与部分拒绝，以及「什么都没改」不留行。它们随对应路由接上时加入。扩展的路由不在任何一份清单里，由步骤 4 的路由级兜底事件覆盖。
 
 本 ADR 不新增表种类，所以不等 ADR 0084 的第 1、2 步；它依赖 ADR 0094 第 1 步的租户句柄（已实施），以及 ADR 0101 为每条核心路由定下的动作。顺序：
 
