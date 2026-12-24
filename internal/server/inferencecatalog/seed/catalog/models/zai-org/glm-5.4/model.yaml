@@ -950,5 +950,266 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Eight Hygon BW1000 (gfx936, 64 GiB HBM2e/card, full-mesh HSW) running the
+# Channel-INT4-w4a8 checkpoint (48.61 GB/card) with Inferact's bidirectional
+# DFlash2 block-diffusion draft (block size 8, expanded bit-exactly 12->24 KV
+# heads at startup). Bundles the glm54-bw1000 runtime patch archive on top of
+# gpuworks-runner:dtk26.04-sglang0.5.23-r5 (LoopLM + MRoPE 3D MLA + Split-K
+# sparse MLA decode + small-M INT8 linear + pre-tuned HIPC W4A8 MoE + fast
+# standard W4A8 MoE dispatch). Measured on 8x BW1000 (temp=0): 70.7 tok/s GSM8K
+# avg (82.5 tok/s peak), 67.4 tok/s math, 63.3 tok/s code, 172.4 tok/s at C=4,
+# 290.2 tok/s at C=8, 429.8 tok/s at C=16, 631.0 tok/s at C=32, 20/20 math,
+# 3/3 parallel tool calling, 3/3 NIAH 4K-16K, 3/3 executable Python coding.
+- name: w4a8-sglang-hygon-bw-tp8-dflash2
+  display_name_zh_cn: 海光 BW · W4A8 · 8 卡 · DFlash2 极速单路
+  display_name_en: Hygon BW · W4A8 · 8 cards · DFlash2 Low Latency
+  scenario: latency
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+        revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+  weight_bytes: 391322652556
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  assets:
+  - file: assets/glm54-bw1000.tar.gz
+    sha256: 3cb95c985ead7f7695a8693fc696fe7e5bd3267030dccc35da17490fcfe968f9
+    size_bytes: 31386
+    unpack_to: /opt/gpuworks/glm54-bw1000
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --attention-backend
+  - dsa
+  - --dsa-prefill-backend
+  - flashmla_sparse
+  - --dsa-decode-backend
+  - flashmla_sparse
+  - --custom-all-reduce-backend
+  - native
+  - --moe-runner-backend
+  - deep_gemm
+  - --mem-fraction-static
+  - '0.84'
+  - --max-total-tokens
+  - '49152'
+  - --context-length
+  - '131072'
+  - --max-running-requests
+  - '128'
+  - --chunked-prefill-size
+  - '4096'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --cuda-graph-max-bs-decode
+  - '32'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /tmp/glm54-dflash2-tp8
+  - --speculative-num-draft-tokens
+  - '8'
+  - --speculative-dflash-block-size
+  - '8'
+  - --dist-timeout
+  - '1800'
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    SGLANG_USE_LIGHTOP_MOE_SUM_MUL_ADD: '1'
+    SGLANG_USE_FUSED_RMS_QUANT: '1'
+    SGLANG_USE_W4A8_MASKED_HIPC: '1'
+    SGLANG_USE_W4A8_CONTIGUOUS_HIPC: '1'
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    LIGHTOP_PREFILL_SPARSE_PREP_FUSION: '3'
+    SGLANG_ROCM_USE_MULTI_STREAM: '0'
+    SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  pre_start_script: |
+    set -e
+    . /opt/hyhal/env.sh
+    python3 /opt/gpuworks/glm54-bw1000/apply_patch.py --prepare-dflash2 /models/draft /tmp/glm54-dflash2-tp8 --tp-size 8
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: w4a8
+      sources:
+      - modelscope:
+          repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+          revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+    weight_bytes: 391322652556
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 428b793910c9be5b32fe2113d88fd7c65943a44d
+    weight_bytes: 3842901849
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 8 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs eight cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=53248, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight Hygon BW1000 (gfx936, 64 GiB HBM2e/card, full-mesh HSW) running the
+# Channel-INT4-w4a8 checkpoint with GLM-5.4's built-in MTP NextN draft head
+# (no external draft weights needed). Shares the same glm54-bw1000 runtime
+# kernel stack on gpuworks-runner:dtk26.04-sglang0.5.23-r5. Measured on 8x
+# BW1000 (temp=0): 60.4 tok/s GSM8K avg (67.6 tok/s peak), 280.6 tok/s at C=8,
+# 439.6 tok/s at C=16, and 733.1 tok/s aggregate (22.9 tok/s/req) at C=32.
+- name: w4a8-sglang-hygon-bw-tp8-mtp
+  display_name_zh_cn: 海光 BW · W4A8 · 8 卡 · MTP 高并发
+  display_name_en: Hygon BW · W4A8 · 8 cards · MTP High Throughput
+  scenario: throughput
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/GLM-5.4-Channel-INT4-w4a8
+        revision: 5cb45bac31a558bd0824dc0756f199b0c543e9bf
+  weight_bytes: 391322652556
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  assets:
+  - file: assets/glm54-bw1000.tar.gz
+    sha256: 3cb95c985ead7f7695a8693fc696fe7e5bd3267030dccc35da17490fcfe968f9
+    size_bytes: 31386
+    unpack_to: /opt/gpuworks/glm54-bw1000
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --attention-backend
+  - dsa
+  - --dsa-prefill-backend
+  - flashmla_sparse
+  - --dsa-decode-backend
+  - flashmla_sparse
+  - --custom-all-reduce-backend
+  - native
+  - --moe-runner-backend
+  - deep_gemm
+  - --mem-fraction-static
+  - '0.84'
+  - --max-total-tokens
+  - '49152'
+  - --context-length
+  - '131072'
+  - --max-running-requests
+  - '128'
+  - --chunked-prefill-size
+  - '4096'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --cuda-graph-max-bs-decode
+  - '32'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --speculative-algorithm
+  - NEXTN
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
+  - --dist-timeout
+  - '1800'
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    SGLANG_USE_LIGHTOP_MOE_SUM_MUL_ADD: '1'
+    SGLANG_USE_FUSED_RMS_QUANT: '1'
+    SGLANG_USE_W4A8_MASKED_HIPC: '1'
+    SGLANG_USE_W4A8_CONTIGUOUS_HIPC: '1'
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    LIGHTOP_PREFILL_SPARSE_PREP_FUSION: '3'
+    SGLANG_ROCM_USE_MULTI_STREAM: '0'
+    SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  pre_start_script: |
+    set -e
+    . /opt/hyhal/env.sh
+    python3 /opt/gpuworks/glm54-bw1000/apply_patch.py
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 8 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs eight cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=52224, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md

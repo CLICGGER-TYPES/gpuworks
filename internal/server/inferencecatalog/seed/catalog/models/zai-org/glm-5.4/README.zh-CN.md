@@ -89,3 +89,22 @@
   - 8 卡 `tp8-dflash2` 单路 128K 冷 Prefill 达 **`2,718 tok/s`**（4K 首字 `2.13 s`，32K 首字 `16.28 s`），并发 `8192/16` 饱和在 `2,088 tok/s`。
 - **长上下文检索（NIAH）与 Radix Prefix Cache**：8 卡 32K/64K/128K 全通过（缓存命中提速 `11.9×–26.0×`）；16 卡 32K–256K（209.5K tokens）全通过，256K 缓存命中 TTFT 从 `132.2s` 降至 `2.87s`（`46.0×`）。
 - **首次启动提示**：首次在无缓存容器内编译 DeepGEMM / FlashInfer JIT 需约 18–22 分钟，编译结果保存在节点 `jit-cache` / `ppu-rtccache` 目录中，后续重启约 4.5–5.5 分钟即可就绪。
+
+## 海光 BW1000 档位与实测（2026-12-24）
+
+以下 2 个档位面向单机 **8 × 海光 BW1000（`gfx936`，每卡 64 GiB HBM2e，全互联 HSW）**，使用开源发布在 ModelScope 的每通道对称 INT4/INT8 权重 [`gpuworks/GLM-5.4-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/GLM-5.4-Channel-INT4-w4a8)（365 GiB，TP8+EP8 单卡权重占 48.61 GB）与基础镜像 `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5`（支持 Docker Hub、quay.io 与华为 SWR 公网匿名拉取）。内置 `glm54-bw1000.tar.gz` 运行时补丁在启动前自动注入 GLM-5.4 LoopLM 适配、MRoPE 3D MLA 原地算子、Split-K 稀疏 MLA Decode、小 M INT8 融合反量化 GEMM、BW1000 预调优 HIPC W4A8 MoE 与融合路由调度内核，并在 DFlash2 档位自动将 `Inferact/GLM-5.4-DFlash2` 无损扩展为 24 个 KV 头以整除 TP=8。
+
+| 档位 | 硬件 | 投机方式 | 适合 |
+| --- | --- | --- | --- |
+| `w4a8-sglang-hygon-bw-tp8-dflash2` | **8 × BW1000（64 GiB）** | DFlash2 双向块扩散（block=8） | **低延迟极速单路与 C=1–8 交互场景**，单路峰值 82.5 tok/s |
+| `w4a8-sglang-hygon-bw-tp8-mtp` | **8 × BW1000（64 GiB）** | 内置原生 MTP `NEXTN`（3 步，draft=4） | **高并发大吞吐（C=16–32）与零外挂草稿权重**，C=32 达 733.1 tok/s |
+
+**海光 BW1000 真实权重实测**（8 × BW1000 64 GiB，驱动 `6.3.31-V1.5.3.beta`，DTK 26.04.1，`temperature=0`）：
+
+| 档位 | 单路 GSM8K 均值 / 峰值 | 单路数学 / 代码 512t | C=4 | C=8 | C=16 | C=32 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `w4a8-sglang-hygon-bw-tp8-dflash2` | **70.7 / 82.5 tok/s** | **67.4 / 63.3 tok/s** | **172.4**（43.1/路） | **290.2**（36.3/路） | 429.8（26.9/路） | 631.0（19.7/路） |
+| `w4a8-sglang-hygon-bw-tp8-mtp` | 60.4 / 67.6 tok/s | 59.5 / 58.7 tok/s | 117.5（29.4/路） | 280.6（35.1/路） | **439.6**（27.5/路） | **733.1**（22.9/路） |
+
+- **冷启动 Prefill 与前缀缓存**：单路零缓存 4K / 8K / 16K 预填速率达 **2,409 / 2,794 / 2,945 tok/s**（NIAH 场景 3,044–3,173 tok/s）；并发冷预填 `1K×16` 达 **3,479.3 tok/s**，`2K×8` 达 **3,251.3 tok/s**，`4K×8` 达 **3,202.2 tok/s**，`8K×4` 达 **3,166.2 tok/s**（全程 0 错误）；16K Radix 前缀热缓存命中率 **99.78%**，TTFT 从 **5,280.1 ms 降至 540.7 ms（9.8× 提速）**。
+- **无损精度验收**：20 题 GSM8K 与竞赛数学推理 **20/20（100%）**，4K/8K/16K 大海捞针 **3/3 全命中**，`glm47` 并行工具调用与多轮综合 **3/3 全通过**，MergeIntervals / Dijkstra / LRUCache 可执行 Python 代码断言 **3/3 全通过**。
