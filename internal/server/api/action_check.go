@@ -6,6 +6,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // administratorRequired is the refusal of an action whose only missing part
@@ -163,14 +164,15 @@ func writeCeilingRefusal(w http.ResponseWriter, ceiling auth.Ceiling, act auth.A
 type coreRoutes struct {
 	chi.Router
 	prefix string
+	store  *store.Store // whether requests carry an audit mark (auditMark)
 }
 
 // bind checks the route's action, then opens the request's write ledger
 // immediately before the handler (ADR 0147 decision 3 B): authentication,
 // the session check and renewal, the origin check and the action check all
-// come before it.
+// come before it. Inside the ledger is only the request's audit mark.
 func (c coreRoutes) bind(method, pattern string, h http.Handler) http.Handler {
-	return withRouteAction(method, c.prefix+pattern, openLedger(method, c.prefix+pattern, h))
+	return withRouteAction(method, c.prefix+pattern, openLedger(method, c.prefix+pattern, auditMark(c.store, method, c.prefix+pattern, h)))
 }
 
 func (c coreRoutes) Get(p string, h http.HandlerFunc) {
@@ -205,11 +207,11 @@ func (c coreRoutes) Handle(p string, h http.Handler) { c.Router.Handle(p, c.bind
 func (c coreRoutes) HandleFunc(p string, h http.HandlerFunc) { c.Handle(p, h) }
 
 func (c coreRoutes) With(middlewares ...func(http.Handler) http.Handler) chi.Router {
-	return coreRoutes{Router: c.Router.With(middlewares...), prefix: c.prefix}
+	return coreRoutes{Router: c.Router.With(middlewares...), prefix: c.prefix, store: c.store}
 }
 
 func (c coreRoutes) Group(fn func(chi.Router)) chi.Router {
-	return c.Router.Group(func(r chi.Router) { fn(coreRoutes{Router: r, prefix: c.prefix}) })
+	return c.Router.Group(func(r chi.Router) { fn(coreRoutes{Router: r, prefix: c.prefix, store: c.store}) })
 }
 
 func (c coreRoutes) Route(string, func(chi.Router)) chi.Router {

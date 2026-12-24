@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auditlog"
+	"gpuworks.ai/gpuworks/internal/server/opsstats/opsmodel"
 )
 
 // The actor kinds and results a caller of the store names; the full sets are
@@ -214,7 +215,7 @@ const (
 )
 
 // auditCounters counts since the process started.
-type auditCounters struct{ failed, timeout, invalid atomic.Uint64 }
+type auditCounters struct{ failed, timeout, invalid, unreported atomic.Uint64 }
 
 // drop counts and logs n events that were not stored, and returns err.
 func (c *auditCounters) drop(ctx context.Context, a Audit, reason string, n int, err error) error {
@@ -231,11 +232,7 @@ func (c *auditCounters) drop(ctx context.Context, a Audit, reason string, n int,
 }
 
 // AuditCounters are the losses of the audit record since the process started.
-type AuditCounters struct {
-	// Dropped is how many events of something that happened were not stored,
-	// by reason (the AuditDrop values, each present).
-	Dropped map[string]uint64
-}
+type AuditCounters = opsmodel.AuditCounters
 
 // AuditCounters returns the counters; false for a store that keeps no audit
 // events.
@@ -244,7 +241,26 @@ func (s *Store) AuditCounters() (AuditCounters, bool) {
 		return AuditCounters{}, false
 	}
 	c := s.audit.counters
-	return AuditCounters{Dropped: map[string]uint64{
-		AuditDropFailed: c.failed.Load(), AuditDropTimeout: c.timeout.Load(), AuditDropInvalid: c.invalid.Load(),
-	}}, true
+	return AuditCounters{
+		Dropped: map[string]uint64{
+			AuditDropFailed: c.failed.Load(), AuditDropTimeout: c.timeout.Load(), AuditDropInvalid: c.invalid.Load(),
+		},
+		Unreported: c.unreported.Load(),
+	}, true
+}
+
+// KeepsAudit reports whether the store records audit events: whether this
+// build has a module that enables them.
+func (s *Store) KeepsAudit() bool { return s != nil && s.keepsAudit() }
+
+// AuditUnreported counts and logs a request that route answered with success
+// though none of its writes said what they changed (AuditMark): a mistake of
+// the route's code. No event is stored for it, since nothing here knows
+// whether the request changed anything, and the record cannot be corrected.
+func (s *Store) AuditUnreported(ctx context.Context, route, requestID string) {
+	if !s.KeepsAudit() {
+		return
+	}
+	s.audit.counters.unreported.Add(1)
+	slog.ErrorContext(ctx, "a successful management write reported no audit event", "route", route, "request_id", requestID)
 }

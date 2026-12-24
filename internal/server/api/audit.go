@@ -27,10 +27,12 @@ func (a *apiHandlers) audit(r *http.Request) store.Audit {
 		tenant = store.DefaultTenantID // claims without a tenant are its
 	}
 	origin := a.requestOrigin(r)
+	mark, _ := r.Context().Value(auditMarkKey{}).(*store.AuditMark)
 	return store.Audit{
 		Tenant: tenant, ActorKind: kind, ActorUserID: id.claims.UserID, ActorName: id.claims.Username,
 		OnBehalfOf: origin.agent, Action: routeActionName(r), RequestID: middleware.GetReqID(r.Context()),
 		ClientAddr: origin.client, PeerAddr: origin.peer, CredentialRef: id.credentialRef(),
+		Mark: mark,
 	}
 }
 
@@ -61,10 +63,10 @@ func (a *apiHandlers) requestOrigin(r *http.Request) requestOrigin {
 }
 
 // asAgent is ctx for a request that agent makes to this server while it serves
-// one that came from o.
+// one that came from o. The request reports its writes on a mark of its own.
 func (o requestOrigin) asAgent(ctx context.Context, agent string) context.Context {
 	o.agent = agent
-	return context.WithValue(ctx, requestOriginKey{}, o)
+	return context.WithValue(context.WithValue(ctx, requestOriginKey{}, o), auditMarkKey{}, (*store.AuditMark)(nil))
 }
 
 // routeActionName is the action of the core route r was routed to (ADR 0101),
