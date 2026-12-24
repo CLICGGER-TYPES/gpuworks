@@ -10,7 +10,8 @@ import (
 )
 
 // The GLM-5.4 recipes were measured on 8x H200 SXM with SGLang's GLM-5.4
-// image. Hopper runs only the block-128 FP8 checkpoint, and every recipe opens
+// image: the very-long-context recipe with MXFP4 experts, the others with the
+// block-128 FP8 checkpoint. Every recipe opens
 // SGLang's small-batch kernels to it. The DFlash2 draft also needs a KV head
 // count eight GPUs can share and the final-layer capture patch: without either,
 // SGLang refuses the draft or feeds it four of its five features.
@@ -43,6 +44,16 @@ func TestGLM54HopperKeepsTheMeasuredRecipes(t *testing.T) {
 			// Without this, decode would run every attention head on every card.
 			{"--cp-decode-attn-mode", "tp"},
 		}},
+		{name: "mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2", args: [][2]string{
+			{"--speculative-algorithm", "DFLASH"},
+			{"--speculative-draft-model-path", "/tmp/glm-5.4-dflash2"},
+			// 32768 runs out of memory on one 32K prompt.
+			{"--chunked-prefill-size", "8192"},
+			{"--cp-strategy", "interleave"}, {"--attn-cp-size", "8"},
+			// Without this, decode would run every attention head on every card.
+			{"--cp-decode-attn-mode", "tp"},
+			{"--moe-runner-backend", "marlin"},
+		}},
 		{name: "fp8-sglang-nvidia-h200-dp8-ep8", args: [][2]string{
 			{"--attn-dp-size", "8"}, {"--ep-size", "8"}, {"--moe-a2a-backend", "deepep"},
 		}},
@@ -52,8 +63,12 @@ func TestGLM54HopperKeepsTheMeasuredRecipes(t *testing.T) {
 			if spec.Engine != "sglang" || !strings.HasPrefix(spec.Image, "lmsysorg/sglang:glm-5.4@sha256:") {
 				t.Fatalf("engine/image = %s/%s, want SGLang's GLM-5.4 image pinned by digest", spec.Engine, spec.Image)
 			}
-			if spec.Weights.Quantization != "fp8" || spec.WeightBytes != 756979118747 {
-				t.Errorf("weights = %+v (%d bytes), want the FP8 checkpoint", spec.Weights, spec.WeightBytes)
+			quantization, weightBytes := "fp8", int64(756979118747)
+			if strings.HasPrefix(tc.name, "mxfp4-") {
+				quantization, weightBytes = "mxfp4", 412547909911
+			}
+			if spec.Weights.Quantization != quantization || int64(spec.WeightBytes) != weightBytes {
+				t.Errorf("weights = %+v (%d bytes), want %s with %d bytes", spec.Weights, spec.WeightBytes, quantization, weightBytes)
 			}
 			if !strings.Contains(spec.PreStartScript, "is_sm(9)") || spec.Env["SGLANG_JIT_DEEPGEMM_FAST_WARMUP"] != "1" {
 				t.Errorf("recipe lacks the Hopper kernels or the parallel warmup: env %v", spec.Env)
@@ -88,7 +103,7 @@ func TestGLM54HopperKeepsTheMeasuredRecipes(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"fp8-sglang-nvidia-h200-tp8-dflash2", "fp8-sglang-nvidia-h200-tp8-dflash2-c96", "fp8-sglang-nvidia-h200-tp8-cp8-dflash2"} {
+	for _, name := range []string{"fp8-sglang-nvidia-h200-tp8-dflash2", "fp8-sglang-nvidia-h200-tp8-dflash2-c96", "fp8-sglang-nvidia-h200-tp8-cp8-dflash2", "mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2"} {
 		_, spec := catalogSpec(t, model, name)
 		if spec.Env["SGLANG_FORCE_CUSTOM_ALL_REDUCE_V2_PUSH_SIZE_KB"] != "128" {
 			t.Errorf("env %v leaves the 96 KB verify step on the two-shot all-reduce", spec.Env)
@@ -102,16 +117,27 @@ func TestGLM54HopperKeepsTheMeasuredRecipes(t *testing.T) {
 
 	// SGLang shards decode attention under context parallelism only for listed
 	// architectures, and picks the small-batch kernel from the unsharded shape.
-	_, spec := catalogSpec(t, model, "fp8-sglang-nvidia-h200-tp8-cp8-dflash2")
-	if !slices.Contains(spec.Args, "--enable-prefill-cp") {
-		t.Errorf("args %v lack --enable-prefill-cp", spec.Args)
-	}
-	if spec.Env["TMPDIR"] != "/dev/shm" {
-		t.Errorf("env %v: ranks cannot share GPU memory on nodes without Docker", spec.Env)
-	}
-	for _, want := range []string{"GlmLoopForConditionalGeneration", "maybe_use_decode_attn_tp", "packed_fp8_workspace_entries", `"small_m_w8a16"`, `suffix=".sh", dir="/tmp"`} {
-		if !strings.Contains(spec.PreStartScript, want) {
-			t.Errorf("pre_start_script lacks %s", want)
+	for _, name := range []string{"fp8-sglang-nvidia-h200-tp8-cp8-dflash2", "mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2"} {
+		_, spec := catalogSpec(t, model, name)
+		if !slices.Contains(spec.Args, "--enable-prefill-cp") {
+			t.Errorf("%s: args %v lack --enable-prefill-cp", name, spec.Args)
+		}
+		if spec.Env["TMPDIR"] != "/dev/shm" {
+			t.Errorf("%s: env %v: ranks cannot share GPU memory on nodes without Docker", name, spec.Env)
+		}
+		wants := []string{"GlmLoopForConditionalGeneration", "maybe_use_decode_attn_tp", "packed_fp8_workspace_entries", `"small_m_w8a16"`, `suffix=".sh", dir="/tmp"`}
+		if strings.HasPrefix(name, "mxfp4-") {
+			// The checkpoint's shared experts are FP8 and cannot join the 4-bit experts.
+			if !slices.Contains(spec.Args, "--disable-shared-experts-fusion") {
+				t.Errorf("%s: args %v lack --disable-shared-experts-fusion", name, spec.Args)
+			}
+			// The mixed checkpoint's per-layer lists, and compact column-major shards.
+			wants = append(wants, "fp8_channelwise_layers", "sliced.t().contiguous().t()")
+		}
+		for _, want := range wants {
+			if !strings.Contains(spec.PreStartScript, want) {
+				t.Errorf("%s: pre_start_script lacks %s", name, want)
+			}
 		}
 	}
 }
