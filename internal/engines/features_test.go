@@ -59,3 +59,15 @@ func TestSGLangDisaggregationModeStaysPD(t *testing.T) {
 		t.Fatalf("features=%v known=%v", features, known)
 	}
 }
+
+// Callable adapters carry their own non-vLLM/non-SGLang entrypoints and never
+// declare vLLM/SGLang dialect flags; platform features come from Params.
+func TestCallableCommandFeaturesAreKnown(t *testing.T) {
+	features, known := CommandFeatures(Callable, []string{"/opt/maya/gpuworks-entrypoint.sh", "--engine", "maya-qwen4moe"})
+	if !known || len(features) != 0 {
+		t.Fatalf("callable: features=%v known=%v, want empty and known", features, known)
+	}
+	if _, known := CommandFeatures(Callable, nil); known {
+		t.Fatal("empty callable argv should remain unknown")
+	}
+}

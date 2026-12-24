@@ -70,7 +70,7 @@
 | `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + DFlash2 | 252K | **8 卡单机低延迟极速单路**（单 Socket ICN + CustomAllreduce） |
 | `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + DFlash2 | 506K | **16 卡极速单路 + 256K–500K 长上下文** |
 | `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 INT8 MegaMoE + DFlash2 | 200K | **全 8-bit 精度 + 极速单路** |
-| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8（无投机） | 4.30M | **高并发大吞吐服务（C=32–64）与海量并发 KV** |
+| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E（96 GB）** | BF16 Dense + 实时 MSE-W4A8 + 内置 MTP（3 步） | ~4.2M | **高并发大吞吐服务（最高 224 并发）与多路并发冷 Prefill** |
 
 **PPU-ZW810E 真实权重实测**（镜像 `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`，`temperature=0`）：
 
@@ -79,8 +79,32 @@
 | `tp8-dflash2` | 8 | 55.43 + 0.75 GB | 126.1 s | **100.13 tok/s** | 129.03 / 152.93 tok/s | C=8: **334.18 tok/s**（峰值 403.6） | 29/30（96.67%） |
 | `tp16-dflash2` | 16 | 32.11 + 0.73 GB | **105.7 s** | **97.90 tok/s** | **130.92 / 162.74 tok/s** | C=8: 293.89 tok/s（峰值 361.7） | **30/30（100.00%）** |
 | `int8-tp16-dflash2` | 16 | 52.82 + 0.73 GB | 123.6 s | 84.50 tok/s | 117.93 / 133.77 tok/s | C=16: 228.43 tok/s（峰值 411.2） | 29/30（96.67%） |
-| `dep16` | 16 | 58.72 GB | 108.5 s | 22.62 tok/s | 22.57 tok/s | **C=64: 1,039.12 tok/s**（17.09/用户） | — |
+| `dep16` | 16 | 58.72 GB | 108.5 s | — | — | **C=160: 1,673.4 tok/s**；**C=224: 2,162.1 tok/s**（12.3/用户，TTFT 1.97 s） | — |
 
 - **投机解码对比（16 卡 W4A8 + DeepEP 同底座）**：无投机 `24.30 tok/s` → 内置 MTP EAGLE `45.48 tok/s`（`accept_len 1.88–2.40`，`1.87×`）→ **DFlash2 `97.90 tok/s`**（`accept_len 3.65–7.30`，`4.03×`）。
+- **高并发与多路并发冷 Prefill（`dep16` + MTP 3 步，`gpuworks-agent bench` 同 H200 口径）**：
+  - 真实文本并发（每路最多 512 tok，0 错误）：C=32 `626.2`（21.7/u）→ C=64 `969.6`（16.8/u）→ C=96 `1,169.0`（15.4/u）→ C=128 `1,447.5`（14.0/u）→ C=160 `1,673.4`（12.7/u）→ **C=224 `2,162.1 tok/s`**（12.3/u，总吞吐 `2,412.8 tok/s`）。
+  - 随机 `1K/256` 并发：C=64 `2,187` → C=96 `3,006` → C=128 `3,464` → **C=160 总吞吐 `3,675 tok/s`**（输出 `705.3 tok/s`，240/240 全过）。
+  - 多路并发冷 Prefill（随机不可缓存 8K 输入）：`8192/16` 在 C=16 达 `6,258 tok/s`、**C=32 达 `7,478 tok/s`**、C=48 稳在 `7,432 tok/s`；同 H200 `8192/128` 混合冲击 C=48（96/96 全过）总吞吐 **`5,012 tok/s`**（TTFT P50 `17.07 s`）。
+  - 8 卡 `tp8-dflash2` 单路 128K 冷 Prefill 达 **`2,718 tok/s`**（4K 首字 `2.13 s`，32K 首字 `16.28 s`），并发 `8192/16` 饱和在 `2,088 tok/s`。
 - **长上下文检索（NIAH）与 Radix Prefix Cache**：8 卡 32K/64K/128K 全通过（缓存命中提速 `11.9×–26.0×`）；16 卡 32K–256K（209.5K tokens）全通过，256K 缓存命中 TTFT 从 `132.2s` 降至 `2.87s`（`46.0×`）。
 - **首次启动提示**：首次在无缓存容器内编译 DeepGEMM / FlashInfer JIT 需约 18–22 分钟，编译结果保存在节点 `jit-cache` / `ppu-rtccache` 目录中，后续重启约 4.5–5.5 分钟即可就绪。
+
+## 海光 BW1000 档位与实测（2026-12-24）
+
+以下 2 个档位面向单机 **8 × 海光 BW1000（`gfx936`，每卡 64 GiB HBM2e，全互联 HSW）**，使用开源发布在 ModelScope 的每通道对称 INT4/INT8 权重 [`gpuworks/GLM-5.4-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/GLM-5.4-Channel-INT4-w4a8)（365 GiB，TP8+EP8 单卡权重占 48.61 GB）与基础镜像 `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5`（支持 Docker Hub、quay.io 与华为 SWR 公网匿名拉取）。内置 `glm54-bw1000.tar.gz` 运行时补丁在启动前自动注入 GLM-5.4 LoopLM 适配、MRoPE 3D MLA 原地算子、Split-K 稀疏 MLA Decode、小 M INT8 融合反量化 GEMM、BW1000 预调优 HIPC W4A8 MoE 与融合路由调度内核，并在 DFlash2 档位自动将 `Inferact/GLM-5.4-DFlash2` 无损扩展为 24 个 KV 头以整除 TP=8。
+
+| 档位 | 硬件 | 投机方式 | 适合 |
+| --- | --- | --- | --- |
+| `w4a8-sglang-hygon-bw-tp8-dflash2` | **8 × BW1000（64 GiB）** | DFlash2 双向块扩散（block=8） | **低延迟极速单路与 C=1–8 交互场景**，单路峰值 82.5 tok/s |
+| `w4a8-sglang-hygon-bw-tp8-mtp` | **8 × BW1000（64 GiB）** | 内置原生 MTP `NEXTN`（3 步，draft=4） | **高并发大吞吐（C=16–32）与零外挂草稿权重**，C=32 达 733.1 tok/s |
+
+**海光 BW1000 真实权重实测**（8 × BW1000 64 GiB，驱动 `6.3.31-V1.5.3.beta`，DTK 26.04.1，`temperature=0`）：
+
+| 档位 | 单路 GSM8K 均值 / 峰值 | 单路数学 / 代码 512t | C=4 | C=8 | C=16 | C=32 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `w4a8-sglang-hygon-bw-tp8-dflash2` | **70.7 / 82.5 tok/s** | **67.4 / 63.3 tok/s** | **172.4**（43.1/路） | **290.2**（36.3/路） | 429.8（26.9/路） | 631.0（19.7/路） |
+| `w4a8-sglang-hygon-bw-tp8-mtp` | 60.4 / 67.6 tok/s | 59.5 / 58.7 tok/s | 117.5（29.4/路） | 280.6（35.1/路） | **439.6**（27.5/路） | **733.1**（22.9/路） |
+
+- **冷启动 Prefill 与前缀缓存**：单路零缓存 4K / 8K / 16K 预填速率达 **2,409 / 2,794 / 2,945 tok/s**（NIAH 场景 3,044–3,173 tok/s）；并发冷预填 `1K×16` 达 **3,479.3 tok/s**，`2K×8` 达 **3,251.3 tok/s**，`4K×8` 达 **3,202.2 tok/s**，`8K×4` 达 **3,166.2 tok/s**（全程 0 错误）；16K Radix 前缀热缓存命中率 **99.78%**，TTFT 从 **5,280.1 ms 降至 540.7 ms（9.8× 提速）**。
+- **无损精度验收**：20 题 GSM8K 与竞赛数学推理 **20/20（100%）**，4K/8K/16K 大海捞针 **3/3 全命中**，`glm47` 并行工具调用与多轮综合 **3/3 全通过**，MergeIntervals / Dijkstra / LRUCache 可执行 Python 代码断言 **3/3 全通过**。

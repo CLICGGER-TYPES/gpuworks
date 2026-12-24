@@ -2622,5 +2622,121 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- &maya_xs_s4000
+  name: maya-xs-mthreads-s4000-tp4
+  display_name_zh_cn: MTT S4000 ×4 · IQ1_S · Maya · 图像
+  display_name_en: MTT S4000 ×4 · IQ1_S · Maya · images
+  scenario: throughput
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+  entrypoint:
+  - /bin/sh
+  - /opt/maya/gpuworks-entrypoint.sh
+  args:
+  - --engine
+  - maya-ds4
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --tp
+  - '4'
+  - --max-context
+  - '32768'
+  - --parallel
+  - '4'
+  - --dspark
+  - 'on'
+  - --quant
+  - Maya-XS
+  weights:
+    quantization: maya-xs
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 59e986b5ae298e95e8be3f8fa8027841afa7c185
+    - huggingface:
+        repo_id: peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 5e71ff63eef9af739a935b8577391a9487c625be
+  weight_bytes: 283345878680
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: maya-state
+    mount_path: /var/cache/maya
+    limit_bytes: 1073741824
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("该档位需要单机同 PCIe Switch 下 4 张 MTT S4000 GPU（8 卡节点部署 2 副本即 DP2）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics/prometheus
+      map:
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'maya:requests_total': requests_success_total
+        'maya:drafts_offered_total': spec_draft_tokens_total
+        'maya:drafts_accepted_total': spec_accepted_tokens_total
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+- name: maya-xs-mthreads-s4000-tp8
+  display_name_zh_cn: MTT S4000 ×8 · IQ1_S · Maya · 图像
+  display_name_en: MTT S4000 ×8 · IQ1_S · Maya · images
+  <<: *maya_xs_s4000
+  scenario: latency
+  args:
+  - --engine
+  - maya-ds4
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --tp
+  - '8'
+  - --max-context
+  - '65536'
+  - --parallel
+  - '4'
+  - --dspark
+  - 'on'
+  - --quant
+  - Maya-XS
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("该档位需要单机正好 8 张 MTT S4000 GPU（TP8 低延迟与高速 Prefill）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=36864)
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md
