@@ -842,8 +842,8 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 - name: w4a8-sglang-ppu-810e-dep16
-  display_name_zh_cn: PPU 810E · 实时 W4A8 · 16 卡 · DEP16 高并发大 KV
-  display_name_en: PPU 810E · Load-time W4A8 · 16 GPUs · DEP16 High Throughput
+  display_name_zh_cn: PPU 810E · 实时 W4A8 · 16 卡 · DEP16 + MTP 高并发
+  display_name_en: PPU 810E · Load-time W4A8 · 16 GPUs · DEP16 + MTP High Throughput
   scenario: throughput
   engine: sglang
   image: lmsysorg/sglang-ppu:glm-5.4
@@ -891,24 +891,29 @@ specs:
   - deepep
   - --deepep-mode
   - auto
+  - --speculative-algorithm
+  - EAGLE
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
   - --page-size
   - '64'
   - --chunked-prefill-size
-  - '8192'
+  - '16384'
   - --max-running-requests
-  - '128'
+  - '256'
   - --disable-prefill-cuda-graph
-  - --cuda-graph-bs-decode
-  - '1'
-  - '2'
-  - '4'
-  - '8'
+  - --cuda-graph-max-bs-decode
+  - '16'
   - --reasoning-parser
   - auto
   - --tool-call-parser
   - auto
   - --mem-fraction-static
-  - '0.88'
+  - '0.86'
   - --enable-metrics
   - --enable-cache-report
   - --dist-timeout

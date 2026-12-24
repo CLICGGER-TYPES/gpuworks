@@ -70,7 +70,7 @@ The four PPU-ZW810E recipes load the official upstream MXFP8 checkpoint (`ZhipuA
 | `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 + DFlash2 | 252K | **8-card single-node low-latency coding/reasoning** |
 | `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 + DFlash2 | 506K | **16-card low-latency + 256K–500K long context** |
 | `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time INT8 MegaMoE + DFlash2 | 200K | **Full 8-bit MoE precision + low latency** |
-| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 (no spec) | 4.30M | **High-concurrency serving (C=32–64) and massive KV** |
+| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 + built-in MTP (3 steps) | ~4.2M | **High-concurrency serving (up to C=224) and concurrent cold prefill** |
 
 **Measured on PPU-ZW810E with real weights** (image `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`, `temperature=0`):
 
@@ -79,8 +79,13 @@ The four PPU-ZW810E recipes load the official upstream MXFP8 checkpoint (`ZhipuA
 | `tp8-dflash2` | 8 | 55.43 + 0.75 GB | 126.1 s | **100.13 tok/s** | 129.03 / 152.93 tok/s | C=8: **334.18 tok/s** (peak 403.6) | 29/30 (96.67%) |
 | `tp16-dflash2` | 16 | 32.11 + 0.73 GB | **105.7 s** | **97.90 tok/s** | **130.92 / 162.74 tok/s** | C=8: 293.89 tok/s (peak 361.7) | **30/30 (100.00%)** |
 | `int8-tp16-dflash2` | 16 | 52.82 + 0.73 GB | 123.6 s | 84.50 tok/s | 117.93 / 133.77 tok/s | C=16: 228.43 tok/s (peak 411.2) | 29/30 (96.67%) |
-| `dep16` | 16 | 58.72 GB | 108.5 s | 22.62 tok/s | 22.57 tok/s | **C=64: 1,039.12 tok/s** (17.09/user) | — |
+| `dep16` | 16 | 58.72 GB | 108.5 s | — | — | **C=160: 1,673.4 tok/s**; **C=224: 2,162.1 tok/s** (12.3/user, TTFT 1.97 s) | — |
 
 - **Speculative decoding comparison (16 × PPU-ZW810E W4A8 + DeepEP)**: no spec `24.30 tok/s` → built-in MTP EAGLE `45.48 tok/s` (`accept_len 1.88–2.40`, `1.87×`) → **DFlash2 `97.90 tok/s`** (`accept_len 3.65–7.30`, `4.03×`).
+- **High-concurrency & concurrent cold prefill (`dep16` + 3-step MTP, `gpuworks-agent bench`)**:
+  - Real-text concurrency (`max_tokens=512`, `0` errors): C=32 `626.2` (21.7/u) → C=64 `969.6` (16.8/u) → C=96 `1,169.0` (15.4/u) → C=128 `1,447.5` (14.0/u) → C=160 `1,673.4` (12.7/u) → **C=224 `2,162.1 tok/s`** (12.3/u, `2,412.8 tok/s` total).
+  - Random `1K/256` sweep: C=64 `2,187` → C=96 `3,006` → C=128 `3,464` → **C=160 `3,675 tok/s` total** (`705.3 tok/s` output, 240/240 ok).
+  - Concurrent cold prefill (random uncached 8K prompts): `8192/16` hits `6,258 tok/s` at C=16, **`7,478 tok/s` at C=32**, `7,432 tok/s` at C=48; mixed `8192/128` burst at C=48 (96/96 ok) hits **`5,012 tok/s`** total (TTFT P50 `17.07 s`).
+  - 8-GPU `tp8-dflash2` reaches **`2,718 tok/s`** single-stream 128K cold prefill (4K TTFT `2.13 s`, 32K TTFT `16.28 s`), saturating concurrent `8192/16` prefill at `2,088 tok/s`.
 - **Long-context NIAH and Radix Prefix Cache**: 8-GPU passes 32K/64K/128K (`11.9×–26.0×` warm prefix speedup); 16-GPU passes 32K–256K (`209.5K` tokens, warm TTFT drops from `132.2s` to `2.87s`, `46.0×`).
 - **First start**: cold container JIT compilation of DeepGEMM / FlashInfer kernels takes ~18–22 minutes and persists in `jit-cache` / `ppu-rtccache`; subsequent restarts take ~4.5–5.5 minutes on local NVMe.
