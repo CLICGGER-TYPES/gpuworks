@@ -33,6 +33,14 @@ func TestSizeCorrectionsLeaveOlderChannelFilesIdentical(t *testing.T) {
 			if err != nil || m.SchemaVersion != schema || !m.IsLegacyProjection() || m.SHA256 == "" {
 				t.Fatalf("schema %d projection version %q: %v", schema, m.CatalogVersion, err)
 			}
+			// Released servers tell schema 3 to 7 projections by the full hash.
+			wantDigits := 64
+			if schema >= 8 {
+				wantDigits = 8
+			}
+			if _, hash, _ := strings.Cut(m.CatalogVersion, "."); len(hash) != wantDigits {
+				t.Fatalf("schema %d projection version %q: want %d hash digits", schema, m.CatalogVersion, wantDigits)
+			}
 			updated := bytes.Replace(raw(pair[1], 101), []byte(`"auto_select"`), []byte(`"notes":"visible correction","auto_select"`), 1)
 			changed, err := project(updated)
 			if err != nil {
