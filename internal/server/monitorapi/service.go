@@ -103,6 +103,10 @@ type Deps struct {
 	// BadQuery is the API's sentinel for a request query the store refuses,
 	// injected like NotFound.
 	BadQuery error
+
+	// KeepsAudit is whether the server keeps audit events, and so stores
+	// platformmetrics.AuditDefinitions.
+	KeepsAudit bool
 }
 
 func (d Deps) now() time.Time {

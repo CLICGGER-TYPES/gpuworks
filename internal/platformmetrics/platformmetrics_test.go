@@ -36,6 +36,9 @@ func knownSeries() map[string]bool {
 	for _, d := range Definitions() {
 		known[d.Series] = true
 	}
+	for _, d := range AuditDefinitions() {
+		known[d.Series] = true
+	}
 	for _, d := range ExportedDefinitions() {
 		known[d.Series] = true
 		if d.Kind == Histogram {
@@ -101,6 +104,15 @@ func TestDefinitionsAreComplete(t *testing.T) {
 		}
 		if got, ok := Lookup(d.Series); !ok || got.Series != d.Series {
 			t.Fatalf("Lookup(%q) = %+v, %v", d.Series, got, ok)
+		}
+	}
+	for _, d := range AuditDefinitions() {
+		if seen[d.Series] || !metricLiteral.MatchString(d.Series) || d.Source == "" || d.Kind == "" || d.Unit == "" || d.Description == "" || len(d.Labels) == 0 {
+			t.Fatalf("incomplete or duplicate audit definition %+v", d)
+		}
+		seen[d.Series] = true
+		if _, ok := Lookup(d.Series); ok {
+			t.Fatalf("%s is listed for servers that keep no audit events", d.Series)
 		}
 	}
 	if _, ok := Lookup("gpuworks_gpu_no_such_series"); ok {

@@ -11,15 +11,20 @@ import (
 // Metrics is the catalog of every stored series the platform defines - the
 // inference vocabulary and the platform's own GPU, host, network, KV disk,
 // benchmark and gateway series - for the metric explorer and the assistant
-// to list instead of spelling names themselves. It is static: both
-// vocabularies are compiled in.
+// to list instead of spelling names themselves. The vocabularies are
+// compiled in; the losses of the audit record are listed only when the server
+// keeps audit events (Deps.KeepsAudit).
 func (s *Service) Metrics() []dto.MonitorMetricSeries {
-	return metricCatalog()
+	return metricCatalog(s.deps.KeepsAudit)
 }
 
-func metricCatalog() []dto.MonitorMetricSeries {
+func metricCatalog(audit bool) []dto.MonitorMetricSeries {
 	out := metricVocabularyDTO()
-	for _, d := range platformmetrics.Definitions() {
+	platform := platformmetrics.Definitions()
+	if audit {
+		platform = append(platform, platformmetrics.AuditDefinitions()...)
+	}
+	for _, d := range platform {
 		out = append(out, dto.MonitorMetricSeries{
 			Series: d.Series, Name: strings.TrimPrefix(d.Series, "gpuworks_"), Source: string(d.Source), Kind: string(d.Kind),
 			Unit: d.Unit, Labels: d.Labels, Description: d.Description,

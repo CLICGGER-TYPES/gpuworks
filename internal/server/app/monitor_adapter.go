@@ -67,6 +67,7 @@ func newMonitorAPIServiceOn(lists *deployment.Lists, st *store.Store, ts tsdb.St
 		Requests:       requests,
 		BadQuery:       api.ErrMonitorRequestsQueryInvalid,
 		Health:         health,
+		KeepsAudit:     st.KeepsAudit(),
 	})
 }
 

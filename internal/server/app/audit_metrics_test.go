@@ -6,11 +6,39 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
+
+// The metric catalog lists the counters of the audit record only when the store
+// keeps audit events: any other server answers it without them.
+func TestTheMetricCatalogListsAuditCountersOnlyWithAudit(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		st, err := store.OpenWith(memdb.DSN(t, fmt.Sprint(on)), bus.New(), store.OpenOptions{Audit: on})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		svc := monitorService{newMonitorAPIService(st, nil, nil, nil, nil, nil)}
+		for view, catalog := range map[string][]dto.MonitorMetricSeries{"now": svc.Metrics(), "a past range": svc.At(time.Unix(1, 0)).Metrics()} {
+			listed := map[string]bool{}
+			for _, m := range catalog {
+				listed[m.Series] = true
+			}
+			for _, name := range []string{opsstats.MetricAuditDroppedTotal, opsstats.MetricAuditUnreportedTotal} {
+				if listed[name] != on {
+					t.Errorf("audit %v, %s: %s listed = %v", on, view, name, listed[name])
+				}
+			}
+			if !listed["gpuworks_gpu_utilization"] {
+				t.Errorf("audit %v, %s: the other series are missing", on, view)
+			}
+		}
+	}
+}
 
 // The running statistics loop samples the counters of the audit record, only
 // when the store keeps audit events.
