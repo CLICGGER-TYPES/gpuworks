@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"gorm.io/gorm"
 
@@ -11,17 +10,19 @@ import (
 
 // mainAuditStorage keeps the audit events in the main database, in the table
 // audit_events (ADR 0104 decision 11). An event is stored in the transaction
-// of the write it records (appendAuditTx).
+// of the write it records (appendAuditTx), and is a link of the hash chain
+// (audit_chain.go, audit_verify.go).
 type mainAuditStorage struct{ s *Store }
 
 var (
 	_ auditlog.Storage   = mainAuditStorage{}
 	_ transactionalAudit = mainAuditStorage{}
+	_ chainedAudit       = mainAuditStorage{}
 )
 
 // Capabilities are what this storage can do today.
 func (mainAuditStorage) Capabilities() auditlog.Capabilities {
-	return auditlog.Capabilities{Transactional: true}
+	return auditlog.Capabilities{Transactional: true, Chain: true}
 }
 
 // Append stores events in a transaction of their own, for what no business
@@ -34,14 +35,6 @@ func (m mainAuditStorage) Append(ctx context.Context, events []auditlog.Event) e
 
 func (m mainAuditStorage) appendAuditTx(ctx context.Context, tx *gorm.DB, events []auditlog.Event) error {
 	return m.s.appendAuditRows(tx.WithContext(ctx), events)
-}
-
-// Prune is not implemented yet and says so.
-func (mainAuditStorage) Prune(_ context.Context, before, now int64, max int) (auditlog.Pruned, error) {
-	if err := auditlog.CheckPrune(before, now, max); err != nil {
-		return auditlog.Pruned{}, err
-	}
-	return auditlog.Pruned{}, errors.New("the main database does not prune audit events yet")
 }
 
 // auditRowOf is e, already normalized, as a row that is not in the chain yet.

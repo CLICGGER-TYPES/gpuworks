@@ -29,7 +29,7 @@ func mainAuditHarness(t testing.TB, s *Store) auditlogtest.Harness {
 			t.Fatal(err)
 		}
 	}
-	return auditlogtest.Harness{Storage: storage, WithoutPrune: true, Break: func(op auditlogtest.Op) func() {
+	return auditlogtest.Harness{Storage: storage, Break: func(op auditlogtest.Op) func() {
 		switch op {
 		case auditlogtest.OpAppend:
 			exec("CREATE TRIGGER broken BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'broken'); END")

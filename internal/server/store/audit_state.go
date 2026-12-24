@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/auditlog"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // auditState says whether a Store records audit events (ADR 0104). It has
@@ -50,7 +51,7 @@ func (s *Store) keepsAudit() bool { return s.storeState != nil && s.audit.enable
 func (s *Store) auditStorage() (auditlog.Storage, error) {
 	switch {
 	case !s.keepsAudit():
-		return nil, errAuditOff
+		return nil, messages.AuditNotEnabled()
 	case s.audit.inner:
 		return nil, errAuditBound
 	case s.audit.storage != nil:
@@ -59,10 +60,7 @@ func (s *Store) auditStorage() (auditlog.Storage, error) {
 	return mainAuditStorage{s}, nil
 }
 
-var (
-	errAuditOff   = errors.New("this store keeps no audit events")
-	errAuditBound = errors.New("a store inside another one's transaction does not use the audit storage; the store that made it records the events")
-)
+var errAuditBound = errors.New("a store inside another one's transaction does not use the audit storage; the store that made it records the events")
 
 // transactionalAudit is what a storage that declares Transactional must also
 // be: one that writes on the business transaction's own handle.
@@ -77,6 +75,9 @@ func (o OpenOptions) validateAudit() error {
 	}
 	if !o.Audit {
 		return errors.New("an audit storage was given to a store that keeps no audit events")
+	}
+	if _, ok := o.AuditStorage.(chainedAudit); o.AuditStorage.Capabilities().Chain && !ok {
+		return errors.New("the audit storage declares a hash chain, but it cannot verify one")
 	}
 	if _, ok := o.AuditStorage.(transactionalAudit); o.AuditStorage.Capabilities().Transactional && !ok {
 		return errors.New("the audit storage declares that it appends in the business transaction, but it cannot take one")

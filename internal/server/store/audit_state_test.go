@@ -89,10 +89,11 @@ func TestAuditIsOffOnEveryOtherStore(t *testing.T) {
 type fixtureStorage struct {
 	auditlog.Storage
 	transactional bool
+	chain         bool
 }
 
 func (s fixtureStorage) Capabilities() auditlog.Capabilities {
-	return auditlog.Capabilities{Transactional: s.transactional}
+	return auditlog.Capabilities{Transactional: s.transactional, Chain: s.chain}
 }
 
 type txFixtureStorage struct{ fixtureStorage }
@@ -110,6 +111,7 @@ func TestAuditOptionsAreValidated(t *testing.T) {
 		"another storage":                  {OpenOptions{Audit: true, AuditStorage: outside}, ""},
 		"a transactional one":              {OpenOptions{Audit: true, AuditStorage: txFixtureStorage{transactional}}, ""},
 		"a storage without audit":          {OpenOptions{AuditStorage: outside}, "keeps no audit events"},
+		"a chain it cannot verify":         {OpenOptions{Audit: true, AuditStorage: fixtureStorage{chain: true}}, "cannot verify one"},
 		"transactional, takes no business": {OpenOptions{Audit: true, AuditStorage: transactional}, "cannot take one"},
 	} {
 		s, err := OpenWith(memdb.DSN(t, name), bus.New(), c.o)

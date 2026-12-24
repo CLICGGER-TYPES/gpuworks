@@ -188,6 +188,14 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 				return pruned, err
 			},
 		}},
+		{"it stops at the first event that is not expired", "prune leaves an expired event behind a kept one only in a chain", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				if len(m.rows) > 0 && m.rows[0].event.At >= before {
+					return auditlog.Pruned{}, nil
+				}
+				return m.Prune(ctx, before, now, max)
+			},
+		}},
 		{"it removes every event of the future", "prune keeps a future event nothing expired follows", faulty{
 			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
 				m.rows = slices.DeleteFunc(m.rows, func(r memoryRow) bool {

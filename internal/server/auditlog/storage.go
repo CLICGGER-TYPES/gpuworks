@@ -161,7 +161,10 @@ type Storage interface {
 	//
 	//   - an event with At < before is expired. Repeated calls remove all of
 	//     them, also when an event of the future lies between them; only the
-	//     newest event of all may stay, for a chain that needs its head;
+	//     newest event of all may stay, for a chain that needs its head. A
+	//     storage with the chain capability removes only from its oldest end:
+	//     there an expired event that follows one that is not (a clock went
+	//     back) stays until that one has expired too;
 	//   - an event with before <= At <= now + FutureMargin is never removed;
 	//   - a later event is removed only when an expired one follows it in the
 	//     implementation's own order. An implementation without such an order

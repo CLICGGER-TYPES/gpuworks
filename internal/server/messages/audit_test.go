@@ -19,6 +19,15 @@ func TestAuditRefusalsHaveClientText(t *testing.T) {
 		if sent := slices.Sorted(maps.Keys(AuditRequired("audit", 1).Params())); !slices.Equal(used, sent) {
 			t.Errorf("%s text of %s names %v, the server sends %v", locale, ErrorAuditRequired, used, sent)
 		}
+		texts := apiErrorTexts(t, locale)
+		if used := placeholders(texts[ErrorAuditStorageUnsupported]); !slices.Equal(used, []string{"capability"}) {
+			t.Errorf("%s text of %s names %v, the server sends capability", locale, ErrorAuditStorageUnsupported, used)
+		}
+		for _, code := range []string{ErrorAuditNotEnabled, ErrorAuditChainBroken} {
+			if text := texts[code]; text == "" || len(placeholders(text)) != 0 {
+				t.Errorf("%s text of %s = %q, want one without params", locale, code, text)
+			}
+		}
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "ui", "src", "i18n", "locales", locale, "settings.json"))
 		if err != nil {
 			t.Fatal(err)

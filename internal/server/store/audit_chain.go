@@ -37,6 +37,9 @@ type AuditChainLink struct {
 	Hash []byte
 }
 
+// link is the row's own place in the chain.
+func (row *AuditEvent) link() AuditChainLink { return AuditChainLink{ID: row.ID, Hash: row.Hash} }
+
 // auditChainStart is the link the first row ever follows.
 func auditChainStart() AuditChainLink { return AuditChainLink{Hash: make([]byte, sha256.Size)} }
 
@@ -144,7 +147,7 @@ func (s *Store) chainAuditRows(tx *gorm.DB, rows []*AuditEvent) error {
 		if row.Hash, err = auditRowHash(row); err != nil {
 			return err
 		}
-		head = AuditChainLink{ID: row.ID, Hash: row.Hash}
+		head = row.link()
 		if byTenant[row.TenantID] == nil {
 			tenants = append(tenants, row.TenantID)
 		}
@@ -170,5 +173,5 @@ func readAuditHead(db *gorm.DB) (AuditChainLink, error) {
 	if len(last) == 0 {
 		return auditChainStart(), nil
 	}
-	return AuditChainLink{ID: last[0].ID, Hash: last[0].Hash}, nil
+	return last[0].link(), nil
 }

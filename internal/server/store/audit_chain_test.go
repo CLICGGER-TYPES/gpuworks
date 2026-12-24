@@ -71,7 +71,7 @@ func wantOneChain(t testing.TB, s *Store, n int) []AuditEvent {
 		if !at.follows(&rows[i]) {
 			t.Fatalf("row %d does not follow row %d", rows[i].ID, at.ID)
 		}
-		at = AuditChainLink{ID: rows[i].ID, Hash: rows[i].Hash}
+		at = rows[i].link()
 	}
 	return rows
 }

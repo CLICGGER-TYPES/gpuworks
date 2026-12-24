@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,9 +18,6 @@ type Harness struct {
 	// Break makes every later call of op meet a failing database, until
 	// repair is called.
 	Break func(op Op) (repair func())
-	// WithoutPrune leaves out the cases of Prune, for a storage that has none
-	// yet.
-	WithoutPrune bool
 }
 
 // Run holds an implementation to the contract of auditlog.Storage. open
@@ -29,13 +25,7 @@ type Harness struct {
 func Run(t *testing.T, open func(testing.TB) Harness) {
 	t.Helper()
 	for _, c := range contract {
-		t.Run(c.name, func(t *testing.T) {
-			h := open(t)
-			if h.WithoutPrune && strings.HasPrefix(c.name, "prune ") {
-				t.Skip("the storage has no prune yet")
-			}
-			c.check(t, h)
-		})
+		t.Run(c.name, func(t *testing.T) { c.check(t, open(t)) })
 	}
 }
 
@@ -54,6 +44,7 @@ var contract = []struct {
 	{"pages neither lose nor repeat an event", checkPaging},
 	{"a cursor holds for one order", checkCursors},
 	{"prune removes every expired event and no other", checkPrune},
+	{"prune leaves an expired event behind a kept one only in a chain", checkPruneOrder},
 	{"prune keeps a future event nothing expired follows", checkPruneFuture},
 	{"prune refuses bounds that reach into the present", checkPruneBounds},
 	{"a failure is an error and changes nothing", checkFailures},
@@ -272,10 +263,10 @@ func checkPrune(t testing.TB, h Harness) {
 		event("expired 2", before-1),
 		event("future", now+1000*margin),
 		event("expired 3", before-2),
-		event("at the cutoff", before),
 		event("expired 4", before-4),
-		event("at the margin", now+margin),
 		event("expired 5", before-1),
+		event("at the cutoff", before),
+		event("at the margin", now+margin),
 		event("present", now),
 	)
 	total, more := 0, true
@@ -300,6 +291,40 @@ func checkPrune(t testing.TB, h Harness) {
 	left = slices.DeleteFunc(left, func(id string) bool { return id == "future" })
 	if want := []string{"at the cutoff", "present", "at the margin"}; !slices.Equal(left, want) {
 		t.Fatalf("left after prune: %v, want %v", left, want)
+	}
+}
+
+// checkPruneOrder appends an expired event after one that is not, as a clock
+// that went back leaves them. A chain can only be cut at its oldest end, so
+// there the expired one waits; no other storage has that excuse, and a chain
+// has it only until the older event expires too.
+func checkPruneOrder(t testing.TB, h Harness) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	before := now - 1000
+	mustAppend(t, h, event("at the cutoff", before), event("expired", before-4), event("present", now))
+	all := auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}
+	want := []string{"at the cutoff", "present"}
+	if h.Storage.Capabilities().Chain {
+		want = []string{"expired", "at the cutoff", "present"}
+	}
+	for _, step := range []struct {
+		before int64
+		want   []string
+	}{{before, want}, {before + 1, []string{"present"}}} {
+		for more, calls := true, 0; more; calls++ {
+			if calls == 10 {
+				t.Fatal("prune still reports more after ten calls for two expired events")
+			}
+			pruned, err := h.Storage.Prune(t.Context(), step.before, now, 10)
+			if err != nil {
+				t.Fatalf("prune: %v", err)
+			}
+			more = pruned.More
+		}
+		if left := unanchored(readAll(t, h, all)); !slices.Equal(left, step.want) {
+			t.Fatalf("left after a prune before %d: %v, want %v", step.before-before, left, step.want)
+		}
 	}
 }
 
