@@ -58,6 +58,9 @@ func requestPoolingTask(engine, version string, req *dto.DeployRequest, selectio
 	if !usesTaskArgs(command, cmd) {
 		return nil, nil
 	}
+	if version == "" && req.Image != "" {
+		version = deploy.PoolingVersionFromTag(engine, req.Image)
+	}
 	if selection.Spec != nil {
 		return deploy.PoolingTaskArgs(engine, version, selection.APIContract, selection.ExtraArgs, extra), nil
 	}
@@ -76,13 +79,17 @@ func requestPoolingTask(engine, version string, req *dto.DeployRequest, selectio
 			return base.Generated, nil
 		}
 	}
-	task := deploy.PoolingTaskArgs(engine, version, selection.APIContract, selection.ExtraArgs)
-	if base != nil && !slices.Equal(base.Generated, task) {
-		return task, []messages.Warning{messages.NewWarning(messages.WarningPoolingTaskChanged, map[string]any{
-			"from": deploy.FormatArgsText(base.Generated), "to": deploy.FormatArgsText(task),
-		})}
+	var previous []string
+	if base != nil && base.Args.Engine == engine {
+		previous = base.Generated
 	}
-	return task, nil
+	task, warnings := deploy.ResolvePoolingTask(engine, version, selection.APIContract, previous, selection.ExtraArgs)
+	if base != nil && !slices.Equal(base.Generated, task) {
+		warnings = append(warnings, messages.NewWarning(messages.WarningPoolingTaskChanged, map[string]any{
+			"from": deploy.FormatArgsText(base.Generated), "to": deploy.FormatArgsText(task),
+		}))
+	}
+	return task, warnings
 }
 
 // Both engine and image-entry modes take the generated parameter vector.

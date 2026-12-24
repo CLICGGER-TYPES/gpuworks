@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
@@ -12,6 +13,9 @@ import (
 // An engine without a pooling dialect leaves these flags entirely to the user.
 type poolingFlags struct {
 	runner, task flagSupport
+	// Only engines that generate these selectors need a fallback when
+	// their release is unknown. Other engines only check explicit flags.
+	unverifiedDefault bool
 	// An alternate command can replace this engine's usual task selectors.
 	alternateCommand func([]string) bool
 }
@@ -42,6 +46,7 @@ func (BaseEngine) PoolingFlags(string) poolingFlags { return poolingFlags{} }
 func (vLLMEngine) PoolingFlags(version string) poolingFlags {
 	flags := poolingFlags{runner: unknownFlag, task: unknownFlag, alternateCommand: isVLLMOmniLaunch}
 	if compareVersion(version, "0.8.5") < 0 {
+		flags.unverifiedDefault = true
 		return flags
 	}
 	flags.runner, flags.task = unsupportedFlag, supportedFlag
@@ -62,13 +67,24 @@ func (sglangEngine) PoolingFlags(version string) poolingFlags {
 	return poolingFlags{runner: unsupportedFlag, task: unsupportedFlag}
 }
 
+// Pooling selectors follow the upstream release prefix, including builds
+// such as 0.28.1.dev29 and 0.5.12.post1. Keep the stricter release check
+// for unrelated defaults such as context length and request metrics.
+var poolingRelease = regexp.MustCompile(`^` + imageTagRelease + `(?:\.[a-z0-9]+)*(?:[^0-9.]|$)`)
+
+// PoolingVersionFromTag handles a dotted build tag when there is no
+// catalog or standard tag version. Catalog metadata always wins.
+func PoolingVersionFromTag(engine, ref string) string {
+	return imageTagVersion(engine, ref, poolingRelease)
+}
+
 func taskFlags(engine, version string) poolingFlags {
 	e, ok := EngineByName(normalizeKey(engine))
 	if !ok {
 		return poolingFlags{}
 	}
 	// Catalog metadata can also be a nightly build label containing a date.
-	release := imageTagLeadVersion.FindStringSubmatch(strings.ToLower(strings.TrimSpace(version)))
+	release := poolingRelease.FindStringSubmatch(strings.ToLower(strings.TrimSpace(version)))
 	if release == nil {
 		return hooks(e).PoolingFlags("")
 	}
@@ -88,36 +104,55 @@ func (f poolingFlags) overridden(args []string) bool {
 
 // PoolingTaskArgs derives a task from the declared operations alone.
 func PoolingTaskArgs(engine, version string, contract json.RawMessage, layers ...[]string) []string {
+	task, _ := ResolvePoolingTask(engine, version, contract, nil, layers...)
+	return task
+}
+
+// ResolvePoolingTask may reuse a verified, platform-generated suffix from
+// the same engine when the target release cannot be identified. It never
+// guesses a flag for a new launch or carries an obsolete task forward.
+func ResolvePoolingTask(engine, version string, contract json.RawMessage, previous []string, layers ...[]string) ([]string, []messages.Warning) {
 	flags := taskFlags(engine, version)
-	if flags.runner != supportedFlag && flags.task != supportedFlag {
-		return nil
+	if !flags.unverifiedDefault && flags.runner != supportedFlag && flags.task != supportedFlag {
+		return nil, nil
 	}
 	for _, layer := range layers {
 		if flags.overridden(layer) {
-			return nil
+			return nil, nil
 		}
 	}
 	var api inferenceapi.Contract
 	if json.Unmarshal(contract, &api) != nil || len(api.Operations) == 0 {
-		return nil
+		return nil, nil
 	}
-	operation := ""
+	// A legacy --task can express only one operation. The pooling runner
+	// handles a model declaring both embeddings and reranking.
+	first := api.Operations[0].Type
+	legacy := embeddingTask
+	if first == inferenceapi.OperationRerank {
+		legacy = scoringTask
+	}
 	for _, op := range api.Operations {
 		if op.Type != inferenceapi.OperationEmbeddings && op.Type != inferenceapi.OperationRerank {
-			return nil
+			return nil, nil
 		}
-		if flags.runner != supportedFlag && operation != "" && operation != op.Type {
-			return nil // --task cannot express both operations
+		if op.Type != first {
+			legacy = ""
 		}
-		operation = op.Type
 	}
 	if flags.runner == supportedFlag {
-		return strings.Fields(poolingRunner)
+		return strings.Fields(poolingRunner), nil
 	}
-	if operation == inferenceapi.OperationRerank {
-		return strings.Fields(scoringTask)
+	if flags.task == supportedFlag {
+		if legacy == "" {
+			return nil, nil
+		}
+		return strings.Fields(legacy), nil
 	}
-	return strings.Fields(embeddingTask)
+	if saved := FormatArgsText(previous); saved == poolingRunner || (legacy != "" && saved == legacy) {
+		return previous, PoolingTaskWarnings(engine, version, previous)
+	}
+	return nil, []messages.Warning{messages.NewWarning(messages.WarningPoolingTaskUnselected, map[string]any{"engine": engine})}
 }
 
 // SplitStoredTaskArgs verifies the recorded suffix before projecting a draft.

@@ -44,6 +44,8 @@ The server applies dictionary defaults centrally during materialization. An empt
 
 For an embedding or reranking model deployed without a template, GPUWorks selects task arguments from the declared operations and the image version when the engine generates the command. Clone and edit drafts show only manually entered arguments. For example, changing an embedding deployment from vLLM 0.30.0 to 0.9.0 replaces an automatically added `--runner pooling` with `--task embed`. Cloning to SGLang carries over neither generated vLLM flag.
 
+If GPUWorks cannot determine which task flags a new vLLM image supports, an edit keeps the previously generated flag if it still matches the model’s operations and asks you to verify it. When you create or clone a deployment, GPUWorks warns that it added no task flag. Check the image and set the flag in **Custom Arguments** if needed.
+
 A manually entered `--runner` or `--task` takes precedence even when it matches the generated value. GPUWorks also keeps arguments of unknown origin on older deployments. If the selected release does not support a flag, edit it in **Custom Arguments**. If your image adds support, confirm each flag you want to keep. When the version is unknown, the page only asks you to check compatibility.
 
 ## Not Set and Clear
@@ -203,7 +205,7 @@ The deployment's launch configuration is determined by materializing and resolvi
 
 <!-- translation-source-sha256: 84af40d71493c13756d5d8549ac8ccd8e39d5ffd5bcc6fbae99af73a86cbbc4b ### Merge Precedence and Defaults -->
 
-<!-- translation-source-sha256: d817180e909c037eae02e8f0b590df2cfff23c5ec137f5bfc1d39d1f3113eb8c ### Flags Inside and Outside the Dictionary -->
+<!-- translation-source-sha256: 4286ae2096a48da2f9cf7eefb119ed8ab6d179df793a1ff20293ce269f925be6 ### Flags Inside and Outside the Dictionary -->
 
 <!-- translation-source-sha256: e52519412a630c8ad4885bd0ca4be73e5974213a8f0610c30f818ef401f6173b ## Not Set and Clear -->
 

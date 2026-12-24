@@ -84,6 +84,19 @@ test("unverified and changed pooling task warnings do not require confirmation",
   assert.equal(spy.calls, 1);
 });
 
+test("an unknown image with no task flag shows a warning without blocking deployment", () => {
+  const result = evaluated("vllm:prod", [
+    { code: "POOLING_TASK_UNSELECTED", severity: "warning", params: { engine: "vllm" } },
+  ]);
+  setup(result);
+  render(<I18nextProvider i18n={i18n}><Form><Summary result={result} error={null} loading={false} /></Form></I18nextProvider>);
+  const text = i18n.t("warning.POOLING_TASK_UNSELECTED", { ns: "deploy", engine: "vllm" });
+  assert.equal(screen.queryAllByText(text).length, 1, "localized task warning");
+  assert.equal(screen.queryAllByText(locale.deploy.summary.risk).length, 1, "risk summary");
+  assert.equal(screen.queryAllByRole("checkbox").length, 0, "nothing to confirm");
+  assert.equal(isDisabled(deploy()), false);
+});
+
 test("edit review requires every flag and an unchanged edit still blocks", async () => {
   const { spy, view, user } = setup(oldResult, { edit: { changes: 1 } });
   const ready = () => !isDisabled(review());

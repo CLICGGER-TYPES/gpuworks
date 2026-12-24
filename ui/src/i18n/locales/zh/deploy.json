@@ -114,6 +114,7 @@
   "warning": {
     "POOLING_TASK_INCOMPATIBLE": "所选 {{engine}} 版本不支持 {{flag}}。请修改自定义参数，或在确认镜像支持后保留。",
     "POOLING_TASK_UNVERIFIED": "无法确认所选 {{engine}} 镜像是否支持 {{flag}}。将原样传递，请核对镜像支持情况。",
+    "POOLING_TASK_UNSELECTED": "无法确认 {{engine}} 镜像支持的任务参数，平台未自动添加。请核对镜像，必要时在自定义参数中指定。",
     "POOLING_TASK_CHANGED": "平台已自动调整任务参数（{{from}} → {{to}}）。可在自定义参数中手动指定。",
     "VLLM_OMNI_MISSING": "启动命令使用了 --omni，所选镜像 {{image}} 缺少 vLLM-Omni 扩展，预计启动失败。建议选择支持 Omni 的镜像。",
     "VLLM_OMNI_UNVERIFIED": "启动命令使用了 --omni，GPUWorks 暂时无法确认镜像 {{image}} 是否包含 vLLM-Omni 扩展。请核实镜像内容。",

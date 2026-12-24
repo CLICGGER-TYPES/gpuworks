@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
@@ -226,6 +227,49 @@ func TestPoolingVersionDowngradeAndUpgrade(t *testing.T) {
 	}
 }
 
+func TestPoolingUnknownImageEditAndClone(t *testing.T) {
+	for _, tc := range []struct{ name, ops, from, to, generated string }{
+		{"digest", poolingRankOps, poolingImageNew, "vllm/vllm-openai@sha256:" + strings.Repeat("a", 64), "--runner pooling"},
+		{"private tag", poolingEmbedOps, poolingImageOld, "registry.local/vllm-openai:prod", "--task embed"},
+		{"legacy score", poolingRankOps, poolingImageOld, "vllm/vllm-openai:latest", "--task score"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, id := poolingFixture(t, tc.ops, tc.from, "--revision main")
+			draft, _ := getDraft(t, h, id)
+			draft.Deployment.Image = tc.to
+			preview := evaluatePD(t, h, jsonStr(dto.EvaluateRequest{DeployRequest: draft.Deployment, DeploymentID: id}))
+			flag, value, _ := strings.Cut(tc.generated, " ")
+			w := findWarning(preview, messages.WarningPoolingTaskUnverified)
+			if !preview.OK || w == nil || w.Params["flag"] != flag || w.Severity != messages.SeverityWarning || hasWarning(preview, messages.WarningPoolingTaskChanged) {
+				t.Fatalf("edit ok=%v warnings=%+v", preview.OK, preview.Warnings)
+			}
+			poolingWantFlag(t, preview.Argv, flag, value)
+			plan := poolingPut(t, h, id, draft, true)
+			if plan.GeneratedTaskArgs != tc.generated {
+				t.Fatalf("dry run generated %q, want %q", plan.GeneratedTaskArgs, tc.generated)
+			}
+			poolingPut(t, h, id, draft, false)
+			poolingWantStored(t, h, id, "--revision main "+tc.generated, tc.generated)
+			saved, _ := getDraft(t, h, id)
+			if saved.Deployment.ExtraArgs != "--revision main" {
+				t.Fatalf("generated task leaked into draft: %q", saved.Deployment.ExtraArgs)
+			}
+
+			// Clone and create share a request without the source deployment.
+			clone := saved.Deployment
+			clone.Name, clone.ServedName = "pooling-copy", "pooling-copy"
+			p := evaluatePD(t, h, jsonStr(dto.EvaluateRequest{DeployRequest: clone}))
+			if !p.OK || !hasWarning(p, messages.WarningPoolingTaskUnselected) || hasWarning(p, messages.WarningPoolingTaskUnverified) {
+				t.Fatalf("clone ok=%v warnings=%+v", p.OK, p.Warnings)
+			}
+			poolingNoFlag(t, p.Argv, "--runner")
+			poolingNoFlag(t, p.Argv, "--task")
+			copy := createTemplateDeployment(t, h, decodeMap(t, []byte(jsonStr(clone))))
+			poolingWantStored(t, h, copy.ID, "--revision main", "")
+		})
+	}
+}
+
 func TestPoolingTaskSourceSwapSameValueSavesWithoutRestart(t *testing.T) {
 	for _, tc := range []struct{ name, ops, image, auto string }{
 		{"runner", poolingEmbedOps, poolingImageNew, "--runner pooling"},
@@ -334,6 +378,27 @@ func TestPoolingMultiNodePreviewAndRename(t *testing.T) {
 	}
 	if updated := r.draft(t, dep.ID); updated.Deployment.ExtraArgs != "" {
 		t.Fatalf("multi draft extra = %q, want generated suffix hidden", updated.Deployment.ExtraArgs)
+	}
+
+	// Unlike a rename, a new image needs the model's current operations
+	// to select the task for every rank and for the persisted launch.
+	draft = r.draft(t, dep.ID)
+	draft.Deployment.Image = poolingImageOld
+	preview = r.evaluateBody(t, jsonOf(t, dto.EvaluateRequest{DeployRequest: draft.Deployment, DeploymentID: dep.ID}))
+	if !preview.OK || len(preview.RankCommands) != 2 {
+		t.Fatalf("downgrade ok=%v errors=%+v ranks=%d", preview.OK, preview.Errors, len(preview.RankCommands))
+	}
+	for _, rank := range preview.RankCommands {
+		poolingWantFlag(t, rank.Argv, "--task", "embed")
+		poolingNoFlag(t, rank.Argv, "--runner")
+	}
+	rec = r.do(r.session, http.MethodPut, fmt.Sprintf("/api/v1/deployments/%d", dep.ID), jsonOf(t, dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("multi downgrade = %d %s", rec.Code, rec.Body.String())
+	}
+	after = r.storedDeployment(t, dep.ID)
+	if after.ExtraArgs != "--task embed" || after.GeneratedTaskArgs != "--task embed" {
+		t.Fatalf("multi downgrade extra=%q generated=%q", after.ExtraArgs, after.GeneratedTaskArgs)
 	}
 }
 

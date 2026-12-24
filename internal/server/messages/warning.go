@@ -81,6 +81,7 @@ const (
 	WarningPoolingTaskIncompatible = "POOLING_TASK_INCOMPATIBLE"
 	WarningPoolingTaskUnverified   = "POOLING_TASK_UNVERIFIED"
 	WarningPoolingTaskChanged      = "POOLING_TASK_CHANGED"
+	WarningPoolingTaskUnselected   = "POOLING_TASK_UNSELECTED"
 	// WarningComputeNetworkFallback: some ranks have a compute network of
 	// their own, but not all share it, so the group runs over the management
 	// network.

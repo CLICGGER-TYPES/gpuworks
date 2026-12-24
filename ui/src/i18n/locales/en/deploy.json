@@ -114,6 +114,7 @@
   "warning": {
     "POOLING_TASK_INCOMPATIBLE": "This {{engine}} release does not support {{flag}}. Edit Custom Arguments or confirm that your image supports this flag to keep it.",
     "POOLING_TASK_UNVERIFIED": "Support for {{flag}} in this {{engine}} image is unknown. Check your image before passing the flag through unchanged.",
+    "POOLING_TASK_UNSELECTED": "No task flag was added because support is unknown for this {{engine}} image. Check the image and set the flag in Custom Arguments if needed.",
     "POOLING_TASK_CHANGED": "Task arguments adjusted automatically ({{from}} → {{to}}). You can override them in Custom Arguments.",
     "VLLM_OMNI_MISSING": "The launch command uses --omni, but {{image}} does not include vLLM-Omni. Startup is expected to fail. Select an Omni-capable image.",
     "VLLM_OMNI_UNVERIFIED": "The launch command uses --omni. GPUWorks cannot confirm whether {{image}} includes vLLM-Omni. Check the image contents.",
