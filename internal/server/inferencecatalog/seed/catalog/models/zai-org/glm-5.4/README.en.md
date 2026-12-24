@@ -129,10 +129,10 @@ The four PPU-ZW810E recipes load the official upstream MXFP8 checkpoint (`ZhipuA
 
 The two Hygon BW1000 recipes target a single **8 × Hygon BW1000 (`gfx936`, 64 GiB HBM2e/card, full-mesh HSW)** node using the public per-channel INT4/INT8 checkpoint [`gpuworks/GLM-5.4-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/GLM-5.4-Channel-INT4-w4a8) (365 GiB, 48.61 GB/card loaded under TP8+EP8) on `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5` (publicly pullable from Docker Hub, quay.io, and Huawei SWR). The bundled `glm54-bw1000.tar.gz` runtime patch archive installs LoopLM support, in-place 3D MRoPE MLA strides, Split-K sparse MLA decode, small-M fused-scale INT8 linear GEMM, pre-tuned BW1000 HIPC W4A8 MoE kernels, and fused standard MoE dispatch; the DFlash2 recipe also expands `Inferact/GLM-5.4-DFlash2` bit-exactly from 12 to 24 KV heads for TP=8 at startup.
 
-| Recipe | Hardware | Speculative Decoding | Best For |
-| --- | --- | --- | --- |
-| `w4a8-sglang-hygon-bw-tp8-dflash2` | **8 × BW1000 (64 GiB)** | Bidirectional DFlash2 (block=8) | **Lowest single-stream and C=1–8 latency** (up to 82.5 tok/s peak) |
-| `w4a8-sglang-hygon-bw-tp8-mtp` | **8 × BW1000 (64 GiB)** | Built-in MTP `NEXTN` (3 steps, draft=4) | **High-concurrency throughput (C=16–32)** with no external draft weights (733.1 tok/s at C=32) |
+| Recipe | Hardware | Speculative Decoding | Default KV Pool | Best For |
+| --- | --- | --- | ---: | --- |
+| `w4a8-sglang-hygon-bw-tp8-dflash2` | **8 × BW1000 (64 GiB)** | Bidirectional DFlash2 (block=8) | **50,112** | **Lowest single-stream and C=1–8 latency** (up to 82.5 tok/s peak) |
+| `w4a8-sglang-hygon-bw-tp8-mtp` | **8 × BW1000 (64 GiB)** | Built-in MTP `NEXTN` (3 steps, draft=4) | **52,288** | **High-concurrency throughput (C=16–32)** with no external draft weights (733.1 tok/s at C=32) |
 
 **Measured on 8 × Hygon BW1000 with real weights** (driver `6.3.31-V1.5.3.beta`, DTK 26.04.1, `temperature=0`):
 
@@ -141,5 +141,5 @@ The two Hygon BW1000 recipes target a single **8 × Hygon BW1000 (`gfx936`, 64 G
 | `w4a8-sglang-hygon-bw-tp8-dflash2` | **70.7 / 82.5 tok/s** | **67.4 / 63.3 tok/s** | **172.4** (43.1/req) | **290.2** (36.3/req) | 429.8 (26.9/req) | 631.0 (19.7/req) |
 | `w4a8-sglang-hygon-bw-tp8-mtp` | 60.4 / 67.6 tok/s | 59.5 / 58.7 tok/s | 117.5 (29.4/req) | 280.6 (35.1/req) | **439.6** (27.5/req) | **733.1** (22.9/req) |
 
-- **Cold prefill and prefix cache**: single-stream zero-cache prefill reaches **2,409 / 2,794 / 2,945 tok/s** at 4K / 8K / 16K (3,044–3,173 tok/s on NIAH prompts); concurrent cold prefill reaches **3,479.3 tok/s** at `1K×16`, **3,251.3 tok/s** at `2K×8`, **3,202.2 tok/s** at `4K×8`, and **3,166.2 tok/s** at `8K×4` with zero errors; 16K Radix hot prefix cache achieves a **99.78%** hit rate and lowers TTFT from **5,280.1 ms to 540.7 ms (9.8× speedup)**.
-- **Lossless accuracy verification**: 20/20 (100%) on GSM8K + competition math, 3/3 cold NIAH 4K/8K/16K recall, 3/3 parallel tool calling and synthesis (`glm47`), and 3/3 executable Python coding assertions (`MergeIntervals`, `Dijkstra`, `LRUCache`).
+- **Cold prefill and prefix cache**: under `--mem-fraction-static 0.90 --chunked-prefill-size 2048` (50,112 / 52,288 KV pool with 4.48–5.37 GB post-graph headroom), single-stream zero-cache prefill sustains **2,466 / 2,468 tok/s** at 16K / 32K (**3,222 tok/s** on 44K NIAH), and concurrent cold prefill reaches **2,797.3 tok/s** at `4K×8` and **2,705.5 tok/s** at `8K×4` with zero OOM or errors (at `--chunked-prefill-size 4096` / `0.84`: single-stream 4K / 8K / 16K **2,409 / 2,794 / 2,945 tok/s**, concurrent `1K×16` **3,479.3 tok/s**, `2K×8` **3,251.3 tok/s**, `4K×8` **3,202.2 tok/s**, `8K×4` **3,166.2 tok/s**); 16K Radix hot prefix cache achieves a **99.78%** hit rate and lowers TTFT from **5,280.1 ms to 540.7 ms (9.8× speedup)**.
+- **Lossless accuracy verification**: 20/20 (100%) on GSM8K + competition math, 6/6 cold NIAH 4K/8K/16K/32K/44K/48K recall (0 OOM on both 50.1K DFlash2 and 52.3K MTP pools), 3/3 parallel tool calling and synthesis (`glm47`), and 3/3 executable Python coding assertions (`MergeIntervals`, `Dijkstra`, `LRUCache`).
