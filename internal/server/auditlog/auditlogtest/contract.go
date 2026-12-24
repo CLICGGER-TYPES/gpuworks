@@ -50,6 +50,7 @@ var contract = []struct {
 	{"each filter narrows a query", checkFilters},
 	{"a query no storage may answer is refused", checkRefusedQueries},
 	{"pages neither lose nor repeat an event", checkPaging},
+	{"a page without a limit holds the default number of events", checkDefaultLimit},
 	{"a cursor holds for one order", checkCursors},
 	{"prune removes every expired event and no other", checkPrune},
 	{"prune leaves an expired event behind a kept one only in a chain", checkPruneOrder},
@@ -247,65 +248,139 @@ func checkRefusedQueries(t testing.TB, h Harness) {
 	}
 }
 
-// checkPaging reads the same eight events through every filter that has pages
-// of its own in some storage, each event with a twin of tenant 2 beside it.
+// checkPaging reads every filter that has pages of its own in some storage, with
+// and without a range of time. Beside eight events that match them all, there
+// are some at each instant that differ in one filtered field, some on both
+// sides of the range, and a twin of tenant 2 for each: a page after the first
+// that forgets a part of the query shows them. The name tells the events
+// apart, as the object id is one of the filters.
 func checkPaging(t testing.TB, h Harness) {
 	t.Helper()
-	const credential = "s:8"
-	at := time.Now().UnixMilli()
-	// Three instants, the middle one longer than a page, appended out of
-	// the order of their time.
-	var events []auditlog.Event
-	for i, offset := range []int64{1, 2, 0, 1, 1, 0, 1, 1} {
-		e := event(fmt.Sprint(i), at+offset)
-		e.Result, e.Code = auditlog.ResultRefused, "ACTION_NOT_ALLOWED"
-		e.ClientAddr, e.CredentialRef = "192.0.2.8", credential
-		twin := e
-		twin.TenantID = 2
-		events = append(events, e, twin)
+	const address, credential = "192.0.2.8", "s:8"
+	from := time.Now().UnixMilli()
+	to := from + 3
+	type stored struct {
+		auditlog.Event
+		differs string // the filter the event does not match
 	}
-	mustAppend(t, h, events[:10]...)
-	mustAppend(t, h, events[10:]...)
+	var events []stored
+	add := func(name string, at int64, differs string, change func(*auditlog.Event)) {
+		e := event("7", at)
+		e.ObjectName = name
+		e.Result, e.Code = auditlog.ResultRefused, "ACTION_NOT_ALLOWED"
+		e.ClientAddr, e.CredentialRef = address, credential
+		if change != nil {
+			change(&e)
+		}
+		events = append(events, stored{e, differs})
+	}
+	// Three instants, the middle one longer than a page, appended out of the
+	// order of their time.
+	for i, offset := range []int64{1, 2, 0, 1, 1, 0, 1, 1} {
+		add(fmt.Sprint(i), from+offset, "", nil)
+	}
+	for differs, change := range map[string]func(*auditlog.Event){
+		"actor":       func(e *auditlog.Event) { e.ActorUserID = 2 },
+		"action":      func(e *auditlog.Event) { e.Action = "deployments.create" },
+		"object kind": func(e *auditlog.Event) { e.ObjectKind = "node" },
+		"object id":   func(e *auditlog.Event) { e.ObjectID = "8" },
+		"result":      func(e *auditlog.Event) { e.Result, e.Code = auditlog.ResultOK, "" },
+		"address":     func(e *auditlog.Event) { e.ClientAddr = "192.0.2.9" },
+		"credential":  func(e *auditlog.Event) { e.CredentialRef = "s:9" },
+	} {
+		for offset := range int64(3) {
+			add(fmt.Sprintf("other %s %d", differs, offset), from+offset, differs, change)
+		}
+	}
+	for i := range int64(3) {
+		add(fmt.Sprint("early ", i), from-1-i, "", nil)
+		add(fmt.Sprint("late ", i), to+i, "", nil)
+	}
+	for i := 0; i < len(events); i += 5 {
+		var batch []auditlog.Event
+		for _, e := range events[i:min(i+5, len(events))] {
+			twin := e.Event
+			twin.TenantID = 2
+			batch = append(batch, e.Event, twin)
+		}
+		mustAppend(t, h, batch...)
+	}
 
 	one, all := auditlog.Tenant(1), auditlog.AllTenants()
 	for _, c := range []struct {
-		name string
-		q    auditlog.Query
+		filters []string
+		q       auditlog.Query
 	}{
-		{"one tenant", auditlog.Query{Scope: one}},
-		{"one tenant by actor", auditlog.Query{Scope: one, ActorUserID: 1}},
-		{"one tenant by action", auditlog.Query{Scope: one, Action: "deployments.delete"}},
-		{"one tenant by object kind", auditlog.Query{Scope: one, ObjectKind: "deployment"}},
-		{"one tenant by result", auditlog.Query{Scope: one, Result: auditlog.ResultRefused}},
-		{"one tenant by address", auditlog.Query{Scope: one, ClientAddr: "192.0.2.8"}},
-		{"one tenant by credential", auditlog.Query{Scope: one, CredentialRef: credential}},
-		{"all tenants", auditlog.Query{Scope: all}},
-		{"all tenants by actor", auditlog.Query{Scope: all, ActorUserID: 1}},
-		{"all tenants by result", auditlog.Query{Scope: all, Result: auditlog.ResultRefused}},
-		{"all tenants by address", auditlog.Query{Scope: all, ClientAddr: "192.0.2.8"}},
-		{"all tenants by credential", auditlog.Query{Scope: all, CredentialRef: credential}},
+		{nil, auditlog.Query{Scope: one}},
+		{[]string{"actor"}, auditlog.Query{Scope: one, ActorUserID: 1}},
+		{[]string{"action"}, auditlog.Query{Scope: one, Action: "deployments.delete"}},
+		{[]string{"object kind"}, auditlog.Query{Scope: one, ObjectKind: "deployment"}},
+		{[]string{"object kind", "object id"}, auditlog.Query{Scope: one, ObjectKind: "deployment", ObjectID: "7"}},
+		{[]string{"result"}, auditlog.Query{Scope: one, Result: auditlog.ResultRefused}},
+		{[]string{"address"}, auditlog.Query{Scope: one, ClientAddr: address}},
+		{[]string{"credential"}, auditlog.Query{Scope: one, CredentialRef: credential}},
+		{nil, auditlog.Query{Scope: all}},
+		{[]string{"actor"}, auditlog.Query{Scope: all, ActorUserID: 1}},
+		{[]string{"result"}, auditlog.Query{Scope: all, Result: auditlog.ResultRefused}},
+		{[]string{"address"}, auditlog.Query{Scope: all, ClientAddr: address}},
+		{[]string{"credential"}, auditlog.Query{Scope: all, CredentialRef: credential}},
 	} {
-		want, count := []string{"0", "1", "2", "3", "4", "5", "6", "7"}, 4
-		if c.q.Scope.All() {
-			want, count = append(want, want...), 8
+		for _, ranged := range []bool{false, true} {
+			name := fmt.Sprintf("all tenants %v by %v, in a range %v", c.q.Scope.All(), c.filters, ranged)
+			var want []string
+			for _, e := range events {
+				if slices.Contains(c.filters, e.differs) || (ranged && (e.At < from || e.At >= to)) {
+					continue
+				}
+				want = append(want, e.ObjectName)
+				if c.q.Scope.All() {
+					want = append(want, e.ObjectName)
+				}
+			}
 			slices.Sort(want)
+			q := c.q
+			if ranged {
+				q.From, q.To = from, to
+			}
+			q.Limit = 2
+			count := (len(want) + 1) / 2
+			newest := pages(t, h, q, count)
+			q.Order = auditlog.OldestFirst
+			oldest := pages(t, h, q, count)
+			if !slices.IsSortedFunc(oldest, func(a, b auditlog.Event) int { return int(a.At - b.At) }) {
+				t.Fatalf("%s: oldest first is not ordered by time: %s", name, show(oldest))
+			}
+			var seen []string
+			for _, e := range oldest {
+				seen = append(seen, e.ObjectName)
+			}
+			slices.Sort(seen)
+			if !slices.Equal(seen, want) {
+				t.Fatalf("%s: the pages hold the events %v, want %v", name, seen, want)
+			}
+			slices.Reverse(oldest)
+			if !reflect.DeepEqual(newest, oldest) {
+				t.Fatalf("%s: newest first = %s, want the reverse of oldest first, %s", name, show(newest), show(oldest))
+			}
 		}
-		c.q.Limit = 2
-		newest := pages(t, h, c.q, count)
-		c.q.Order = auditlog.OldestFirst
-		oldest := pages(t, h, c.q, count)
-		if !slices.IsSortedFunc(oldest, func(a, b auditlog.Event) int { return int(a.At - b.At) }) {
-			t.Fatalf("%s: oldest first is not ordered by time: %s", c.name, show(oldest))
-		}
-		seen := ids(oldest)
-		slices.Sort(seen)
-		if !slices.Equal(seen, want) {
-			t.Fatalf("%s: the pages hold the events %v, want %v", c.name, seen, want)
-		}
-		slices.Reverse(oldest)
-		if !reflect.DeepEqual(newest, oldest) {
-			t.Fatalf("%s: newest first = %v, want the reverse of oldest first, %v", c.name, ids(newest), ids(oldest))
-		}
+	}
+}
+
+func checkDefaultLimit(t testing.TB, h Harness) {
+	t.Helper()
+	at := time.Now().UnixMilli()
+	events := make([]auditlog.Event, auditlog.DefaultLimit+1)
+	for i := range events {
+		events[i] = event(fmt.Sprint(i), at+int64(i))
+	}
+	mustAppend(t, h, events...)
+	q := auditlog.Query{Scope: auditlog.Tenant(1)}
+	first, err := h.Storage.Query(t.Context(), q)
+	if err != nil || len(first.Events) != auditlog.DefaultLimit || first.Next == "" {
+		t.Fatalf("a page without a limit holds %d events, next %q, %v; want %d and a cursor", len(first.Events), first.Next, err, auditlog.DefaultLimit)
+	}
+	if got := pages(t, h, q, 2); len(got) != len(events) {
+		t.Fatalf("the pages without a limit hold %d events, want %d", len(got), len(events))
 	}
 }
 

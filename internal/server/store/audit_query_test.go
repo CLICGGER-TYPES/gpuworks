@@ -18,7 +18,9 @@ import (
 
 // mainAuditHarness is the main database's storage under the contract suite.
 // Its failures are the database's own, met by the real statements.
-func mainAuditHarness(t testing.TB, s *Store) auditlogtest.Harness {
+// An append is blocked by holder, or by a transaction of the store's own when
+// holder is nil.
+func mainAuditHarness(t testing.TB, s, holder *Store) auditlogtest.Harness {
 	t.Helper()
 	storage, err := s.auditStorage()
 	if err != nil {
@@ -37,10 +39,14 @@ func mainAuditHarness(t testing.TB, s *Store) auditlogtest.Harness {
 		exec(fmt.Sprintf("CREATE TRIGGER broken BEFORE INSERT ON audit_events WHEN (SELECT count(*) FROM audit_events) >= %d BEGIN SELECT RAISE(ABORT, 'broken'); END", stored+int64(n)))
 		return func() { exec("DROP TRIGGER broken") }
 	}, BlockAppend: func() func() {
-		// The database has one writer: an append waits for this transaction.
-		held := s.db.Begin()
-		if held.Error != nil {
-			t.Fatal(held.Error)
+		held := s.db
+		if holder != nil {
+			held = holder.db
+		}
+		// The store has one writer connection, and the file one write lock.
+		held = held.Begin()
+		if err := errors.Join(held.Error, held.Exec("UPDATE cluster_identities SET id = id WHERE 0").Error); err != nil {
+			t.Fatal(err)
 		}
 		return func() { held.Rollback() }
 	}, Break: func(op auditlogtest.Op) func() {
@@ -58,18 +64,21 @@ func mainAuditHarness(t testing.TB, s *Store) auditlogtest.Harness {
 }
 
 // The main database keeps the contract of every audit storage, in memory and
-// on a file, where reads have a pool of their own:
+// on a file, where reads have a pool of their own. In memory a blocked append
+// waits for the store's one writer connection; on the file it waits for the
+// write lock, which another opening of the file holds as another process would:
 //
 //	CGO_ENABLED=0 go test -tags tenantguard -run TestTheMainDatabaseKeepsTheAuditContract ./internal/server/store/
 func TestTheMainDatabaseKeepsTheAuditContract(t *testing.T) {
 	t.Run("in memory", func(t *testing.T) {
 		auditlogtest.Run(t, func(tb testing.TB) auditlogtest.Harness {
-			return mainAuditHarness(tb, newAuditStore(tb.(*testing.T)))
+			return mainAuditHarness(tb, newAuditStore(tb.(*testing.T)), nil)
 		})
 	})
 	t.Run("file", func(t *testing.T) {
 		auditlogtest.Run(t, func(tb testing.TB) auditlogtest.Harness {
-			return mainAuditHarness(tb, openAuditStore(tb.(*testing.T), filepath.Join(tb.TempDir(), "gpuworks.db")))
+			path := filepath.Join(tb.TempDir(), "gpuworks.db")
+			return mainAuditHarness(tb, openAuditStore(tb.(*testing.T), path), openAuditStore(tb.(*testing.T), path))
 		})
 	})
 }

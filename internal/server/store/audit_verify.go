@@ -35,7 +35,9 @@ type AuditChainCheck struct {
 	Start, Last *AuditChainLink
 	Done        bool
 	// Breaks are the ids of the rows that do not follow the one before them,
-	// and of a row checked earlier that is gone or changed. FailedAnchors are
+	// and of a row checked earlier that is gone or changed. A 0, reported by
+	// the call that starts at the oldest row, stands for the rows whose id is
+	// not above 0: they have no place in the chain. FailedAnchors are
 	// the ids of the anchors that say a prune deleted rows that did not link.
 	Breaks, FailedAnchors []uint64
 	// OldestAt is when the oldest row happened. The other three are the
@@ -107,7 +109,9 @@ type auditPageRead struct {
 	oldest *AuditEvent    // nil for an empty table
 	start  AuditChainLink // what the oldest row must follow
 	anchor *AuditEvent    // where start comes from, nil for the first row ever
-	rows   []AuditEvent   // from the row to go on from, or from the oldest
+	rows   []auditRowRead // from the row to go on from, or from the oldest
+	// misplaced says that there are rows whose id is not above 0.
+	misplaced bool
 }
 
 // readAuditPage reads one page in one read transaction, so that a prune comes
@@ -115,9 +119,17 @@ type auditPageRead struct {
 func (s *Store) readAuditPage(ctx context.Context, after *AuditChainLink, limit int) (auditPageRead, error) {
 	var page auditPageRead
 	err := s.reader().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		events := acrossTenants(tx).auditEvents().Session(&gorm.Session{})
+		first := events.Select(auditIDColumn, auditAtColumn).Order("audit_events.id").Limit(1).Session(&gorm.Session{})
 		var oldest []AuditEvent
-		if err := acrossTenants(tx).auditEvents().Select("id", "at").Order("id").Limit(1).Find(&oldest).Error; err != nil || len(oldest) == 0 {
+		if err := first.Find(&oldest).Error; err != nil || len(oldest) == 0 {
 			return err
+		}
+		if page.misplaced = oldest[0].ID == 0; page.misplaced {
+			oldest = nil
+			if err := first.Where("audit_events.id > 0").Find(&oldest).Error; err != nil || len(oldest) == 0 {
+				return err
+			}
 		}
 		page.oldest = &oldest[0]
 		var err error
@@ -128,7 +140,8 @@ func (s *Store) readAuditPage(ctx context.Context, after *AuditChainLink, limit 
 		if after != nil {
 			from = max(from, after.ID)
 		}
-		return acrossTenants(tx).auditEvents().Where("id >= ?", from).Order("id").Limit(limit).Find(&page.rows).Error
+		page.rows, err = readAuditRows(events.Where("id >= ?", from).Order("audit_events.id").Limit(limit))
+		return err
 	}, &sql.TxOptions{ReadOnly: true})
 	return page, err
 }
@@ -143,6 +156,9 @@ func (s *Store) checkAuditPage(ctx context.Context, after *AuditChainLink, limit
 		return AuditChainCheck{}, err
 	}
 	check := AuditChainCheck{Last: after}
+	if page.misplaced && after == nil {
+		check.Breaks = []uint64{0}
+	}
 	if page.oldest == nil {
 		// A prune never empties the table.
 		if after != nil {
@@ -189,7 +205,7 @@ func (s *Store) checkAuditPage(ctx context.Context, after *AuditChainLink, limit
 			break
 		}
 		row := &rows[i]
-		if !at.follows(row) {
+		if !at.followedBy(row) {
 			check.Breaks = append(check.Breaks, row.ID)
 		}
 		if row.AnchorHash != nil && row.Result != auditlog.ResultOK {

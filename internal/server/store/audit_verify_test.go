@@ -262,7 +262,7 @@ func TestABreakIsReportedOnlyWhenReadTwice(t *testing.T) {
 	appendAudit(t, s, auditEventsAcross(4, 1)...)
 	garbled := 0
 	if err := s.DB().Callback().Query().After("gorm:query").Register("test:garble", func(tx *gorm.DB) {
-		if rows, ok := tx.Statement.Dest.(*[]AuditEvent); ok && len(*rows) == 4 && garbled == 0 {
+		if rows, ok := tx.Statement.Dest.(*[]auditRowRead); ok && len(*rows) == 4 && garbled == 0 {
 			garbled++
 			(*rows)[2].ActorName = "garbled"
 		}

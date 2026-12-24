@@ -125,11 +125,57 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 			return page, err
 		}
 	}
+	// laterPages changes the query of every page after the first.
+	laterPages := func(change func(*auditlog.Query)) func(*Memory, context.Context, auditlog.Query) (auditlog.Page, error) {
+		return func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+			if q.After != "" {
+				change(&q)
+			}
+			return m.Query(ctx, q)
+		}
+	}
+	const paging = "pages neither lose nor repeat an event"
 	covered := map[string]bool{}
 	for _, c := range []struct {
 		fault, breaks string
 		st            faulty
 	}{
+		{"it forgets the actor on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.ActorUserID = 0 })}},
+		{"it forgets the action on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.Action = "" })}},
+		{"it forgets the object kind on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) {
+			if q.ObjectID == "" {
+				q.ObjectKind = ""
+			}
+		})}},
+		{"it forgets the object id on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.ObjectID = "" })}},
+		{"it forgets the result on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.Result = "" })}},
+		{"it forgets the address on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.ClientAddr = "" })}},
+		{"it forgets the credential on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.CredentialRef = "" })}},
+		{"it forgets the start of the range on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.From = 0 })}},
+		{"it forgets the end of the range on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.To = 0 })}},
+		{"it forgets the tenant on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.Scope = auditlog.AllTenants() })}},
+		{"it gives the largest page without a limit", "a page without a limit holds the default number of events", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				if q.Limit == 0 {
+					q.Limit = auditlog.MaxLimit
+				}
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it removes the expired events of tenant 1 only", "prune removes every expired event and no other", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				var others []memoryRow
+				m.rows = slices.DeleteFunc(m.rows, func(r memoryRow) bool {
+					if r.event.TenantID != 1 {
+						others = append(others, r)
+					}
+					return r.event.TenantID != 1
+				})
+				pruned, err := m.Prune(ctx, before, now, max)
+				m.rows = append(m.rows, others...)
+				return pruned, err
+			},
+		}},
 		{"it loses the code", "an event comes back as it was stored", faulty{
 			query: eachEvent(func(e *auditlog.Event) { e.Code = "" }),
 		}},

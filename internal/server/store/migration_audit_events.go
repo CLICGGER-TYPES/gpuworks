@@ -17,8 +17,10 @@ const (
 // auditEventsDDL is audit_events as migration 340 creates it. The insert
 // writes the id, not the database: an INTEGER PRIMARY KEY without
 // AUTOINCREMENT is the rowid, which every index carries. An absent fact is
-// NULL, never an empty string. The text limits are package auditlog's, in bytes. There is
-// no trigger: the conversion to a replicated database refuses unknown ones.
+// NULL, never an empty string. The text limits are package auditlog's, in bytes.
+// Every column takes one storage class: SQLite would keep any, and a value of
+// another one can read as if it were unchanged (audit_row_read.go). There is no
+// trigger: the conversion to a replicated database refuses unknown ones.
 const auditEventsDDL = "CREATE TABLE `audit_events` (" +
 	"`id` integer PRIMARY KEY," +
 	"`at` integer NOT NULL," +
@@ -43,10 +45,23 @@ const auditEventsDDL = "CREATE TABLE `audit_events` (" +
 	"`hash_version` integer NOT NULL," +
 	"`prev_hash` blob NOT NULL," +
 	"`hash` blob NOT NULL," +
+	"CONSTRAINT `chk_audit_events_types` CHECK (" +
+	"typeof(id) = 'integer' AND typeof(at) = 'integer' AND typeof(tenant_id) = 'integer' AND " +
+	"typeof(actor_kind) = 'text' AND typeof(actor_user_id) IN ('integer', 'null') AND " +
+	"typeof(actor_name) = 'text' AND typeof(on_behalf_of) IN ('text', 'null') AND " +
+	"typeof(action) = 'text' AND typeof(object_kind) IN ('text', 'null') AND " +
+	"typeof(object_id) IN ('text', 'null') AND typeof(object_name) IN ('text', 'null') AND " +
+	"typeof(result) = 'text' AND typeof(code) IN ('text', 'null') AND " +
+	"typeof(retention_days_before) IN ('integer', 'null') AND typeof(retention_days_after) IN ('integer', 'null') AND " +
+	"typeof(request_id) IN ('text', 'null') AND typeof(client_addr) IN ('text', 'null') AND " +
+	"typeof(peer_addr) IN ('text', 'null') AND typeof(credential_ref) IN ('text', 'null') AND " +
+	"typeof(anchor_hash) IN ('blob', 'null') AND typeof(hash_version) = 'integer' AND " +
+	"typeof(prev_hash) = 'blob' AND typeof(hash) = 'blob')," +
 	"CONSTRAINT `chk_audit_events_id` CHECK (id > 0)," +
+	"CONSTRAINT `chk_audit_events_at` CHECK (at > 0)," +
 	"CONSTRAINT `chk_audit_events_tenant_id` CHECK (tenant_id > 0)," +
 	"CONSTRAINT `chk_audit_events_actor_kind` CHECK (actor_kind IN ('session', 'platform_token', 'api_key', 'system', 'extension', 'enrollment_token', 'cluster_member'))," +
-	"CONSTRAINT `chk_audit_events_actor_user` CHECK (actor_user_id IS NULL OR actor_kind IN ('session', 'platform_token', 'api_key'))," +
+	"CONSTRAINT `chk_audit_events_actor_user` CHECK (actor_user_id IS NULL OR (actor_user_id > 0 AND actor_kind IN ('session', 'platform_token', 'api_key')))," +
 	"CONSTRAINT `chk_audit_events_result` CHECK (result IN ('ok', 'refused', 'failed'))," +
 	"CONSTRAINT `chk_audit_events_code` CHECK ((result = 'ok') = (code IS NULL))," +
 	"CONSTRAINT `chk_audit_events_anchor` CHECK ((action IN ('audit.trim', 'audit.trim_size')) = (anchor_hash IS NOT NULL))," +

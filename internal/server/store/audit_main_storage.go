@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -34,19 +36,56 @@ func (m mainAuditStorage) Append(ctx context.Context, events []auditlog.Event) e
 	})
 }
 
+// auditLockStep is how long one attempt at the write lock waits before
+// auditWriteTx looks at its context again.
+const auditLockStep = 50 * time.Millisecond
+
 // auditWriteTx runs fn in a transaction that has the write lock before fn
 // reads. SQLite lets a transaction that has already read wait for no lock: when
 // another process holds it, or has committed since the read, the write fails
-// at once instead of waiting out busy_timeout. While it waits for another
-// process, SQLite does not see ctx end; busy_timeout is then the limit, as
-// for every write.
+// at once instead of waiting out busy_timeout.
+//
+// It ends with ctx, and after writerBusyTimeout like every write. SQLite does
+// not see ctx end while it waits for another process, so the wait is made of
+// short ones, on a connection held until its own timeout is back. The
+// statements do not carry ctx: database/sql closes the connection of a
+// transaction whose context ends, and the one it opens instead lacks the
+// settings OpenWith gave the writer.
 func (s *Store) auditWriteTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("UPDATE cluster_identities SET id = id WHERE 0").Error; err != nil {
-			return fmt.Errorf("take the write lock: %w", err)
+	return watchedConnection(s.db.WithContext(ctx), func(conn *gorm.DB) error {
+		conn = conn.WithContext(context.WithoutCancel(ctx))
+		if err := conn.Exec(busyTimeout(auditLockStep)).Error; err != nil {
+			return fmt.Errorf("shorten the wait for the write lock: %w", err)
 		}
-		return fn(tx)
+		defer func() {
+			if err := conn.Exec(busyTimeout(writerBusyTimeout)).Error; err != nil {
+				slog.Error("the writer's wait for the write lock was not set back", "error", err)
+			}
+		}()
+		return conn.Transaction(func(tx *gorm.DB) error {
+			if err := takeWriteLock(ctx, tx); err != nil {
+				return fmt.Errorf("take the write lock: %w", err)
+			}
+			if err := fn(tx); err != nil {
+				return err
+			}
+			return ctx.Err()
+		})
 	})
+}
+
+// takeWriteLock makes tx the writer, or fails when ctx ends or
+// writerBusyTimeout is over before the lock is free.
+func takeWriteLock(ctx context.Context, tx *gorm.DB) error {
+	for began := time.Now(); ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := tx.Exec("UPDATE cluster_identities SET id = id WHERE 0").Error
+		if err == nil || !(sqliteRuntimeDatabase{}).writerBusy(err) || time.Since(began) >= writerBusyTimeout {
+			return err
+		}
+	}
 }
 
 func (m mainAuditStorage) appendAuditTx(ctx context.Context, tx *gorm.DB, events []auditlog.Event) error {

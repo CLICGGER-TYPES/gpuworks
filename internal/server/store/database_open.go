@@ -23,6 +23,15 @@ func Open(dsn string, b *bus.Bus, policies ...securefile.Policy) (*Store, error)
 	return OpenWith(dsn, b, OpenOptions{Policies: policies})
 }
 
+// writerBusyTimeout is how long a write waits for another process to release
+// the write lock.
+const writerBusyTimeout = 5 * time.Second
+
+// busyTimeout is the statement that makes a connection wait that long.
+func busyTimeout(d time.Duration) string {
+	return fmt.Sprintf("PRAGMA busy_timeout=%d", d.Milliseconds())
+}
+
 // OpenOptions are what OpenWith takes beyond the database and the bus.
 type OpenOptions struct {
 	// Policies are the file policies Open takes.
@@ -96,7 +105,7 @@ func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) 
 	// a disk flush, which is what let progress traffic block node heartbeats.
 	// The observability stores (tsdb, logstore) already run this way.
 	gdb.Exec("PRAGMA synchronous=NORMAL;")
-	gdb.Exec("PRAGMA busy_timeout=5000;")
+	gdb.Exec(busyTimeout(writerBusyTimeout))
 	if err := checkAuditMarker(gdb, o.Audit); err != nil {
 		return nil, err
 	}

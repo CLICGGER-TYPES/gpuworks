@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 
@@ -16,6 +18,12 @@ import (
 // Query reads a page through the index auditIndexFor names. Every index ends
 // in at and carries the id, so the page comes in order without a sort, and a
 // later page starts at its cursor.
+//
+// A row with a value of another class than its column's is listed as well: a
+// text shows the bytes it holds, and a number that is none is absent (0). A
+// filter does not match a value of another class. A time that is no positive
+// integer keeps the place SQLite sorts it to: a text or a BLOB comes after
+// every time. That such a row is damaged is for VerifyAuditChain to say.
 func (m mainAuditStorage) Query(ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
 	if err := q.Validate(); err != nil {
 		return auditlog.Page{}, err
@@ -24,11 +32,11 @@ func (m mainAuditStorage) Query(ctx context.Context, q auditlog.Query) (auditlog
 	if err != nil {
 		return auditlog.Page{}, err
 	}
-	var rows []AuditEvent
+	var rows []auditRowRead
 	if tenant, one := q.Scope.TenantID(); one {
-		rows, err = m.s.InTenant(TenantID(tenant)).auditRows(ctx, auditPageOf(q, after))
+		rows, err = m.s.InTenant(TenantID(tenant)).auditRows(ctx, q, after)
 	} else {
-		rows, err = m.s.auditRowsAcrossTenants(ctx, auditPageOf(q, after))
+		rows, err = m.s.auditRowsAcrossTenants(ctx, q, after)
 	}
 	if err != nil {
 		return auditlog.Page{}, fmt.Errorf("read audit events: %w", err)
@@ -36,8 +44,7 @@ func (m mainAuditStorage) Query(ctx context.Context, q auditlog.Query) (auditlog
 	var page auditlog.Page
 	if len(rows) > q.Limit {
 		rows = rows[:q.Limit]
-		last := rows[q.Limit-1]
-		page.Next = auditCursor{at: last.At, id: last.ID}.text(q.Order)
+		page.Next = auditCursorOf(rows[q.Limit-1]).text(q.Order)
 	}
 	for i := range rows {
 		page.Events = append(page.Events, rows[i].event())
@@ -45,28 +52,39 @@ func (m mainAuditStorage) Query(ctx context.Context, q auditlog.Query) (auditlog
 	return page, nil
 }
 
-// auditRows are the tenant's audit events that page selects.
-func (t *TenantStore) auditRows(ctx context.Context, page func(*gorm.DB) *gorm.DB) ([]AuditEvent, error) {
-	var rows []AuditEvent
-	err := t.auditEvents(t.reader().WithContext(ctx)).Scopes(page).Find(&rows).Error
-	return rows, err
+// auditRows are the tenant's audit events on the page of q after after.
+func (t *TenantStore) auditRows(ctx context.Context, q auditlog.Query, after *auditCursor) ([]auditRowRead, error) {
+	return readAuditQuery(t.auditEvents(t.reader().WithContext(ctx)), q, after)
 }
 
 // auditRowsAcrossTenants is auditRows of every tenant, for a query that asks
 // for all of them in so many words (auditlog.AllTenants).
-func (s *Store) auditRowsAcrossTenants(ctx context.Context, page func(*gorm.DB) *gorm.DB) ([]AuditEvent, error) {
-	var rows []AuditEvent
-	err := acrossTenants(s.reader().WithContext(ctx)).auditEvents().Scopes(page).Find(&rows).Error
-	return rows, err
+func (s *Store) auditRowsAcrossTenants(ctx context.Context, q auditlog.Query, after *auditCursor) ([]auditRowRead, error) {
+	return readAuditQuery(acrossTenants(s.reader().WithContext(ctx)).auditEvents(), q, after)
 }
 
-// auditPageOf narrows a read, already limited to q's scope, to the page after
-// the cursor and one row more, which tells whether another page follows.
-func auditPageOf(q auditlog.Query, after *auditCursor) func(*gorm.DB) *gorm.DB {
-	return func(events *gorm.DB) *gorm.DB { return selectAuditPage(events, q, after) }
+// readAuditQuery reads from events, already limited to q's scope, the page
+// after the cursor and one row more, which tells whether another page follows.
+func readAuditQuery(events *gorm.DB, q auditlog.Query, after *auditCursor) ([]auditRowRead, error) {
+	events = events.Session(&gorm.Session{})
+	var placed any
+	if after != nil && after.rowOnly {
+		if err := events.Select("at").Where("id = ?", int64(after.id)).Row().Scan(&placed); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, auditlog.ErrCursorInvalid
+			}
+			return nil, err
+		}
+		if b, blob := placed.([]byte); blob && len(b) == 0 {
+			placed = []byte{} // the driver reads an empty BLOB as nil, which is NULL
+		}
+	}
+	return readAuditRows(selectAuditPage(events, q, after, placed))
 }
 
-func selectAuditPage(events *gorm.DB, q auditlog.Query, after *auditCursor) *gorm.DB {
+// selectAuditPage narrows events to the page. placed is what a rowOnly
+// cursor's row holds in at.
+func selectAuditPage(events *gorm.DB, q auditlog.Query, after *auditCursor, placed any) *gorm.DB {
 	events = events.Clauses(auditIndexFor(q))
 	if q.ActorUserID != 0 {
 		events = events.Where("actor_user_id = ?", q.ActorUserID)
@@ -90,18 +108,22 @@ func selectAuditPage(events *gorm.DB, q auditlog.Query, after *auditCursor) *gor
 	if q.To != 0 {
 		until = q.To - 1
 	}
-	order := "at DESC, id DESC"
+	order := "audit_events.at DESC, audit_events.id DESC"
 	if q.Order == auditlog.OldestFirst {
-		order = "at, id"
+		order = "audit_events.at, audit_events.id"
 	}
-	if after != nil {
-		if q.Order == auditlog.OldestFirst {
-			from = max(from, after.at)
-			events = events.Where("(at > ? OR id > ?)", after.at, after.id)
-		} else {
-			until = min(until, after.at)
-			events = events.Where("(at < ? OR id < ?)", after.at, after.id)
-		}
+	switch {
+	case after == nil:
+	case after.rowOnly && q.Order == auditlog.OldestFirst:
+		events = events.Where("at >= ? AND (at > ? OR id > ?)", placed, placed, int64(after.id))
+	case after.rowOnly:
+		events = events.Where("at <= ? AND (at < ? OR id < ?)", placed, placed, int64(after.id))
+	case q.Order == auditlog.OldestFirst:
+		from = max(from, after.at)
+		events = events.Where("(at > ? OR id > ?)", after.at, after.id)
+	default:
+		until = min(until, after.at)
+		events = events.Where("(at < ? OR id < ?)", after.at, after.id)
 	}
 	if from > 0 {
 		events = events.Where("at >= ?", from)
@@ -156,16 +178,29 @@ func (x auditIndex) ModifyStatement(st *gorm.Statement) {
 // Build is there for GORM, which takes only expressions as clauses.
 func (auditIndex) Build(clause.Builder) {}
 
-// auditCursor is the last event of a page.
+// auditCursor is the last event of a page. rowOnly is the cursor of a row
+// whose time or id is no positive integer: it holds the id as stored, negative
+// or not, and what is in at is read from the row.
 type auditCursor struct {
-	at int64
-	id uint64
+	at      int64
+	id      uint64
+	rowOnly bool
 }
 
-// text is the cursor for order: the order, at and id, in base64.
+func auditCursorOf(last auditRowRead) auditCursor {
+	if last.At == 0 || last.ID == 0 {
+		return auditCursor{id: uint64(last.Place), rowOnly: true}
+	}
+	return auditCursor{at: last.At, id: last.ID}
+}
+
+// text is the cursor for order: the order, at unless it is rowOnly, and id,
+// in base64.
 func (c auditCursor) text(order auditlog.Order) auditlog.Cursor {
 	b := []byte{byte(order)}
-	b = binary.BigEndian.AppendUint64(b, uint64(c.at))
+	if !c.rowOnly {
+		b = binary.BigEndian.AppendUint64(b, uint64(c.at))
+	}
 	b = binary.BigEndian.AppendUint64(b, c.id)
 	return auditlog.Cursor(base64.RawURLEncoding.EncodeToString(b))
 }
@@ -176,8 +211,11 @@ func readAuditCursor(text auditlog.Cursor, order auditlog.Order) (*auditCursor, 
 		return nil, nil
 	}
 	b, err := base64.RawURLEncoding.Strict().DecodeString(string(text))
-	if err != nil || len(b) != 17 || b[0] != byte(order) {
+	if err != nil || (len(b) != 17 && len(b) != 9) || b[0] != byte(order) {
 		return nil, auditlog.ErrCursorInvalid
+	}
+	if len(b) == 9 {
+		return &auditCursor{id: binary.BigEndian.Uint64(b[1:]), rowOnly: true}, nil
 	}
 	c := auditCursor{at: int64(binary.BigEndian.Uint64(b[1:])), id: binary.BigEndian.Uint64(b[9:])}
 	if c.at <= 0 || c.id == 0 || c.id > math.MaxInt64 {

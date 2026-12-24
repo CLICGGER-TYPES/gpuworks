@@ -168,10 +168,10 @@ func (s *Store) chainAuditRows(tx *gorm.DB, rows []*AuditEvent) error {
 // is empty.
 func readAuditHead(db *gorm.DB) (AuditChainLink, error) {
 	var last []AuditEvent
-	if err := acrossTenants(db).auditEvents().Select("id", "hash").Order("id DESC").Limit(1).Find(&last).Error; err != nil {
+	if err := acrossTenants(db).auditEvents().Select(auditIDColumn, auditHashColumn).Order("audit_events.id DESC").Limit(1).Find(&last).Error; err != nil {
 		return AuditChainLink{}, err
 	}
-	if len(last) == 0 {
+	if len(last) == 0 || last[0].ID == 0 { // no row has a place in the chain
 		return auditChainStart(), nil
 	}
 	return last[0].link(), nil

@@ -66,28 +66,30 @@ func (m mainAuditStorage) Prune(ctx context.Context, before, now int64, max int)
 // chooseAuditCut reads the oldest rows, at most limit, and ends the run after
 // the last expired one. A row dated later than auditlog.FutureMargin from now
 // does not end it: a clock that ran ahead wrote it, and it goes when an
-// expired row follows it.
+// expired row follows it. So does a row whose time is no time at all.
 func chooseAuditCut(db *gorm.DB, before, now int64, limit int) (auditCut, error) {
 	head, err := readAuditHead(db)
 	if err != nil {
 		return auditCut{}, err
 	}
 	var rows []AuditEvent
-	if err := acrossTenants(db).auditEvents().Select("id", "at").Where("id < ?", head.ID).Order("id").Limit(limit).Find(&rows).Error; err != nil || len(rows) == 0 {
+	if err := acrossTenants(db).auditEvents().Select(auditIDColumn, auditAtColumn).Where("id > 0 AND id < ?", head.ID).Order("audit_events.id").Limit(limit).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return auditCut{}, err
 	}
 	var cut auditCut
 	horizon := now + auditlog.FutureMargin.Milliseconds()
 	for _, row := range rows {
-		if row.At < before {
+		switch {
+		case row.At == 0: // no time
+		case row.At < before:
 			cut.last = row.ID
-		} else if row.At <= horizon {
+		case row.At <= horizon:
 			return cut, nil
 		}
 	}
-	// Every row read is expired or dated ahead. The next row that is not
-	// dated ahead decides about the ones at the end, and whether another
-	// batch follows.
+	// Every row read is expired, dated ahead or without a time. The next row
+	// that has a time and is not dated ahead decides about the ones at the
+	// end, and whether another batch follows.
 	last := rows[len(rows)-1].ID
 	if cut.more, err = expiredAuditRowAfter(db, last, before, horizon); cut.more {
 		cut.last = last
@@ -95,11 +97,14 @@ func chooseAuditCut(db *gorm.DB, before, now int64, limit int) (auditCut, error)
 	return cut, err
 }
 
-// expiredAuditRowAfter reports whether the first row after id that is not
-// dated after horizon is expired.
+// expiredAuditRowAfter reports whether the first row after id that has a time,
+// and not one after horizon, is expired.
 func expiredAuditRowAfter(db *gorm.DB, id uint64, before, horizon int64) (bool, error) {
 	var next []AuditEvent
-	err := acrossTenants(db).auditEvents().Select("id", "at").Where("id > ? AND at <= ?", id, horizon).Order("id").Limit(1).Find(&next).Error
+	// The + keeps the condition from being a range of the time index, which
+	// would be read whole and sorted by id.
+	err := acrossTenants(db).auditEvents().Select(auditIDColumn, auditAtColumn).
+		Where("id > ? AND at <= ? AND typeof(at) = 'integer' AND +at > 0", id, horizon).Order("audit_events.id").Limit(1).Find(&next).Error
 	return len(next) == 1 && next[0].At < before, err
 }
 
@@ -108,12 +113,9 @@ func expiredAuditRowAfter(db *gorm.DB, id uint64, before, horizon int64) (bool, 
 // with them, so the anchor records a failure with AUDIT_CHAIN_BROKEN instead
 // of a success.
 func (s *Store) cutAuditRows(tx *gorm.DB, cut auditCut, now int64) (int, error) {
-	var rows []AuditEvent
-	if err := acrossTenants(tx).auditEvents().Where("id <= ?", cut.last).Order("id").Limit(auditPruneBatch + 1).Find(&rows).Error; err != nil {
+	rows, err := readAuditRows(acrossTenants(tx).auditEvents().Where("id > 0 AND id <= ?", cut.last).Order("audit_events.id").Limit(auditPruneBatch + 1))
+	if err != nil || len(rows) == 0 {
 		return 0, err
-	}
-	if len(rows) == 0 {
-		return 0, nil
 	}
 	at, _, err := s.auditLinkBefore(tx, rows[0].ID)
 	if err != nil {
@@ -121,7 +123,7 @@ func (s *Store) cutAuditRows(tx *gorm.DB, cut auditCut, now int64) (int, error) 
 	}
 	var broken uint64
 	for i := range rows {
-		if broken == 0 && !at.follows(&rows[i]) {
+		if broken == 0 && !at.followedBy(&rows[i]) {
 			broken = rows[i].ID
 		}
 		at = rows[i].link()
@@ -142,7 +144,7 @@ func (s *Store) cutAuditRows(tx *gorm.DB, cut auditCut, now int64) (int, error) 
 	if err := s.chainAuditRows(tx, []*AuditEvent{row}); err != nil {
 		return 0, err
 	}
-	res := acrossTenants(tx).auditEvents().Where("id <= ?", at.ID).Delete(&AuditEvent{})
+	res := acrossTenants(tx).auditEvents().Where("id > 0 AND id <= ?", at.ID).Delete(&AuditEvent{})
 	if res.Error == nil && res.RowsAffected != int64(len(rows)) {
 		return 0, fmt.Errorf("deleted %d audit events, not the %d read", res.RowsAffected, len(rows))
 	}
@@ -158,11 +160,11 @@ func (s *Store) auditLinkBefore(db *gorm.DB, id uint64) (AuditChainLink, *AuditE
 		return auditChainStart(), nil, nil
 	}
 	t := s.InTenant(DefaultTenantID)
-	var anchors []AuditEvent
-	if err := t.auditEvents(t.mark(db)).Clauses(auditIndex("idx_audit_events_tenant_object_at")).
+	anchors, err := readAuditRows(t.auditEvents(t.mark(db)).Clauses(auditIndex("idx_audit_events_tenant_object_at")).
 		Where("object_kind = ? AND object_id = ?", auditObjectEvent, strconv.FormatUint(id-1, 10)).
 		Where("action IN ?", []string{auditlog.ActionTrim, auditlog.ActionTrimSize}).
-		Order("at, id").Limit(1).Find(&anchors).Error; err != nil {
+		Order("audit_events.at, audit_events.id").Limit(1))
+	if err != nil {
 		return AuditChainLink{}, nil, err
 	}
 	link := AuditChainLink{ID: id - 1}
@@ -170,5 +172,5 @@ func (s *Store) auditLinkBefore(db *gorm.DB, id uint64) (AuditChainLink, *AuditE
 		return link, nil, nil
 	}
 	link.Hash = anchors[0].AnchorHash
-	return link, &anchors[0], nil
+	return link, &anchors[0].AuditEvent, nil
 }

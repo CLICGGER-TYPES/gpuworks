@@ -10,12 +10,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auditlog"
 )
 
+// checkPrune spreads the events over two tenants: a prune has no scope, and it
+// removes the expired events of all of them.
 func checkPrune(t testing.TB, h Harness) {
 	t.Helper()
 	now := time.Now().UnixMilli()
 	before := now - 1000
 	margin := auditlog.FutureMargin.Milliseconds()
-	mustAppend(t, h,
+	events := []auditlog.Event{
 		event("expired 1", before-3),
 		event("expired 2", before-1),
 		event("future", now+1000*margin),
@@ -25,7 +27,11 @@ func checkPrune(t testing.TB, h Harness) {
 		event("at the cutoff", before),
 		event("at the margin", now+margin),
 		event("present", now),
-	)
+	}
+	for i := range events {
+		events[i].TenantID = uint(i%2 + 1)
+	}
+	mustAppend(t, h, events...)
 	all := auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}
 	expired := func() (n int) {
 		for _, id := range ids(readAll(t, h, all)) {
