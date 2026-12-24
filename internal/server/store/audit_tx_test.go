@@ -229,7 +229,8 @@ func TestAnotherStorageCannotUndoTheWrite(t *testing.T) {
 		t.Errorf("events were stored later: %+v", got)
 	}
 	c, on := s.AuditCounters()
-	if want := map[string]uint64{AuditDropFailed: 1, AuditDropTimeout: 1, AuditDropInvalid: 0}; !on || !maps.Equal(c.Dropped, want) {
+	if want := map[string]uint64{AuditDropFailed: 1, AuditDropTimeout: 1, AuditDropInvalid: 0,
+		AuditDropRateLimited: 0, AuditDropBufferFull: 0, AuditDropShutdown: 0}; !on || !maps.Equal(c.Dropped, want) {
 		t.Errorf("dropped = %v, want %v", c.Dropped, want)
 	}
 	create("repaired")

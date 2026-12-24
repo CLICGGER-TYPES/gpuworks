@@ -208,8 +208,8 @@ type SchedulingHour struct {
 
 // AuditCounters are the losses of the audit record since the process started.
 type AuditCounters struct {
-	// Dropped is how many events of something that happened were not stored,
-	// by reason (the store's AuditDrop values, each present).
+	// Dropped is how many events were not stored, by reason (the store's
+	// AuditDrop values, each present).
 	Dropped map[string]uint64
 	// Unreported is how many successful management writes said nothing of
 	// what they changed.

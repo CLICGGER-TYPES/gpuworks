@@ -132,7 +132,13 @@ func (a Audit) event(at time.Time, obj AuditObject, result, code string) (auditl
 // reported (the zero value), unchanged, recorded. The Store raises it once a
 // transaction has committed, so a request that answers success with a mark
 // that says neither has a write that forgot its event.
-type AuditMark struct{ v atomic.Uint32 }
+//
+// Beside that it says whether a refusal or a failure of the request has been
+// recorded, so that the middleware does not record the same one again.
+type AuditMark struct {
+	v     atomic.Uint32
+	notOK atomic.Bool
+}
 
 const (
 	auditMarkUnchanged uint32 = iota + 1
@@ -145,6 +151,16 @@ func (m *AuditMark) Recorded() bool { return m != nil && m.v.Load() == auditMark
 // Unchanged reports whether the request's writes found nothing to change, and
 // none recorded an event.
 func (m *AuditMark) Unchanged() bool { return m != nil && m.v.Load() == auditMarkUnchanged }
+
+// NoteNotOK says that the request's refusal or failure has been dealt with.
+func (m *AuditMark) NoteNotOK() {
+	if m != nil {
+		m.notOK.Store(true)
+	}
+}
+
+// NotOK reports whether NoteNotOK was called.
+func (m *AuditMark) NotOK() bool { return m != nil && m.notOK.Load() }
 
 func (m *AuditMark) raise(to uint32) {
 	if m == nil {
@@ -183,6 +199,9 @@ func (s *Store) AppendAudit(ctx context.Context, a Audit, obj AuditObject, resul
 		return s.audit.counters.drop(ctx, a, AuditDropInvalid, 1, err)
 	}
 	a.Mark.raise(auditMarkRecorded)
+	if result != AuditResultOK {
+		a.Mark.NoteNotOK()
+	}
 	return s.audit.appendApart(ctx, storage, a, []auditlog.Event{e})
 }
 
@@ -194,11 +213,7 @@ func (st *auditState) appendApart(ctx context.Context, storage auditlog.Storage,
 	defer cancel()
 	left := len(events)
 	for batch := range slices.Chunk(events, auditlog.MaxBatch) {
-		if err := storage.Append(ctx, batch); err != nil {
-			reason := AuditDropFailed
-			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-				reason = AuditDropTimeout
-			}
+		if reason, err := appendOnce(ctx, storage, batch); err != nil {
 			return st.counters.drop(ctx, a, reason, left, err)
 		}
 		left -= len(batch)
@@ -206,27 +221,51 @@ func (st *auditState) appendApart(ctx context.Context, storage auditlog.Storage,
 	return nil
 }
 
-// Why an event of something that happened was not stored, a closed set.
+// appendOnce makes one attempt to store batch within ctx, and says why it
+// failed.
+func appendOnce(ctx context.Context, storage auditlog.Storage, batch []auditlog.Event) (reason string, err error) {
+	if err = storage.Append(ctx, batch); err == nil {
+		return "", nil
+	}
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return AuditDropTimeout, err
+	}
+	return AuditDropFailed, err
+}
+
+// Why an event of something that happened was not stored, a closed set. The
+// last three are of refused and failed requests only (audit_refusals.go).
 const (
 	AuditDropFailed  = "append_failed"
 	AuditDropTimeout = "append_timeout"
 	// AuditDropInvalid is a mistake of the code that recorded the event.
 	AuditDropInvalid = "invalid"
+	// AuditDropRateLimited: over the limits of one caller, tenant or group.
+	AuditDropRateLimited = "rate_limited"
+	// AuditDropBufferFull: too many events waited for a slow storage.
+	AuditDropBufferFull = "buffer_full"
+	// AuditDropShutdown: still waiting when the store closed.
+	AuditDropShutdown = "shutdown"
 )
 
+// auditDropReasons fixes the counter of each reason.
+var auditDropReasons = [...]string{
+	AuditDropFailed, AuditDropTimeout, AuditDropInvalid, AuditDropRateLimited, AuditDropBufferFull, AuditDropShutdown,
+}
+
 // auditCounters counts since the process started.
-type auditCounters struct{ failed, timeout, invalid, unreported atomic.Uint64 }
+type auditCounters struct {
+	dropped    [len(auditDropReasons)]atomic.Uint64
+	unreported atomic.Uint64
+}
+
+func (c *auditCounters) count(reason string, n int) {
+	c.dropped[slices.Index(auditDropReasons[:], reason)].Add(uint64(n))
+}
 
 // drop counts and logs n events that were not stored, and returns err.
 func (c *auditCounters) drop(ctx context.Context, a Audit, reason string, n int, err error) error {
-	counter := &c.failed
-	switch reason {
-	case AuditDropTimeout:
-		counter = &c.timeout
-	case AuditDropInvalid:
-		counter = &c.invalid
-	}
-	counter.Add(uint64(n))
+	c.count(reason, n)
 	slog.ErrorContext(ctx, "audit events were not stored", "reason", reason, "events", n, "action", a.Action, "request_id", a.RequestID, "err", err)
 	return err
 }
@@ -241,12 +280,11 @@ func (s *Store) AuditCounters() (AuditCounters, bool) {
 		return AuditCounters{}, false
 	}
 	c := s.audit.counters
-	return AuditCounters{
-		Dropped: map[string]uint64{
-			AuditDropFailed: c.failed.Load(), AuditDropTimeout: c.timeout.Load(), AuditDropInvalid: c.invalid.Load(),
-		},
-		Unreported: c.unreported.Load(),
-	}, true
+	dropped := make(map[string]uint64, len(auditDropReasons))
+	for i, reason := range auditDropReasons {
+		dropped[reason] = c.dropped[i].Load()
+	}
+	return AuditCounters{Dropped: dropped, Unreported: c.unreported.Load()}, true
 }
 
 // KeepsAudit reports whether the store records audit events: whether this

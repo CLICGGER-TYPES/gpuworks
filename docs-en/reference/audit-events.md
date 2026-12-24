@@ -44,6 +44,27 @@ A value of 0 does not mean that nothing is missing. The following requests curre
 
 Both counters start with the process and are sampled once a minute. Only a build that keeps audit events has these two metrics; the metric catalog of other builds does not list them.
 
+A request that was refused or failed changed nothing, so its event is kept with best effort only: it waits in memory for about a second and is then appended together with others, once, within at most 2 seconds. What cannot be stored is dropped and counted in `gpuworks_audit_dropped_total`; it is not tried again, nor written elsewhere for later. A crash loses at most what was still waiting. A write whose commit outcome is unknown (`CLUSTER_WRITE_OUTCOME_UNKNOWN`) may have taken effect; its `failed` event neither waits nor is limited, and is appended directly, once.
+
+A script that keeps failing or a password spray causes many such events, so there are limits, and what is over them is dropped and counted as `rate_limited`:
+
+| Event | Each | Per tenant | In total |
+|---|---|---|---|
+| Refusal of a signed-in caller, by account | 20, then 1 every 10 seconds | 100, then 3 a second | 200, then 10 a second |
+| Failed sign-in, by account, or by client address when the account is not known | 20, then 1 every 10 seconds | 30, then 1 every 5 seconds | 60, then 1 a second |
+| Refused enrollment, by cluster | 20, then 1 every 10 seconds | none, it is platform data | 30, then 1 every 5 seconds |
+
+The `reason` of `gpuworks_audit_dropped_total` has six values:
+
+| `reason` | Meaning |
+|---|---|
+| `append_failed` | The storage refused the append, or the outcome of its commit is unknown |
+| `append_timeout` | The append did not finish within 2 seconds |
+| `invalid` | The event breaks the rules for its content, a mistake in the server's code |
+| `rate_limited` | A refusal or failure over the limits above |
+| `buffer_full` | The storage is too slow, and 1000 refusals and failures were already waiting |
+| `shutdown` | Still waiting when the server stopped, and not in the last batch |
+
 ## Hash and encoding
 
 `hash = SHA-256(prev_hash ‖ enc(row))`. The `prev_hash` of the first row is 32 zero bytes; that of each later row is the `hash` of the row before it. An installation has one chain, which links the rows of all tenants in the order they were written.
@@ -116,7 +137,7 @@ The first two are found with a chain head kept outside the database (the `id` an
 
 <!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
 
-<!-- translation-source-sha256: 6dd235ab7f902d677cb30f03bd243a85a571b9a2ee057beb1fcd3f45771e7596 ## Events that were not recorded -->
+<!-- translation-source-sha256: a23fad02b6e4d960fd30facac6596e551c5d779609173397d78f07e5a1cf49cc ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 

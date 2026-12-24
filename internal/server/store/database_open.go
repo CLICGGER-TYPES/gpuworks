@@ -209,6 +209,7 @@ func (s *Store) Close() error {
 	state := s.storeState != nil
 	// A stopping member's summary of what its stop gave up.
 	if state {
+		s.audit.close()
 		s.platformTokens.close()
 		s.writerGuard.reportStop()
 	}

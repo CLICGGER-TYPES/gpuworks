@@ -128,7 +128,7 @@ var definitions = []Definition{
 // are apart from definitions so that the catalog of any other server does not
 // list series that can never have a sample there.
 var auditDefinitions = []Definition{
-	{"gpuworks_audit_dropped_total", SourceCluster, Counter, "events", []string{"node", "reason"}, "Audit events of changes that happened but were not stored, by reason."},
+	{"gpuworks_audit_dropped_total", SourceCluster, Counter, "events", []string{"node", "reason"}, "Audit events that were not stored, by reason."},
 	{"gpuworks_audit_unreported_total", SourceCluster, Counter, "requests", []string{"node"}, "Successful management writes that reported no audit event, a server defect."},
 }
 
