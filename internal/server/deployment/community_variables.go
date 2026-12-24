@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -125,7 +126,11 @@ func (l judgedLaunch) placedElsewhere(shown map[string]bool) ([]officialspec.Exp
 	if err != nil || !l.resolver.numbers {
 		return open, err
 	}
-	references, err := written.risks()
+	marked, err := written.keepingOwn()
+	if err != nil {
+		return nil, err
+	}
+	references, err := marked.risks()
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +174,55 @@ func (l judgedLaunch) placedElsewhere(shown map[string]bool) ([]officialspec.Exp
 	return out, nil
 }
 
-// filledIn is the ID of a risk whose value has references, with the variables
-// in their place, and whether none of them is zero, false or empty.
+// asWritten marks a reference that the launch does not fill in (keepingOwn). No
+// variable has a name in lower case, so nothing reads "${as_written_TOK}" as a
+// reference (placement.References).
+const asWritten = "as_written_"
+
+func markWritten(text string) string   { return strings.ReplaceAll(text, "${", "${"+asWritten) }
+func unmarkWritten(text string) string { return strings.ReplaceAll(text, "${"+asWritten, "${") }
+
+// markBare is markWritten for the names without the prefix of the platform.
+func markBare(text string) string {
+	return strings.ReplaceAll(markWritten(text), "${"+asWritten+placement.VariablePrefix, "${"+placement.VariablePrefix)
+}
+
+// keepingOwn is the launch with the references marked that reach the container
+// as written: deploy.ResolveLaunch fills in the template's settings and a manual
+// command, but not the deployment's parameters, arguments, environment and
+// entrypoint, nor its command in another mode. A manual command gets the
+// prefixed names only. What is left to placement.References is what the launch
+// fills in, and the bare names of a manual script: its shell may know them.
+func (l judgedLaunch) keepingOwn() (judgedLaunch, error) {
+	quick, err := json.Marshal(l.input.Params.Quick)
+	if err != nil {
+		return l, err
+	}
+	l.input.Params.Quick = deploy.LaunchConfig{}
+	if err := json.Unmarshal([]byte(markWritten(string(quick))), &l.input.Params.Quick); err != nil {
+		return l, err
+	}
+	l.input.Params.ExtraArgs = slices.Clone(l.input.Params.ExtraArgs)
+	for i, arg := range l.input.Params.ExtraArgs {
+		l.input.Params.ExtraArgs[i] = markWritten(arg)
+	}
+	overrides := &l.input.ContainerOverrides
+	overrides.Env = maps.Clone(overrides.Env)
+	for key, value := range overrides.Env {
+		overrides.Env[key] = markWritten(value)
+	}
+	overrides.EntrypointDisplay = markWritten(overrides.EntrypointDisplay)
+	if deploy.CommandMode(overrides.CommandMode) != deploy.CommandManual {
+		overrides.CmdDisplay = markWritten(overrides.CmdDisplay)
+	} else if deploy.ManualScript(*overrides) == "" {
+		overrides.CmdDisplay = markBare(overrides.CmdDisplay)
+	}
+	return l, nil
+}
+
+// filledIn is the ID of a risk of the launch keepingOwn gives, with the
+// variables in place of its references, and whether none of them is zero, false
+// or empty.
 func (l judgedLaunch) filledIn(risk officialspec.Exposure, variables map[string]any) (string, bool) {
 	variables = l.variablesIn(risk.Field, variables)
 	for _, name := range placement.References(risk.Value) {
@@ -180,31 +232,26 @@ func (l judgedLaunch) filledIn(risk officialspec.Exposure, variables map[string]
 			return "", false
 		}
 	}
-	return risk.WithValue(expanded(risk.Value, variables)).ID, true
+	return risk.WithValue(unmarkWritten(expanded(risk.Value, variables))).ID, true
 }
 
 // variablesIn are those of variables that the launch fills in in a field. The
-// template's settings get all of them. A command the deployment states gets the
-// prefixed names if it is a manual one, else none (deploy.ResolveLaunch): a
-// bare name belongs to its shell, unless it comes from the template's
-// entrypoint, which stands in front of a command that is no script.
+// template's settings get all of them, and the deployment's own have no
+// references left (keepingOwn), except for a manual command. That gets the
+// prefixed names (deploy.ResolveLaunch). A bare name belongs to the shell of a
+// script; in front of a command that is no script it is one of the template's
+// entrypoint, because the command has none left.
 func (l judgedLaunch) variablesIn(field string, variables map[string]any) map[string]any {
 	overrides := l.input.ContainerOverrides
-	if field != "spec.args" && field != "spec.manual_command" || strings.TrimSpace(overrides.CmdDisplay) == "" {
+	if field != "spec.args" && field != "spec.manual_command" || strings.TrimSpace(overrides.CmdDisplay) == "" ||
+		deploy.CommandMode(overrides.CommandMode) != deploy.CommandManual {
 		return variables
 	}
-	out := map[string]any{}
-	if deploy.CommandMode(overrides.CommandMode) == deploy.CommandManual {
-		out = placement.Prefixed(variables)
-	}
+	out := placement.Prefixed(variables)
 	if deploy.ManualScript(overrides) != "" {
 		return out
 	}
-	for _, name := range placement.References(l.input.Entrypoint...) {
-		if value, ok := placement.Lookup(variables, name); ok {
-			out[name] = value
-		}
-	}
+	maps.Copy(out, variables)
 	return out
 }
 
@@ -219,12 +266,16 @@ func expanded(text string, variables map[string]any) string {
 // openRisks are the risks of the settings that kept their references, each
 // with the planned value beside it.
 func (l judgedLaunch) openRisks(planned map[string]any) ([]officialspec.Exposure, error) {
-	spec, _, err := l.spec()
+	marked, err := l.keepingOwn()
+	if err != nil {
+		return nil, err
+	}
+	spec, _, err := marked.spec()
 	if err != nil {
 		return nil, err
 	}
 	var out []officialspec.Exposure
-	for _, setting := range l.openSettings(spec) {
+	for _, setting := range marked.openSettings(spec) {
 		value := setting.name + setting.text
 		if now := expanded(setting.text, l.variablesIn(setting.field, planned)); now != setting.text {
 			value += " -> " + now

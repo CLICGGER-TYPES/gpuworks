@@ -402,15 +402,15 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	compat := ascendRuntimeCompatFor(input.Engine.Name(), input.Image, params.RuntimeDriver, launch.Env)
 	preCompatScript := launch.PreStartScript
 	launch.PreStartScript = appendAscendRuntimeCompatibilityScript(compat, launch.PreStartScript)
-	if err := rejectUnrunnableLaunch(launch, input.Image, compat, preCompatScript); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
-	}
-	// A create request with automatic placement has no GPU count yet. Validate
-	// the concrete topology after scheduling; applying the temporary builder TP
-	// of one here would reject a valid multi-GPU template before placement.
 	// A launch that is only judged never starts, and its variables may be
 	// references or values for other cards.
 	if input.stated == nil {
+		if err := rejectUnrunnableLaunch(launch, input.Image, compat, preCompatScript); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
+		// A create request with automatic placement has no GPU count yet. Validate
+		// the concrete topology after scheduling; applying the temporary builder TP
+		// of one here would reject a valid multi-GPU template before placement.
 		if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 		}

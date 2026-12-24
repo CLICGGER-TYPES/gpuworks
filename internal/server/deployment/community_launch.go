@@ -51,7 +51,11 @@ func (l judgedLaunch) highRiskParts() (map[string]string, error) {
 		return nil, err
 	}
 	out := officialspec.HighRiskParts(spec)
-	maps.Copy(out, l.unresolvedParts(spec))
+	unresolved, err := l.unresolvedParts(spec)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(out, unresolved)
 	risks := l.modelMountRisks()
 	for _, mount := range l.input.ContainerOverrides.ExtraMounts {
 		if mount.ModelID == 0 {
@@ -116,7 +120,8 @@ func (l judgedLaunch) ownOptions() map[string]bool {
 }
 
 // openSettings are the settings of a launch, spec, whose references are still
-// there. A script is one setting for each variable it refers to.
+// there. A script is one setting for each variable it refers to. The launch is
+// one keepingOwn gives, so that a reference the platform never fills in is none.
 func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
 	var out []openSetting
 	add := func(field, name, text string) {
@@ -124,9 +129,12 @@ func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
 			out = append(out, openSetting{field, name, text})
 		}
 	}
-	script := func(field, text string) {
+	script := func(field, text string, manual bool) {
+		opens := l.opens(true)
 		for _, name := range placement.References(text) {
-			if l.opens(true)(name) {
+			// A manual script is given the prefixed names, and the prefix may
+			// stand in front of those again (placement.Prefixed, placement.Lookup).
+			if opens(name) || manual && opens(placement.Canonical(name)) {
 				out = append(out, openSetting{field, "", "${" + name + "}"})
 			}
 		}
@@ -146,12 +154,12 @@ func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
 	}
 	list("spec.entrypoint", spec.Entrypoint)
 	if len(spec.Args) == 1 && spec.Args[0] == spec.ManualCommand {
-		script("spec.args", spec.ManualCommand)
+		script("spec.args", spec.ManualCommand, true)
 	} else {
 		list("spec.args", spec.Args)
 	}
 	list("spec.pre_start_argv", spec.PreStartArgv)
-	script("spec.pre_start_script", spec.PreStartScript)
+	script("spec.pre_start_script", spec.PreStartScript, false)
 	return out
 }
 
@@ -159,15 +167,23 @@ func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
 // nobody can state (openSettings). Since a reference in the command may also
 // stand for a repository or for the option that allows remote code, the
 // arguments are judged as if it did.
-func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
+func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) (map[string]string, error) {
+	l, err := l.keepingOwn()
+	if err != nil {
+		return nil, err
+	}
+	marked, _, err := l.spec()
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	command := false
-	for _, setting := range l.openSettings(spec) {
+	for _, setting := range l.openSettings(marked) {
 		out[setting.part()] = setting.field
 		command = command || setting.field == "spec.args" || setting.field == "spec.entrypoint"
 	}
 	if !command {
-		return out
+		return out, nil
 	}
 	opens := l.opens(false)
 	for _, value := range []string{"unresolved", "unresolved/unresolved"} {
@@ -179,12 +195,12 @@ func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
 						arg = strings.ReplaceAll(arg, "${"+name+"}", value)
 					}
 				}
-				args[i] = arg
+				args[i] = unmarkWritten(arg)
 			}
 			return args
 		}
 		assumed := spec
-		assumed.Entrypoint, assumed.Args = stand(spec.Entrypoint), stand(spec.Args)
+		assumed.Entrypoint, assumed.Args = stand(marked.Entrypoint), stand(marked.Args)
 		maps.Copy(out, officialspec.HighRiskParts(assumed))
 		assumed.Args = append(assumed.Args, "--trust-remote-code")
 		for part, field := range officialspec.HighRiskParts(assumed) {
@@ -193,7 +209,7 @@ func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // modelMountRisks are the risks of where the deployment itself mounts weights:
