@@ -2,7 +2,7 @@
 
 A build that keeps audit events stores each event as one row of the table `audit_events` in the main database, and the rows form one hash chain ([ADR 0104](../adr/0104-audit-events.md)). This page is the exact description of the table, the encoding of the chain and the rules for verifying it, for tools that compute the hashes again elsewhere.
 
-Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. Only creating, changing and deleting request priority classes, and choosing the default one, write audit events so far; no interface reads them yet, and nothing prunes them on a schedule.
+Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. So far audit events are written only for creating, changing and deleting request priority classes, for choosing the default one, and for `PUT /api/v1/settings/{key}`; no interface reads them yet, and nothing prunes them on a schedule.
 
 ## What a row holds
 
@@ -16,18 +16,24 @@ A fact that is absent is stored as NULL, never as an empty string; only `actor_n
 | `actor_kind` | text | One of `session`, `platform_token`, `api_key`, `system`, `extension`, `enrollment_token`, `cluster_member` |
 | `actor_user_id` | integer, nullable | The user id of the actor; only the first three kinds have one |
 | `actor_name` | text, 255 | The username at the time, or the name of the system source, extension or cluster; an empty string when none is known |
-| `on_behalf_of` | text, 64, nullable | Who sent the request for the user |
+| `on_behalf_of` | text, 64, nullable | Who sent the request for the user: `assistant` (the AI assistant) or `mcp` (an MCP client); empty when the user sent it. The server sets it by the entry the request came through, never from a request header |
 | `action` | text, 128 | The action, such as `deployments.delete` |
 | `object_kind`, `object_id`, `object_name` | text, 128, 128 and 255, nullable | The kind of the object, its stable identifier and its name at the time |
 | `result` | text | `ok`, `refused` or `failed` |
 | `code` | text, 64, nullable | The product error code, always present when `result` is not `ok` |
 | `retention_days_before`, `retention_days_after` | integer, nullable | The retention days before and after a change; only `audit.retention_set` has them |
-| `request_id` | text, 128, nullable | The request id |
-| `client_addr`, `peer_addr` | text, 64, nullable | The client's address, and the proxy's as well when a trusted proxy forwarded the request |
-| `credential_ref` | text, 64, nullable | A reference to the credential used, without any secret |
+| `request_id` | text, 128, nullable | The request id, the same as in the access log line of the request, and not repeated after a restart or between cluster members; a write the AI assistant or an MCP client makes has the id of the request the user or the client sent |
+| `client_addr`, `peer_addr` | text, 64, nullable | The client's address, and the proxy's as well when a trusted proxy forwarded the request; the same as the access log fields of these names |
+| `credential_ref` | text, 64, nullable | A reference to the credential used, without any secret, the same as `credential` in the access log: `s:` and an identifier for a session, the prefix for a platform token |
 | `anchor_hash` | 32 bytes, nullable | The `hash` of the last row a prune deleted; only the anchor of a prune has it |
 | `hash_version` | integer | The encoding version of this row, 1 today |
 | `prev_hash`, `hash` | 32 bytes each | The hash of the row before, and of this row |
+
+A settings change has the object kind `setting`, and the key of the setting as identifier and name; no column holds the value of the setting.
+
+## Events that were not recorded
+
+When appending an event fails, or a write request answers 2xx without having recorded an event, the answer of the request does not change: the server logs one Error line and counts it in the metric `gpuworks_audit_dropped_total{reason}` or `gpuworks_audit_unreported_total`. Both counters start with the process and are sampled once a minute, and have data only in a build that keeps audit events. Write routes that do not record audit events yet count in the second one as well.
 
 ## Hash and encoding
 
@@ -97,9 +103,11 @@ The chain detects changes made without computing the hashes again: a row in the 
 
 The first two are found with a chain head kept outside the database (the `id` and `hash` of the last row of a verification): in later verifications the `hash` of that `id` must be the same. The third is found only with a copy of the events kept outside the database. Restoring a backup also takes the chain back to its head at the time of the backup, and later rows use those `id`s again.
 
-<!-- translation-source-sha256: fdbf4e0fe4d20d71d3257115c010ec1a5d9386a6d981fb1c8649b67ca04f636f # Audit Event Storage and Hash Chain -->
+<!-- translation-source-sha256: 373d3eaad8f2119e71329ecdeb2b035df2c12fb042d79c8fc7c46bf9a926d204 # Audit Event Storage and Hash Chain -->
 
-<!-- translation-source-sha256: 40c183a6b68672ea195667154e62e7d9fa5e9872e3de987e092bc4816ce2c325 ## What a row holds -->
+<!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
+
+<!-- translation-source-sha256: dee4aedaa709984627a7eea71fc0e59dba24b6e50733e203b7ea6cbe91aa740b ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 

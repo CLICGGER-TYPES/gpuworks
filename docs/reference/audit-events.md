@@ -2,7 +2,7 @@
 
 保留审计事件的构建把每条事件存成主库 `audit_events` 表的一行，各行连成一条哈希链（[ADR 0104](../adr/0104-audit-events.md)）。本页是这张表、链的编码与校验规则的准确说明，供在外部重算哈希的工具使用。
 
-只有编译进启用审计的模块的构建才有这张表（[扩展点](../dev/extensions.md)）；其他构建没有它，也拒绝打开有它的数据库（`AUDIT_REQUIRED`）。副本库还不支持审计事件。目前只有请求优先级类的新建、修改、删除与设为默认写入审计事件；还没有读取它的接口或定时的修剪。
+只有编译进启用审计的模块的构建才有这张表（[扩展点](../dev/extensions.md)）；其他构建没有它，也拒绝打开有它的数据库（`AUDIT_REQUIRED`）。副本库还不支持审计事件。目前写入审计事件的只有请求优先级类的新建、修改、删除与设为默认，以及 `PUT /api/v1/settings/{key}`；还没有读取它的接口或定时的修剪。
 
 ## 每行的内容
 
@@ -16,18 +16,24 @@
 | `actor_kind` | 文本 | `session`、`platform_token`、`api_key`、`system`、`extension`、`enrollment_token`、`cluster_member` 之一 |
 | `actor_user_id` | 整数，可空 | 操作者的用户 id，只有前三种操作者有 |
 | `actor_name` | 文本，255 | 当时的用户名，或系统来源、扩展、集群的名字；不知道时是空字符串 |
-| `on_behalf_of` | 文本，64，可空 | 代用户发出请求的一方 |
+| `on_behalf_of` | 文本，64，可空 | 代用户发出请求的一方：`assistant`（AI 助手）或 `mcp`（MCP 客户端）；用户自己发出时为空。由 server 按入口设定，不取自请求头 |
 | `action` | 文本，128 | 动作，如 `deployments.delete` |
 | `object_kind`、`object_id`、`object_name` | 文本，128、128、255，可空 | 对象的种类、稳定标识与当时的名字 |
 | `result` | 文本 | `ok`、`refused` 或 `failed` |
 | `code` | 文本，64，可空 | 产品错误码，`result` 不是 `ok` 时必有 |
 | `retention_days_before`、`retention_days_after` | 整数，可空 | 改动前后的保留天数，只有 `audit.retention_set` 有 |
-| `request_id` | 文本，128，可空 | 请求 id |
-| `client_addr`、`peer_addr` | 文本，64，可空 | 客户端地址；经可信代理转发时另记代理的地址 |
-| `credential_ref` | 文本，64，可空 | 所用凭据的引用，不含秘密 |
+| `request_id` | 文本，128，可空 | 请求 id，与访问日志这个请求那一行的相同，重启后与集群成员之间不重复；AI 助手或 MCP 代发的写入用用户或客户端发来的那个请求的 id |
+| `client_addr`、`peer_addr` | 文本，64，可空 | 客户端地址；经可信代理转发时另记代理的地址。与访问日志的同名字段相同 |
+| `credential_ref` | 文本，64，可空 | 所用凭据的引用，不含秘密，与访问日志的 `credential` 相同：会话是 `s:` 加一段标识，平台令牌是它的前缀 |
 | `anchor_hash` | 32 字节，可空 | 修剪删掉的最后一行的 `hash`，只有修剪锚点有 |
 | `hash_version` | 整数 | 本行所用的编码版本，目前是 1 |
 | `prev_hash`、`hash` | 各 32 字节 | 上一行的哈希与本行的哈希 |
+
+设置改动的对象种类是 `setting`，标识与名字都是设置的键；设置的值不写进任何一列。
+
+## 没有记下的事件
+
+事件的追加失败，或写入请求回答了 2xx 却没有记录事件，都不改变这个请求的回答：server 记一行 Error 日志，并计入指标 `gpuworks_audit_dropped_total{reason}` 或 `gpuworks_audit_unreported_total`。两个计数器从进程启动时数起，每分钟采样一次，只在保留审计事件的构建里有数据。还不写审计事件的写入路由也计入后一个。
 
 ## 哈希与编码
 
