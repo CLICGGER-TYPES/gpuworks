@@ -12,14 +12,12 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
-
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/logredact"
+	"gpuworks.ai/gpuworks/internal/server/requestid"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
@@ -34,11 +32,6 @@ const statusClientClosed = 499
 // access logging emits an additional Warn record outside the Info bucket
 // (GWKS-927). Tests may shorten it.
 var slowHTTPRequestThreshold = rpccontext.AdmissionWaitBudget
-
-var accessLogSensitiveFields = map[string]struct{}{
-	"authorization": {}, "cookie": {}, "credentials": {}, "env": {},
-	"extra_args": {}, "docker_args": {}, "pre_start_script": {},
-}
 
 // accessLogHandler emits one completion record for ordinary requests. Long
 // lived SSE and WebSocket requests additionally get an opening record so an
@@ -59,7 +52,7 @@ func accessLogHandlerFor(log *slog.Logger, dataDir string, next http.Handler) ht
 func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		requestID := "r" + strconv.FormatUint(middleware.NextRequestID(), 10)
+		requestID := requestid.Next()
 		r.Header.Set("X-Request-ID", requestID)
 		w.Header().Set("X-Request-ID", requestID)
 		params := accessLogParams(r)
@@ -179,102 +172,12 @@ func accessLogParams(r *http.Request) string {
 	if json.Unmarshal(prefix, &value) != nil {
 		return ""
 	}
-	redactAccessLogValue(value)
+	logredact.JSON(value)
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return ""
 	}
 	return string(encoded)
-}
-
-func redactAccessLogValue(value any) {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, child := range typed {
-			switch text, isText := child.(string); {
-			case sensitiveAccessLogField(key):
-				typed[key] = "[REDACTED]"
-			case accessLogHeadersField(key):
-				typed[key] = redactAccessLogHeaders(child)
-			case isText:
-				typed[key] = redactAccessLogUserinfo(text)
-			default:
-				redactAccessLogValue(child)
-			}
-		}
-	case []any:
-		for i, child := range typed {
-			if text, ok := child.(string); ok {
-				typed[i] = redactAccessLogUserinfo(text)
-				continue
-			}
-			redactAccessLogValue(child)
-		}
-	}
-}
-
-// accessLogHeadersField names a set of HTTP headers the server is told to
-// send (the telemetry collector's): the names say what is configured, the
-// values are credentials more often than not.
-func accessLogHeadersField(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	return normalized == "headers" || strings.HasSuffix(normalized, "_headers")
-}
-
-// redactAccessLogHeaders keeps the header names and drops every value,
-// whether the headers are a list of {name, value} or a map of name to value.
-// Headers in any other shape are dropped whole: where the names end and the
-// values begin is not known.
-func redactAccessLogHeaders(headers any) any {
-	switch typed := headers.(type) {
-	case nil:
-		return nil
-	case map[string]any:
-		for name := range typed {
-			typed[name] = "[REDACTED]"
-		}
-		return typed
-	case []any:
-		for i, header := range typed {
-			entry, ok := header.(map[string]any)
-			if !ok {
-				typed[i] = "[REDACTED]"
-				continue
-			}
-			for key, value := range entry {
-				if strings.ToLower(key) != "name" && value != nil {
-					entry[key] = "[REDACTED]"
-				}
-			}
-		}
-		return typed
-	}
-	return "[REDACTED]"
-}
-
-// accessLogUserinfo is the user and password of a URL: what stands between
-// the scheme and the last @ before the path, query or fragment begins (a
-// password may itself hold an @).
-var accessLogUserinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s]*@`)
-
-func redactAccessLogUserinfo(text string) string {
-	return accessLogUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
-}
-
-func sensitiveAccessLogField(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	if _, ok := accessLogSensitiveFields[normalized]; ok {
-		return true
-	}
-	return strings.Contains(normalized, "password") ||
-		strings.Contains(normalized, "secret") ||
-		strings.Contains(normalized, "private_key") ||
-		// An SSH key given to install an agent is a private key under
-		// another name (ssh_key_pem).
-		strings.Contains(normalized, "ssh_key") ||
-		strings.Contains(normalized, "api_key") ||
-		strings.Contains(normalized, "credential") ||
-		normalized == "token" || strings.HasSuffix(normalized, "_token")
 }
 
 func isStreamingRequest(r *http.Request) bool {
