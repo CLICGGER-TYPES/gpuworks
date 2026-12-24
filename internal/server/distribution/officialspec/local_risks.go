@@ -189,6 +189,13 @@ func HostMountRisk(source, target string, readOnly bool) Exposure {
 	return newExposure("high", "host_mount", "container_overrides.extra_mounts", value)
 }
 
+// UnresolvedRisk is the risk of an argument or a variable, text, that refers to
+// a value the template's placement resolver takes from the cards, so that
+// nobody can say what a later instance starts with.
+func UnresolvedRisk(field, text string) Exposure {
+	return newExposure("high", "unresolved_variable", field, text)
+}
+
 // ModelMountRisk is the risk of weights mounted at target, false for none:
 // outside the model directories the files of an unknown publisher can stand in
 // for the engine's own. An empty target is the platform's own path.

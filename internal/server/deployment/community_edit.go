@@ -69,7 +69,9 @@ func (s *Service) forManagedEdit(ctx context.Context, tenantID store.TenantID, r
 // CheckManagedEdit refuses an edit of a managed deployment that the release's
 // signature or the risks confirmed at launch do not cover: next is stored
 // with the edit applied. An edit that leaves the launch as it is passes, so a
-// deployment of a revoked release can still be renamed or scaled down. The
+// deployment of a revoked release can still be renamed or scaled down. One
+// that only moves the deployment to other nodes or cards passes too: a launch
+// is judged with the variables of every placement (resolverVariables). The
 // preview applies the same check (checkPreviewedEdit).
 func (s *Service) CheckManagedEdit(ctx context.Context, caller Caller, stored, next *store.Deployment) error {
 	managed, err := s.d.Store.ManagedDeploymentsAcrossTenants([]*store.Deployment{stored})
@@ -138,91 +140,17 @@ func (s *Service) checkEditedLaunch(ctx context.Context, caller Caller, stored, 
 	if err != nil {
 		return err
 	}
-	placements, err := s.placementVariables(ctx, stored, snapshot)
-	if err != nil {
-		return err
-	}
+	variables := resolverVariables(snapshot.PlacementResolver(), nil,
+		templateTexts(snapshot.ExtraArgs, snapshot.Env, snapshot.Entrypoint, snapshot.PreStartArgv, snapshot.PreStartScript),
+		[]string{before.Overrides.CmdDisplay, after.Overrides.CmdDisplay})
 	// A stored launch that cannot be built any more has nothing to compare
 	// with: every high risk of the edited one then counts as added.
-	confirmed, _ := before.highRisks(snapshot, mountedBefore, placements)
-	wanted, err := after.highRisks(snapshot, mountedAfter, placements)
+	confirmed, _ := before.highRisks(snapshot, mountedBefore, variables)
+	wanted, err := after.highRisks(snapshot, mountedAfter, variables)
 	if err != nil {
 		return invalid(err)
 	}
 	return refuseAddedRisks(confirmed, wanted)
-}
-
-// placementVariables are the variables the template's placement resolver
-// states for the deployment, one set per placement: those its instances were
-// launched with, else the resolver's answer for the cards the deployment
-// names on the nodes it names. It has neither while it has no instance, being
-// stopped or not placed yet, and leaves the choice of a card to the scheduler;
-// the one set is then empty and the launch keeps the references
-// (judgedLaunch.unresolvedParts).
-func (s *Service) placementVariables(ctx context.Context, dep *store.Deployment, snapshot deploy.CatalogSelection) ([]map[string]any, error) {
-	none := []map[string]any{nil}
-	resolver := snapshot.PlacementResolver()
-	if resolver == "" {
-		return none, nil
-	}
-	var out []map[string]any
-	add := func(variables map[string]any) {
-		if len(variables) > 0 && !slices.ContainsFunc(out, func(known map[string]any) bool { return maps.Equal(known, variables) }) {
-			out = append(out, variables)
-		}
-	}
-	tenant := s.d.Store.InTenant(dep.TenantID)
-	instances, err := tenant.InstancesForDeploymentContext(ctx, dep.ID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	for i := range instances {
-		launched, err := instances[i].DesiredState()
-		if err != nil {
-			continue // an instance without a launch says nothing about it
-		}
-		for name, value := range launched.PlacementVariables {
-			if number, ok := value.(float64); ok {
-				// A resolver states integers; the stored JSON reads as floats.
-				launched.PlacementVariables[name] = int64(number)
-			}
-		}
-		add(launched.PlacementVariables)
-	}
-	if len(out) > 0 {
-		return out, nil
-	}
-	requirements, err := tenant.DeploymentRequirements(dep.ID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	for _, uuid := range planning.NamedNodes(requirements) {
-		node, err := s.d.Store.NodeWithGPUs(uuid)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, internal(err)
-		}
-		launch, _, _, err := planning.DeploymentLaunch(dep, requirements, node, nil, nil)
-		if err != nil {
-			return nil, internal(err)
-		}
-		if len(launch.Placement.GPUIndexes) == 0 {
-			continue
-		}
-		parallel, err := planning.DeploymentParallelism(dep, launch.Placement)
-		if err != nil {
-			return nil, internal(err)
-		}
-		if variables, err := planning.ResolveRankPlacement(ctx, node, launch.Placement, launch.Placement.GPUIndexes, parallel, resolver); err == nil {
-			add(variables)
-		}
-	}
-	if len(out) == 0 {
-		return none, nil
-	}
-	return out, nil
 }
 
 // verifyPinned checks the release a managed deployment runs again: its
@@ -295,17 +223,16 @@ func (l editedLaunch) equal(other editedLaunch) (bool, error) {
 	return bytes.Equal(a, b), err
 }
 
-// highRisks are the high risks of the launch on any of the placements, judged
-// as a create of it is (judgedLaunch).
-func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights, placements []map[string]any) (map[string]string, error) {
+// highRisks are the high risks of the launch with any of the sets of variables
+// (resolverVariables), judged as a create of it is (judgedLaunch).
+func (l editedLaunch) highRisks(snapshot deploy.CatalogSelection, mounted map[uint]ic.Weights, variables []map[string]any) (map[string]string, error) {
 	launch, err := l.judged(snapshot, mounted)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, variables := range placements {
-		launch.input.PlacementVariables = variables
-		parts, err := launch.highRiskParts()
+	for _, set := range variables {
+		_, parts, err := launch.with(set)
 		if err != nil {
 			return nil, err
 		}

@@ -141,7 +141,7 @@ func TestEditJudgesTheValuesOfTheResolver(t *testing.T) {
 		"remote code on one placement":     {editedLaunch{}, on, []map[string]any{trusted, foreign}, "spec.args"},
 		"argument again, trusted":          {replaced, on, []map[string]any{trusted}, ""},
 		"argument again, unknown":          {replaced, on, []map[string]any{foreign}, "spec.args"},
-		"argument again, no placement yet": {replaced, on, unplaced, "spec.args"},
+		"argument again, values not known": {replaced, on, unplaced, "spec.args"},
 	} {
 		err := refuseAddedRisks(parts(tc.before, tc.placements...), parts(tc.after, tc.placements...))
 		if refusedFields(err) != tc.want {

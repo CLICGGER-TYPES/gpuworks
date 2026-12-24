@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -152,19 +153,33 @@ func (r *evaluateState) judgedLaunches() ([]judgedLaunch, error) {
 }
 
 // deploymentRisks are the risks of the ranks' launches, not the UI's summary
-// or the import acknowledgements. Several ranks may have the same exposure.
+// or the import acknowledgements, and the high ones a further replica or an
+// instance placed again can have on other cards. Several ranks may have the
+// same exposure.
 func (r *evaluateState) deploymentRisks() ([]officialspec.Exposure, error) {
 	launches, err := r.judgedLaunches()
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
+	seen, parts := map[string]bool{}, map[string]string{}
 	risks := []officialspec.Exposure{}
+	for _, launch := range launches {
+		own, err := launch.highRiskParts()
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(parts, own)
+	}
 	for _, launch := range launches {
 		found, err := launch.risks()
 		if err != nil {
 			return nil, err
 		}
+		elsewhere, err := launch.placedElsewhere(parts)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, elsewhere...)
 		for _, risk := range found {
 			if !seen[risk.ID] {
 				risks = append(risks, risk)

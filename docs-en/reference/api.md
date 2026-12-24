@@ -1106,7 +1106,7 @@ Use a unique `Idempotency-Key` (1–128 visible ASCII characters excluding space
 
 Market releases and managed deployments share one set of rules. The import preview, the deployment evaluation, create, edit and the refresh of image sources all apply it. Except for engine arguments and environment variables, of which only known kinds are recognized, every setting that is not known to be harmless is a high risk, listed with what it holds, and has to be accepted. The risks a signature declares are listed as before; the table shows the settings the server judges, some of which the signed rules list too.
 
-A deployment is judged by what it really starts: the command, the entrypoint, the pre-start command and the environment variables are judged and shown after the variables of the template's placement resolver are filled in. Preparation scripts and variables the platform adds itself do not count. Values the platform fills in, such as ports, node addresses, the model path and the served model name, are shown as variable names like `${GPUWORKS_API_PORT}`.
+A deployment is judged by what it really starts: the command, the entrypoint, the pre-start command and the environment variables are judged and shown after the variables of the template's placement resolver are filled in. A replica added later, or an instance that is scheduled again, may run on other cards, so a create also judges the values the resolver can give the variables for any cards: a high risk that only appears with another value is listed too and has to be accepted with the rest. A number is judged with the value of the preview only. A value taken from the name or vendor of the cards, or cut out of a text by the resolver, cannot be known in advance: the arguments and environment variables that refer to it are listed as the high risk `unresolved_variable`. When the text values of one template make more than 64 combinations, they count as not known either. The import preview judges the template as written and fills in no variables. Preparation scripts and variables the platform adds itself do not count. Values the platform fills in, such as ports, node addresses, the model path and the served model name, are shown as variable names like `${GPUWORKS_API_PORT}`.
 
 | Setting | High risk `code` | Not a high risk |
 |---|---|---|
@@ -1126,9 +1126,9 @@ Only a model from Hugging Face or ModelScope says who published it; any other mo
 
 Engine arguments and environment variables have no list of what is harmless: only the kinds in the table are recognized. The rules for engine arguments cover remote code and the repositories it is loaded from, plugin files, and the options the signed rules list, in abbreviated, dotted and JSON spellings too. They do not recognize an argument that makes the engine load code or read files in another way, nor what a custom entrypoint does with the arguments it receives.
 
-An edit compares the launch before and after by the same rules, and is refused only for high-risk content that is new or wider. Both launches get the variables the placement resolver states for the deployment's current placement: those of its existing instances or, without an instance, computed again for the nodes and cards the deployment names. So dropping a harmless override and returning to the template's value can be saved directly.
+An edit compares the launch before and after by the same rules, and is refused only for high-risk content that is new or wider. Both launches are judged, as at create, with the values the placement resolver can give its variables for any cards, whether or not the deployment has instances and wherever they are. So dropping a harmless override and returning to the template's value can be saved directly, and changing only the nodes, the cards or the number of replicas brings no new high-risk content.
 
-While the deployment has no instance (it is stopped or not placed yet) and names no node and cards, the resolver's variables have no value. Each template argument and environment variable that refers to one then counts as high-risk content: bringing back one that the deployment had removed or replaced is refused. The reference may also stand for a repository or for the option that allows remote code, so while the template's arguments hold one, turning remote code on or adding a repository that is not trusted is refused too. Edit the deployment once it has an instance, or deploy the template again.
+When the value of a resolver's variable cannot be known in advance, each template argument and environment variable that refers to it counts as high-risk content: bringing back one that the deployment had removed or replaced is refused. The reference may also stand for a repository or for the option that allows remote code, so while the template's arguments hold one, turning remote code on or adding a repository that is not trusted is refused too. Deploy the template again in that case.
 
 When the previous launch can no longer be built into a start command, there is no confirmed content to compare with, and all high-risk content of the edited launch counts as new.
 
@@ -3617,7 +3617,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 6738a82c0f3a37079b24d072debf0caa8f3d1ff8ac818848dfe0d5d13c5d7375 ### Offline Preview of Signed Marketplace Templates -->
 
-<!-- translation-source-sha256: 80d477e9f504f126b1c93f4f5de168841878e38ae6d295b992af557430f3c212 ### Risk Rules of Templates and Managed Deployments -->
+<!-- translation-source-sha256: 12db3f7d44fddca85c4f28ebcb981e2f7a203a38770d640967944a29446aa7b1 ### Risk Rules of Templates and Managed Deployments -->
 
 <!-- translation-source-sha256: 4b7e28c06adfbce76189556587fc94653baf4749acae30f34cec3772bf431f37 ### Pre-Import Checks -->
 

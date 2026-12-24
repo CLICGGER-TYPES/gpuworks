@@ -63,23 +63,28 @@ func (l judgedLaunch) highRiskParts() (map[string]string, error) {
 	return out, nil
 }
 
-// unresolvedParts are the parts of a launch whose template has variables
-// nobody can fill in yet: only its placement resolver knows their values, and
-// the deployment has no placement to ask it about (Service.placementVariables).
-// Each argument and variable that holds such a reference is a part. Since the
+// unresolvedParts are the parts of a launch whose template has variables with
+// values nobody can state: those the resolver takes from the cards
+// (resolverVariables), or all of them where there is no resolver to read. Each
+// argument and variable that holds such a reference is a part. Since the
 // reference may also stand for a repository or for the option that allows
 // remote code, the arguments are judged as if it did.
 func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
 	params := l.input.Params
 	names := placement.References(slices.Concat(params.TemplateArgs, slices.Collect(maps.Values(params.TemplateEnv)), l.input.Entrypoint)...)
+	platform := func(name string) bool {
+		// A resolver may state the counts in place of the platform. With one,
+		// only a count it states from the cards is left as a reference.
+		return placement.LaunchOwned(name) || l.input.PlacementVariables == nil && placement.PlatformVariable(name)
+	}
 	open := func(text string) bool {
 		return slices.ContainsFunc(placement.References(text), func(name string) bool {
 			// A bare name in a script the template does not use is the shell's.
-			return !placement.PlatformVariable(name) && (strings.HasPrefix(name, placement.VariablePrefix) || slices.Contains(names, name))
+			return !platform(name) && (strings.HasPrefix(name, placement.VariablePrefix) || slices.Contains(names, name))
 		})
 	}
 	out := map[string]string{}
-	add := func(field, text string) { out["unresolved|"+field+"|"+text] = field }
+	add := func(field, text string) { out[unresolvedPart(field, text)] = field }
 	for key, value := range spec.Env {
 		if open(value) {
 			add("spec.env", key+"="+value)
@@ -119,6 +124,8 @@ func (l judgedLaunch) unresolvedParts(spec ic.InferenceSpec) map[string]string {
 	}
 	return out
 }
+
+func unresolvedPart(field, text string) string { return "unresolved|" + field + "|" + text }
 
 // modelMountRisks are the risks of where the deployment itself mounts weights:
 // its own model at another path, and further registered models.
