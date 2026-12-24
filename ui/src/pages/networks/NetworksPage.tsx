@@ -48,14 +48,21 @@ export default function NetworksPage() {
   const { t } = useTranslation("networks");
   const GuideIcon = useIcon("doc-introduction");
   const detail = useDetailParam("network");
+  const detailID = numericDetailID(detail.id);
+  const [managementRevision, setManagementRevision] = useState(0);
   // The list changes when a network or a node it resolves against does, so
   // it reads again on those events instead of on a timer. A node's routine
   // status report, which every agent sends once a minute, is left out: the
   // list would otherwise be read again every few seconds on a large fleet.
   const { data, refetch, refresh, loading, error, updatedAt } = usePolling<NetworkList>(api.networks, 0);
-  useEvents("network", refresh);
+  const refreshOnChange = () => {
+    void refresh();
+    // A node switch can change without changing the union in the list.
+    if (detailID === 0) setManagementRevision(previous => previous + 1);
+  };
+  useEvents("network", refreshOnChange);
   useEventPayload("node", (event) => {
-    if (event.reason !== NODE_STATUS_REPORT) void refresh();
+    if (event.reason !== NODE_STATUS_REPORT) refreshOnChange();
   });
   const [editing, setEditing] = useState<Network | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -72,7 +79,7 @@ export default function NetworksPage() {
 
   const columns: ResourceColumn<Network>[] = [
     { key: "name", role: "name", title: t("table.name"), width: 220, sortValue: (n) => networkName(t, n), render: (_, n) => <Link to={networkDetailPath(n.id)}>{networkName(t, n)}</Link> },
-    { key: "roles", title: t("table.roles"), width: 200, render: (_, n) => <RoleTags roles={n.roles} /> },
+    { key: "roles", title: t("table.roles"), width: 200, render: (_, n) => <RoleTags roles={n.carried_roles ?? n.roles} /> },
     {
       key: "type",
       title: t("table.type"),
@@ -166,7 +173,8 @@ export default function NetworksPage() {
         }}
       />
       <NetworkDetailDrawer
-        id={numericDetailID(detail.id)}
+        id={detailID}
+        managementRevision={managementRevision}
         tab={detail.tab}
         onTab={detail.setTab}
         onClose={() => detail.open(null)}

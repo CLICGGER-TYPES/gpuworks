@@ -177,6 +177,25 @@ for (const language of ["en", "zh"]) {
     assert.doesNotMatch(text, /\{\{/);
   });
 
+  test(`a missing Hygon driver library renders its localized title in ${language}`, async () => {
+    const t = await translator(language);
+    const errLine = "ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory";
+    const text = runtimeFailureText(t, {
+      code: "CONTAINER_EXITED",
+      params: {
+        exit_code: 1,
+        evidence: [errLine],
+        causes: [{ code: "HYGON_DRIVER_LIB_MISSING", params: { evidence: [errLine] }, message: "hygon driver lib missing" }],
+      },
+      message: `container exited (code 1): ${errLine}`,
+    });
+    assert.match(text, language === "en"
+      ? /Output shows: Node Hygon driver too old or missing a required library\./
+      : /输出显示：节点海光驱动过旧或缺少镜像所需驱动库。/);
+    assert.ok(text.includes(errLine), text);
+    assert.doesNotMatch(text, /\{\{|HYGON_DRIVER_LIB_MISSING|hygon driver lib missing/);
+  });
+
   test(`a refused argument names the template's image when the server sent it, in ${language}`, async () => {
     const t = await translator(language);
     const failure = (params: Record<string, unknown>) => runtimeFailureText(t, {

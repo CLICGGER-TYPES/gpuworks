@@ -36,7 +36,8 @@ const routeAnswerFields = 10
 // pathParamValues fill a route's parameters with values no row has, so a
 // request reaches the handler and changes nothing that the next one reads.
 var pathParamValues = map[string]string{
-	"{id}": "999999", "{uuid}": "no-such-uuid", "{prefix}": "gw-nosuchkey", "{name}": "no-such-class",
+	"{plan_id}": "no-such-plan",
+	"{id}":      "999999", "{uuid}": "no-such-uuid", "{prefix}": "gw-nosuchkey", "{name}": "no-such-class",
 	"{key}": "no-such-key", "{digest}": "no-such-digest", "{kind}": "input", "{seq}": "1",
 	"{sid}": "999999", "{storage_id}": "999999", "{externalID}": "no-such-instance",
 	"{attachmentID}": "999999", "{identityID}": "999999", "{oid}": "999999", "{method}": "no-such-method",

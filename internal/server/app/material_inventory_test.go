@@ -85,6 +85,9 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	write("ssh-hostkeys.json", "trusted host bytes")
 	write("dl/gpuworks-agent-linux-amd64", "operator override bytes")
 	write("batch-files/file-inventory", "batch bytes")
+	original := materialTestDigest([]byte("signed original"))
+	write("catalog-packages/received/"+original, "signed original")
+	installMarketRelease(t, st, "P1", "sha256:"+original)
 	cache, err := packages.New(filepath.Join(root, "catalog-packages"))
 	if err != nil {
 		t.Fatal(err)

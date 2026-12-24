@@ -51,6 +51,9 @@ read GET /api/v1/benchmarks/{id}/curve
 read GET /api/v1/benchmarks/{id}/points/{seq}/detail
 read GET /api/v1/benchmarks/{id}/points/{seq}/timeline
 read GET /api/v1/benchmarks/{id}/report
+read GET /api/v1/community/copies
+read GET /api/v1/community/plans
+read GET /api/v1/community/plans/{plan_id}
 read GET /api/v1/dashboard/attention
 read GET /api/v1/dashboard/summary
 read GET /api/v1/data-retention
@@ -164,6 +167,7 @@ read GET /api/v1/scheduling/yield-policies
 read GET /api/v1/security/settings
 read GET /api/v1/server/listen
 read GET /api/v1/server/outbound-policy
+read GET /api/v1/server/template-repository
 read GET /api/v1/settings
 read GET /api/v1/slurm/clusters
 read GET /api/v1/slurm/defaults

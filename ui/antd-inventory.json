@@ -17,7 +17,7 @@
     "Dropdown": 8,
     "Empty": 21,
     "Flex": 7,
-    "Form": 403,
+    "Form": 401,
     "Input": 120,
     "InputNumber": 53,
     "List": 2,
@@ -53,7 +53,6 @@
   "files": {
     "ui/src/assistant/AssistantPanel.tsx": {"components":{"Alert":4,"Button":8,"Drawer":1,"Empty":1,"Input":1,"Space":12,"Spin":2,"Tag":1,"Tooltip":1,"Typography":12},"icons":5,"imports":["Alert","Button","Drawer","Empty","Input","Space","Spin","Tag","Tooltip","Typography"],"sites":43,"types":[]},
     "ui/src/components/AcceleratorChoice.tsx": {"components":{},"icons":2,"imports":[],"sites":0,"types":[]},
-    "ui/src/components/CopyButton.tsx": {"components":{},"icons":2,"imports":[],"sites":0,"types":[]},
     "ui/src/components/GPUHealth.tsx": {"components":{"Button":2,"Popover":1,"Space":3,"Tag":3,"Tooltip":1,"Typography":11},"icons":1,"imports":["Button","Popover","Space","Tag","Tooltip","Typography"],"sites":21,"types":[]},
     "ui/src/components/KVDiskKernelWarning.tsx": {"components":{"Tooltip":1},"icons":1,"imports":["Tooltip"],"sites":1,"types":[]},
     "ui/src/components/NodeConnectionBadge.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]},
@@ -160,7 +159,7 @@
     "ui/src/pages/deploy/DeployNodeAcquisition.tsx": {"components":{"Table":0,"Tag":5,"Typography":6},"icons":0,"imports":["Table","Tag","Typography"],"sites":11,"types":[]},
     "ui/src/pages/deploy/DeployNodeRefusals.tsx": {"components":{"Alert":1,"Collapse":1,"Typography":1},"icons":0,"imports":["Alert","Collapse","Typography"],"sites":3,"types":[]},
     "ui/src/pages/deploy/DeployNodeSection.tsx": {"components":{"Alert":1,"Collapse":1,"Form":13,"Input":1,"InputNumber":1,"Radio":3,"Segmented":1,"Space":2,"Tag":2,"Typography":4},"icons":0,"imports":["Alert","Collapse","Form","Input","InputNumber","Radio","Segmented","Space","Tag","Typography"],"sites":29,"types":[]},
-    "ui/src/pages/deploy/DeployParallelFields.tsx": {"components":{"Form":4,"InputNumber":2,"Typography":1},"icons":0,"imports":["Form","InputNumber","Typography"],"sites":7,"types":[]},
+    "ui/src/pages/deploy/DeployParallelFields.tsx": {"components":{"Form":2,"InputNumber":2,"Typography":1},"icons":0,"imports":["Form","InputNumber","Typography"],"sites":5,"types":[]},
     "ui/src/pages/deploy/DeployParamField.tsx": {"components":{"AutoComplete":1,"Form":4,"Input":2,"InputNumber":1,"Segmented":1,"Select":3,"Slider":1,"Space":2,"Switch":1,"Typography":2},"icons":0,"imports":["AutoComplete","Form","Input","InputNumber","Segmented","Select","Slider","Space","Switch","Typography"],"sites":18,"types":["Rule"]},
     "ui/src/pages/deploy/DeployPdSection.tsx": {"components":{"Alert":3,"Button":1,"Col":3,"Form":13,"Input":1,"InputNumber":2,"Row":2,"Select":3,"Space":4,"Tag":1,"Typography":6},"icons":1,"imports":["Alert","Button","Col","Form","Input","InputNumber","Row","Select","Space","Tag","Typography"],"sites":39,"types":[]},
     "ui/src/pages/deploy/DeployPerformanceStep.tsx": {"components":{"Alert":1,"Col":4,"Collapse":1,"Divider":2,"Form":4,"Row":4,"Space":2,"Switch":2,"Typography":7},"icons":0,"imports":["Alert","Col","Collapse","Divider","Form","Row","Space","Switch","Typography"],"sites":27,"types":[]},
@@ -348,5 +347,5 @@
     "ui/src/ui-kit/Spinner.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]},
     "ui/src/ui-kit/feedback/index.tsx": {"components":{},"icons":1,"imports":[],"sites":0,"types":[]}
   },
-  "summary": {"antRules":176,"antdFiles":267,"cssFilesWithAntRules":12,"iconFiles":86,"iconImports":204,"sites":3762}
+  "summary": {"antRules":176,"antdFiles":267,"cssFilesWithAntRules":12,"iconFiles":85,"iconImports":202,"sites":3760}
 }

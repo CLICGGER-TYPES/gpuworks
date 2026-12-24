@@ -30,6 +30,9 @@ func main() {
 	if err := inferencecatalog.ValidateWrittenDockerArgs(pkg.Catalog); err != nil {
 		log.Fatal(err)
 	}
+	if err := inferencecatalog.CheckUnmanagedPackage(fsys); err != nil {
+		log.Fatal(err)
+	}
 	file, err := os.Create(*output)
 	if err != nil {
 		log.Fatal(err)

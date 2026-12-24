@@ -50,7 +50,8 @@ func TestOversizedCatalogPackageIsRejectedBeforePersistence(t *testing.T) {
 			status: http.StatusBadRequest,
 			call: func(h *apiHandlers, archive []byte) (int, string) {
 				recorder := httptest.NewRecorder()
-				h.applyOfficialInferenceCatalog(recorder, archive)
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/inference-templates/official", nil)
+				h.applyOfficialInferenceCatalog(recorder, req, archive)
 				return recorder.Code, recorder.Body.String()
 			},
 		},

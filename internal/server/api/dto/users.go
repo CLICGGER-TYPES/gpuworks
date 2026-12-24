@@ -48,13 +48,15 @@ type DisplayNameRequest struct {
 // may set its own display name now: a login session of an account linked to
 // no external identity (ADR 0135 decision 3).
 type Me struct {
-	ID                uint           `json:"id"`
-	Username          string         `json:"username"`
-	DisplayName       string         `json:"display_name"`
-	Role              string         `json:"role"`
-	LocalAdmin        bool           `json:"local_admin"`
-	CanSetDisplayName bool           `json:"can_set_display_name"`
-	PasswordPolicy    PasswordPolicy `json:"password_policy"`
+	TemplateMarketLocal  bool           `json:"template_market_local,omitempty"`
+	TemplateMarketOnline bool           `json:"template_market_online,omitempty"`
+	ID                   uint           `json:"id"`
+	Username             string         `json:"username"`
+	DisplayName          string         `json:"display_name"`
+	Role                 string         `json:"role"`
+	LocalAdmin           bool           `json:"local_admin"`
+	CanSetDisplayName    bool           `json:"can_set_display_name"`
+	PasswordPolicy       PasswordPolicy `json:"password_policy"`
 	// MFAMethods are the methods of the caller's second factors (ADR 0143);
 	// empty for none, and for a platform token.
 	MFAMethods []string `json:"mfa_methods"`

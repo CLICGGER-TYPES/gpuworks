@@ -70,14 +70,20 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 		}
 		return false
 	}
-	if r.storedMultiEdit != nil {
-		r.model, err = r.s.d.Store.GetModel(r.storedMultiEdit.ModelID)
+	if r.storedRecipe != nil {
+		r.model, err = r.s.d.Store.GetModel(r.storedRecipe.ModelID)
+		if r.selection.Spec == nil {
+			applyCurrentModelAPIContract(&r.selection, r.model)
+		}
 	} else {
 		r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
 	}
 	if r.errs.add("model_id", err) {
 		r.writeFieldErrors()
 		return false
+	}
+	if r.editing && r.selection.Spec == nil {
+		r.preflightSelection.APIContract = r.selection.APIContract
 	}
 	r.s.noteHealthCheckableOf(&r.resp, &r.selection, r.model)
 	// A quick registration may not have metadata yet. Keep evaluation and
@@ -120,6 +126,9 @@ func (r *evaluateState) materializeLaunch() bool {
 		return false
 	}
 	r.quick = r.launch.Quick
+	r.resp.Warnings = append(r.resp.Warnings, r.launch.TaskWarnings...)
+	// Only user tokens round-trip through the editor.
+	formArgs := r.launch.UserResidual[:len(r.launch.UserResidual)-len(r.launch.GeneratedTaskArgs)]
 	// Materialization parsed this text already. Compare the original user
 	// tokens before any flags moved into fields or were derived for a task.
 	submittedExtra, _ := deploy.ParseArgsText(r.req.ExtraArgs)
@@ -128,7 +137,7 @@ func (r *evaluateState) materializeLaunch() bool {
 		storedArgs = &r.base.Args
 	}
 	if command, err := effectiveRequestCommand(r.req, r.selection); err == nil && command.InterpretEngineDialect && !sameStoredExtraArgs(r.eng.Name(), submittedExtra, storedArgs) {
-		r.resp.Warnings = append(r.resp.Warnings, deploy.ExtraArgsEngineWarnings(r.eng.Name(), r.launch.UserResidual)...)
+		r.resp.Warnings = append(r.resp.Warnings, deploy.ExtraArgsEngineWarnings(r.eng.Name(), formArgs)...)
 	}
 	pd, pdErr := placementPD(r.req)
 	if pdErr != nil {
@@ -143,17 +152,6 @@ func (r *evaluateState) materializeLaunch() bool {
 		return false
 	}
 	r.resp.EffectiveParams = launchConfigMap(r.quick)
-	// A raw model's launch includes task defaults for the current image.
-	// The create form resubmits this field across image changes, so echo
-	// only the submitted arguments left after lifting dictionary flags.
-	formArgs := r.launch.UserResidual
-	if !r.editing && r.selection.Spec == nil && len(formArgs) > 0 {
-		_, formArgs, err = deploy.ReverseArgs(r.eng.Name(), submittedExtra)
-		if r.errs.add(fieldExtraArgs, err) {
-			r.writeFieldErrors()
-			return false
-		}
-	}
 	formValues := launchConfigMap(r.quick)
 	formValues["extra_args"] = deploy.FormatArgsText(formArgs)
 	r.resp.FormValues = formValues

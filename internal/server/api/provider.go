@@ -384,6 +384,7 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	// The telemetry export setting holds encrypted header values; it is read
 	// through its own route only.
 	delete(out, store.SettingTelemetryExport.String())
+	delete(out, store.SettingTemplateRepository.String())
 	// Branding carries an inline logo; it is read through /branding only.
 	delete(out, store.SettingBranding.String())
 	// Data retention has its bounds and status beside it on its own route.
@@ -413,6 +414,10 @@ var serverFileSettingRoutes = map[store.SettingKey]string{
 
 func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	key := chi.URLParam(r, "key")
+	if key == store.SettingTemplateRepository.String() {
+		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "use the template repository settings endpoint", map[string]any{"setting": key, "route": "/api/v1/server/template-repository"})
+		return
+	}
 	if store.IsInternalSchedulingSetting(store.SettingKey(key)) {
 		writeErr(w, http.StatusForbidden, store.ErrInternalSchedulingSetting)
 		return

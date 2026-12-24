@@ -13,8 +13,11 @@ import (
 //
 // Ownership: platform.
 type InferenceModel struct {
-	ID              uint   `gorm:"primaryKey"`
-	ModelID         string `gorm:"size:255;not null;uniqueIndex"`
+	ID      uint   `gorm:"primaryKey"`
+	ModelID string `gorm:"size:255;not null;uniqueIndex"`
+	// CloneModelKey keeps the original catalog key across native clones and
+	// YAML edits. Private market copies resolve it from PrivateOrigin instead.
+	CloneModelKey   string `gorm:"size:255;index" json:"-"`
 	Source          string `gorm:"size:16;not null;index"` // owner of canonical model metadata/readme
 	DisplayTitle    string `gorm:"size:255"`
 	ParameterCount  string `gorm:"size:64"`
@@ -55,7 +58,7 @@ type InferenceSpecRow struct {
 
 	ID                 uint   `gorm:"primaryKey"`
 	ModelID            uint   `gorm:"not null;index;uniqueIndex:idx_inference_spec_identity,priority:1"`
-	Source             string `gorm:"size:16;not null;default:upstream;index;uniqueIndex:idx_inference_spec_identity,priority:2"` // upstream | user; part of spec identity
+	Source             string `gorm:"size:16;not null;default:upstream;index;uniqueIndex:idx_inference_spec_identity,priority:2"` // upstream | user | community; part of spec identity
 	Name               string `gorm:"size:160;not null;uniqueIndex:idx_inference_spec_identity,priority:3"`
 	PackageDigest      string `gorm:"size:64;index"`
 	DisplayNameZHCN    string `gorm:"column:display_name_zh_cn;size:192"`

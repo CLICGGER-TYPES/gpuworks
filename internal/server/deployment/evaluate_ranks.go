@@ -129,6 +129,16 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			out.fieldErrors(resp, env.errs)
 			return false
 		}
+		if s.review != nil {
+			ready, err := s.communityRank(env, rank, rankImage, plan.Output.Result)
+			if err != nil {
+				env.errs.add("", err)
+				out.fieldErrors(resp, env.errs)
+				return false
+			}
+			out.ranks = append(out.ranks, ready)
+			out.launches = append(out.launches, plan.LaunchInput)
+		}
 		res := plan.Resolved
 		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
 		draftInputs = append(draftInputs, plan.LaunchInput)

@@ -70,9 +70,15 @@ func TestEveryMaterialClassHasItsPaths(t *testing.T) {
 		ClassMasterSecret, ClassMemberIdentity, ClassCatalogPackage, ClassRuntimeAsset,
 		ClassOfflineImage, ClassBenchmarkInput, ClassBenchmarkDetail,
 		ClassModelLogo, ClassSSHHostKeys, ClassAgentOverride, ClassBatchFile,
+		ClassCatalogOriginal,
 	}
 	if got := MaterialClasses(); !slices.Equal(got, want) {
-		t.Fatalf("material classes = %v, want %v in this order: the manifest lists them and a receiver compares the list element by element, so a new class is appended", got, want)
+		t.Fatalf("material classes = %v, want %v in this order: a new class is appended", got, want)
+	}
+	// A receiver compares the list in a manifest element by element. Members
+	// of different builds refuse each other when it changes.
+	if got := ManifestClasses(); !slices.Equal(got, want[:11]) {
+		t.Fatalf("manifest classes = %v, want %v whatever data classes are added", got, want[:11])
 	}
 	for _, class := range MaterialClasses() {
 		if len(ClassPaths(class)) == 0 {
@@ -219,6 +225,9 @@ func TestConsumerPathIsEachClassRule(t *testing.T) {
 		{ClassBatchFile, "batch-files/file-1", true},
 		{ClassBatchFile, "batch-files/sub/file-1", false},
 		{ClassBatchFile, "batch-files", false},
+		{ClassCatalogOriginal, "catalog-packages/received/" + digest, true},
+		{ClassCatalogOriginal, "catalog-packages/received/a/" + digest, false},
+		{ClassCatalogOriginal, "catalog-packages/" + digest + "/package.yaml", false},
 		{"", "material-replicas/aa/" + digest, false},
 		{Class("plugin-package"), "plugins/acme", false},
 		{ClassModelLogo, "../model-logos/x", false},
@@ -246,6 +255,7 @@ func TestEveryClassSaysHowAReceiverTreatsIt(t *testing.T) {
 	for class, want := range map[Class]string{
 		ClassCatalogPackage: "catalog-packages", ClassOfflineImage: "images", ClassBenchmarkDetail: "benchmark-artifacts",
 		ClassModelLogo: "model-logos", ClassAgentOverride: "dl", ClassBatchFile: "batch-files",
+		ClassCatalogOriginal: "catalog-packages/received",
 	} {
 		if got, ok := ClassDir(class); !ok || got != want {
 			t.Errorf("ClassDir(%s) = %q, %v; want %q", class, got, ok, want)
@@ -267,7 +277,7 @@ func TestEveryClassDeclaresItsTier(t *testing.T) {
 		ClassSSHHostKeys: TierTrustRoot, ClassAgentOverride: TierTrustRoot,
 		ClassCatalogPackage: TierData, ClassRuntimeAsset: TierData, ClassOfflineImage: TierData,
 		ClassBenchmarkInput: TierData, ClassBenchmarkDetail: TierData, ClassModelLogo: TierData,
-		ClassBatchFile: TierData,
+		ClassBatchFile: TierData, ClassCatalogOriginal: TierData,
 	}
 	for _, class := range MaterialClasses() {
 		tier, ok := TierOf(class)

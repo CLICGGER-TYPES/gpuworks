@@ -278,3 +278,60 @@ func TestCatalogTemplateUnreadableSnapshotDoesNotStartExport(t *testing.T) {
 		t.Fatalf("invalid selection: response %d, calls %d", code, len(exporter.calls))
 	}
 }
+
+// A deployment whose template is gone, or is another account's private copy,
+// is still there: the export answers, with the exporter's own refusal or as a
+// preview nobody may save.
+func TestCatalogTemplateExportWithoutReadableProvenance(t *testing.T) {
+	exporter := &fakeCatalogTemplates{err: messages.NewProductError(messages.ErrorTemplateExportUnavailable, "the source template is gone", map[string]any{"reason": "template_missing"})}
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	signer, admin := roleTestToken(t, st, "admin")
+	rel, _, err := st.StoreCommunitySpec(store.VerifiedCommunitySpec{
+		HubID: "hub", PlanID: "P1", ReleaseID: "R1", Version: "1", PublisherID: "author", PublisherKind: "individual",
+		ManifestSHA: "manifest", ReceivedFileSHA: "file", Manifest: []byte("signed"),
+		Model: store.InferenceModel{ModelID: "org/market", Source: "user", Specs: []store.InferenceSpecRow{{Name: "plan", Source: "user", Engine: "vllm", Quantization: "bf16", Image: "vllm:1", WeightSources: "[]", GPUs: "{}"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ImportUserInferenceCatalog([]store.InferenceModel{{ModelID: "org/private", Specs: []store.InferenceSpecRow{{Name: "mine", Engine: "vllm", Quantization: "bf16", Image: "vllm:1", WeightSources: "[]", GPUs: "{}"}}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	private, err := st.InferenceModelByModelID("org/private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Account 9999 is not the caller.
+	if err := st.DB().Create(&store.PrivateOrigin{TenantID: store.DefaultTenantID, OwnerAccountID: 9999, PrivateID: private.Specs[0].ID, LocalReleaseID: rel.ID, ConfigSHA: "sha"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, dep := range []*store.Deployment{
+		{ID: 7, Name: "gone", ServedName: "gone", TemplateID: 4242, TemplateSpecSource: "user", TemplateSpecName: "gone"},
+		{ID: 8, Name: "theirs", ServedName: "theirs", TemplateID: private.ID, TemplateSpecSource: "user", TemplateSpecName: "mine"},
+	} {
+		if _, err := createDeployment(st, dep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := Router(Deps{Store: st, AuthSigner: signer, CatalogTemplates: exporter})
+	code, body := callRouter(t, router, admin, http.MethodPost, "/api/v1/deployments/7/catalog-template", "")
+	if code != http.StatusConflict || !strings.Contains(body, "template_missing") {
+		t.Fatalf("template gone = %d %s, want 409 template_missing", code, body)
+	}
+	exporter.err, exporter.out = nil, dto.CatalogTemplateExport{ModelID: "org/private", YAML: "models: []\n", Verified: true, Saveable: true, SaveDigest: "digest"}
+	code, body = callRouter(t, router, admin, http.MethodPost, "/api/v1/deployments/8/catalog-template", "")
+	var out dto.CatalogTemplateExport
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusOK || !out.Managed || out.Saveable || out.SaveToken != "" || out.YAML == "" {
+		t.Fatalf("another account's copy = %d %s, want a read-only preview", code, body)
+	}
+	if code, _ := callRouter(t, router, admin, http.MethodPost, "/api/v1/deployments/99/catalog-template", ""); code != http.StatusNotFound {
+		t.Fatalf("missing deployment = %d, want 404", code)
+	}
+}

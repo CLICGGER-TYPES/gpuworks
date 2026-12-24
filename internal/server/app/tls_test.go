@@ -54,6 +54,49 @@ func tlsTestFiles(t *testing.T) (string, string, *x509.CertPool) {
 	return certPath, keyPath, pool
 }
 
+func TestNativeTLSHTTP2AfterMaintenanceStarts(t *testing.T) {
+	cert, key, roots := tlsTestFiles(t)
+	cfg := Config{Listen: serverconfig.Listen{Console: []string{"127.0.0.2:8800"}}, TLSCertFile: cert, TLSKeyFile: key}
+	tlsConfig, err := cfg.listenerTLS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{TLSConfig: tlsConfig, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	t.Cleanup(func() { _ = srv.Close() })
+	listen := func() net.Listener {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
+	tr := &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "127.0.0.2", MinVersion: tls.VersionTLS12}}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	check := func(url string, major int) {
+		t.Helper()
+		resp, err := client.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.ProtoMajor != major || resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("unexpected response: %s %d", resp.Proto, resp.StatusCode)
+		}
+	}
+	// Exercise the startup order where plain Serve initializes protocol
+	// handling before ServeTLS shares the same HTTP server.
+	local := listen()
+	go func() { _ = srv.Serve(local) }()
+	check("http://"+local.Addr().String(), 1)
+	public := listen()
+	go func() { _ = srv.ServeTLS(public, "", "") }()
+	check("https://"+public.Addr().String(), 2)
+}
+
 func TestNativeTLSProtectsPublicListenersAndPreservesLocalMaintenance(t *testing.T) {
 	cert, key, roots := tlsTestFiles(t)
 	port := freePortFor(t, "127.0.0.2")

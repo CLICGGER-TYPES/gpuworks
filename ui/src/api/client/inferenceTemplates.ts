@@ -45,6 +45,8 @@ export const inferenceTemplatesApi = {
     getJSON<InferenceTemplatePage>(`/api/v1/inference-templates?${listQueryString(query)}`),
   inferenceTemplateIndex: (scope?: { vendor: string; node_uuid?: string }) =>
     getJSON<InferenceTemplateIndex>(`/api/v1/inference-templates/index${scope ? `?${new URLSearchParams({ compatibility: "detected", vendor: scope.vendor, ...(scope.node_uuid ? { node_uuid: scope.node_uuid } : {}) })}` : ""}`),
+  relatedInferenceTemplates: (modelID: string, signal?: AbortSignal) =>
+    getJSON<InferenceTemplateIndex>(`/api/v1/inference-templates/index?${new URLSearchParams({ related_to: modelID })}`, signal),
   inferenceTemplateOrganizations: (query = "") =>
     getJSON<InferenceTemplateOrganizations>(
       `/api/v1/inference-templates/organizations${query}`,
@@ -55,10 +57,12 @@ export const inferenceTemplatesApi = {
     ),
   // The flat YAML the template editor shows. The server writes it from the
   // types the import endpoint reads, so saving it unchanged is lossless;
-  // specSource keeps only the specs of that source.
-  inferenceTemplateYAML: (modelID: string, specSource?: string) =>
+  // Only the preview selects one spec. Editing still reads the whole source.
+  inferenceTemplateYAML: (modelID: string, specSource?: string, specName?: string) =>
     getText(
-      `/api/v1/inference-templates/yaml?${new URLSearchParams({ model_id: modelID, ...(specSource ? { spec_source: specSource } : {}) })}`,
+      `/api/v1/inference-templates/yaml?${new URLSearchParams({
+        model_id: modelID, ...(specSource ? { spec_source: specSource } : {}), ...(specName ? { spec_name: specName } : {}),
+      })}`,
     ),
   inferenceTemplateChips: () =>
     getJSON<List<InferenceTemplateChip>>("/api/v1/inference-templates/chips"),
@@ -100,6 +104,8 @@ export const inferenceTemplatesApi = {
   // An official catalog package uploaded for a server that cannot reach the channel.
   uploadOfficialInferenceCatalog: (file: File) =>
     sendFile<OfficialInferenceCatalogResult>("/api/v1/inference-templates/official", file),
+  saveDeploymentCopy: (id: number, file: File, saveToken: string) =>
+    sendFile<InferenceTemplateImportResult>("/api/v1/inference-templates/import?from_deployment=" + id, file, saveToken),
   importInferenceTemplates: (file: File, overwrite = false) =>
     sendFile<InferenceTemplateImportResult>(
       `/api/v1/inference-templates/import${overwrite ? "?overwrite=true" : ""}`,
@@ -110,6 +116,6 @@ export const inferenceTemplatesApi = {
   deleteInferenceTemplateSpec: (modelID: string, spec: string) =>
     sendJSON<{ deleted: boolean; model_deleted: boolean }>(
       "DELETE",
-      `/api/v1/inference-templates/spec?model_id=${encodeURIComponent(modelID)}&spec=${encodeURIComponent(spec)}`,
+      `/api/v1/inference-templates/spec?model_id=${encodeURIComponent(modelID)}&spec=${encodeURIComponent(spec)}&keep_template=true`,
     ),
 };

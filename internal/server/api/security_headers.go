@@ -25,6 +25,10 @@ func (a *apiHandlers) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		// Include authentication and permission failures before import handlers run.
+		if strings.HasPrefix(r.URL.Path, "/api/v1/community/imports/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		// Audio Playground records from the microphone; restrict it to this origin.
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()")
 		// HSTS describes the transport even for requests without a browser Origin.

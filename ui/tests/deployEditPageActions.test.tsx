@@ -352,6 +352,31 @@ test("clone and modify fills the same form, locks nothing and creates a new depl
   assert.equal(calls.dryRuns.length, 0);
 });
 
+test("the clone page blocks deployment until the incompatible task flag is confirmed", async () => {
+  const source = draft();
+  source.deployment.image = "vllm/vllm-openai:v0.9.0";
+  source.deployment.extra_args = "--runner pooling";
+  draftAnswer = async () => source;
+  const evaluate = api.evaluate;
+  // PoolingTaskWarnings reports the flag name only, leaving evaluation OK.
+  stub("evaluate", async (...args: Parameters<typeof api.evaluate>) => ({
+    ...await evaluate(...args),
+    image: source.deployment.image,
+    warnings: [{ code: "POOLING_TASK_INCOMPATIBLE", severity: "error", params: { engine: "vllm", flag: "--runner" } }],
+  }));
+  const user = await loaded("/deploy?from=5");
+  const keep = await screen.findByRole("checkbox", { name: /--runner/ });
+  const deploy = () => screen.getByRole("button", { name: deployLocale.page.deploy }) as HTMLButtonElement;
+  assert.equal(deploy().disabled, true, "unconfirmed flag");
+  await user.click(deploy());
+  assert.equal(calls.creates.length, 0, "no deployment before confirmation");
+  await user.click(keep);
+  await waitFor(() => assert.equal(deploy().disabled, false, "confirmed flag"));
+  await user.click(deploy());
+  await waitFor(() => assert.equal(calls.creates.length, 1));
+  assert.equal(calls.creates[0].extra_args, source.deployment.extra_args);
+});
+
 const customMtpArgs = `--block-size 1024 --speculative-config '{"method":"mtp","num_speculative_tokens":3}'`;
 
 function serveSpeculativeDraft(keyList: "template_param_keys" | "extra_arg_param_keys") {

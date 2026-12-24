@@ -24,9 +24,13 @@ type OfficialApplied struct {
 // catalog comes back only when the server build changes (ADR 0040). It is
 // KindInvalid for what is no package archive, KindUnreadable for a package
 // this server cannot read, validate or store, and KindInternal when the
-// catalog is not written.
+// catalog is not written. A signed market release is refused with
+// ErrMarketEnvelope inside.
 func (l *Library) ApplyOfficial(raw []byte) (*OfficialApplied, error) {
 	if !isPackageArchive(raw) {
+		if HasMarketEnvelope(raw) {
+			return nil, invalid(ErrMarketEnvelope)
+		}
 		return nil, invalid(productError(messages.ErrorOfficialCatalogPackageRequired, "an official inference template catalog must be a .tar.gz catalog package", nil))
 	}
 	if l.packages == nil {
@@ -100,7 +104,8 @@ type OnlineSpec struct {
 
 // ImportOnline adds the chosen spec to the user's own and answers the row ID
 // of its template. A user spec of that name is KindConflict, unless overwrite
-// is set or it came from the same publication; docker args no import may state
+// is set or it came from the same publication, and so is a model ID that
+// somebody's private copy has; docker args no import may state
 // (ValidateWrittenDockerArgs) are KindInvalid, since a publication is read as
 // a stored package is; anything else that stops it is KindInternal.
 func (l *Library) ImportOnline(spec OnlineSpec, overwrite bool) (templateID uint, err error) {
@@ -116,6 +121,11 @@ func (l *Library) ImportOnline(spec OnlineSpec, overwrite bool) (templateID uint
 	})
 	if errors.Is(err, store.ErrInferenceCatalogConflict) {
 		return 0, conflict(productError(messages.ErrorOnlineSpecConflict, "a user spec with this name already exists", nil))
+	}
+	// The import is of the shared library, which does not see private copies:
+	// say that the ID is taken, not by whom.
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, conflict(productError(messages.ErrorOnlineModelIDTaken, "a template outside the shared library already uses this model ID", nil))
 	}
 	if err != nil {
 		return 0, internal(err)

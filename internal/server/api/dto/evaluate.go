@@ -41,6 +41,13 @@ type EvictionSuggestion struct {
 	FreesGiB     float64 `json:"frees_gib"`
 }
 
+// EvaluateRequest previews the create body, optionally replacing a deployment.
+type EvaluateRequest struct {
+	DeployRequest
+	// The edit releases the GPU memory held by its existing instances.
+	DeploymentID uint `json:"deployment_id,omitempty"`
+}
+
 // EvaluateBreakdown adds what only the deploy form shows to the estimate: the
 // parallelism it was sized for and a display hint. TP and PP are the degrees;
 // the estimate's tensor_parallel is the number of weight shards, TP x PP.
@@ -64,6 +71,8 @@ type EvaluateBreakdown struct {
 // EvaluateResponse is the deploy-form feedback (argv preview + VRAM breakdown +
 // schedule plan).
 type EvaluateResponse struct {
+	// Only a fully resolved, successful managed create preview carries a ticket.
+	CommunityCheck *CommunityCheck `json:"community_check,omitempty"`
 	// GPUCandidates describes every card's resource availability for a manual
 	// single-node draft. Unavailability is informational, not a selection ban.
 	GPUCandidates *GPUCandidates `json:"gpu_candidates,omitempty"`

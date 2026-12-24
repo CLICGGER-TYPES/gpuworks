@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"log/slog"
 	"strings"
 
@@ -73,16 +72,4 @@ func applyStartupState(cfg Config, st *store.Store, catalogPackages *packages.St
 		return ensureModelEndpointRules(st, endpoint)
 	}
 	return nil
-}
-
-// pruneCatalogPackages removes the package directories no deployment or
-// instance snapshot references any more.
-func pruneCatalogPackages(st *store.Store, catalogPackages *packages.Store, log *slog.Logger) {
-	if referenced, referenceErr := st.CatalogPackageReferencesForGC(context.Background()); referenceErr != nil {
-		log.Warn("list referenced inference catalog packages during startup", "error", referenceErr)
-	} else if removed, pruneErr := catalogPackages.Prune(referenced); pruneErr != nil {
-		log.Warn("prune inference catalog packages during startup", "error", pruneErr)
-	} else if len(removed) > 0 {
-		log.Info("pruned unreferenced inference catalog packages during startup", "count", len(removed))
-	}
 }

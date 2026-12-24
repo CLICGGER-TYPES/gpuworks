@@ -114,6 +114,7 @@ var sharedServiceStores = map[string]sharedServiceEntry{
 	"newMonitorAPIServiceOn":             readOnlyStore("monitor API service only reads the store"),
 	"newRequestSource":                   readOnlyStore("monitor request source only reads the store"),
 	"outsideSources":                     readOnlyStore("outbound transport and update channel config only reads settings"),
+	"a.configuredMarketplace":            apiMemberStore("marketplace imports and confirmations use the member store for API writes; background catalog sync only runs on standalone servers"),
 	"planning.ControlPlaneNetwork":       readOnlyStore("model metadata outbound transport reads proxy settings read-only"),
 	"newNodeDoctor":                      apiMemberStore("API node doctor runs diagnostics and records checks on the member store"),
 	"planning.ModelLogins":               readOnlyStore("model metadata fetch reads stored registry credentials read-only"),
@@ -292,23 +293,23 @@ func storeHandleKind(e ast.Expr) (isHandle bool, isTerm bool, text string) {
 // oneTimeAssemblyCalls are startup-only calls or plumbing on st/provSvc in
 // assembleBusiness that do not construct a long-lived shared service.
 var oneTimeAssemblyCalls = map[string]bool{
-	"st.WithTermContext":               true,
-	"st.EnableFleetNodeSnapshot":       true,
-	"applyAssemblyState":               true,
-	"pruneCatalogPackages":             true,
-	"st.SetSecretbox":                  true,
-	"st.CarryOverNetworkProxies":       true,
-	"ensurePlatformSSHKey":             true,
-	"warnUnmanagedStoragePaths":        true,
-	"newServerSettings":                true, // receives st.SnapshotTo only
-	"provSvc.SetDataDir":               true,
-	"provSvc.SetAgentBinaryReader":     true,
-	"termProvSvc.SetAgentBinaryReader": true,
-	"provSvc.ConfigureDrivers":         true,
-	"termProvSvc.ConfigureDrivers":     true,
-	"a.setupLegacyProviderHostKeys":    true,
-	"st.InstanceByUUID":                true, // inside obs.SetDeploymentResolver closure
-	"a.settings.SetUsageReport":        true,
+	"st.WithTermContext":                true,
+	"st.EnableFleetNodeSnapshot":        true,
+	"applyAssemblyState":                true,
+	"catalogPackages.PruneUnreferenced": true,
+	"st.SetSecretbox":                   true,
+	"st.CarryOverNetworkProxies":        true,
+	"ensurePlatformSSHKey":              true,
+	"warnUnmanagedStoragePaths":         true,
+	"newServerSettings":                 true, // receives st.SnapshotTo only
+	"provSvc.SetDataDir":                true,
+	"provSvc.SetAgentBinaryReader":      true,
+	"termProvSvc.SetAgentBinaryReader":  true,
+	"provSvc.ConfigureDrivers":          true,
+	"termProvSvc.ConfigureDrivers":      true,
+	"a.setupLegacyProviderHostKeys":     true,
+	"st.InstanceByUUID":                 true, // inside obs.SetDeploymentResolver closure
+	"a.settings.SetUsageReport":         true,
 }
 
 func exprCallee(e ast.Expr) string {

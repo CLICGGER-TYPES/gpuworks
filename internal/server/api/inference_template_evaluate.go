@@ -25,7 +25,11 @@ func (a *apiHandlers) evaluateInferenceTemplates(w http.ResponseWriter, r *http.
 	}
 	overwrite, _ := strconv.ParseBool(r.URL.Query().Get("overwrite"))
 	result := dto.InferenceTemplateEvaluation{Errors: []messages.Issue{}, Warnings: []messages.Issue{}}
-	found := a.templateLibrary().Evaluate(raw, overwrite)
+	found := a.callerTemplateLibrary(r, false).Evaluate(raw, overwrite)
+	if found.Signed {
+		a.requireCommunityPreview(w, r, raw)
+		return
+	}
 	if len(found.Errors) > 0 {
 		result.Errors = found.Errors
 	}

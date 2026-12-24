@@ -11,8 +11,10 @@ import (
 // deleteRoutesOnTheRule are the delete routes that delete a resource of the
 // deletion registry (store/deleters.go), by its name there.
 var deleteRoutesOnTheRule = map[string]string{
-	"DELETE /api/v1/nodes/{uuid}":     "node",
-	"DELETE /api/v1/deployments/{id}": "deployment",
+	"DELETE /api/v1/community/copies/{id}": "community_release",
+	"DELETE /api/v1/community/stages/{id}": "community_release",
+	"DELETE /api/v1/nodes/{uuid}":          "node",
+	"DELETE /api/v1/deployments/{id}":      "deployment",
 }
 
 // deleteRoutesNotResources are the delete routes that delete no resource, and

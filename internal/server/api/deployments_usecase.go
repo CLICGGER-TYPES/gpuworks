@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 )
@@ -14,6 +15,7 @@ import (
 // The service keeps no state, so the handlers build it per request.
 func (a *apiHandlers) deployments() *deployment.Service {
 	d := a.storeDeploymentDeps()
+	d.Marketplace = a.d.Outside.Marketplace
 	d.Online, d.UCXNetlinkHang, d.NodeSync, d.CallNode = a.d.Online, a.ucxNetlinkHangOf(), a.d.NodeSync, a.d.CallNode
 	d.ImageExists, d.CatalogPackages, d.Networks, d.AfterAutomaticPick = a.d.ImageExists, a.d.CatalogPackages, a.d.Networks, afterAutomaticPick
 	d.NodeCaps, d.HostMemory, d.ResourceLimitsUnavailable = a.d.NodeCaps, a.hostMemory, a.resourceLimitsUnavailableOf()
@@ -82,6 +84,18 @@ func (a *apiHandlers) createDeployment(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	checks, risks := r.Header.Values("X-Community-Check"), r.Header.Values("X-Accepted-Risks")
+	if len(checks)+len(risks) > 0 {
+		if len(checks) != 1 || checks[0] == "" || len(risks) != 1 {
+			writeProductError(w, http.StatusBadRequest, messages.ErrorCommunityPreview, "expected one deployment check and an explicit risk acknowledgement", nil)
+			return
+		}
+		if !validCommunityKey(r) {
+			writeProductError(w, http.StatusBadRequest, messages.ErrorCommunityKey, "invalid idempotency key", nil)
+			return
+		}
+		req.CommunityConfirmation = &dto.CommunityConfirmation{Token: checks[0], AcceptedRisks: risks[0], IdempotencyKey: r.Header.Get("Idempotency-Key")}
+	}
 	created, err := a.deployments().Create(r.Context(), a.deploymentCaller(r), req)
 	if err != nil {
 		writeUseCaseErr(w, err)
@@ -99,7 +113,7 @@ func (a *apiHandlers) evaluate(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	resp, err := a.deployments().Evaluate(r.Context(), requestTenant(r), req)
+	resp, err := a.deployments().EvaluateAs(r.Context(), a.deploymentCaller(r), req)
 	if err != nil {
 		writeUseCaseErr(w, err)
 		return

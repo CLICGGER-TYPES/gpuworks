@@ -29,7 +29,7 @@ func TestNativeAnEarlierVersionPublicationOfAStoppedMemberIsNoAnswer(t *testing.
 	defer cancel()
 	expected := f.expected()
 	master, override, logo := []byte("shared tiny master"), []byte("tiny agent override"), []byte("a logo an earlier manifest listed")
-	earlier := materialManifest{Version: materialManifestVersion - 1, ClusterID: expected.ClusterID, SourceMemberID: f.databases[2].ID, SourceKey: f.keys[2], Classes: slices.Clone(requiredMaterialClasses), Files: []materialManifestFile{
+	earlier := materialManifest{Version: materialManifestVersion - 1, ClusterID: expected.ClusterID, SourceMemberID: f.databases[2].ID, SourceKey: f.keys[2], Classes: slices.Clone(manifestMaterialClasses), Files: []materialManifestFile{
 		{Class: MaterialAgentOverride, Path: "dl/tiny-agent", SHA256: materialTestDigest(override), Bytes: int64(len(override))},
 		{Class: MaterialMasterSecret, Path: "master.key", SHA256: materialTestDigest(master), Bytes: int64(len(master))},
 		{Class: MaterialModelLogo, Path: "model-logos/" + materialTestDigest(logo) + ".png", SHA256: materialTestDigest(logo), Bytes: int64(len(logo))},

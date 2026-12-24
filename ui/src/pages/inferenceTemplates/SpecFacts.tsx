@@ -9,6 +9,13 @@ import type { InferenceAPIMetrics } from "../../inferenceApi";
 import { cn } from "../../lib/utils";
 import { HelpTip } from "../../ui-kit/HelpTip";
 
+export function DetailField({ label, children, stacked = false }: { label: ReactNode; children: ReactNode; stacked?: boolean }) {
+  return <DetailListItem className={stacked ? "flex-col items-stretch gap-1" : undefined}>
+    <DetailListLabel>{label}</DetailListLabel>
+    <DetailListValue className={cn("[overflow-wrap:anywhere]", stacked && "ml-0 w-full max-w-none text-left")}>{children}</DetailListValue>
+  </DetailListItem>;
+}
+
 export function Fact({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return <DetailListItem className={cn("col-span-2 grid grid-cols-subgrid items-stretch gap-0 py-0 outline outline-border-subtle", className)}>
     <DetailListLabel className="flex items-center bg-surface-raised px-3 py-2 font-normal text-fg-muted [overflow-wrap:anywhere]">{label}</DetailListLabel>

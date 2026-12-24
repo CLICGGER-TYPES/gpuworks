@@ -1478,6 +1478,14 @@ tbody tr[data-state="selected"]:hover > .resource-table-pinned { background-imag
 .deployment-detail-tabs .instance-startup-progress[open] > summary { margin-bottom: 8px; }
 .deployment-logs { min-width: 0; margin-block-start: 8px; }
 .deployment-logs pre { white-space: pre; overflow-x: auto; }
+/* The rows a long line folds into hang from its first one, so that they read
+   as one line. The indent is a border: a system line has padding of its own. */
+.deployment-logs pre[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.deployment-logs pre[data-wrap] > span { display: inline-block; border-inline-start: 4ch solid transparent; text-indent: -4ch; }
+/* Full screen: a popover over the whole page (InstanceLogs). */
+.deployment-logs[popover] { --log-height: auto; display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: 16px; border: 0; background: var(--surface-overlay); color: var(--fg-default); }
+.deployment-logs[popover] > .deployment-log-stream { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.deployment-logs[popover] > .deployment-log-stream > pre { flex: 1; min-height: 0; }
 .deployment-log-toolbar, .deployment-log-controls, .deployment-log-range {
   display: flex;
   flex-wrap: wrap;

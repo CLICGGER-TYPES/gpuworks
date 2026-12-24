@@ -54,7 +54,7 @@ func TestCandidateReceivedFailurePreservesVerifierResult(t *testing.T) {
 			expected := store.ClusterIdentity{ClusterID: strings.Repeat("a", 32)}
 			key := strings.Repeat("b", 64)
 			masterDigest, digest := materialTestDigest(body), materialTestDigest(override)
-			raw, err := buildMaterialManifest(root, MaterialInventory{Classes: slices.Clone(requiredMaterialClasses), Files: []MaterialFile{
+			raw, err := buildMaterialManifest(root, MaterialInventory{Classes: slices.Clone(manifestMaterialClasses), Files: []MaterialFile{
 				{Class: MaterialAgentOverride, Path: overridePath, SHA256: digest, Bytes: int64(len(override))},
 				{Class: MaterialMasterSecret, Path: master, SHA256: masterDigest, Bytes: int64(len(body))},
 			}}, map[string]string{digest: overridePath}, expected, 11, key)

@@ -1,4 +1,4 @@
-import { getJSON, listQueryString, sendJSON, type CursorPage, type List, type ListQuery } from "../http";
+import { getJSON, listQueryString, localizedResponseError, sendJSON, type CursorPage, type List, type ListQuery } from "../http";
 import type { CatalogTemplateExport } from "../inferenceTemplates";
 import type { DistributedPreflightResponse } from "../evaluate";
 import type { SleepOrderResult, WakeOptions, WakeResult } from "../wake";
@@ -80,6 +80,18 @@ export const deploymentsApi = {
       `/api/v1/deployments/${id}/clone`,
       name ? { name } : {},
     ),
+  async createCommunityDeployment(body: unknown, token: string, accepted: string[], key: string): Promise<Deployment> {
+    const response = await fetch("/api/v1/deployments", {
+      method: "POST", credentials: "include",
+      headers: {
+        "Content-Type": "application/json", "Idempotency-Key": key,
+        "X-Community-Check": token, "X-Accepted-Risks": [...accepted].sort().join(","),
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await localizedResponseError(response, response.statusText);
+    return response.json();
+  },
   createDeployment: (body: unknown) =>
     sendJSON<Deployment>("POST", "/api/v1/deployments", body),
   stopDeployment: (id: number) =>

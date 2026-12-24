@@ -15,7 +15,13 @@ for (const name of ["window", "document", "navigator", "HTMLElement", "SVGElemen
 }
 Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
 Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
-class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
+const resized = new Map<Element, () => void>();
+class ResizeObserverStub {
+  constructor(private readonly notify: () => void) {}
+  observe(element: Element) { resized.set(element, this.notify); }
+  unobserve() {}
+  disconnect() {}
+}
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 
 // The live tail is read with fetch, like the server answers it (helpers/sseServer.ts).
@@ -36,7 +42,7 @@ await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { LogStream } = await import("../src/pages/InstanceLogStream.tsx");
 
@@ -174,6 +180,52 @@ test("live: a line from the stream appends, and a dropped stream keeps what is s
   assert.equal(screen.queryByRole("button", { name: i18n.t("instance.log.retry") }), null, "a stream that reconnects by itself offers no Retry");
   await waitFor(() => assert.equal(server.connections.length, 2), { timeout: 4000 });
   await waitFor(() => assert.equal(screen.queryByText(i18n.t("instance.log.streamRetrying")), null));
+});
+
+test("live: a new line leaves a reader who does not follow where they are", async () => {
+  const server = serveLive();
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={false} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  server.latest().send("line 1");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["line 1"]));
+  const pre = container.querySelector("pre")!;
+  let height = 1000;
+  Object.defineProperty(pre, "scrollHeight", { configurable: true, get: () => height });
+  pre.scrollTop = 1000;
+  fireEvent.scroll(pre);
+
+  height = 1024;
+  server.latest().send("line 2");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["line 1", "line 2"]));
+  resized.get(pre)!();
+  assert.equal(pre.scrollTop, 1000, "the end they were at is no longer the end");
+});
+
+test("live: a line that leaves a full log does not rewrite the others", async () => {
+  let live!: ReadableStreamDefaultController<Uint8Array>;
+  globalThis.fetch = (async () => new Response(
+    new ReadableStream<Uint8Array>({ start(controller) { live = controller; } }),
+    { status: 200, headers: { "Content-Type": "text/event-stream" } },
+  )) as typeof fetch;
+  const send = (first: number, last: number) => live.enqueue(new TextEncoder().encode(
+    Array.from({ length: last - first + 1 }, (_, i) => `data: line ${first + i}\n\n`).join(""),
+  ));
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.ok(live));
+  send(1, 2000);
+  await waitFor(() => assert.equal(linesOf(container).length, 2000));
+  const line = container.querySelector("pre")!.children[499];
+  assert.equal(line.textContent, "line 500");
+
+  send(2001, 2001);
+  await waitFor(() => assert.equal(linesOf(container)[1999], "line 2001"));
+  assert.equal(linesOf(container)[0], "line 2");
+  assert.ok(container.querySelector("pre")!.children[498] === line, "the line keeps its element");
+  assert.equal(line.textContent, "line 500");
 });
 
 test("live: a backlog of lines plus pre-stream milestones render as one history block, then the backlog", async () => {

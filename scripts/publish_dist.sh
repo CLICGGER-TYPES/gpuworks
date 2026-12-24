@@ -40,6 +40,10 @@
 #   GPUWORKS_DIST_OSS_ACCESS_KEY_ID, GPUWORKS_DIST_OSS_SECRET_ACCESS_KEY
 #   GPUWORKS_DIST_OBS_ACCESS_KEY_ID, GPUWORKS_DIST_OBS_SECRET_ACCESS_KEY
 #   GPUWORKS_DIST_R2_ACCESS_KEY_ID, GPUWORKS_DIST_R2_SECRET_ACCESS_KEY, GPUWORKS_DIST_R2_ENDPOINT
+#
+# GPUWORKS_DIST_REGISTRY_PROXY (optional) is the HTTP proxy the runner image
+# pin check reaches Docker Hub through, for a network that cannot reach it
+# directly.
 set -eu
 
 channel=${1:?usage: publish_dist.sh <channel> <dist-dir>}
@@ -160,9 +164,16 @@ tree="$work/tree"
   -commit "$commit" -built-at "$built_at" -database-migration "$database_migration" -database-migrations "$database_migrations" -adopted="$adopted_release" -keep "$keep" -previous-index "$previous_index"
 
 # Refuse a stale seed or a registry tag that no longer serves its matrix pin
-# before uploading the immutable tree or changing any channel pointer.
-go run ./cmd/gpuworks-image-manifest -in build/runner-images/matrix.yaml \
-  -verify internal/server/imagecatalog/catalog-seed.json -pins-only
+# before uploading the immutable tree or changing any channel pointer. Only
+# this step takes the proxy: storage uploads and the mirrors stay direct.
+(
+  if [ -n "${GPUWORKS_DIST_REGISTRY_PROXY:-}" ]; then
+    export HTTPS_PROXY="$GPUWORKS_DIST_REGISTRY_PROXY"
+    export NO_PROXY="quay.io,.myhuaweicloud.com,goproxy.cn,sum.golang.google.cn${NO_PROXY:+,$NO_PROXY}"
+  fi
+  go run ./cmd/gpuworks-image-manifest -in build/runner-images/matrix.yaml \
+    -verify internal/server/imagecatalog/catalog-seed.json -pins-only
+)
 
 immutable='Cache-Control: public, max-age=31536000, immutable'
 pointer='Cache-Control: no-cache'

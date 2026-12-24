@@ -105,11 +105,11 @@ func ManualCommandStatesPort(command string) bool {
 		slices.Contains(placementeval.References(command), placementeval.VariablePrefix+placementeval.VarAPIPort)
 }
 
-// manualScriptOf is the shell script a manual command states, or "" for any
+// ManualScript is the shell script a manual command states, or "" for any
 // other command. The deployment command editor owns a complete shell command
 // and emits a readable block containing comments, environment assignments and
 // the launch command. JSON arrays retain the catalog argv contract.
-func manualScriptOf(overrides ContainerOverrides) string {
+func ManualScript(overrides ContainerOverrides) string {
 	candidate := strings.TrimSpace(overrides.CmdDisplay)
 	if CommandMode(overrides.CommandMode) != CommandManual || strings.HasPrefix(candidate, "[") {
 		return ""

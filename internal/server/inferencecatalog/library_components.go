@@ -40,7 +40,7 @@ func (l *Library) withComponentModels(catalog FlatCatalog) (FlatCatalog, error) 
 					continue
 				}
 				carried[componentID] = struct{}{}
-				row, err := l.store.InferenceModelByModelID(componentID)
+				row, err := l.store.ComponentInferenceModel(componentID)
 				if errors.Is(err, store.ErrNotFound) {
 					continue
 				}

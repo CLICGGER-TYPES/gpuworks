@@ -21,6 +21,10 @@ import (
 type SnapshotStore interface {
 	InstanceNodes(uuids []string) ([]string, error)
 	DeploymentInstances(ids []uint) ([]string, error)
+	// DeploymentStartup leaves PreparationNodes out: the records do not hold
+	// the nodes a deployment without an instance is prepared on.
+	DeploymentStartup(id uint) (StartupRecords, error)
+	EventInstances(id uint, from, to time.Time, limit int) ([]StartupInstance, error)
 	SnapshotRecords(ctx context.Context, scope SnapshotScope) (docs map[string]any, depIDs []uint, err error)
 }
 
@@ -28,10 +32,13 @@ type SnapshotStore interface {
 type ServerSources struct {
 	Store    SnapshotStore
 	OpenNode func(ctx context.Context, uuid string, sessions []string) (io.ReadCloser, error)
-	Logs     logstore.Store
-	UX       *uxstore.Store
-	LogFile  string
-	DataDir  string
+	// PreparationNodes are the nodes a deployment's image and models are
+	// prepared on; nil knows none (a server that is not running).
+	PreparationNodes func(deploymentID uint) []string
+	Logs             logstore.Store
+	UX               *uxstore.Store
+	LogFile          string
+	DataDir          string
 	// BackupsDir is the installation's upgrade backups; empty when the server
 	// was not installed with a server.yaml beside them.
 	BackupsDir string
@@ -101,10 +108,29 @@ func (s ServerSources) DeploymentInstances(ids []uint) ([]string, error) {
 	return s.Store.DeploymentInstances(ids)
 }
 
+func (s ServerSources) DeploymentStartup(id uint) (StartupRecords, error) {
+	if s.Store == nil {
+		return StartupRecords{}, errors.New("diagnostics store is not configured")
+	}
+	records, err := s.Store.DeploymentStartup(id)
+	if err == nil && s.PreparationNodes != nil {
+		records.PreparationNodes = s.PreparationNodes(id)
+	}
+	return records, err
+}
+
+func (s ServerSources) EventInstances(id uint, from, to time.Time, limit int) ([]StartupInstance, error) {
+	if s.Store == nil {
+		return nil, errors.New("diagnostics store is not configured")
+	}
+	return s.Store.EventInstances(id, from, to, limit)
+}
+
 // Snapshot is the records a supporter would otherwise ask for one by one:
 // every node (hardware, runtime, versions, state), the chosen deployments and
-// instances with their events in the window, the image rows of the chosen
-// nodes, storages, settings, and the chosen deployments' request records.
+// instances with their events in the window, the image and model file rows of
+// the chosen nodes, storages, settings, and the chosen deployments' request
+// records.
 func (s ServerSources) Snapshot(ctx context.Context, scope SnapshotScope) (map[string]any, error) {
 	if s.Store == nil {
 		return nil, errors.New("diagnostics store is not configured")

@@ -5,6 +5,7 @@ Build UI first, then run make test-ui-template-catalog-layout. Fixture counts
 and hardware names are synthetic stress data, not product support claims.
 """
 import os
+import re
 from itertools import product
 from pathlib import Path
 import subprocess
@@ -36,17 +37,20 @@ const chips = vendors.flatMap(vendor => Array.from({length:8}, (_,i) => ({vendor
 // Include organizations with no shipped artwork to exercise initials on both themes.
 const models = ['black-forest-labs', 'thinkingmachines', 'deepseek-ai', 'fixture-org-a', 'fixture-org-b', 'fixture-org-c'].flatMap(org => Array.from({length:12}, (_,i) => ({
  id:`${org}-${i}`, model_id:`${org}/MOCK-long-model-name-${i}`, source:'upstream',
- specs:vendors.map((vendor,j)=>({id:j,name:`MOCK-spec-${j}`,engine:'vllm',quantization:'fp8',
+ specs:vendors.map((vendor,j)=>({id:j,source:'upstream',name:`MOCK-spec-${j}`,engine:'vllm',quantization:'fp8',
  gpus:{vendor,name:`MOCK-${vendor}-0`},weight_sources:[{provider:'huggingface',repo_id:`${org}/MOCK-weights-${i}`}],
  api:{operations:[{type:'openai.chat'}]}}))
 })));
 api.inferenceTemplates = async () => ({items:models,total:models.length,page:1,page_size:200});
 api.detectedInferenceTemplateChips = async () => ({items:chips});
 api.inferenceTemplateChips = async () => ({items:chips});
+api.relatedInferenceTemplates = async id => ({model_key:id,items:[]});
 api.inferenceTemplate = async id => {
   const model = models.find(item => item.model_id === id);
   const kunlun = model.specs.find(spec => spec.gpus.vendor === 'kunlunxin');
-  return {...model, specs:[...model.specs, {...kunlun, id:vendors.length, name:'MOCK-second-profile'}]};
+  const header = Array.from({length: 12}, (_, i) => 'Output tokens / request ' + i);
+  const table = [header, header.map(() => '---'), header.map(() => '104.94 ms')];
+  return {...model, readme_en_content:table.map(row => '| ' + row.join(' | ') + ' |').join('\n'), specs:[...model.specs, {...kunlun, id:vendors.length, name:'MOCK-second-profile'}]};
 };
 const drawer = new URLSearchParams(location.search).has('drawer');
 const monitor = new URLSearchParams(location.search).has('monitor');
@@ -62,7 +66,7 @@ function fixturePage() {
 i18n.init({lng:locale,defaultNS:'inferenceTemplates',interpolation:{escapeValue:false},resources:{en:{
  monitoring:require('./src/i18n/locales/en/monitoring.json'),inferenceTemplates:require('./src/i18n/locales/en/inferenceTemplates.json'),common:require('./src/i18n/locales/en/common.json')
 },zh:{monitoring:require('./src/i18n/locales/zh/monitoring.json'),inferenceTemplates:require('./src/i18n/locales/zh/inferenceTemplates.json'),common:require('./src/i18n/locales/zh/common.json')}}}).then(()=>createRoot(document.getElementById('root')).render(h(I18nextProvider,{i18n},
- h(MemoryRouter,{initialEntries:[monitor ? '/monitor' : catalogPath]},h('div',{style:{marginLeft:208,padding:24,minWidth:0}},fixturePage())))));
+ h(MemoryRouter,{initialEntries:[monitor ? '/monitor' : catalogPath+'?view=builtin']},h('div',{style:{marginLeft:208,padding:24,minWidth:0}},fixturePage())))));
 """
 
 
@@ -73,7 +77,8 @@ class TemplateCatalogLayout(unittest.TestCase):
             ["node", "-e", BUILD, str(UI / "node_modules/esbuild"), FIXTURE, str(UI)],
             capture_output=True, text=True, check=True,
         ).stdout
-        css_files = list((UI.parent / "internal/server/webui/dist/assets").glob("*.css"))
+        output = UI.parent / os.environ.get("GPUWORKS_UI_OUT_DIR", "internal/server/webui/dist")
+        css_files = list((output / "assets").glob("*.css"))
         if not css_files:
             raise RuntimeError("Run npm run build in ui first")
         cls.css = "\n".join(path.read_text() for path in css_files)
@@ -96,7 +101,7 @@ class TemplateCatalogLayout(unittest.TestCase):
         def route(request):
             path = urlparse(request.request.url).path
             asset = UI / "public" / path.lstrip("/")
-            if path.startswith(("/assets/", "/model-org-icons/", "/vendor-logos/")) and asset.is_file():
+            if path.startswith(("/assets/", "/model-org-icons/", "/vendor-logos/", "/provider-logos/")) and asset.is_file():
                 request.fulfill(path=str(asset))
             elif path == "/":
                 request.fulfill(content_type="text/html", body='<!doctype html><div id="root"></div>')
@@ -297,33 +302,59 @@ class TemplateCatalogLayout(unittest.TestCase):
             page.wait_for_function("() => document.querySelector('img.template-organization-logo[src=\"/model-org-icons/deepseek-ai.webp\"]')?.naturalWidth === 96")
             self.capture(page, f'organization-colors-{dark}.png')
 
+    def open_related_plans(self, dark):
+        page = self.render_page(1280, dark=dark)
+        page.locator('[data-slot="table-body"] a[href^="/inference-templates/"]').first.click()
+        page.get_by_role('tab', name=re.compile('More Plans')).click()
+        return page
+
     def test_detail_profile_list_uses_theme_surface_and_dividers(self):
         for dark in (False, True):
             with self.subTest(dark=dark):
-                page = self.render_page(1280, dark=dark)
-                page.locator('[data-slot="table-body"] a[href^="/inference-templates/"]').first.click()
-                group = page.locator('.template-spec-vendor-group').filter(has=page.locator('.vendor-logo-kunlunxin'))
-                header = group.locator('header')
-                profiles = group.locator('.template-spec-list')
-                rows = profiles.locator('article')
-                expect(rows).to_have_count(2)
-                # Resolve semantic colours in the page so palette changes do
-                # not require updating hard-coded RGB values in this test.
-                raised, surface, border = group.evaluate("""el => {
+                page = self.open_related_plans(dark)
+                # The two Kunlun profiles now have separate cards. Each uses
+                # the theme's outer border and a subtler footer divider.
+                cards = page.get_by_role('link', name=re.compile('MOCK-kunlunxin-0')).locator('[data-slot="card"]')
+                expect(cards).to_have_count(2)
+                surface, border, divider = cards.first.evaluate("""el => {
                     const probe = document.createElement('span');
-                    probe.style.cssText = 'color:var(--surface-raised);background:var(--surface-floating);border-color:var(--border-subtle)';
+                    probe.style.cssText = 'background:var(--surface-floating);border-left-color:var(--border);border-top-color:var(--border-subtle)';
                     el.append(probe);
                     const style = getComputedStyle(probe);
-                    const colors = [style.color, style.backgroundColor, style.borderLeftColor];
+                    const colors = [style.backgroundColor, style.borderLeftColor, style.borderTopColor];
                     probe.remove();
                     return colors;
                 }""")
-                expect(header).to_have_css('background-color', raised)
-                self.assert_kunlun_mark(header.locator('.vendor-mark'), dark)
-                expect(profiles).to_have_css('background-color', surface)
-                expect(profiles).to_have_css('border-left-color', border)
-                expect(rows.first).to_have_css('border-bottom-color', border)
-                expect(rows.last).to_have_css('border-bottom-style', 'none')
+                for card in (cards.first, cards.last):
+                    expect(card).to_have_css('background-color', surface)
+                    expect(card).to_have_css('border-left-color', border)
+                    expect(card).to_have_css('border-left-style', 'solid')
+                    footer = card.locator('[data-slot="card-footer"]')
+                    expect(footer).to_have_css('border-top-color', divider)
+                    expect(footer).to_have_css('border-top-style', 'solid')
+                    expect(footer).to_have_css('border-bottom-width', '0px')
+
+    def test_detail_spec_selection_and_wide_markdown_table(self):
+        for dark in (False, True):
+            with self.subTest(dark=dark):
+                page = self.open_related_plans(dark)
+                page.get_by_role('link', name=re.compile('MOCK-second-profile')).click()
+                expect(page.get_by_role('tab', name='Overview')).to_have_attribute('aria-selected', 'true')
+                info = page.locator('[data-slot="detail-list"]')
+                self.assert_kunlun_mark(info.locator('.vendor-mark'), dark)
+                expect(info.get_by_text('MOCK-second-profile', exact=True).first).to_be_visible()
+
+                header = page.get_by_role('columnheader', name='Output tokens / request 11')
+                expect(header).to_be_visible()
+                container = page.locator('[data-slot="table-container"]').filter(has=header)
+                expect(container).to_have_css('overflow-x', 'auto')
+                cells = container.locator('th, td')
+                expect(cells).to_have_count(24)
+                self.assertTrue(cells.evaluate_all("cells => cells.every(c => getComputedStyle(c).whiteSpace === 'nowrap')"))
+                self.assertTrue(container.evaluate("el => el.scrollWidth > el.clientWidth"))
+                container.evaluate("el => el.scrollLeft = el.scrollWidth")
+                expect(header).to_be_in_viewport()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
 
     def test_drawer_has_square_corners(self):
         page = self.render_page(1280, drawer=True)

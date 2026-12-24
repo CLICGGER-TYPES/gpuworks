@@ -18,7 +18,8 @@ func (a *apiHandlers) inferenceTemplateSchema(w http.ResponseWriter, _ *http.Req
 }
 
 // inferenceTemplateYAML answers GET /inference-templates/yaml?model_id=…
-// [&spec_source=user|upstream]: the flat YAML the template editor shows. The
+// [&spec_source=user|upstream[&spec_name=…]]: a detail preview requests a
+// single spec. The editor omits spec_name to retain all editable specs. The
 // server writes it from the catalog types the import endpoint decodes
 // (inferencecatalog.EditableYAML), so saving it back unchanged is lossless.
 // model_id is a query parameter because its slashes do not fit a path segment.
@@ -33,7 +34,7 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceTemplateSpecSourceInvalid, "spec_source must be user or upstream", map[string]any{"spec_source": specSource})
 		return
 	}
-	model, err := a.d.Store.InferenceModelByModelID(modelID)
+	model, err := a.inTenant(r).VisibleInferenceModel(a.deploymentCaller(r).Account, modelID)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNotFound) {
@@ -41,6 +42,16 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 		}
 		writeErr(w, status, err)
 		return
+	}
+	if specSource == "" && inferencecatalog.IncludesCommunity(model) {
+		writeErr(w, http.StatusConflict, refusalManaged())
+		return
+	}
+	if name := strings.TrimSpace(r.URL.Query().Get("spec_name")); name != "" {
+		if err := inferencecatalog.SelectPortableSpecs(model, specSource, name); err != nil {
+			writeTemplateLibraryErr(w, err)
+			return
+		}
 	}
 	data, err := inferencecatalog.EditableYAML(*model, specSource)
 	if err != nil {
@@ -57,20 +68,37 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 // slashes out of the path segment: DELETE /inference-templates/spec?model_id=…&spec=…
 func (a *apiHandlers) deleteInferenceTemplateSpec(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	modelDeleted, err := a.templateLibrary().DeleteSpec(strings.TrimSpace(query.Get("model_id")), strings.TrimSpace(query.Get("spec")))
+	modelID := strings.TrimSpace(query.Get("model_id"))
+	specName := strings.TrimSpace(query.Get("spec"))
+	if modelID == "" || specName == "" {
+		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceSpecTargetRequired, "model_id and spec are required", nil)
+		return
+	}
+	keep := query.Get("keep_template")
+	if query.Has("keep_template") && (len(query["keep_template"]) != 1 || (keep != "true" && keep != "false")) {
+		writeErr(w, http.StatusBadRequest, listFilterError("keep_template", keep))
+		return
+	}
+	modelDeleted, err := a.callerTemplateLibrary(r, keep == "true").DeleteSpec(modelID, specName)
 	finishInferenceTemplateDelete(w, r, modelDeleted, err)
 }
 
 // deleteInferenceTemplate answers DELETE /inference-templates?model_id=…
 // (inferencecatalog.Library.DeleteTemplate).
 func (a *apiHandlers) deleteInferenceTemplate(w http.ResponseWriter, r *http.Request) {
-	err := a.templateLibrary().DeleteTemplate(strings.TrimSpace(r.URL.Query().Get("model_id")))
+	err := a.callerTemplateLibrary(r, false).DeleteTemplate(strings.TrimSpace(r.URL.Query().Get("model_id")))
 	finishInferenceTemplateDelete(w, r, true, err)
 }
 
 func finishInferenceTemplateDelete(w http.ResponseWriter, r *http.Request, modelDeleted bool, err error) {
 	if err != nil {
-		if !writeInUse(w, r, err) {
+		switch {
+		case errors.Is(err, store.ErrCommunityReadOnly):
+			writeErr(w, http.StatusConflict, refusalManaged())
+		case errors.Is(err, store.ErrStateChanged):
+			writeProductError(w, http.StatusConflict, messages.ErrorStateChanged, "the selected plan is now the last plan in this template", nil)
+		case writeInUse(w, r, err):
+		default:
 			writeTemplateLibraryErr(w, err)
 		}
 		return

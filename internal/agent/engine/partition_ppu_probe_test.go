@@ -145,8 +145,14 @@ func TestPartitionProbeUsesTheHostNetworkOnlyOnKubernetes(t *testing.T) {
 	for driver, want := range map[string]bool{"kube": true, "docker": false, "nerdctl": false} {
 		t.Run(driver, func(t *testing.T) {
 			state := t.TempDir()
-			if _, err := assets.InstallDomesticRuntimeAssets(state, "ppu"); err != nil {
-				t.Fatal(err)
+			if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+				if _, err := assets.InstallDomesticRuntimeAssets(state, "ppu"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Only the network policy is exercised here. The native
+				// probe above executes the embedded hooks on Linux amd64.
+				partitionAssets(t, state, "ppu", "hggc_quota.so", "hgml_dlsym_hook.so")
 			}
 			d := &headlessTestDriver{name: driver}
 			e := &Engine{stateDir: state, prober: &probePPUProber{library: filepath.Join(t.TempDir(), "libhgml.so")}, driver: d, hostRoot: hostRootFor(d)}

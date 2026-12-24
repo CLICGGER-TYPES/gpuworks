@@ -66,7 +66,7 @@ export default function DeploymentDetailActions({ dep, actions, onChanged, delet
         <DropdownTrigger render={<Button className="ms-auto" variant="tertiary" size="sm" trailingIcon={chevron}>{t("detailLayout.more")}</Button>} />
         <DropdownContent align="end">
           {actions.menu.map((action, index) => <MenuItem key={action.key} index={index} label={action.label}
-            leading={action.icon} disabled={action.disabled} onSelect={action.onClick} />)}
+            leading={action.icon} title={action.hint} className={action.disabled && action.hint ? "pointer-events-auto" : undefined} disabled={action.disabled} onSelect={action.onClick} />)}
         </DropdownContent>
       </DropdownMenu>
       <RestartConfirm open={confirm === "restart"} deploymentID={dep.id} onClose={() => setConfirm(null)} onChanged={onChanged} />

@@ -68,11 +68,19 @@ type Archive struct {
 // Link-like entries, ambiguous paths, duplicate names, and oversized streams
 // are rejected before the regular package validator sees the files.
 func ReadPackageArchive(reader io.Reader) (Archive, error) {
-	archive, _, err := readPackageArchive(reader, false)
+	archive, _, err := readPackageArchive(reader, false, false)
 	return archive, err
 }
 
-func readPackageArchive(reader io.Reader, tolerant bool) (Archive, []Skipped, error) {
+// ReadImportArchive refuses a release envelope before the ordinary catalog
+// parser can discard it as a YAML comment. The verifier uses LoadPackage on
+// authenticated bytes and does not go through this user import path.
+func ReadImportArchive(reader io.Reader) (Archive, error) {
+	archive, _, err := readPackageArchive(reader, false, true)
+	return archive, err
+}
+
+func readPackageArchive(reader io.Reader, tolerant, userImport bool) (Archive, []Skipped, error) {
 	limited := &countingReader{reader: io.LimitReader(reader, catalogasset.MaxPackageBytes+1)}
 	// exceed reports the size-limit error once the cap has cut the input short.
 	// The truncation can surface mid-entry or as gzip's close error after the
@@ -135,6 +143,9 @@ func readPackageArchive(reader io.Reader, tolerant bool) (Archive, []Skipped, er
 		}
 		if int64(len(data)) != header.Size {
 			return Archive{}, nil, fmt.Errorf("short inference catalog package entry %s", name)
+		}
+		if userImport && (path.Base(name) == "model.yaml" || name == "manifest.yaml") && HasMarketEnvelope(data) {
+			return Archive{}, nil, ErrMarketEnvelope
 		}
 		files[name] = &fstest.MapFile{Data: data, Mode: 0o644}
 	}

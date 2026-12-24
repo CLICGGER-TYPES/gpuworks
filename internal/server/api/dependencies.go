@@ -43,6 +43,23 @@ type ImageFetchHooks struct {
 	Remove func(ctx context.Context, imageID uint, nodeUUID string) (*store.ImageNode, error)
 }
 
+// CommunityMarketplace verifies operator-selected sources before any
+// catalog change. No handler controls which servers or keys to trust.
+type CommunityMarketplace interface {
+	deployment.Verifier
+	AnnotateCopies(context.Context, []dto.CommunityCopy)
+	ReadOriginal(ctx context.Context, copy *dto.CommunityCopy, raw []byte) error
+	OnlineEnabled() bool
+	ResolveLink(raw []byte) (dto.CommunityRelease, error)
+	CatalogPage(context.Context, dto.CommunityCatalogQuery, dto.CommunityCatalogAccess) (dto.CommunityCatalogPage, error)
+	PlanDetail(context.Context, dto.CommunityRelease, dto.CommunityCatalogAccess) (dto.CommunityResolvedDetail, error)
+	ListPlans(context.Context, string, string) (dto.CommunityPlans, error)
+	PreviewOnline(ctx context.Context, account, tenant uint, ref dto.CommunityRelease, access dto.CommunityCatalogAccess) (dto.CommunityPreview, int64, error)
+	PreviewFile(ctx context.Context, account, tenant uint, canDeploy bool, raw []byte) (dto.CommunityPreview, int64, error)
+	ConfirmOnline(ctx context.Context, account, tenant uint, access dto.CommunityCatalogAccess, key, etag string, metadata []byte, write sync.Locker) (dto.CommunityImportResult, error)
+	ConfirmFile(ctx context.Context, account, tenant uint, canDeploy bool, key, etag string, metadata, raw []byte) (dto.CommunityImportResult, error)
+}
+
 // OutsideSources are what the API reads from outside the installation: the
 // community registries the image page lists tags from, and the distribution
 // channel the update checks read (ADR 0040). A nil Community uses a shared
@@ -50,6 +67,7 @@ type ImageFetchHooks struct {
 // built-in sources with the built-in keys): the app always passes its
 // edition's. Which channel is read is the server's setting (ServerSettings).
 type OutsideSources struct {
+	Marketplace       CommunityMarketplace
 	AllowPrivateHosts []string
 	Community         *community.Browser
 	Channel           *distribution.Client

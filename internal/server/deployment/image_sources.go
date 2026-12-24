@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"context"
 	"errors"
 	"slices"
 
@@ -85,9 +86,11 @@ type RefreshedImageSources struct {
 // with DEPLOYMENT_DELETING (a conflict) for a deployment being deleted,
 // DEPLOYMENT_IMAGE_SOURCES_CURRENT (a conflict) when there is nothing to
 // refresh, and store.ErrNotFound for a deployment not in the caller's
-// tenant. A snapshot another write changed meanwhile is read again once;
+// tenant. For a managed deployment the release is verified again and sources
+// that bring a high risk not confirmed at launch are refused, as for an edit
+// (CheckManagedEdit). A snapshot another write changed meanwhile is read again once;
 // changed again, the refresh is a conflict wrapping store.ErrStateChanged.
-func (s *Service) RefreshImageSources(caller Caller, id uint) (*RefreshedImageSources, error) {
+func (s *Service) RefreshImageSources(ctx context.Context, caller Caller, id uint) (*RefreshedImageSources, error) {
 	if err := caller.check(); err != nil {
 		return nil, err
 	}
@@ -114,6 +117,9 @@ func (s *Service) RefreshImageSources(caller Caller, id uint) (*RefreshedImageSo
 			return nil, conflict(currentSourcesError(dep))
 		}
 		before := slices.Clone(selection.ImageSources)
+		if err := s.checkRefreshedSources(ctx, caller, dep, before, sources); err != nil {
+			return nil, err
+		}
 		if err := selection.SetImageSources(sources); err != nil {
 			return nil, internal(err)
 		}

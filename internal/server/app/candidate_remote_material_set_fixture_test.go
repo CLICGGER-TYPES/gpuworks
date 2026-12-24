@@ -261,7 +261,7 @@ func assertCandidateRemoteSetReads(t *testing.T, requests [][]materialBatchItem,
 // keeps the order given; and its bytes, which parse as that source's.
 func agentOverrideManifestForTest(t *testing.T, clusterID string, sourceID uint64, sourceKey string, files []materialBatchItem) ([]byte, materialManifest) {
 	t.Helper()
-	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: sourceID, SourceKey: sourceKey, Classes: slices.Clone(requiredMaterialClasses)}
+	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: sourceID, SourceKey: sourceKey, Classes: slices.Clone(manifestMaterialClasses)}
 	for i, file := range files {
 		manifest.Files = append(manifest.Files, materialManifestFile{Class: MaterialAgentOverride, Path: fmt.Sprintf("dl/%03d-%s", i, file.Digest), SHA256: file.Digest, Bytes: file.Bytes})
 	}

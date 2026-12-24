@@ -119,11 +119,10 @@ type App struct {
 	lifetime appLifetime
 	// selfLog captures the server's own error-level slog records into the
 	// logstore under source=server; nil disables the drain loop.
-	selfLog *selflog.Collector
-	// usage is the user experience improvement program's daily report;
-	// notices the console's notice bell.
-	usage   *usageReporter
-	notices *noticeService
+	selfLog         *selflog.Collector
+	usage           *usageReporter        // daily improvement report
+	notices         *noticeService        // console bell
+	syncMarketplace func(context.Context) // only on opted-in standalone servers
 	// debugSessions runs the debug sessions; nil when the server has no
 	// debug tee. Its debug_session worker ends a session with the term.
 	debugSessions *diagnostics.Manager
@@ -252,7 +251,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		return nil, err
 	}
 	if !generation {
-		pruneCatalogPackages(st, catalogPackages, log)
+		catalogPackages.PruneUnreferenced(context.Background(), st, log)
 		// No logo writer runs before the first generation's handlers.
 		if err := modelmeta.RemoveStrayLogoTemporaries(modelLogoDir); err != nil {
 			log.Warn("stray temporary model logo files were not removed", "err", err)
@@ -312,7 +311,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.obs = obs
 	obs.reachMembers(a)
 	ctrl.Configure(controller.WithInstanceViews(clusterDrainProbe(px, ha), obs))
-	diag := newDiagnostics(cfg, st, a.termStore, h, obs, px, a.memberBundles(), log)
+	diag := newDiagnostics(cfg, st, a.termStore, h, modelPreparation{h, ctrl}, obs, px, a.memberBundles(), log)
 	if m, ok := diag.(*diagnostics.Manager); ok {
 		a.debugSessions = m
 	}
@@ -367,6 +366,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.settings = newServerSettings(cfg, restart, st.SnapshotTo)
 	a.configureServerSettings(st, ha, memberSettings, termProvSvc, readPrivateHosts, master)
 	outside := outsideSources(st, readPrivateHosts, cfg.Distribution, cfg.OutsideTransport)
+	outside.Marketplace = a.configuredMarketplace(st, catalogPackages, generation, readPrivateHosts)
 	a.usage, a.notices = newImprovementProgram(st, a.termStore, obs.fan, a.settings, outside.Channel, log, h.SessionCount)
 	h.SetUsageCounters(a.usage.Counters())
 	if a.cards, err = newCardHealth(log, a.termStore, h); err != nil {

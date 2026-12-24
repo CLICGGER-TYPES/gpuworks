@@ -20,7 +20,7 @@ import (
 // After a successful derivation a member removes the data-class files no row
 // names any longer (ADR 0148 decision 4). Only final, content-named files are
 // candidates: an offline image blob <sha256>.tar, a model logo
-// <sha256>.<ext>, a published benchmark detail. Stages, temporaries, files a
+// <sha256>.<ext>, a published benchmark detail, a marketplace original <sha256>. Stages, temporaries, files a
 // row names however wrong the row is, uploaded tokenizers and catalog
 // packages are never removed here.
 
@@ -38,6 +38,7 @@ var materialSweepClasses = []struct {
 	{MaterialModelLogo, materialmodel.ModelLogoDigest},
 	{MaterialBenchmarkDetail, publishedDetailDigest},
 	{MaterialBatchFile, batch.SegmentFileDigest},
+	{MaterialCatalogOriginal, func(name string) (string, bool) { return name, ValidDigest(name) }},
 }
 
 // materialSweptConsumerKey answers the key a swept consumer file's name

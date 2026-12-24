@@ -89,7 +89,7 @@ func TestMaterialManifestPinsConsumerPathCoverageAndSource(t *testing.T) {
 	}
 	identity := store.ClusterIdentity{ClusterID: strings.Repeat("a", 32)}
 	key := strings.Repeat("b", 64)
-	inventory := MaterialInventory{Classes: slices.Clone(requiredMaterialClasses), Files: []MaterialFile{{Class: MaterialMasterSecret, Path: path, SHA256: digest, Bytes: int64(len(body))}}}
+	inventory := MaterialInventory{Classes: slices.Clone(manifestMaterialClasses), Files: []MaterialFile{{Class: MaterialMasterSecret, Path: path, SHA256: digest, Bytes: int64(len(body))}}}
 	// The master key has no canonical copy; its length is the scan's (ADR
 	// 0148 decision 1).
 	raw, err := buildMaterialManifest(root, inventory, nil, identity, 7, key)
@@ -100,7 +100,7 @@ func TestMaterialManifestPinsConsumerPathCoverageAndSource(t *testing.T) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Classes) != len(requiredMaterialClasses) || len(manifest.Files) != 1 || manifest.Files[0].Path != "master.key" || manifest.Files[0].Bytes != int64(len(body)) {
+	if len(manifest.Classes) != len(manifestMaterialClasses) || len(manifest.Files) != 1 || manifest.Files[0].Path != "master.key" || manifest.Files[0].Bytes != int64(len(body)) {
 		t.Fatalf("manifest lost a required class or consumer path: %+v", manifest)
 	}
 	if _, err := parseMaterialManifest(raw, identity, 7, key); err != nil {

@@ -40,6 +40,14 @@ func (r *evaluateState) resolveTemplate() bool {
 			r.storedMultiEdit = edited
 		}
 	}
+	// PUT edits the stored recipe even when a catalog import changed or removed
+	// it, and so does the preview of a multi-node edit. For a managed
+	// deployment the template's current content may also be the owner's own
+	// newer edit of a private copy, which the deployment does not run.
+	r.storedRecipe = r.storedMultiEdit
+	if r.storedRecipe == nil {
+		r.storedRecipe = r.s.edited
+	}
 	// An automatic multi-node or PD request is previewed on the nodes the
 	// server would pick now; the create picks again. An ordinary multi-node
 	// edit already names the ranks to validate, including deployments with
@@ -83,23 +91,18 @@ func (r *evaluateState) resolveTemplate() bool {
 	if hardware.GPU.Vendor == "" && r.req.TemplateSpecName == "" {
 		hardware.GPU.Vendor = r.targetVendor
 	}
-	if r.storedMultiEdit != nil {
-		// PUT edits the stored recipe even when a catalog import changed or
-		// removed it. A preview of the same edit uses that recipe too.
-		snapshot, err := planning.DeploymentTemplate(edited)
+	if r.storedRecipe != nil {
+		snapshot, err := planning.DeploymentTemplate(r.storedRecipe)
 		if err != nil {
 			r.out.err = internal(err)
 			return false
 		}
 		r.selection = restoreTemplateSelection(snapshot)
 		if r.req.Engine == "" {
-			r.req.Engine = edited.Engine
-		}
-		if strings.TrimSpace(r.req.Image) == "" {
-			r.req.Image = edited.Image
+			r.req.Engine = r.storedRecipe.Engine
 		}
 		if strings.TrimSpace(r.req.ServedName) == "" {
-			r.req.ServedName = edited.ServedName
+			r.req.ServedName = r.storedRecipe.ServedName
 		}
 	} else {
 		// A placement the server refused still previews the template: an unnamed
@@ -214,6 +217,10 @@ func (r *evaluateState) settleImageVendor() error {
 	}
 	if err != nil {
 		return internal(err)
+	}
+	// Clearing the image in an edit keeps the stored image on PUT.
+	if strings.TrimSpace(r.req.Image) == "" {
+		r.req.Image = dep.Image
 	}
 	_, err = r.s.SettleEditedImageVendor(r.req, dep, nil)
 	return err

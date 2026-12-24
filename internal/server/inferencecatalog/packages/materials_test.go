@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 	"testing"
@@ -19,12 +21,24 @@ type fakePackageHolder struct {
 	fetchErr error
 	onFetch  func(digest string) error
 	fetches  []string
+	kept     []string
+	file     []byte
 }
 
 func (h *fakePackageHolder) Hold(context.Context, string, string, int64) error { return nil }
-func (h *fakePackageHolder) Keep(context.Context, string, string, int64) error { return nil }
-func (h *fakePackageHolder) Fetch(context.Context, string, int64, string) error {
-	return memberdata.ErrNotHeld
+func (h *fakePackageHolder) Keep(_ context.Context, digest, path string, size int64) error {
+	h.kept = append(h.kept, fmt.Sprint(digest, " ", path, " ", size))
+	return h.fetchErr
+}
+func (h *fakePackageHolder) Fetch(_ context.Context, digest string, _ int64, path string) error {
+	h.fetches = append(h.fetches, digest)
+	if h.fetchErr != nil {
+		return h.fetchErr
+	}
+	if h.file == nil {
+		return memberdata.ErrNotHeld
+	}
+	return os.WriteFile(path, h.file, 0o600)
 }
 func (h *fakePackageHolder) FetchPackage(_ context.Context, digest string) error {
 	h.fetches = append(h.fetches, digest)
@@ -145,5 +159,70 @@ func assertMaterialRefusal(t *testing.T, err error, wantClass, wantDigest string
 	}
 	if refusal.Params()["class"] != wantClass || refusal.Params()["digest"] != wantDigest {
 		t.Fatalf("refusal params = %#v, want class=%s digest=%s", refusal.Params(), wantClass, wantDigest)
+	}
+}
+
+// The files a publisher signed are read wherever a copy is deployed, not only
+// on the member that installed it.
+func TestReceivedFileComesFromAnotherMember(t *testing.T) {
+	raw := []byte("signed template")
+	sha := receivedDigest(raw)
+	name := strings.TrimPrefix(sha, "sha256:")
+	open := func(h memberdata.Holder) (*Store, string) {
+		root := t.TempDir()
+		s, err := New(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h != nil {
+			s.SetMaterials(memberdata.NewMaterials(h))
+		}
+		return s, root + "/received/" + name
+	}
+	writer := &fakePackageHolder{}
+	s, path := open(writer)
+	if _, err := s.PutReceived(sha, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepReceived(t.Context(), sha, int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if len(writer.kept) != 1 || writer.kept[0] != fmt.Sprint(name, " ", path, " ", len(raw)) {
+		t.Fatalf("offered %v to the other members", writer.kept)
+	}
+	if got, err := s.ReadReceived(sha, 100); err != nil || !bytes.Equal(got, raw) || len(writer.fetches) != 0 {
+		t.Fatal("did not read its own file", err)
+	}
+	writer.fetchErr = errors.New("disk full")
+	if err := s.KeepReceived(t.Context(), sha, int64(len(raw))); err == nil {
+		t.Fatal("a file the cluster does not hold was accepted")
+	}
+
+	reader := &fakePackageHolder{file: raw}
+	s, _ = open(reader)
+	for range 2 {
+		if got, err := s.ReadReceived(sha, 100); err != nil || !bytes.Equal(got, raw) {
+			t.Fatal("did not get the file", err)
+		}
+	}
+	if len(reader.fetches) != 1 {
+		t.Fatalf("fetched %v", reader.fetches)
+	}
+	s, _ = open(&fakePackageHolder{file: []byte("other bytes")})
+	if _, err := s.ReadReceived(sha, 100); err == nil {
+		t.Fatal("accepted other bytes")
+	}
+	s, _ = open(&fakePackageHolder{})
+	_, err := s.ReadReceived(sha, 100)
+	var refusal *messages.Refusal
+	if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorMaterialNotOnThisMember || !refusal.Retry() {
+		t.Fatal("a file held elsewhere is not a retryable refusal", err)
+	}
+	s, _ = open(nil)
+	if _, err = s.ReadReceived(sha, 100); !os.IsNotExist(err) {
+		t.Fatal("unexpected error on a single server", err)
+	}
+	if err = s.KeepReceived(t.Context(), sha, 1); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -17,6 +17,9 @@ import (
 // Ascend specs, together with the accelerator each image is built for. An
 // unlisted image fails the contract instead of being inferred from tag text.
 var upstreamAscendImages = map[string]string{
+	// vLLM-Omni v0.32.0 for Atlas A2, tested on four 32 GiB 910B4 NPUs.
+	"quay.io/ascend/vllm-omni:v0.32.0@sha256:4187ff38fd08b8a5370a49b6ce63842d836dae838e8ea18d38cc8d735dc38ec8": "910B",
+
 	"quay.io/ascend/vllm-ascend@sha256:2cbb274af050cb5be7db7318e1c461fe22ec0643c54f1ed32aa7266513a7d421": "910C",
 	"quay.io/ascend/vllm-ascend@sha256:4909659565f15e94ec70c3f8523d9f2ea3dd8a2a04c59b238fbe87f5eacdae36": "910C",
 	// The kimi-k3.1-pro-a3 tag, which upstream publishes for Atlas 800I A3.
@@ -30,6 +33,8 @@ var upstreamAscendImages = map[string]string{
 	"quay.io/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1": "910B",
 	// The qwen4-35b-a3b-a3 tag, the Qwen4-35B-A3B recipe for Atlas A3, measured on 910C.
 	"quay.io/ascend/vllm-ascend@sha256:fd7cf649218cb648b44723623e84264495744a0e076cc737c76e16b25e8a4f82": "910C",
+	// The vllm-ascend Atlas A2 (910B) build pinned for GLM-5.4 W4A8 + DFlash2/MTP.
+	"quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f": "910B",
 }
 
 func TestBuiltinAscendSpecsRunReviewedImages(t *testing.T) {

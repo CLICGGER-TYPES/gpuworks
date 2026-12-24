@@ -1,6 +1,7 @@
 package inferencecatalog
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func TestCloneCopiesUnderANewIdentity(t *testing.T) {
 	row.ID, row.Source = 3, "upstream"
 	row.Specs[0].ID, row.Specs[0].ModelID = 4, 3
 	f.rows[tunedID] = row
-	created, err := f.library().Clone(CloneRequest{SourceModelID: tunedID, SpecSource: "user", SpecName: "fast"})
+	created, err := f.library().Clone(context.Background(), CloneRequest{SourceModelID: tunedID, SpecSource: "user", SpecName: "fast"})
 	if err != nil || created.ModelID != copyID || created.ID == 0 {
 		t.Fatalf("created %+v: %v", created, err)
 	}
@@ -41,14 +42,14 @@ func TestCloneCopiesUnderANewIdentity(t *testing.T) {
 
 	// The next copy takes the next free ID; a given one is normalized.
 	f.calls = nil
-	if created, err = f.library().Clone(CloneRequest{SourceModelID: tunedID, ModelID: " ", DisplayTitle: " Mine "}); err != nil || created.ModelID != copyID+"-2" || created.DisplayTitle != "Mine" {
+	if created, err = f.library().Clone(context.Background(), CloneRequest{SourceModelID: tunedID, ModelID: " ", DisplayTitle: " Mine "}); err != nil || created.ModelID != copyID+"-2" || created.DisplayTitle != "Mine" {
 		t.Fatalf("created %+v: %v", created, err)
 	}
 	if want := []string{"lock", "model " + tunedID, "model " + copyID, "model " + copyID + "-2", readDocs}; !slices.Equal(f.calls[:len(want)], want) {
 		t.Fatalf("calls = %q", f.calls)
 	}
 	f.calls = nil
-	if created, err = f.library().Clone(CloneRequest{SourceModelID: tunedID, ModelID: " ACME/Mine "}); err != nil || created.ModelID != "acme/mine" {
+	if created, err = f.library().Clone(context.Background(), CloneRequest{SourceModelID: tunedID, ModelID: " ACME/Mine "}); err != nil || created.ModelID != "acme/mine" {
 		t.Fatalf("created %+v: %v", created, err)
 	}
 	f.wantCalls(t, calls([]string{"lock", "model " + tunedID, readDocs, readAsset, "model " + draftID, "put", "import false acme/mine", "model acme/mine"}, pruned)...)
@@ -59,7 +60,7 @@ func TestCloneWithoutFilesNeedsNoPackage(t *testing.T) {
 	row := f.rows[tunedID]
 	row.ReadmeEN, row.Specs[0].Assets = "", ""
 	f.rows[tunedID] = row
-	if _, err := f.withoutPackages().Clone(CloneRequest{SourceModelID: tunedID}); err != nil {
+	if _, err := f.withoutPackages().Clone(context.Background(), CloneRequest{SourceModelID: tunedID}); err != nil {
 		t.Fatal(err)
 	}
 	f.wantCalls(t, "lock", "model "+tunedID, "model "+copyID, "import false "+copyID, "model "+copyID, "unlock")
@@ -123,7 +124,7 @@ func TestCloneRefusals(t *testing.T) {
 				tc.set(f)
 			}
 			tc.req.SourceModelID = tunedID
-			created, err := f.library().Clone(tc.req)
+			created, err := f.library().Clone(context.Background(), tc.req)
 			if created != nil || f.written != nil {
 				t.Fatalf("a refusal answers %+v, wrote %+v", created, f.written)
 			}
@@ -135,7 +136,7 @@ func TestCloneRefusals(t *testing.T) {
 	t.Run("the copy does not read back", func(t *testing.T) {
 		f := newLibraryFake(t)
 		f.fail["model "+copyID], f.passes["model "+copyID] = errDisk, 1
-		created, err := f.library().Clone(CloneRequest{SourceModelID: tunedID})
+		created, err := f.library().Clone(context.Background(), CloneRequest{SourceModelID: tunedID})
 		wantFailure(t, err, KindInternal, errDisk)
 		if created != nil || len(f.written) != 1 {
 			t.Fatalf("created %+v, wrote %+v", created, f.written)
@@ -145,7 +146,7 @@ func TestCloneRefusals(t *testing.T) {
 	})
 	t.Run("no package storage", func(t *testing.T) {
 		f := newLibraryFake(t)
-		_, err := f.withoutPackages().Clone(CloneRequest{SourceModelID: tunedID})
+		_, err := f.withoutPackages().Clone(context.Background(), CloneRequest{SourceModelID: tunedID})
 		wantUncoded(t, err, KindInternal, "catalog package storage is unavailable")
 		f.wantCalls(t, calls(cloned[:3], unlock)...)
 	})

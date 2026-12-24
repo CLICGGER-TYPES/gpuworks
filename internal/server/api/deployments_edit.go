@@ -73,6 +73,16 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, err)
 		return
 	}
+	// The model and image catalog can change independently of the draft.
+	// Compare the actual selection on the row about to be written.
+	if expected := body.ExpectedGeneratedTaskArgs; expected != nil && *expected != next.GeneratedTaskArgs {
+		writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the generated task changed; preview the edit again", map[string]any{"revision": draft.Revision})
+		return
+	}
+	if err := a.deployments().CheckManagedEdit(r.Context(), a.deploymentCaller(r), dep, next); err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
 	changes := deploymentChanges(a.d.Store, dep, reqs, next, nextReqs)
 	if !a.readsLaunchSecrets(r) {
 		// A read token reaches the dry run, and a refused base_revision
@@ -84,6 +94,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	plan.GeneratedTaskArgs = next.GeneratedTaskArgs
 	// Changing a deployment under a standing L2 sleep order to an image that
 	// cannot reload weights after L2 fails in EditDeployment unless the edit
 	// wakes it. Refuse it before dry_run=1 whenever no wake choice can save it
@@ -400,13 +411,6 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err != nil {
 		return internal(err)
 	}
-	extra, err := deploy.ParseArgsText(req.ExtraArgs)
-	if err != nil {
-		return bad(wrapProductError(ErrorExtraArgsInvalid, "extra_args cannot be parsed", deploy.ArgvTextParams(err), err))
-	}
-	if err := deploy.ValidateExtraArgsJSON(extra); err != nil {
-		return bad(err)
-	}
 	snapshot, err := planning.DeploymentTemplate(dep)
 	if err != nil {
 		return internal(err)
@@ -421,22 +425,8 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := a.deployments().CheckContainerHostAccess(dep.TenantID, overrides, dep); err != nil {
 		return nil, nil, useCaseStatus(err), err
 	}
-	command, err := deploy.ResolveEffectiveCommand(overrides, snapshot.Entrypoint)
+	launch, err := a.deployments().MaterializeEditedLaunch(engine.Name(), req, dep, model, snapshot, node, base)
 	if err != nil {
-		return bad(err)
-	}
-	if err := deployment.ValidateChangedExtraArgs(engine.Name(), extra, command, &deploy.StoredLaunchConfig{Engine: dep.Engine, ExtraArgsText: dep.ExtraArgs}); err != nil {
-		return bad(err)
-	}
-	launch, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit,
-		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
-		FieldRoot: "deployment.",
-	})
-	if err != nil {
-		return bad(err)
-	}
-	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
 		return bad(err)
 	}
 	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
@@ -468,6 +458,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	next.QuickParams = keepEquivalentJSON(dep.QuickParams, quickParams)
 	next.ExtraArgs = deploy.FormatArgsText(launch.UserResidual)
+	next.GeneratedTaskArgs = deploy.FormatArgsText(launch.GeneratedTaskArgs)
 	storedOverrides, err := storedObject(dep.ContainerOverrides)
 	if err != nil {
 		return internal(err)

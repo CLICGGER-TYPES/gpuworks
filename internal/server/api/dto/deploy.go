@@ -195,6 +195,9 @@ type Deployment struct {
 	// ScheduleCapabilities what its schedule may order.
 	YieldPolicyEligible  Eligibility          `json:"yield_policy_eligible"`
 	ScheduleCapabilities ScheduleCapabilities `json:"schedule_capabilities"`
+	// CloneEligible says whether the deployment may be cloned, as it is or
+	// modified (deployment.CloneRefusal).
+	CloneEligible Eligibility `json:"clone_eligible"`
 	// HealthCheckable says whether the deployment's model serves an operation
 	// the health check can send (deployment.HealthCheckable); the check
 	// switch is only offered when it is true.
@@ -427,12 +430,16 @@ type InstanceEvent struct {
 
 // DeployRequest is the create-deployment body.
 type DeployRequest struct {
-	ModelSource        *ModelSource `json:"model_source,omitempty"`
-	ModelID            uint         `json:"model_id"`
-	TemplateID         uint         `json:"template_id,omitempty"`
-	TemplateSpecSource string       `json:"template_spec_source,omitempty"`
-	TemplateSpecName   string       `json:"template_spec_name,omitempty"`
-	Scenario           string       `json:"scenario,omitempty"`
+	// CommunityConfirmation comes exclusively from the create headers. It is
+	// never part of a persisted draft, an evaluation body, or its digest.
+	CommunityConfirmation *CommunityConfirmation `json:"-"`
+	StageID               string                 `json:"stage_id,omitempty"`
+	ModelSource           *ModelSource           `json:"model_source,omitempty"`
+	ModelID               uint                   `json:"model_id"`
+	TemplateID            uint                   `json:"template_id,omitempty"`
+	TemplateSpecSource    string                 `json:"template_spec_source,omitempty"`
+	TemplateSpecName      string                 `json:"template_spec_name,omitempty"`
+	Scenario              string                 `json:"scenario,omitempty"`
 	// PlacementMode is "auto" (the server picks the node) or "manual". It is
 	// a request-only word: a manual placement is stored as a node
 	// requirement naming NodeUUID.
@@ -507,18 +514,6 @@ type DeployRequest struct {
 type ModelSource struct {
 	StorageID uint   `json:"storage_id,omitempty"`
 	Provider  string `json:"provider,omitempty"`
-}
-
-// EvaluateRequest previews an assembled command line for the deploy form. It
-// is the create body itself: embedding keeps the two requests one field list,
-// so an input that reaches the create (sleepable)
-// can never go missing from the preview.
-type EvaluateRequest struct {
-	DeployRequest
-	// DeploymentID previews the draft as an edit of that deployment: the GPU
-	// memory its own instances hold now is left out of the plan, since the
-	// edit replaces them. Zero previews a new deployment.
-	DeploymentID uint `json:"deployment_id,omitempty"`
 }
 
 // RequirementLabel is one value of a deployment's node requirements as a

@@ -479,6 +479,26 @@
       }
     }
   },
+  "logExport": {
+    "action": "Export logs",
+    "sinceInstance": "Since instance startup",
+    "sinceDeployment": "Since deployment creation",
+    "sinceAtMost": "{{since}} ({{days}} days at most)",
+    "last": "Last {{range}}",
+    "custom": "Custom time",
+    "customTitle": "Custom time ({{days}} days at most)",
+    "start": "Export",
+    "adminOnly": "Administrators only",
+    "wait": "Collecting logs to download, also kept in Settings → Diagnostics",
+    "ready": "Logs exported",
+    "missing": "{{count}} not collected, see manifest.json",
+    "again": "Download again",
+    "failed": "Log export failed",
+    "gap": {
+      "empty": "No instance logs in this time; try {{since}}",
+      "expired": "Instance logs older than {{hours}} hours are gone"
+    }
+  },
   "instance": {
     "field": {
       "instance": "Instance ID",
@@ -692,6 +712,9 @@
     "hostMemory": "host memory",
     "selectedGpu": "Scheduled GPUs",
     "followLogs": "Follow latest logs",
+    "wrapLogs": "Wrap lines",
+    "fullscreen": "Full screen",
+    "exitFullscreen": "Exit full screen",
     "logsHistoryHint": "Showing persisted logs in the selected range (timestamps are server arrival times).",
     "logsTruncated": "More than {{count}} log lines fall in this range; showing the newest {{count}}. Narrow the range or search by keyword on the Logs page.",
     "noLogsInRange": "No logs in the selected range",
@@ -1187,6 +1210,7 @@
     "hoursMinutes": "{{hours}} h {{minutes}} min"
   },
   "catalogTemplate": {
+    "managed": "Save the running configuration as a private template with its market origin. Edit it after saving.",
     "open": "Save as template",
     "title": "Save as inference template",
     "testing": "Testing the API and writing the template from what the deployment runs…",

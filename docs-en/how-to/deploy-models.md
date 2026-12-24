@@ -108,7 +108,7 @@ For parameter sources and SGLang's automatically generated logging environment a
 
 In the service overview, change the desired replica count of a single-node deployment and click **Apply**. When health checks are enabled, enter a threshold from 1 to 600 seconds and click **Save**. You can cancel a pending edit.
 
-- **Edit a deployment**: Click **Edit** in the deployment details. The deploy page opens with the current configuration (at `/deploy?edit=<id>`); the form, VRAM evaluation, and command preview are the same as on create, and the evaluation does not count the GPU memory held by the deployment's own instances. The model, template, engine, vendor, and served model name cannot be edited; to change them, click **Clone and modify** to create a new deployment from the current configuration. After you click **Review changes**, the confirmation lists each field's old value, new value, and how it takes effect:
+- **Edit a deployment**: Click **Edit** in the deployment details. The deploy page opens with the current configuration (at `/deploy?edit=<id>`); the form, VRAM evaluation, and command preview are the same as on create, and the evaluation does not count the GPU memory held by the deployment's own instances. The model, template, engine, vendor, and served model name cannot be edited; to change them, click **Clone and modify** to create a new deployment from the current configuration. A deployment created from a marketplace template cannot be cloned; deploy the template again instead. After you click **Review changes**, the confirmation lists each field's old value, new value, and how it takes effect:
   - Deployment name, replica count, routing, health check, tokenize, start timeout, node requirements, and similar settings **take effect at once** without restarting instances.
   - Launch parameters, extra arguments, image, container parameters, parallelism, request priority, and similar settings **rebuild replicas**. Choose rolling replacement (the default with several replicas and at least one serving), rebuilding all at once (the default with one replica, or while starting or failed; service is interrupted), or save only and apply at the next restart. A stopped deployment is only saved, with an option to start after saving; a sleeping deployment can be woken and rebuilt with the new configuration. Turning dGPU on or off, or changing the partition backend, can only rebuild everything at once; the confirmation warns that service will be interrupted.
   - For a deployment that failed to start, click **Modify parameters and retry** beside the failure message, correct the parameters, and rebuild everything; retry counts start over.
@@ -203,7 +203,7 @@ If submission fails, the error appears on the page with one of the following sta
 
 <!-- translation-source-sha256: 92a54e779c7d89fe34a422969e775c311f80912ece3d1adb72115b800f2cdda2 ### Evaluate and Deploy -->
 
-<!-- translation-source-sha256: f9e57ba25cc592eea6f5ca6a93b954f721850d34425aaea17b8753ce449d881a ## Adjust After Deployment -->
+<!-- translation-source-sha256: 1d89f5fe30d57322ed4035694e324a8b831dc3c651d432929732b9f43592b1a2 ## Adjust After Deployment -->
 
 <!-- translation-source-sha256: 35f9ff133664aef04f7de5194f6c8bf58f12b96f2e88bb4386ccc0fe6dcab377 ## Fixed Port, Direct Engine Access, and Engine API Key -->
 

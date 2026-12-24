@@ -33,6 +33,7 @@ export * from "./api/images";
 export * from "./api/pullSources";
 export * from "./api/acquisition";
 export * from "./api/inferenceTemplates";
+export type * from "./api/communityTemplates";
 export * from "./api/scheduling";
 export * from "./api/evaluate";
 export * from "./api/wake";

@@ -29,6 +29,9 @@ const (
 	// ErrorOnlineSpecConflict: a user spec has the name of the spec chosen from
 	// a channel, and overwriting it was not asked for.
 	ErrorOnlineSpecConflict = "ONLINE_TEMPLATE_CONFLICT"
+	// ErrorOnlineModelIDTaken: a template that is not in the shared library has
+	// the model ID of the spec chosen from a channel; overwriting cannot help.
+	ErrorOnlineModelIDTaken = "ONLINE_TEMPLATE_MODEL_ID_TAKEN"
 )
 
 // Operation checks of a template export (ADR 0067). Each names the operation

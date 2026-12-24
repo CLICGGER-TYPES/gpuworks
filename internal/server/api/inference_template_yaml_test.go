@@ -395,6 +395,7 @@ func TestInferenceTemplateYAMLForUpstreamTemplateSelectsSpecSource(t *testing.T)
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	upstream := flatAPIFixture("acme/overlay", "stock")
+	upstream.Specs = append(upstream.Specs, flatAPIFixture("acme/overlay", "other").Specs[0])
 	upstream.ReadmeZHCN = fullReadmeZHCN
 	if err := database.ReconcileInferenceCatalog([]store.InferenceModel{upstream}); err != nil {
 		t.Fatal(err)
@@ -417,8 +418,23 @@ func TestInferenceTemplateYAMLForUpstreamTemplateSelectsSpecSource(t *testing.T)
 	if !strings.Contains(user, "name: mine") || strings.Contains(user, "name: stock") || strings.Contains(user, "readme_zh_cn") || !strings.Contains(user, "source: user") {
 		t.Fatalf("user specs of an upstream template:\n%s", user)
 	}
+	selected := read("model_id=acme/overlay&spec_source=upstream&spec_name=stock")
+	if !strings.Contains(selected, "name: stock") || strings.Contains(selected, "name: other") || strings.Contains(selected, "name: mine") {
+		t.Fatalf("single upstream spec:\n%s", selected)
+	}
+	for query, want := range map[string]int{
+		"spec_name=stock":                     http.StatusBadRequest,
+		"spec_source=user&spec_name=stock":    http.StatusNotFound,
+		"spec_source=upstream&spec_name=mine": http.StatusNotFound,
+	} {
+		recorder := httptest.NewRecorder()
+		handler.inferenceTemplateYAML(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/yaml?model_id=acme/overlay&"+query, nil))
+		if recorder.Code != want {
+			t.Errorf("%s: status = %d, want %d", query, recorder.Code, want)
+		}
+	}
 	all := read("model_id=acme/overlay")
-	if !strings.Contains(all, "name: mine") || !strings.Contains(all, "name: stock") {
+	if !strings.Contains(all, "name: mine") || !strings.Contains(all, "name: stock") || !strings.Contains(all, "name: other") {
 		t.Fatalf("every spec:\n%s", all)
 	}
 }

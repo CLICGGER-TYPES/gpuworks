@@ -121,6 +121,9 @@ type ResolveLaunchInput struct {
 	// from (ADR 0121): the deployment's, its template snapshot's and the
 	// site default per card, resolved for Params.AssignedGPUs cards.
 	Resources ResourceLayers
+
+	// stated is filled in for ResolveStatedLaunch, nil for any other caller.
+	stated *StatedLaunch
 }
 
 // ResolveLaunch is the only public path that merges catalog facts, image
@@ -170,6 +173,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		params.Host = "0.0.0.0"
 	}
 	variables := launchVariables(input.Engine, params, modelMount, input.PlacementVariables, input.AllowUnresolved)
+	if input.stated != nil {
+		variables[placementeval.VarModelPath] = params.ModelPath
+	}
 	expand := func(values []string) ([]string, error) {
 		if params.Symbolic {
 			// The rank-owned names stay ${NAME}: the manual script they end
@@ -219,7 +225,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	mode := command.Mode
-	manualScript := manualScriptOf(overrides)
+	manualScript := ManualScript(overrides)
 	var commandArgv []string
 	if manualScript == "" {
 		commandArgv, err = parseOptionalCommand(ParamFieldContainerCmd, overrides.CmdDisplay)
@@ -242,6 +248,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 			manualScript = expandManualCommand([]string{manualScript}, variables)[0]
 		}
 		commandArgv = expandManualCommand(commandArgv, variables)
+	}
+	if input.stated != nil {
+		input.stated.Script = manualScript
 	}
 	launch := AssembleCommand(input.Engine, built, ImageCommand{
 		Mode:          mode,
@@ -312,6 +321,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	launch.CommandMode = string(mode)
 	launch.PreStartArgv = preStartArgv
 	launch.PreStartScript = preStartScript
+	if input.stated != nil {
+		input.stated.PreStartScript = preStartScript
+	}
 	launch.RuntimeAssets = append([]proto.RuntimeAsset(nil), input.RuntimeAssets...)
 	launch.EnvLayers = proto.LaunchEnvLayers{
 		System:   cloneEnv(built.Env),
@@ -396,8 +408,12 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	// A create request with automatic placement has no GPU count yet. Validate
 	// the concrete topology after scheduling; applying the temporary builder TP
 	// of one here would reject a valid multi-GPU template before placement.
-	if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	// A launch that is only judged never starts, and its variables may be
+	// references or values for other cards.
+	if input.stated == nil {
+		if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
 	}
 	if !(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
 		if err := validateEngineTopology(input.Engine, launch, params, !input.StoredLaunch); err != nil {
@@ -439,8 +455,10 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	}
 	launch.EngineAPIKey = EngineAPIKey(input.Engine.Name(), launch)
 	warnings = append(warnings, EngineAPIKeyWarnings(input.Engine.Name(), launch)...)
-	if err := resolveStartupBudget(input, &launch); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	if input.stated == nil {
+		if err := resolveStartupBudget(input, &launch); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
 	}
 	return launch, warnings, nil
 }

@@ -51,10 +51,15 @@ test("the icons the external platforms page names exist: edit for an account's p
   }
 });
 
-test("a console icon passes the stroke width and decorative attributes through", () => {
-  const { container } = render(<ConsoleIcon.filter strokeWidth={1.5} aria-hidden className="text-fg-subtle" />);
-  const svg = container.querySelector("svg")!;
-  assert.equal(svg.getAttribute("aria-hidden"), "true");
-  assert.match(svg.getAttribute("class") ?? "", /text-fg-subtle/);
-  assert.ok([...svg.querySelectorAll("[stroke-width]")].every((shape) => shape.getAttribute("stroke-width") === "1.5"), "the stroke width reaches every stroke");
-});
+for (const name of ["filter", "copy", "check"] as const) {
+  test(`the ${name} icon passes the stroke width and decorative attributes through`, () => {
+    const Icon = ConsoleIcon[name];
+    const { container } = render(<Icon strokeWidth={1.5} aria-hidden className="text-fg-subtle" />);
+    const svg = container.querySelector("svg")!;
+    assert.equal(svg.getAttribute("aria-hidden"), "true");
+    assert.match(svg.getAttribute("class") ?? "", /text-fg-subtle/);
+    const strokes = [...svg.querySelectorAll("[stroke-width]")];
+    assert.ok(strokes.length > 0);
+    assert.ok(strokes.every(shape => shape.getAttribute("stroke-width") === "1.5"), "the stroke width reaches every stroke");
+  });
+}

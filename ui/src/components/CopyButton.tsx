@@ -1,4 +1,4 @@
-import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
+import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { Tooltip } from "./ui/tooltip";
@@ -75,6 +75,8 @@ export default function CopyButton({ text, label, success, manualTitle, size, ty
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
   };
+  const Icon = copied ? ConsoleIcon.check : ConsoleIcon.copy;
+  const iconOnly = children == null || typeof children === "boolean" || children === "";
   return (
     <>
       <Tooltip content={copied ? t("copy.copied") : label}>
@@ -83,11 +85,12 @@ export default function CopyButton({ text, label, success, manualTitle, size, ty
           size={copyButtonSizes[size ?? "middle"]}
           variant={type === "primary" ? "primary" : type === "default" || type === "dashed" ? "neutral" : "ghost"}
           disabled={disabled}
-          iconOnly={!children}
+          iconOnly={iconOnly}
+          leadingIcon={iconOnly ? undefined : Icon}
           aria-label={label}
           onClick={() => void onClick()}
         >
-          {copied ? <CheckOutlined /> : <CopyOutlined />}{children}
+          {iconOnly ? <Icon aria-hidden /> : children}
         </Button>
       </Tooltip>
       {holder}

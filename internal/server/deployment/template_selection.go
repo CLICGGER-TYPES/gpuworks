@@ -61,11 +61,24 @@ type templateSelection struct {
 	RankWeights []deploy.RankWeight
 }
 
+func missingTemplate(id uint) error {
+	return invalid(productError(messages.ErrorInferenceTemplateNotFound,
+		fmt.Sprintf("inference template %d does not exist", id), map[string]any{"template_id": id}))
+}
+
 func (s *Service) loadTemplateModel(id uint) (*store.InferenceModel, error) {
+	if s.targetErr != nil {
+		return nil, s.targetErr
+	}
+	if s.target != nil {
+		if s.target.Model.ID != id {
+			return nil, store.ErrNotFound
+		}
+		return &s.target.Model, nil
+	}
 	model, err := s.d.Store.InferenceModelByID(id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, invalid(productError(messages.ErrorInferenceTemplateNotFound,
-			fmt.Sprintf("inference template %d does not exist", id), map[string]any{"template_id": id}))
+		return nil, missingTemplate(id)
 	}
 	if err != nil {
 		return nil, internal(fmt.Errorf("read inference template %d: %w", id, err))

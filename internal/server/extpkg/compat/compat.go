@@ -40,8 +40,8 @@ import (
 // (store.AuditMarker, ADR 0104 decision 1). A store test keeps each equal to what the store writes.
 var coreMarkers = knownCoreMarkers()
 
-// The versions of "tenancy", "account_states", "mfa", "metering" and "audit"
-// this build reads.
+// The versions of the core markers (including managed templates and
+// "audit") this build reads.
 const (
 	tenancyMarkerVersion       = 2
 	accountStatesMarkerVersion = 2
@@ -56,6 +56,7 @@ const auditMarker = "audit"
 
 func knownCoreMarkers() map[string]int {
 	out := map[string]int{"tenancy": tenancyMarkerVersion, "account_states": accountStatesMarkerVersion, "mfa": mfaMarkerVersion, "metering": meteringMarkerVersion, auditMarker: auditMarkerVersion}
+	out["community_catalog"] = 1
 	// Every kind pushed state stores, the module-only ones among them.
 	for _, kind := range append(extapi.TableKinds(), extapi.ModuleTableKinds()...) {
 		out["pstate."+kind] = 1

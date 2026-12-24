@@ -47,7 +47,7 @@ func TestHygonInspectAndRequireDeviceSeeTheLiveHostDev(t *testing.T) {
 }
 
 func TestHygonProbeLibrariesResolveHostDTKClosure(t *testing.T) {
-	dir := t.TempDir()
+	dir := probeLibraryDir(t)
 	names := []string{"libz.so.1", "libtinfo.so.5", "libtinfo.so.6", "libelf.so.1"}
 	var listing strings.Builder
 	for _, name := range names {

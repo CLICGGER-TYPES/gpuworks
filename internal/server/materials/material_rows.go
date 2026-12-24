@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,6 +45,7 @@ type RowSource interface {
 	BenchmarkTokenizerRows(context.Context) ([]materialmodel.BenchmarkRunRow, error)
 	BatchFileDigestsAcrossTenants(context.Context) ([]materialmodel.BatchFileDigest, error)
 	BatchResultSegmentRows(context.Context) ([]materialmodel.BatchResultSegmentRow, error)
+	CatalogOriginalRows(context.Context) ([]materialmodel.CatalogOriginalRow, error)
 }
 
 // IncrementalRowSource extends RowSource with indexed
@@ -243,6 +245,29 @@ func batchResultSegmentDigests(ctx context.Context, st RowSource) ([]materialmod
 		out = append(out, file)
 	}
 	return out, faults, nil
+}
+
+// catalogOriginalDigests lists, sorted, the digests of the marketplace files
+// the releases were installed from. Every derivation reads all of them: there
+// is one row per installed release, and a release never changes its file.
+func catalogOriginalDigests(ctx context.Context, st RowSource) ([]string, []MaterialRowFault, error) {
+	rows, err := st.CatalogOriginalRows(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var kept []string
+	var faults []MaterialRowFault
+	for _, row := range rows {
+		digest, ok := strings.CutPrefix(row.ReceivedFileSHA, "sha256:")
+		if !ok || !ValidDigest(digest) {
+			faults = append(faults, MaterialRowFault{Class: MaterialCatalogOriginal, Row: fmt.Sprintf("community release %d", row.ID),
+				Reason: "the row has no valid received file digest"})
+			continue
+		}
+		kept = append(kept, digest)
+	}
+	slices.Sort(kept)
+	return kept, faults, nil
 }
 
 // Incremental and paginated row readers below are the single gateway through

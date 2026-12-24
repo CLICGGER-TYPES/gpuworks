@@ -13,6 +13,7 @@ import { modelsApi } from "./client/models";
 import { imagesApi } from "./client/images";
 import { pullSourcesApi } from "./client/pullSources";
 import { inferenceTemplatesApi } from "./client/inferenceTemplates";
+import { community } from "./client/communityTemplates";
 import { evaluateApi } from "./client/evaluate";
 import { instancesApi } from "./client/instances";
 import { deploymentsApi } from "./client/deployments";
@@ -49,6 +50,7 @@ export const api = {
   ...imagesApi,
   ...pullSourcesApi,
   ...inferenceTemplatesApi,
+  community,
   ...evaluateApi,
   ...instancesApi,
   ...deploymentsApi,

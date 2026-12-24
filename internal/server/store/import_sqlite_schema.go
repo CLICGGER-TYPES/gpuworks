@@ -19,6 +19,12 @@ type sqliteImportIndex struct {
 	ddl  string
 }
 
+// unique relies on SQLite storing an index as "CREATE UNIQUE INDEX ..." or
+// "CREATE INDEX ..." however the statement was typed.
+func (i sqliteImportIndex) unique() bool {
+	return strings.HasPrefix(i.ddl, "CREATE UNIQUE INDEX ")
+}
+
 type sqliteImportSchema struct {
 	tables        []sqliteImportTable
 	indexes       []sqliteImportIndex

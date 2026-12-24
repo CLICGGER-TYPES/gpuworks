@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Form, Result, Segmented, Select, Skeleton, Space, Typography } from "antd";
+import CommunityConfiguration from "./inferenceTemplates/CommunityConfiguration";
+import { Form, Segmented, Select, Skeleton, Space, Typography } from "antd";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -38,7 +39,8 @@ import {
 import DeployEditConfirmModal from "./deploy/DeployEditConfirmModal";
 import { DeployEditContext } from "./deploy/DeployEditContext";
 import { cloneIdentity, templateSpecKey } from "./deploy/deployDraftValues";
-import { DeployEditBack, DeployEditTitle } from "./deploy/DeployEditTitle";
+import { DeployEditBack, DeployEditTitle, DeployUnopened } from "./deploy/DeployEditTitle";
+import { eligibilityRefusal } from "../deploymentCapabilities";
 import useDeployDraftSetup from "./deploy/useDeployDraftSetup";
 import useDeployEditMode, { type OpenedDeployment } from "./deploy/useDeployEditMode";
 import useDeploymentDraft from "./deploy/useDeploymentDraft";
@@ -53,6 +55,7 @@ import useTemplateWeightSource from "./deploy/useTemplateWeightSource";
 import useDeployImageState from "./deploy/useDeployImageState";
 import DeployExpertTabs from "./deploy/DeployExpertTabs";
 import DeploySubmitBar from "./deploy/DeploySubmitBar";
+import DeployRiskReview from "./deploy/DeployRiskReview";
 import DeploySubmissionError from "./deploy/DeploySubmissionError";
 import useDeploymentIdentity from "./deploy/useDeploymentIdentity";
 import useDeployFormChanges from "./deploy/useDeployFormChanges";
@@ -75,9 +78,19 @@ import "./deploy/deployEdit.css";
 // or from=<id> (clone it and modify the copy) it first reads the deployment's
 // draft, and fills the same form from it.
 export default function DeployPage() {
+  const { search } = useLocation();
+  const query = new URLSearchParams(search);
+  // Keep the ticket and acknowledgements local to one exact release.
+  // Changing a locator must also discard any pending confirmation.
+  if (query.has("copy_id") || query.has("release_id")) {
+    return <CommunityConfiguration key={search} query={query} />;
+  }
+  return <DeploymentEditor />;
+}
+
+function DeploymentEditor() {
   const { t } = useTranslation("deploy");
   const { t: tCommon } = useTranslation("common");
-  const navigate = useNavigate();
   const location = useLocation();
   const { queryEditID, queryFromID } = useMemo(
     () => deploymentQuery(location.search),
@@ -88,20 +101,7 @@ export default function DeployPage() {
   if (!openID) return <DeployForm />;
   if (state.status === "error") {
     const missing = state.error instanceof APIError && state.error.status === 404;
-    return (
-      <div className="deploy-page">
-        <Result
-          status={missing ? "404" : "error"}
-          title={t(missing ? "edit.notFound" : "edit.loadFailed")}
-          subTitle={apiErrorText(tCommon, state.error)}
-          extra={
-            <Button type="primary" onClick={() => navigate("/deployments")}>
-              {t("edit.backToList")}
-            </Button>
-          }
-        />
-      </div>
-    );
+    return <DeployUnopened title={t(missing ? "edit.notFound" : "edit.loadFailed")} detail={apiErrorText(tCommon, state.error)} />;
   }
   if (state.status !== "ready" || state.id !== openID) {
     return (
@@ -113,6 +113,8 @@ export default function DeployPage() {
       </div>
     );
   }
+  const cloneRefusal = queryEditID ? undefined : eligibilityRefusal(tCommon, state.draft.clone_eligible);
+  if (cloneRefusal) return <DeployUnopened title={t("edit.cloneUnavailable")} detail={cloneRefusal} />;
   return (
     <DeployForm
       key={`${queryEditID ? "edit" : "from"}-${openID}`}
@@ -388,7 +390,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     enabled: !opened,
   });
 
-  const { submit, submitting, submitError } = useDeploySubmit({
+  const { submit, submitting, submitError, riskReview, closeRiskReview } = useDeploySubmit({
     form,
     nodes: knownList,
     engineProfile,
@@ -460,6 +462,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
         <DeployNoOperationsNotice
           model={selectedModel}
           templateOperations={selectedTemplateSpec?.spec.api?.operations}
+          templateRoutes={selectedTemplateSpec?.spec.api?.routes}
         />
         <fieldset className="deploy-structured-fields">
           <section className="deploy-generic-entry">
@@ -549,6 +552,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
           loading={evaluating}
         />
         <DeploySubmitBar
+          result={evalResult}
           selectedTemplate={selectedTemplate}
           submit={editMode.editing ? editMode.submit.open : submit}
           submitting={editMode.editing ? editMode.submit.reviewing : submitting}
@@ -560,6 +564,14 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
       </CompositeFlagParamsContext.Provider>
       </EngineDecidesContext.Provider>
       </DeployEditContext.Provider>
+      {riskReview && (
+        <DeployRiskReview
+          key={riskReview.key}
+          review={riskReview}
+          onClose={closeRiskReview}
+          onCreated={() => navigate("/deployments")}
+        />
+      )}
       {editMode.submit.review && (
         <DeployEditConfirmModal
           review={editMode.submit.review}

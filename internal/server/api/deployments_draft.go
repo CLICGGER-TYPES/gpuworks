@@ -37,6 +37,12 @@ func (a *apiHandlers) getDeploymentDraft(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	refusal, err := a.storeDeployments().CloneRefusalOf(dep)
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	draft.CloneEligible = dto.EligibilityOf(refusal)
 	writeJSON(w, http.StatusOK, draft)
 }
 
@@ -106,7 +112,7 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		ModelID: dep.ModelID, TemplateID: dep.TemplateID,
 		TemplateSpecSource: dep.TemplateSpecSource, TemplateSpecName: dep.TemplateSpecName, Scenario: dep.TemplateScenario,
 		Name: dep.Name, ServedName: dep.ServedName, Engine: dep.Engine, Image: dep.Image,
-		ExtraArgs: dep.ExtraArgs, Sleepable: dep.Sleepable,
+		ExtraArgs: deployment.EditableExtraArgs(dep), Sleepable: dep.Sleepable,
 		Replicas: max(dep.Replicas, 1), RoutingPolicy: dep.RoutingPolicy,
 		StartTimeoutSec: dep.StartTimeoutSec, HealthCheckThresholdSec: dep.HealthCheckThresholdSec,
 		PartitionBackend: dep.PartitionBackend, PlacementStrategy: string(dep.PlacementStrategy),

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 
@@ -37,7 +38,7 @@ func (a *apiHandlers) syncInferenceTemplates(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	a.applyOfficialInferenceCatalog(w, raw)
+	a.applyOfficialInferenceCatalog(w, r, raw)
 }
 
 // uploadOfficialInferenceCatalog applies an official catalog package an
@@ -50,13 +51,17 @@ func (a *apiHandlers) uploadOfficialInferenceCatalog(w http.ResponseWriter, r *h
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	a.applyOfficialInferenceCatalog(w, raw)
+	a.applyOfficialInferenceCatalog(w, r, raw)
 }
 
 // applyOfficialInferenceCatalog replaces the upstream specs with a catalog
 // package's and answers the request.
-func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, raw []byte) {
+func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, r *http.Request, raw []byte) {
 	applied, err := a.templateLibrary().ApplyOfficial(raw)
+	if errors.Is(err, inferencecatalog.ErrMarketEnvelope) {
+		a.requireCommunityPreview(w, r, raw)
+		return
+	}
 	if err != nil {
 		if inferencecatalog.KindOf(err) == inferencecatalog.KindUnreadable {
 			writeOfficialCatalogRejected(w, err)

@@ -2,7 +2,7 @@
 
 Z.ai's 754B MoE model, released on 2026-12-23: 1M context, text and image input, MLA with sparse attention (a top-2048 indexer), and a built-in one-layer MTP draft head. Thinking cannot be turned off; choose its depth with `reasoning_effort`: `low`, `high` or `max`.
 
-The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4-FP8) (block-128 FP8, 282 shards, 757 GB). The engine is SGLang's launch image for GLM-5.4, pinned by digest.
+The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4-FP8) (block-128 FP8, 282 shards, 757 GB), or on ModelScope [ZhipuAI/GLM-5.4-FP8](https://modelscope.cn/models/ZhipuAI/GLM-5.4-FP8) (the same weights in 142 shards). The very-long-context recipe uses [RadixArk/GLM-5.4-MXFP4-FP8](https://huggingface.co/RadixArk/GLM-5.4-MXFP4-FP8) instead (MXFP4 experts, FP8 attention, 413 GB). The engine is SGLang's launch image for GLM-5.4, pinned by digest.
 
 ## Recipes
 
@@ -11,16 +11,18 @@ The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4
 | `fp8-sglang-nvidia-h200-tp8-dflash2` | 8 × H200 / H20 (141 GB) | **Low latency, the default choice**: TP8 with the [DFlash2](https://huggingface.co/Inferact/GLM-5.4-DFlash2) draft (8 tokens per round); fastest on real chat and code, up to 48 concurrent requests |
 | `fp8-sglang-nvidia-h200-tp8-dflash2-c96` | Same | **Concurrency**: the recipe above with 96 requests at once instead of 48; more than that wait in line. Up to 48 requests its total output is 2%–9% lower; the KV pool holds about 420K tokens |
 | `fp8-sglang-nvidia-h200-tp8-cp8-dflash2` | Same | **Long prompts** (documents, RAG, agents): the eight GPUs share a prompt's tokens during prefill, so the first token arrives 1.8–2.5 times sooner; 5%–10% slower than the default recipe on short chat; the KV pool holds about 290K tokens |
+| `mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2` | Same | **Very long context**: the long-prompt recipe with 4-bit experts; the KV pool holds about 900K tokens, and older KV moves to host memory, so asking about the same documents again is fast. Prefill is about 40% slower than in the long-prompt recipe; up to 96 concurrent requests |
 | `fp8-sglang-nvidia-h200-tp8-mtp` | Same | Low latency with the model's own MTP head (3 steps), no draft weights; steadier than DFlash2 on text that is hard to predict |
 | `fp8-sglang-nvidia-h200-dp8-ep8` | Same | Throughput: DP8 + EP8 + DeepEP with 5 MTP steps, up to 160 concurrent requests without waiting, and the highest total output with close to a hundred long prompts at once; each GPU keeps its own KV cache, so one request can hold about 114K tokens |
 
-The KV pool holds about 500K tokens in the DFlash2 and MTP recipes, about 420K in the concurrency recipe and about 290K in the long-prompt recipe. That, not 1M, is the limit of a single request.
+The KV pool holds about 500K tokens in the DFlash2 and MTP recipes, about 420K in the concurrency recipe, about 290K in the long-prompt recipe and about 900K in the very-long-context recipe. That, not 1M, is the limit of a single request.
 
 ## What the template does for you
 
 - **Opens the small-batch kernels to Hopper.** SGLang limits an FP8 projection kernel written for small decode batches to Blackwell, although H200 has every instruction it uses, and does not match the sparse decode attention's split to the head count of an 8-GPU rank. The start script changes both: with MTP, single-stream long output goes from 189 to 207 tok/s and short questions from 220 to 240 tok/s (same prompts). If the source does not match, the script exits with an error instead of running half patched.
 - **Makes DFlash2 run on eight GPUs.** The draft has 12 KV heads, which eight GPUs cannot share evenly, so SGLang refuses to start. The script stores each head twice, for 24, which computes the same result, and passes the draft the last-layer feature SGLang leaves out.
 - **Splits prefill and decode differently in the long-prompt recipe.** Prefill divides the tokens among the eight GPUs, while decode still divides the attention heads. SGLang supports the combination but does not enable it for GLM-5.4; the start script does, and keeps the small-batch kernels working on the split weights. In return every GPU stores the whole attention weights, which shrinks the KV pool.
+- **Loads the 4-bit checkpoint on H200.** SGLang reads its per-layer precision lists only on PPU. The start script applies them on CUDA and splits the FP8 attention weights correctly for decode. The experts run on the Marlin kernels: FlashInfer's MXFP4 kernels for H200 make long answers of this model repeat themselves.
 - **Keeps prefill chunks at 8192.** A larger chunk falls outside the captured graphs: at 32768, 16 concurrent 1K prompts run the DFlash2 recipe out of memory and the engine exits, and a single 32K prompt does the same to the long-prompt recipe.
 
 ## Measured on 8 × H200 (2026-12-23)
@@ -70,6 +72,18 @@ Same machine, weights and requests. With the cookbook's arguments unchanged, one
 
 Time to first token on real text with 48 streams: 0.25 s for the cookbook recipe, 0.43 s for DFlash2 and 0.51 s for long prompts.
 
+**Very long context against long prompts (2026-12-24)**
+
+| Load | Long prompts (FP8) | Very long context (MXFP4) |
+| --- | ---: | ---: |
+| KV pool | about 290K tokens | **about 900K tokens** |
+| First token, 32K / 128K prompt | **1.75 / 7.0 s** | 2.82 / 11.2 s |
+| Prefill throughput, 16 × 8K | **20,233 tok/s** | 12,255 tok/s |
+| Output, 8K in / 512 out, 32 streams | **694 tok/s** | 532 tok/s |
+| Output, real text, 48 streams | **1,510 tok/s** | 1,245 tok/s |
+
+KV offload: nine documents of 120K tokens, more than the GPU pool holds, each asked about twice. The second question gets its first token in 1.0 s; without offload it takes 9.6 s, the same as the first. Host memory keeps up to twice the GPU pool, about 1.8M tokens in about 820 GB of host memory in total, or 80% of the free host memory if that is less. A single request still has to fit in the GPU pool: one of 875K tokens was answered correctly, with its first token after 84 s, and 2.6 s when asked again.
+
 **Against the throughput recipe in SGLang's cookbook (2026-12-24)**
 
 | Load | Cookbook throughput | Concurrency | DP8 throughput |
@@ -87,14 +101,14 @@ These two comparisons use a different tool and request count from the measuremen
 - What speculative decoding gains depends on the text. DFlash2 leads by 31% on short questions and by 6%–20% on mixed text, ties with MTP on long output, and is about 11%–14% slower on random tokens. Two runs of one configuration differ by about 4% on long output at temperature 1.
 - Time to first token (DFlash2 and MTP, one request, random input): 1K 0.15 s, 4K 0.48 s, 32K 4.0 s, 128K 17.5 s.
 - 48 concurrent 8K prompts: every request succeeds on the DFlash2, MTP and DP8 recipes, at 8,400–12,600 tok/s in total.
-- Accuracy: on the first 300 GSM8K questions DFlash2 answers 295 correctly, MTP 296 and the long-prompt recipe 296. Chat, thinking and tool calls work.
+- Accuracy: on the first 300 GSM8K questions DFlash2 answers 295 correctly, MTP 296, the long-prompt recipe 296 and the very-long-context recipe 296. Chat, thinking and tool calls work.
 - Image input: digits, coloured shapes, chart values and UI screenshots were all read correctly. The exception is an image that is one flat colour with nothing in it, whose colour the model often gets wrong. If you need such images, add `--disable-custom-all-reduce` to the deployment arguments: every one was then correct, at the cost of single-stream long output falling from 205 to 160 tok/s and 48-stream real text from 1,359 to 1,317 tok/s.
 
 ## Deploying
 
 - The first start compiles kernels, so the start timeout is 90 minutes. The result stays in the node's `jit-cache` directory, and later starts take about 4–6 minutes when the engine runs directly with the weights on local NVMe.
 - The tables above come from running the engine directly. A node without Docker, where the platform runs the container in user space (most rented container instances), also works but is slower: about 20–25 minutes for the first start, and about 155 tok/s on single-stream long output, the same level as with SGLang's custom all-reduce turned off.
-- The weights are 757 GB, plus 3.8 GB for the DFlash2 draft, and are only on Hugging Face.
+- The weights are 757 GB, plus 3.8 GB for the DFlash2 draft; the MXFP4 weights are 413 GB. All of them are on both Hugging Face and ModelScope.
 
 ## T-Head PPU-ZW810E Recipes and Benchmarks (2026-12-24)
 
@@ -141,5 +155,29 @@ The two Hygon BW1000 recipes target a single **8 × Hygon BW1000 (`gfx936`, 64 G
 | `w4a8-sglang-hygon-bw-tp8-dflash2` | **70.7 / 82.5 tok/s** | **67.4 / 63.3 tok/s** | **172.4** (43.1/req) | **290.2** (36.3/req) | 429.8 (26.9/req) | 631.0 (19.7/req) |
 | `w4a8-sglang-hygon-bw-tp8-mtp` | 60.4 / 67.6 tok/s | 59.5 / 58.7 tok/s | 117.5 (29.4/req) | 280.6 (35.1/req) | **439.6** (27.5/req) | **733.1** (22.9/req) |
 
-- **Cold prefill and prefix cache**: under `--mem-fraction-static 0.90 --chunked-prefill-size 2048` (50,112 / 52,288 KV pool with 4.48–5.37 GB post-graph headroom), single-stream zero-cache prefill sustains **2,466 / 2,468 tok/s** at 16K / 32K (**3,222 tok/s** on 44K NIAH), and concurrent cold prefill reaches **2,797.3 tok/s** at `4K×8` and **2,705.5 tok/s** at `8K×4` with zero OOM or errors (at `--chunked-prefill-size 4096` / `0.84`: single-stream 4K / 8K / 16K **2,409 / 2,794 / 2,945 tok/s**, concurrent `1K×16` **3,479.3 tok/s**, `2K×8` **3,251.3 tok/s**, `4K×8` **3,202.2 tok/s**, `8K×4` **3,166.2 tok/s**); 16K Radix hot prefix cache achieves a **99.78%** hit rate and lowers TTFT from **5,280.1 ms to 540.7 ms (9.8× speedup)**.
-- **Lossless accuracy verification**: 20/20 (100%) on GSM8K + competition math, 6/6 cold NIAH 4K/8K/16K/32K/44K/48K recall (0 OOM on both 50.1K DFlash2 and 52.3K MTP pools), 3/3 parallel tool calling and synthesis (`glm47`), and 3/3 executable Python coding assertions (`MergeIntervals`, `Dijkstra`, `LRUCache`).
+- **Cold prefill and prefix cache**: under `--mem-fraction-static 0.90 --chunked-prefill-size 4096` with the bundled prefill hot-expert M-cap (`<= 1024`, keeping 50,112 / 52,288 KV pool and 4.48–5.37 GB post-graph headroom with zero GTT spill), single-stream zero-cache prefill reaches **2,558 / 2,501 tok/s** at 16K / 32K (**3,218 tok/s** on 44K NIAH, 48K/44.9K NIAH in **18.94 s**), and concurrent cold prefill reaches **2,960–3,000 tok/s** at `4K×8` and **2,797–2,911 tok/s** at `8K×4` with zero OOM or errors (at `0.84`: single-stream 4K / 8K / 16K **2,409 / 2,794 / 2,945 tok/s**, concurrent `1K×16` **3,479.3 tok/s**, `2K×8` **3,251.3 tok/s**, `4K×8` **3,202.2 tok/s**, `8K×4` **3,166.2 tok/s**); 16K Radix hot prefix cache achieves a **99.78%** hit rate and lowers TTFT from **5,280.1 ms to 540.7 ms (9.8× speedup)**.
+- **Optional Host DRAM L2 KV cache (250K+ tiered pool)**: the bundled patch includes the sparse `DSAIndexerPoolHost` layer mapping fix. On a 512 GiB host (251.8 GiB DRM GTT cap), adding `--enable-hierarchical-cache --hicache-ratio 4.0 --hicache-write-policy write_through` attaches a **200,512-token** Host DRAM L2 pool on top of the **50,112-token** HBM L1 pool (**250,624 tokens total**); re-querying three distinct 24K–25K documents after full HBM eviction cuts TTFT from **10.96–12.76 s** to **0.62–0.95 s (13.4×–18.4× speedup, 99.8% hit, 3/3 recall)** at ~2 min extra startup GTT pinning and ~3.5% decode overhead (`write_through` outperforms `write_back` on eviction latency).
+- **Lossless accuracy and multimodal vision verification**: 20/20 (100%) on GSM8K + competition math, 6/6 cold NIAH 4K/8K/16K/32K/44K/48K recall (0 OOM on both 50.1K DFlash2 and 52.3K MTP pools), 3/3 parallel tool calling and synthesis (`glm47`), 3/3 executable Python coding assertions (`MergeIntervals`, `Dijkstra`, `LRUCache`), and **4/4 multimodal image understanding** (digits, colored shapes, bar chart, and solid color, with native custom all-reduce enabled).
+
+## Ascend 910B Recipes and Benchmarks (2026-12-24)
+
+The three Ascend 910B recipes target a single **8 × Ascend 910B (Atlas A2, 64 GiB HBM2e/card, full-mesh HCCS, aarch64)** node using the public Ascend ModelSlim **MSE-W4A8** checkpoint [`gpuworks/GLM-5.4-w4a8-Ascend`](https://www.modelscope.cn/models/gpuworks/GLM-5.4-w4a8-Ascend) (400.56 GB, 48.35 GiB/card under `TP8 + EP8`) on `vLLM-Ascend` (publicly pullable via `quay.nju.edu.cn` and `quay.io`). Before startup, the bundled `runtime-910b-dflash2.tar.gz` asset verifies target source SHA-256 hashes and applies eight Ascend 910B optimizations (GLM-5.4 DFlash2 hidden-state capture and KV cache layout, hybrid TP8-MLP / replicated-attention `draft_tp=1` execution, fused Ascend Triton local-expert top-k masking, a 48-core SRAM-hoisted Triton 2-tap grouped convolution kernel, and FULL ACLGraph redundant draft metadata elimination).
+
+| Recipe | Hardware | Speculative Decoding | Weights / INT8 KV Pool | Best For |
+| --- | --- | --- | ---: | --- |
+| `w4a8-vllm-ascend-910b-tp8-dflash2` | **8 × 910B (64 GiB)** | DFlash2 block diffusion (`K=7`, `draft_tp=1` hybrid TP8-MLP) | 50.30 GiB / **52.0K** | **Recommended · Lowest latency BS=1–16** (up to 103.4 tok/s math BS=1) |
+| `w4a8-vllm-ascend-910b-tp8-mtp` | **8 × 910B (64 GiB)** | Built-in NextN MTP (`K=3`, no extra draft download) | 49.15 GiB / **92.2K** | **High concurrency (420.7 tok/s output / 1,589 tok/s total at BS=32) & 48K context** |
+| `w4a8-vllm-ascend-910b-tp8` | **8 × 910B (64 GiB)** | None | 48.35 GiB / **107.9K** | **64K single-request long context and deterministic serving** |
+
+**Measured on 8 × Ascend 910B2 with real W4A8 weights** (64 GiB HCCS, CANN `9.3.0.P257`, `HCCL_BUFFSIZE=256`, `temperature=0`):
+
+| Recipe | BS=1 Math / QA / Code (1024 tok) | BS=4 (Stream / Agg) | BS=16 (Stream / Agg) | BS=32 (Stream / Agg) | BS=64 (Stream / Agg) | 32K Cold / Warm Prefill |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `w4a8-vllm-ascend-910b-tp8-dflash2` | **103.4 / 57.6 / 55.1 tok/s** | **55.1 / 157.4** | **28.2 / 321.3** | 15.9 / 297.0 | **15.4 / 317.8** | 2,010 tok/s / **831 ms (19.2×)** |
+| `w4a8-vllm-ascend-910b-tp8-mtp` | 69.3 / 55.2 / **60.1 tok/s** | 44.4 / 143.2 | 25.4 / 313.0 | **17.4 / 420.7** | — | ~2,020 tok/s |
+| `w4a8-vllm-ascend-910b-tp8` | 24.2 / 24.3 / 24.4 tok/s | 20.0 / 73.2 | 14.6 / 202.4 | 10.8 / 287.5 | 10.1 / 288.9 | 2,022 tok/s / **801 ms (19.6×)** |
+
+- **Cold prefill, concurrent prefill & long-context mix**: single-stream cold prefill stays at **2,010–2,144 tok/s** across 4K–32K and reaches **1,920.3 tok/s** at 60K (58,749 tokens in 30.59 s); concurrent cold prefill sustains **2,062–2,111 tok/s** across `4K×4`, `4K×8`, and `8K×4`; warm prefix caching accelerates 16K by **9.4×–10.3×** and 32K by **19.2×–19.6×**; under concurrent long-context workloads, DFlash2 reaches **24.83 tok/s/req** at `8K×4` (`accept=5.13`) and **36.15 tok/s/req** at `16K×2` (`accept=5.54`), ~2× faster than no-spec.
+- **High-concurrency FULL ACLGraph capture**: extending DFlash2 `cudagraph_capture_sizes` to `256` costs only `+0.06 GiB/card` HBM with zero KV pool reduction, lifting `BS=32` by **+94%** (153 → 297 tok/s) and `BS=64` by **+139%** (133 → 318 tok/s, 64/64 ok), outperforming no-spec across the entire `BS=1..64` range.
+- **Accuracy & parsers**: NIAH exact passkey recall **5/5 (100%)** across `4K`, `8K`, `16K`, `28K`, and `64K` (64,817 tokens); bilingual math reasoning **12/12 (100%)**; `--reasoning-parser glm47` and `--tool-call-parser glm47` verified end-to-end.
+- **Known limitations**: the Ascend 910B profiles run in text-only mode (`--language-model-only`) and require at least 450 GB free disk space; the DFlash2 profile defaults `max_model_len` to `36864` on 64 GiB cards (choose the `49152` MTP or `65536` no-spec profile for longer single-request context).

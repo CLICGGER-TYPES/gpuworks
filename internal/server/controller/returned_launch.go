@@ -93,6 +93,7 @@ var notLaunchColumns = map[string]string{
 	"PlacementStrategy":       "orders the candidate pool; a named unit names its nodes",
 	"NodeReplaceAfterSec":     "when a lost node's ranks move, not how a unit starts",
 	"RestartRequestedAt":      "a rolling restart's progress",
+	"GeneratedTaskArgs":       "editing provenance only; ExtraArgs already includes the full launch arguments",
 	"LaunchConfigChangedAt":   "when the configuration last changed; the configuration itself is compared",
 	"CreatedAt":               "bookkeeping",
 	"UpdatedAt":               "bookkeeping: every write moves it",
