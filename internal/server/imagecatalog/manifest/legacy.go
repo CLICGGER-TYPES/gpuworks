@@ -12,6 +12,16 @@ import (
 // The runner catalog generator identifies releases with a date and eight hex digits.
 var publishedCatalogVersion = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9a-f]{8}$`)
 
+// shortHashDigits is how much of the hash a short projection version shows,
+// as many digits as a release's own catalog version.
+const shortHashDigits = 8
+
+// shortHashSchema is the first schema whose projection version is short.
+// v26.12 and v26.13 servers refuse an uploaded projection of schema 3 to 7
+// only when its version carries the full hash.
+// compat: until v26.12 schema 3 needs the full hash; v26.13 needs schemas 3 to 7, so move this to v26.13 once that line is registered
+const shortHashSchema = MooncakeSchema
+
 // IsLegacyProjection recognizes the marked, lossy catalogs published for older readers.
 func (m Manifest) IsLegacyProjection() bool {
 	switch m.SchemaVersion {
@@ -23,9 +33,11 @@ func (m Manifest) IsLegacyProjection() bool {
 	if version, ok := strings.CutSuffix(m.CatalogVersion, "-"+marker); ok {
 		return publishedCatalogVersion.MatchString(version)
 	}
-	// Schema 10+ and custom-version projections use <marker>.<SHA-256>.
+	// Schema 10+ and custom-version projections use <marker>.<SHA-256>, short
+	// from shortHashSchema on; nightlies also published those in full.
 	suffix, ok := strings.CutPrefix(m.CatalogVersion, marker+".")
-	if !ok || len(suffix) != sha256.Size*2 {
+	short := len(suffix) == shortHashDigits && m.SchemaVersion >= shortHashSchema
+	if !ok || len(suffix) != sha256.Size*2 && !short {
 		return false
 	}
 	_, err := hex.DecodeString(suffix)
@@ -119,8 +131,11 @@ func projectCatalog(body []byte, schema int) ([]byte, error) {
 		m.CatalogVersion = ""
 		digest := ComputeSHA256(m)
 		m.CatalogVersion = marker + "." + digest
+		if schema >= shortHashSchema {
+			m.CatalogVersion = marker + "." + digest[:shortHashDigits]
+		}
 		for _, v := range newlyDeprecated {
-			v.DeprecatedSince = marker + "." + digest[:8]
+			v.DeprecatedSince = marker + "." + digest[:shortHashDigits]
 		}
 	} else if publishedCatalogVersion.MatchString(m.CatalogVersion) {
 		m.CatalogVersion += "-" + marker

@@ -143,7 +143,7 @@ func TestLegacyCatalogFromSchema5(t *testing.T) {
 	}
 }
 
-func TestSchema4ProjectionMarkers(t *testing.T) {
+func TestProjectionMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		schema  int
 		version string
@@ -155,6 +155,15 @@ func TestSchema4ProjectionMarkers(t *testing.T) {
 		{4, "local-schema4", false},
 		{5, "2026-12-02.0123abcd-schema4", false},
 		{3, "2026-12-02.0123abcd-schema4", false},
+		{4, "schema4.0123abcd", false},
+		{7, "schema7.0123abcd", false},
+		{8, "schema8.0123abcd", true},
+		{9, "schema9.0123abcd", true},
+		{8, "schema8." + strings.Repeat("b", 64), true},
+		{8, "schema8.0123abcg", false},
+		{8, "schema8.0123abc", false},
+		{8, "schema9.0123abcd", false},
+		{10, "schema10.0123abcd", false},
 	} {
 		m := Manifest{SchemaVersion: tc.schema, CatalogVersion: tc.version}
 		if got := m.IsLegacyProjection(); got != tc.want {

@@ -148,7 +148,7 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
   （`detail` 都列出每个源的原因），渠道没有发布镜像目录时返回 404 `UPDATE_NOT_PUBLISHED`，库都不动。
 - **上传 manifest**：`POST /api/v1/images/import`，请求体就是 manifest JSON 本身。服务器不能访问公网时用它：
   在能联网的机器上下载签名渠道索引中 `image_catalog_v10.path` 对应的文件；读 schema 9 的服务使用 `image_catalog_v9.path`，读 schema 8 的服务使用 `image_catalog_v8.path`，读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，最高支持 schema 4 的服务（如 v26.12.0）使用 `image_catalog_v4.path`，最高支持 schema 3 的服务（如 v26.11.4）使用 `<channel>/manifest.json`。
-  由 schema 10 生成的兼容目录版本形如 `schema9.<SHA-256>`，只随相应旧读者可见的内容变化。新服务也识别旧目录使用的日期后缀格式。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
+  由 schema 10 生成的兼容目录版本形如 `schema9.<SHA-256 前 8 位>`（schema 3 至 7 用完整的 SHA-256，因为 v26.12 与 v26.13 靠它识别这些目录），只随相应旧读者可见的内容变化。新服务也识别旧目录使用的日期后缀格式。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
 
 两条路径都把本次的 `catalog_version` 记为当前目录版本，设置页「版本与更新」据此显示是否有更新。
 上传的目录与渠道目录不同时不算「有更新」，该行显示「已上传」。这时「检查更新」和「改用渠道目录」都先弹确认，确认后渠道目录才按下面的规则替换它，只在上传目录里的版本随之删除或转为旧版本；接口不带 `replace_uploaded=true` 时返回 409 `IMAGE_CATALOG_UPLOADED`。

@@ -77,4 +77,5 @@ internal/server/deploy/engine_api_key.go legacyInstanceEngineAPIKey
 
 # Published image catalogs from before download measurements.
 internal/server/imagecatalog/manifest/legacy.go projectCatalog
+internal/server/imagecatalog/manifest/legacy.go shortHashSchema
 internal/server/store/images.go Store.UpsertLegacyCatalogImage
