@@ -10,13 +10,14 @@ import (
 )
 
 var (
-	digitsText  = regexp.MustCompile(`^([0-9]+(,[0-9]+)*)?$`)
+	digitsText  = regexp.MustCompile(`^[0-9]+(,[0-9]+)*$`)
 	decimalText = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 )
 
 // NumbersOnly reports whether no variable a resolver answers with can hold a
 // text, whatever cards it is asked about: only numbers, booleans and texts of
-// digits, such as "0,1" or "0.25". It walks the source once and does not
+// digits, such as "0,1" or "0.25". An empty text is a text: in its place the
+// texts around a reference join to what no number makes. It walks the source once and does not
 // follow values. Everything a text could come from makes it false, and so does
 // everything the walk does not know, so a false says nothing about a resolver.
 func NumbersOnly(source string) bool {
@@ -31,12 +32,14 @@ func NumbersOnly(source string) bool {
 	// The items of a card's list can be replaced by texts, so what reads as
 	// arithmetic may join decimals to an address.
 	// A piece of a text with a separator can be the separator alone.
-	return w.block(file.Stmts[0].(*syntax.DefStmt).Body) && !(w.decimal && w.joins) && !(w.separated && w.cuts)
+	// A slice of a text, or a text taken zero times, can be empty.
+	return w.block(file.Stmts[0].(*syntax.DefStmt).Body) && !(w.decimal && w.joins) && !(w.separated && w.cuts) && !(w.text && w.empties)
 }
 
 type numberWalk struct {
 	decimal, joins  bool // the source writes a decimal as a text, or has a "+" or "*"
 	separated, cuts bool // it writes a text with a "." or ",", or may take a piece out of a text
+	text, empties   bool // it writes a text as a value, or has a "*" or may slice a text
 }
 
 func (w *numberWalk) block(statements []syntax.Stmt) bool {
@@ -145,6 +148,7 @@ func (w *numberWalk) value(expression syntax.Expr) bool {
 		}
 		text, _ := e.Value.(string)
 		decimal := decimalText.MatchString(text)
+		w.text = true
 		w.decimal = w.decimal || decimal
 		w.separated = w.separated || strings.ContainsAny(text, ".,")
 		return decimal || digitsText.MatchString(text)
@@ -167,6 +171,7 @@ func (w *numberWalk) value(expression syntax.Expr) bool {
 		return w.value(e.X) && w.key(e.Y)
 	case *syntax.SliceExpr:
 		w.cuts = true
+		w.empties = w.empties || !holdsItems(e.X)
 		return w.values(e.X, e.Lo, e.Hi, e.Step)
 	case *syntax.CondExpr:
 		return w.values(e.Cond, e.True, e.False)
@@ -208,7 +213,7 @@ func variableName(e syntax.Expr) (string, bool) {
 		return "", false
 	}
 	name, _ := e.(*syntax.Literal).Value.(string)
-	return name, !digitsText.MatchString(name)
+	return name, name != "" && !digitsText.MatchString(name)
 }
 
 func (w *numberWalk) binary(e *syntax.BinaryExpr) bool {
@@ -220,6 +225,7 @@ func (w *numberWalk) binary(e *syntax.BinaryExpr) bool {
 		})
 	case syntax.PLUS, syntax.STAR:
 		w.joins = true
+		w.empties = w.empties || e.Op == syntax.STAR
 	case syntax.MINUS, syntax.SLASH, syntax.SLASHSLASH, syntax.PERCENT, syntax.AND, syntax.OR, syntax.PIPE:
 	default:
 		return false

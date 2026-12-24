@@ -46,13 +46,13 @@ func TestCreateShowsTheRisksOfOtherPlacements(t *testing.T) {
 		want   []string
 	}{
 		"numbers": {`return accept(1024, {"SEED": gpu.count})`, []string{"--seed", "${SEED}"}, `{"THREADS":"${GPUWORKS_SEED}"}`, "", nil},
-		"number that switches something on": {`return {"N": "" if gpu.count < 2 else gpu.count}`, nil, `{"NVIDIA_IMEX_CHANNELS":"${N}"}`, "",
-			[]string{"host_access_env NVIDIA_IMEX_CHANNELS=1"}},
+		"number that switches something on": {`return {"N": 0 if gpu.count < 2 else gpu.count}`, nil, `{"NVIDIA_IMEX_CHANNELS":"${N}"}`, "",
+			[]string{"host_access_env NVIDIA_IMEX_CHANNELS=0", "host_access_env NVIDIA_IMEX_CHANNELS=1"}},
 		"number that is a risk already": {`return {"N": gpu.count + 1, "M": 0}`, nil, `{"LD_A1":"${N}","LD_A2":"${M}"}`, "",
 			[]string{"code_loading_env LD_A1=2", "code_loading_env LD_A2=0", "code_loading_env LD_A2=1"}},
-		"number beside a variable of the shell": {`return {"N": "" if gpu.count < 2 else gpu.count}`, nil, `{"NVIDIA_IMEX_CHANNELS":"${N}"}`,
+		"number beside a variable of the shell": {`return {"N": 0 if gpu.count < 2 else gpu.count}`, nil, `{"NVIDIA_IMEX_CHANNELS":"${N}"}`,
 			"export LD_LIBRARY_PATH=/opt/lib:${LD_LIBRARY_PATH} N=1",
-			[]string{"host_access_env NVIDIA_IMEX_CHANNELS=1", "pre_start_script export LD_LIBRARY_PATH=/opt/lib:${LD_LIBRARY_PATH} N=1"}},
+			[]string{"host_access_env NVIDIA_IMEX_CHANNELS=0", "host_access_env NVIDIA_IMEX_CHANNELS=1", "pre_start_script export LD_LIBRARY_PATH=/opt/lib:${LD_LIBRARY_PATH} N=1"}},
 		"text on every card": {`return accept(1024, {"EXTRA": "--seed=1" if gpu.count < 2 else "--disable-log-stats"})`, extra, "", "", []string{open}},
 		"option and variable": {`return {"EXTRA": "7", "TOK": "x"}`, []string{"--seed", "${EXTRA}"}, `{"THREADS":"${GPUWORKS_EXTRA}","CARDS":"${GPU_COUNT}${TP_SIZE}"}`, "",
 			[]string{"unresolved_variable --seed ${EXTRA} -> 7", "unresolved_variable THREADS=${GPUWORKS_EXTRA} -> 7"}},
@@ -70,6 +70,8 @@ func TestCreateShowsTheRisksOfOtherPlacements(t *testing.T) {
 			[]string{"pre_start_script run ${LD_LIBRARY_PATH}", open}},
 		"answer that leaves out a variable": {`return {"EXTRA": "--seed=1", "N": 1} if gpu.count < 2 else {"EXTRA": "--trust-remote-code"}`, extra, "", "run ${N}",
 			[]string{"pre_start_script run 1", open, "unresolved_variable ${N} -> 1"}},
+		"text that is empty on other cards": {`return {"N": 1 if gpu.count < 2 else ""}`, []string{"--trust${N}-remote-code"}, "", "",
+			[]string{"unresolved_variable --trust${N}-remote-code -> --trust1-remote-code"}},
 		"long chain of assignments": {assignments(), extra, "", "", []string{"unresolved_variable ${EXTRA} -> --seed=2"}},
 		"text only from the names":  {`return {"EXTRA": gpu.names[0]}`, extra, "", "", []string{"unresolved_variable ${EXTRA} -> --seed=2"}},
 	} {

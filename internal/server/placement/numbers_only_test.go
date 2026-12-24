@@ -18,7 +18,7 @@ func TestNumbersOnly(t *testing.T) {
 		want bool
 	}{
 		"numbers":              {`return accept(1024 * gpu.count, variables={"A": gpu.count, "B": 0, "C": -1, "D": gpu.count > 1}, prefer=2)`, true},
-		"text of digits":       {`return {"A": "0", "B": "0,1", "C": "", "D": "0.25"}`, true},
+		"text of digits":       {`return {"A": "0", "B": "0,1", "D": "0.25"}`, true},
 		"refusal":              {"\n    if gpu.count < 2:\n        return reject(\"needs two cards\")\n    return {\"A\": 1}", true},
 		"compared text":        {`return {"A": 1 if gpu.vendor == "nvidia" else 2, "B": "x" in gpu.names}`, true},
 		"table":                {`return {"A": {24: 1, 48: 2}[gpu.count], "B": [1, 2][0], "C": min(1, gpu.count), "D": max([1, 2])}`, true},
@@ -29,6 +29,10 @@ func TestNumbersOnly(t *testing.T) {
 		"numbers put together": {`return {"A": gpu.count * 2 + len(gpu.indexes)}`, true},
 
 		"text":                             {`return {"A": "x"}`, false},
+		"empty text":                       {`return {"A": 1 if gpu.count < 2 else ""}`, false},
+		"empty piece of digits":            {`return {"A": "01"[0:0]}`, false},
+		"empty piece behind a name":        {"\n    a = \"01\"\n    return {\"A\": a[gpu.count:]}", false},
+		"card's item taken zero times":     {"\n    gpu.indexes[0] = \"1\"\n    return {\"A\": gpu.indexes[0] * 0}", false},
 		"text in lower case":               {`return {"A": 1, "b": 2}`, false},
 		"address":                          {`return {"A": "10.0.0.1"}`, false},
 		"piece of a decimal":               {`return {"A": "0.25"[1:2] if gpu.count > 1 else 1}`, false},
