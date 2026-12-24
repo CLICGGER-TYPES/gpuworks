@@ -2,7 +2,7 @@
 
 Z.ai's 754B MoE model, released on 2026-12-23: 1M context, text and image input, MLA with sparse attention (a top-2048 indexer), and a built-in one-layer MTP draft head. Thinking cannot be turned off; choose its depth with `reasoning_effort`: `low`, `high` or `max`.
 
-The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4-FP8) (block-128 FP8, 282 shards, 757 GB). The very-long-context recipe uses [RadixArk/GLM-5.4-MXFP4-FP8](https://huggingface.co/RadixArk/GLM-5.4-MXFP4-FP8) instead (MXFP4 experts, FP8 attention, 413 GB). The engine is SGLang's launch image for GLM-5.4, pinned by digest.
+The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4-FP8) (block-128 FP8, 282 shards, 757 GB), or on ModelScope [ZhipuAI/GLM-5.4-FP8](https://modelscope.cn/models/ZhipuAI/GLM-5.4-FP8) (the same weights in 142 shards). The very-long-context recipe uses [RadixArk/GLM-5.4-MXFP4-FP8](https://huggingface.co/RadixArk/GLM-5.4-MXFP4-FP8) instead (MXFP4 experts, FP8 attention, 413 GB). The engine is SGLang's launch image for GLM-5.4, pinned by digest.
 
 ## Recipes
 
@@ -108,7 +108,7 @@ These two comparisons use a different tool and request count from the measuremen
 
 - The first start compiles kernels, so the start timeout is 90 minutes. The result stays in the node's `jit-cache` directory, and later starts take about 4–6 minutes when the engine runs directly with the weights on local NVMe.
 - The tables above come from running the engine directly. A node without Docker, where the platform runs the container in user space (most rented container instances), also works but is slower: about 20–25 minutes for the first start, and about 155 tok/s on single-stream long output, the same level as with SGLang's custom all-reduce turned off.
-- The weights are 757 GB, plus 3.8 GB for the DFlash2 draft, and are only on Hugging Face. The MXFP4 weights are 413 GB and are also on ModelScope.
+- The weights are 757 GB, plus 3.8 GB for the DFlash2 draft; the MXFP4 weights are 413 GB. All of them are on both Hugging Face and ModelScope.
 
 ## T-Head PPU-ZW810E Recipes and Benchmarks (2026-12-24)
 

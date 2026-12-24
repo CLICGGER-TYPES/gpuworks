@@ -30,6 +30,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -223,6 +226,9 @@ specs:
     weights:
       quantization: fp8
       sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4-FP8
+          revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
       - huggingface:
           repo_id: hf-dwarez/GLM-5.4-FP8
           revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -234,6 +240,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -269,6 +278,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -468,6 +480,9 @@ specs:
     weights:
       quantization: fp8
       sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4-FP8
+          revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
       - huggingface:
           repo_id: hf-dwarez/GLM-5.4-FP8
           revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -479,6 +494,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -514,6 +532,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -741,6 +762,9 @@ specs:
     weights:
       quantization: fp8
       sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4-FP8
+          revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
       - huggingface:
           repo_id: hf-dwarez/GLM-5.4-FP8
           revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -752,6 +776,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -1099,6 +1126,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -1134,6 +1164,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -1215,6 +1248,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66

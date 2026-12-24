@@ -2,7 +2,7 @@
 
 智谱 2026-12-23 发布的 754B MoE 模型：1M 上下文，文本与图像输入，稀疏注意力（top-2048 索引器）加 MLA，自带一层 MTP 草稿头。思考不能关闭，用 `reasoning_effort` 选 `low` / `high` / `max`。
 
-权重用 [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4-FP8)（block-128 FP8，282 个分片，757 GB）；超长上下文档改用 [RadixArk/GLM-5.4-MXFP4-FP8](https://huggingface.co/RadixArk/GLM-5.4-MXFP4-FP8)（专家 MXFP4，注意力 FP8，413 GB）。引擎是 SGLang 的 GLM-5.4 首发镜像，按 digest 固定。
+权重用 [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4-FP8)（block-128 FP8，282 个分片，757 GB），ModelScope 上用智谱发布的 [ZhipuAI/GLM-5.4-FP8](https://modelscope.cn/models/ZhipuAI/GLM-5.4-FP8)（同样的权重，142 个分片）；超长上下文档改用 [RadixArk/GLM-5.4-MXFP4-FP8](https://huggingface.co/RadixArk/GLM-5.4-MXFP4-FP8)（专家 MXFP4，注意力 FP8，413 GB）。引擎是 SGLang 的 GLM-5.4 首发镜像，按 digest 固定。
 
 ## 档位
 
@@ -108,7 +108,7 @@ KV offload：9 份 12 万 token 的文档，总量超过显存里的 KV 池，�
 
 - 首次启动要编译内核，设了 90 分钟超时；编译结果保存在节点的 `jit-cache` 目录，直接运行时，之后每次启动约 4–6 分钟（权重在本地 NVMe 上）。
 - 上表是直接运行引擎的结果。没有 Docker、由平台用用户态容器运行的节点（多数云上容器实例）也能部署，但更慢：首次启动约 20–25 分钟，单路长输出约 155 tok/s，与关闭 SGLang 自定义 all-reduce 时的速度相当。
-- 权重 757 GB，DFlash2 草稿另 3.8 GB，只在 Hugging Face 上；MXFP4 权重 413 GB，ModelScope 上也有。
+- 权重 757 GB，DFlash2 草稿另 3.8 GB，MXFP4 权重 413 GB，Hugging Face 和 ModelScope 上都有。
 
 ## 平头哥 PPU-ZW810E 档位与实测（2026-12-24）
 
