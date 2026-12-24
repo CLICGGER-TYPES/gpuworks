@@ -31,6 +31,9 @@ type Imported struct {
 type Evaluation struct {
 	Errors   []messages.Issue
 	Warnings []messages.Issue
+	// Signed says that the document is a signed market release, which only the
+	// marketplace import takes; nothing else is filled in then.
+	Signed bool
 }
 
 // Import adds a user's templates from raw, a YAML document or a package
@@ -40,13 +43,18 @@ type Evaluation struct {
 // is asked of the spec's sources through fetch, before the lock is taken; nil
 // asks nobody, and a size nobody gives stays unknown.
 //
-// It is KindConflict for a user spec that exists, and KindInvalid for
-// everything else that stops it, a failed write included.
+// It is KindConflict for a user spec that exists or a template that must stay
+// as the market published it, KindNotFound for a template of somebody else,
+// and KindInvalid for everything else that stops it, a failed write included.
+// A signed market release is refused with ErrMarketEnvelope inside.
 func (l *Library) Import(ctx context.Context, raw []byte, overwrite bool, fetch FetchModelMeta) (*Imported, error) {
 	if isPackageArchive(raw) && l.packages == nil {
 		return nil, invalid(DocumentInvalid(errPackageStorageUnavailable))
 	}
 	catalog, files, err := l.readDocument(raw)
+	if errors.Is(err, ErrMarketEnvelope) {
+		return nil, invalid(err)
+	}
 	if err != nil {
 		return nil, invalid(DocumentInvalid(err))
 	}
@@ -98,6 +106,9 @@ func (l *Library) Import(ctx context.Context, raw []byte, overwrite bool, fetch 
 // user spec of the same name, and asks nobody for a weight size.
 func (l *Library) Evaluate(raw []byte, overwrite bool) Evaluation {
 	catalog, files, err := l.readDocument(raw)
+	if errors.Is(err, ErrMarketEnvelope) {
+		return Evaluation{Signed: true}
+	}
 	if err == nil && files == nil && requiresLocalFiles(catalog) && !overwrite {
 		err = packageRequired()
 	}
@@ -118,14 +129,18 @@ func isPackageArchive(raw []byte) bool {
 
 // readDocument decodes and validates raw. files is the content of a package
 // archive, nil for a YAML document, whose component models may be ones the
-// server already has.
+// server already has. A signed market release is ErrMarketEnvelope: decoding
+// would drop its signature as a comment.
 func (l *Library) readDocument(raw []byte) (catalog FlatCatalog, files fs.FS, err error) {
 	if isPackageArchive(raw) {
-		archive, err := ReadPackageArchive(bytes.NewReader(raw))
+		archive, err := ReadImportArchive(bytes.NewReader(raw))
 		if err != nil {
 			return FlatCatalog{}, nil, err
 		}
 		return archive.Package.Catalog, archive.FS, ValidateWrittenDockerArgs(archive.Package.Catalog)
+	}
+	if HasMarketEnvelope(raw) {
+		return FlatCatalog{}, nil, ErrMarketEnvelope
 	}
 	catalog, err = DecodeYAML(raw)
 	if err != nil {
@@ -183,10 +198,19 @@ func packageRequired() error {
 	return productError(messages.ErrorCatalogPackageRequiredForFiles, "catalog assets and documentation require a .gpuworks-catalog.tar.gz package, or overwrite of an existing packaged model", nil)
 }
 
-// importRefused is a write of a user's templates that was not made.
+// importRefused is a write of a user's templates that was not made. An error
+// that already says what it is stays as it is.
 func importRefused(err error) error {
-	if errors.Is(err, store.ErrInferenceCatalogConflict) {
+	var known *kindError
+	switch {
+	case errors.As(err, &known):
+		return err
+	case errors.Is(err, store.ErrCommunityReadOnly):
+		return conflict(productError(messages.ErrorCommunityManaged, "select a single managed copy", nil))
+	case errors.Is(err, store.ErrInferenceCatalogConflict):
 		return conflict(err)
+	case errors.Is(err, store.ErrNotFound):
+		return notFound(err)
 	}
 	return invalid(err)
 }

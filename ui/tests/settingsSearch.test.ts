@@ -31,5 +31,7 @@ test("each card belongs to one place, and a category's cards are the ones outsid
   assert.deepEqual(anchorsOf("inference"), ["deployment", "request-priority", "orphan-cleanup"]);
   assert.deepEqual(anchorsOf("pull"), []);
   assert.deepEqual(anchorsOf("pull", "pull-proxies"), ["pull-proxies"]);
+  assert.deepEqual(anchorsOf("marketplace"), []);
+  assert.equal(anchors.includes("template-repository"), false);
   assert.deepEqual(anchorsOf("sync"), ["sync-groups"]);
 });

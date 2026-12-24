@@ -89,6 +89,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.PriorityScheduling = d.PriorityScheduling
 	out.YieldPolicy = dto.YieldPolicyOf(d.Policy())
 	out.WakeWaitLimitSec = int(automation.DefaultWakeWaitLimit / time.Second)
+	out.CloneEligible = dto.EligibilityOf(deployment.CloneRefusal(rows.Managed(d)))
 	out.YieldPolicyEligible = dto.EligibilityOf(planning.YieldPolicyRefusal(d))
 	out.ScheduleCapabilities = scheduleCapabilitiesDTO(planning.ScheduleCapabilitiesOf(d))
 	out.NodeReplacement = dto.NodeReplacement{AfterSec: d.NodeReplaceAfterSec}

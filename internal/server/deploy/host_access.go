@@ -23,6 +23,8 @@ type HostAccess struct {
 	// option it states.
 	Arg    string
 	Option string
+	// Value is the option's value as written, wherever the args state it.
+	Value string
 	// HostPath and Protected name a mount item: the row's host path as
 	// written and the protected directory it hits.
 	HostPath  string
@@ -33,7 +35,10 @@ type HostAccess struct {
 	// own, refused whatever the setting says (decision 8, tier one).
 	EnvKey string
 	Owned  bool
-	key    string
+	// managed: the item is listed only because the platform sets the option
+	// itself (managedDockerOptions).
+	managed bool
+	key     string
 }
 
 // Key is the item's meaning: the option and its normalized value, or the
@@ -228,7 +233,7 @@ func DockerArgHostAccess(args []string) []HostAccess {
 		if !hostAccess {
 			continue
 		}
-		items = append(items, HostAccess{Index: arg.row, Arg: strings.TrimSpace(args[arg.row]), Option: option, key: option + "=" + normalized})
+		items = append(items, HostAccess{Index: arg.row, Arg: strings.TrimSpace(args[arg.row]), Option: option, Value: value, key: option + "=" + normalized})
 	}
 	return items
 }

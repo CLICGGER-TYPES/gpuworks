@@ -120,6 +120,9 @@ func TestImportOnline(t *testing.T) {
 		{"a user spec has the name", "import-online", store.ErrInferenceCatalogConflict, func(t *testing.T, err error) {
 			wantRefusal(t, err, KindConflict, messages.ErrorOnlineSpecConflict, "a user spec with this name already exists", nil)
 		}, calls(write, discarded)},
+		{"a private copy has the model ID", "import-online", store.ErrNotFound, func(t *testing.T, err error) {
+			wantRefusal(t, err, KindConflict, "ONLINE_TEMPLATE_MODEL_ID_TAKEN", "a template outside the shared library already uses this model ID", nil)
+		}, calls(write, discarded)},
 		{"the write fails", "import-online", errDisk, func(t *testing.T, err error) { wantFailure(t, err, KindInternal, errDisk) }, calls(write, discarded)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

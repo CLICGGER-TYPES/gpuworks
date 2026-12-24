@@ -998,7 +998,7 @@ const importBody = {
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
 | GET | `/api/v1/inference-templates` | 推理模板列表。在线目录可同时传 `weight_provider`、`weight_repo`、`weight_revision`，仅返回权重来源、仓库 ID 和提交版本均匹配仓库根目录的规格。每行的 `master_state`（`present`/`absent`/`unregistered`）说明对应的已登记模型是否有就位文件，规则见上文「节点与部署：页码、筛选和排序」 | JWT |
-| DELETE | `/api/v1/inference-templates?model_id=…` | 按 model_id 删除自定义模板及全部档位。存在部署引用时返回 409 `INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE`（`deployments` 列出 `{id, name}`，`deployment_count`），其他模板引用时返回 409，都保留全部档位。删除单个档位（`DELETE /api/v1/inference-templates/spec`）被部署钉住时回 409 `INFERENCE_SPEC_DEPLOYMENT_REFERENCE`（`spec` 加同样的 `deployments`、`deployment_count`）。 | JWT(admin) |
+| DELETE | `/api/v1/inference-templates?model_id=…` | 按 model_id 删除自定义模板及全部档位。存在部署引用时返回 409 `INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE`（`deployments` 列出 `{id, name}`，`deployment_count`），其他模板引用时返回 409，都保留全部档位。删除单个档位（`DELETE /api/v1/inference-templates/spec`）被部署钉住时回 409 `INFERENCE_SPEC_DEPLOYMENT_REFERENCE`（`spec` 加同样的 `deployments`、`deployment_count`）。删除单个方案时传入 `keep_template=true`，若只剩最后一个方案则拒绝删除并返回 409 `STATE_CHANGED`。省略此参数时，删除最后一个自定义方案会一并删除其自定义模板。 | JWT(admin) |
 | GET | `/api/v1/inference-templates/index` | 模板索引（轻量列表，用于选择器） | JWT |
 | GET | `/api/v1/inference-templates/organizations` | 模板涉及的组织/发布方列表 | JWT |
 | GET | `/api/v1/inference-templates/chips` | 模板声明支持的静态加速卡目录（含规范 `key`、`display_name`、可选 `aliases`、`arch_id`） | JWT |
@@ -1010,11 +1010,11 @@ const importBody = {
 | GET | `/api/v1/inference-templates/channels` | 列出支持的模板渠道和默认渠道，查询无需外网。 | JWT |
 | GET | `/api/v1/inference-templates/channels/{channel}` | 查询所选签名目录中本版本支持的模型和档位，返回渠道、版本、包摘要和导入权限。 | JWT |
 | GET | `/api/v1/inference-templates/channels/{channel}/spec` | 按列表给出的 `package_digest`、`model_id` 和 `spec_name` 查看在线档位详情，包含模型说明、镜像、权重来源、API、监控和附件。 | JWT |
-| POST | `/api/v1/inference-templates/channels/{channel}` | 用同样的三个字段导入指定档位及其依赖，保留渠道和版本。目录更新时返回 409，覆盖同名用户档位需明确传 `overwrite: true`。 | JWT(admin) |
+| POST | `/api/v1/inference-templates/channels/{channel}` | 用同样的三个字段导入指定档位及其依赖，保留渠道和版本。目录更新时返回 409，覆盖同名用户档位需明确传 `overwrite: true`。模型标识已被共享模板库之外的模板使用时返回 409 `ONLINE_TEMPLATE_MODEL_ID_TAKEN`，传 `overwrite` 也不能导入。 | JWT(admin) |
 | GET | `/api/v1/inference-templates/export` | 传入 `model_id` 下载当前模型的模板包，包含说明、附件和引用的组件模型信息。可同时指定 `spec_source` 和 `spec_name` 导出单个档位，存在同名档位时必须指定。 | JWT(admin) |
 | GET | `/api/v1/inference-templates/export/{digest}` | 按内容摘要导出可执行模板包 | JWT(admin) |
-| GET | `/api/v1/inference-templates/model/*` | 按模型路径获取模板详情。`can_delete` 表示当前调用方有权请求删除整个模板，引用检查在删除时执行。 | JWT |
-| GET | `/api/v1/inference-templates/yaml?model_id=…` | 模板编辑器里的平铺 YAML：server 用导入同一套目录类型写出，可加 `spec_source=user`（或 `upstream`）只留该来源的 spec，`readme_*` 字段只在 spec 全部列出或模板本身归用户时写出；原样保存（`import?overwrite=true`）不丢字段 | JWT |
+| GET | `/api/v1/inference-templates/model/*` | 按模型路径获取模板详情。`can_delete` 表示当前调用方有权请求删除整个模板。多方案模板中，`can_delete_spec` 为真表示允许删除其中的自定义方案。引用检查在删除时执行。 | JWT |
+| GET | `/api/v1/inference-templates/yaml?model_id=…` | 按导入格式返回平铺 YAML。编辑器可传 `spec_source=user` 或 `upstream` 读取指定来源的全部方案，原样保存时保留所有字段。详情预览同时传 `spec_source` 和 `spec_name`，仅返回所选方案。仅在未指定来源或模板归用户时写出 `readme_*` 字段。 | JWT |
 | GET | `/api/v1/inference-templates/schema` | 平铺 YAML 编辑器的字典：字段的补全、悬停说明与客户端首轮校验所需的约束（权威校验仍在导入时）；可选 `spec.gpus.arch_id` 必须非空且与已报告架构 ID 精确匹配（忽略大小写，缺失时不匹配） | JWT |
 | POST | `/api/v1/inference-templates/clone` | 克隆模板为可编辑的用户档位。传入 `source_model_id`，可同时指定 `spec_source` 和 `spec_name` 克隆单个档位。内置与用户档位同名时必须指定，否则返回 409 | JWT(admin) |
 | POST | `/api/v1/inference-templates/evaluate` | 检查平铺 YAML 或目录包，不写入；请求与 `import` 相同，支持 `?overwrite=true`。返回 200 `{valid, errors, warnings}`；检查范围与结果见[导入前检查](#导入前检查) | JWT(admin) |
@@ -1026,7 +1026,118 @@ const importBody = {
 
 `GET /api/v1/inference-templates/index` 默认保留完整索引。带 `compatibility=detected&vendor=<已知厂商>` 时，服务端按在线节点实际报告的卡计算每个 profile 的 `detected_compatible`，并返回参与计算的 `hardware`；可加 `node_uuid` 限定手工选择的节点；它要读这个节点，所以还需要 `nodes.read`，没有的调用方（默认租户之外的调用方都没有）不论节点存不存在都得到 `403 ACTION_NOT_ALLOWED`，`params.action` 为 `nodes.read`。无效 mode/vendor 返回 400，未知节点返回 404；离线节点没有兼容卡。该字段仅表示芯片规则匹配，不保证显存、具体选卡或完整启动可准入，这些仍由部署 evaluate 判断。
 
+传入 `related_to=org/model` 可仅查询当前用户可见的同模型模板。响应的 `model_key` 指向解析出的原模型。各方案按可用数据返回 `weight_sources` 和 `context_length`，优先采用方案声明的上下文上限。有节点读取权限且检测到显卡时，响应还包含 `detected_compatible`。同模型查询不返回 `hardware`。
+
 模板详情的 `detected_support` 提供服务端选择的 `preferred_engine` 与 `warnings`（含 `alternative_available`）。前端只展示这些事实；列表硬件过滤、详情与推荐共用服务端 chipmatch 的 unsupported 否决和特异性规则，不在浏览器重新编译名称正则或推导架构资格。
+
+### 市场签名方案的离线预览
+
+集群允许在线浏览时，`GET /api/v1/auth/me` 返回 `template_market_online: true`。激活离线目录后返回 `template_market_local: true`，允许浏览、预览和导入目录中的精确版本。只有在线来源可解析粘贴的市场链接。两者均未开启时隐藏「模板市场」，仍可查看已导入副本及上传单个签名文件。这些字段仅决定入口可见性。服务端每次读取目录均检查联动策略。浏览需要 `templates.read`，导入需要 `templates.manage`，进入部署配置还要检查 `deployments.create`。
+
+管理员先通过 `GET /api/v1/server/template-repository` 读取 `revision`，再向同一路径提交 `PUT`。内网市场的请求体为 `{"revision":"<revision>","mode":"private","enabled":true,"endpoint":"https://market.internal"}`。服务端通过 HTTPS 获取并固定仓库标识和公钥，验证三份签名流后一起保存，无需传入 `hub_id` 或 `trust`。声明 `flitai` 标识的内网地址在尚未固定 FlitAI 公钥时返回 422。使用 FlitAI 时传入 `mode=flitai` 和 `enabled=true`，省略地址。升级而来的控制面在管理员这样启用前不访问公网市场。版本过时返回 409。完全离线时设置 `mode=offline`、`enabled=false`，省略地址。已安装的目录过期或核验失败时，仍会切换为离线并移除该目录，响应中的 `offline_unavailable` 为 `true`。使用 `multipart/form-data` 上传时，`config` 是同一 JSON 文本，`catalog` 是签名 ZIP。首次离线导入且没有可信公钥时，另在 `config.trust` 传入独立获取的 `trust.json` 文本。详见[配置模板市场仓库](../how-to/deploy-offline.md#配置模板市场仓库)。保存后由数据库决定来源，旧 `online.json` 不再生效。
+
+| Method | Path | 说明 | 鉴权 |
+|---|---|---|---|
+| GET | `/api/v1/community/plans` | 检索已核验的本地索引，关联当前副本。离线配置返回 403 `COMMUNITY_OFFLINE` | JWT |
+| GET | `/api/v1/community/plans/{plan_id}` | 必传 `hub` 和 `release_id`，只读同版签名详情、可选展示资料、本地差异和适配检查。此接口不发票据或下载原件 | JWT |
+| GET | `/api/v1/community/copies` | 返回 `items, total`。每个只读副本提供 `copy_id, revision`、原档位名、发布者和当前发布版本。`template_id, local_spec_name` 对应当前版本的本地目录父记录和受管档位 | JWT |
+| POST | `/api/v1/community/imports/resolve-link` | 本地解析受信市场的导入链接，仅返回指定版本的定位信息 | JWT |
+| POST | `/api/v1/community/imports/preview` | 按精确版本在线预览或上传一份签名文件，核对差异、风险、文件和资源，不安装模板 | JWT(admin) |
+| POST | `/api/v1/community/imports` | 确认在线或离线导入、切换版本，按幂等键复用结果 | JWT(admin) |
+| POST | `/api/v1/community/copies/{id}/clone` | 复制为可独立编辑的用户模板，保留来源。返回 201 及 `template_id, spec_name` | JWT(admin) |
+| DELETE | `/api/v1/community/copies/{id}` | 检查运行引用后移除市场副本，成功返回 204 | JWT(admin) |
+| DELETE | `/api/v1/community/stages/{id}` | 取消本人本租户的暂存授权，重复取消返回 204 | JWT(admin) |
+
+克隆和删除都需要 `Idempotency-Key` 和强版本标记 `If-Match: "1"`，其中 1 换成列表返回的 `revision`。同一账号重试同一操作时复用原结果。版本过期返回 412，同键不同请求或存在运行引用返回 409。版本的 `docker_args` 含有普通导入会拒绝的参数时，克隆返回 400 和该参数的错误码，见[docker 参数里不允许的项](deployment-launch-sources.md#docker-参数里不允许的项)。删除检查所有版本及派生模板，保留快照、私有来源和共享权重。冲突信息只列出调用方有权读取的部署 ID。
+
+通用导入、覆盖与评估检测到市场信封时先验签。有效原件返回 409 `COMMUNITY_PREVIEW_REQUIRED`，请改用市场预览和确认。错签或撤回不能转为普通导入。无信封 YAML 仍按用户模板处理。原件下载使用 `GET /api/v1/inference-templates/export`，指定 `model_id`、`spec_source=community`、`spec_name=<local_spec_name>`。按摘要和整模型导出都不能重封装受管档位。命令行使用 `gpuworks community export --server URL --copy-id ID --token-file PATH --out PATH`。客户端按实收 SHA-256 校验，目标文件必须尚不存在。
+
+评估已导入的市场方案时，先用 `GET /api/v1/inference-templates/weight-models` 查询本地权重。将副本的 `template_id`、`community` 和 `local_spec_name` 分别传给 `template_id`、`spec_source` 和 `spec_name`。再向 `POST /api/v1/evaluate` 提交完整部署配置，使用同一个目录父记录 `template_id`、`template_spec_source=community`、`template_spec_name=<local_spec_name>` 和选中的本地权重 `model_id`。选择可见副本时只能部署当前版。私有派生模板使用自己的父记录、`user` 来源和精确档位名，限所属租户的创建账号访问，保留原始发布版本。
+
+服务端从本地原件复核签名和已知撤回，按最终启动参数、选中节点的 GPU、镜像与可读权重重新计算。评估成功时，受管档位的响应附带 `community_check`，包含 `token`、`hub`、`plan_id`、`release_id`、`source`、`effective_config_sha`、`risks`。票据最长有效五分钟，重启后失效。操作者、租户、版本、参数、实际资源或风险变化后请重新评估。普通模板不返回该字段。`risks` 按本次请求实际启动的内容判断，凡是不能确定无害的设置都列为高危项，规则见[模板与受管部署的风险规则](#模板与受管部署的风险规则)。
+
+明确确认启动后，向 `POST /api/v1/deployments` 提交评估时的部署配置。请求须各带一个 `X-Community-Check`、`X-Accepted-Risks` 和 `Idempotency-Key`。高危 ID 取自本次评估，去重排序后用逗号连接。无高危项时显式传空风险头。幂等键为 1–128 个可见 ASCII 字符，不能含逗号。服务端重新核对实际资源和信任状态，在同一事务内创建部署，保存原版本、启动参数、附件引用和票据消费记录。201 表示创建成功。请通过 `GET /api/v1/deployments/{id}` 检查实例状态后再验证推理。
+
+同一租户和账号在 24 小时内以原键重试同一档位的相同请求，可取回原部署 ID，服务重启后仍有效。原键改请求返回 409 `IDEMPOTENCY_CONFLICT`。换键重用票据返回 409 `PREVIEW_CONSUMED`。未提交成功且评估已过期时需要重新评估。
+
+编辑受管部署时，部署始终使用创建时的原版本，副本之后升级、移除，或私有副本被所有者改写，都不影响编辑，租户内能编辑部署的账号都可以操作。带 `deployment_id` 的 `POST /api/v1/evaluate` 按该版本预览，不返回 `community_check`，也不要求节点已准备好镜像和权重。预览与 `PUT /api/v1/deployments/{id}`（含 `dry_run=1`）执行相同的检查。镜像、启动参数或容器覆盖有变化时，重新核验原版本的签名、撤回和信任有效期。若变化带来创建时未确认的高危项，返回 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`，`params.fields` 列出涉及的字段，请重新部署该模板并确认风险。启动参数和容器参数按单个高危选项及其取值比较，在已确认的高危选项旁增删普通参数可以直接保存。挂载按行比较，把已确认的可写挂载改为只读可以直接保存。完整启动命令（`manual_command`）按整段比较。启动配置不变的编辑不受影响，例如改名或调整副本数。刷新受管部署的镜像来源时，同样重新核验原版本，新来源带来未确认的高危项时返回相同的错误码。
+
+受管部署不能克隆，也不能「克隆并修改」，因为副本是一次新的部署，需要重新核验版本并确认风险。部署详情、列表和 draft 的 `clone_eligible` 给出判断，`POST /api/v1/deployments/{id}/clone` 返回 409 `DEPLOYMENT_CLONE_MANAGED`。请从模板重新部署。
+
+从受管部署另存时，先调用 `POST /api/v1/deployments/{id}/catalog-template`。当 `managed=true` 且 `saveable=true` 时，将原始附件包的解码字节或 YAML 原文提交至 `POST /api/v1/inference-templates/import?from_deployment={id}`，用 `X-Template-Save-Token` 携带 `save_token`。凭证有效五分钟，绑定操作者、租户、运行配置、来源和文件。参数变化后需重新预览。响应中的 `model_id` 指向新的私有模板。部署使用其他账号的私有模板时，仍返回 YAML 预览，`managed=true`、`saveable=false`，不签发凭证。源模板已删除时返回 409 `TEMPLATE_EXPORT_UNAVAILABLE`，`params.reason=template_missing`。
+
+采用离线文件预置时，管理员在数据目录的 `marketplace/` 下预置 `trust.json`，其中 `hub_id` 为预设别名，`root` 和可选的 `official` 各含独立的 `key_id` 与无填充 Base64url 编码的 Ed25519 `public_key`。同目录放根签名的 `keys.json` 和可选的 `revocations.json`。单机重启时校验并接受更新，删除文件不会清空已知撤回。高可用成员启动时只读已复制的签名流，本地输入与库内记录不一致时停用预览。缺少受信材料时不能核验签名。完全离线且未安装目录时，JSON 版本引用返回 403。
+
+单机也可在首次保存仓库设置前通过文件启用，方法是在 `marketplace/online.json` 写入 `{"enabled":true,"hub_id":"flitai","endpoint":"https://hub.example.org"}` 后重启。请用 `trust.json` 中的别名和对应的可信 HTTPS 源替换示例。服务启动后按出站策略同步密钥、撤回清单和签名索引，验签后保存在本地。正常情况下每轮结束后等 55 至 65 秒再检查，连续失败时逐步延长至最多 15 分钟。若 Hub 支持合并核对，三条签名流均未变化时只需一次请求。版本变化时立即保存，内容不变时仅定期保存核验时间。重启后首次成功核验前，页面显示上次写入数据库的时间。浏览最多复用五分钟的成功结果，签名材料到期时提前失效。后台同步不下载原件，不更新已导入副本。如需在新副本保存后发送匿名回执，在同一文件显式设置 `"import_receipts":true`，默认关闭。
+
+首次保存设置前，公开市场与 Hub 不同源时，可在 `marketplace/online.json` 增加 `"market_origin":"https://market.example.org"` 并重启。该值仅用于比对粘贴链接，配置后取代默认的 `endpoint` 源。填写单个 HTTPS 源，不附加用户信息、路径、查询或片段。主机名忽略大小写，省略端口等价于 443。后续核验只访问已配置的 Hub。
+
+开启联动后，`POST /api/v1/community/imports/resolve-link` 要求 `templates.read`。请求无查询参数，`application/json` 正文只接受 `{"link":"https://market.example.org/import/P2/R20"}`。两个标识均以 ASCII 字母或数字开头，最多 128 个字符，另可用 `._+-`。路径中的 `+` 保留原义，转成查询参数时编码为 `%2B`。附加字段、用户信息、转义、查询或片段返回 400 `COMMUNITY_LINK_INVALID`，未受信的市场源返回 422 `COMMUNITY_UNTRUSTED`，没有可用目录时返回 403 `COMMUNITY_OFFLINE`。解析只返回 `{"hub":"flitai","plan_id":"P2","release_id":"R20"}` 供后续查询，不联网、不读写目录、不签发预览票据。
+
+查看指定版本时，`GET /api/v1/community/plans/{plan_id}?hub=flitai&release_id=…` 返回核验来源 `resolution_source`。有效目录精确命中时，`catalog` 响应提供目录修订号 `index_revision` 和目录核验时间。目录尚未建立、正常到期或缺少该版时，集群独立复核密钥、完整撤回清单和实时签名详情，无需等待索引同步。`release` 响应中的 `last_verified_at` 为本次单版核验时间，省略目录修订号、标题、引擎、量化、显卡选择条件和推荐标记。缺少依据的适配项显示待核验。
+
+同一 Hub、方案和发布版本的并发读取共用公开资料，权限与本地差异按请求核对。每个 Hub 的单版读取每分钟最多发起 60 次，每个账号在同一 Hub 最多 12 次，超过限制返回 429 `TOO_MANY_REQUESTS`。暂时无法核验返回 500 `COMMUNITY_UNAVAILABLE`。冲突或撤回会阻止继续，集群不会改选其他版本。详情和预览分别合并并发读取。确认按方案串行核验，取件前后的检查均使用新的请求。各阶段共享单版读取限额。
+
+在线或离线目录预览使用 `POST /api/v1/community/imports/preview` 和 `Content-Type: application/json`。请求仅含 `{"hub":"flitai","plan_id":"P2","release_id":"R20"}`，请使用指定版本的精确值。没有可用目录时返回 403，换版返回 409，下架或撤回返回 410，未知别名、过期或不可信材料返回 422。成功响应头 `X-Community-Resolution` 标明本次核验路径。`catalog` 核验三条签名流、详情和本地副本。`release` 在目录缺版时独立复验密钥、撤回清单、指定版本签名详情和本地副本，无需索引。缺少可信依据时，硬件和放置条件显示待核验。按版票据可用 `intent=import_only` 确认，保存后立即可通过 `GET /api/v1/community/copies` 查看。只读详情不发票据。预览不申请取件凭证、下载原件或写入副本。在线票据无法用于离线确认。
+
+首页传 `limit`（1–100），可选 `hub, model_key, q, source, engine, gpu, compatible_only` 在集群内筛选。`model_key` 在分页前精确匹配模型 ID。`q` 按空白分词，忽略大小写，支持跨模型、方案、发布者、引擎和量化等字段组合查询，所有词都须命中。已识别的显卡型号和别名按方案的适配和排除规则筛选。例如 `qwen 5090` 查找支持 GeForce RTX 5090 的 Qwen 方案。搜索词与 `gpu` 筛选都不改变集群上报的显卡和 `gpu_match`。续页保持条件与页大小不变，把 `next_cursor` 作为 `cursor`，连同 `index_revision` 传回，直至 `next_cursor` 为 null。遇 409 `COMMUNITY_CATALOG_CHANGED` 时从首页重查。只传旧参数 `hub, q` 保留非分页响应。查看 `last_verified_at`、`expired` 和可选 `sync_failed` 判断时效，过期数据仅供浏览。
+
+分页响应的 `page` 从 1 开始。请求上一页或末页时，将 `previous_cursor` 或 `last_cursor` 作为 `cursor` 传入，并携带相同的 `index_revision`。返回首页或更改每页条数时，省略 `cursor` 和 `index_revision`。
+
+分页响应的 `engines` 列出当前目录中未撤销方案使用的全部引擎，不受筛选和分页影响。`gpu` 可指定目标显卡。若硬件目录未收录该型号，按名称精确匹配当前用户可见、可调度的显卡。`compatible_only=true` 仅保留与可见、可调度显卡型号匹配的方案。选中版本才检查卡数、显存、镜像、权重、资源分布和部署权限。信息或资源读取权限不足的项目显示待核验。未经签名的发布者声明仅供查看。
+
+`templates.manage` 调用方用 `multipart/form-data` 的唯一 `file` 部分提交原始 YAML 或 `.gpuworks-catalog.tar.gz`，上限 16,000,000 字节。结构错误返回 400，超限返回 413，内容或签名无效返回 422，已知撤回返回 410，发布标识冲突返回 409。成功返回 200 和 `Cache-Control: no-store`。
+
+`hub, plan_id, release_id, publisher_id, source, model_key, spec_name, version` 标识方案，`file_sha, manifest_sha, format, files, image, weights` 描述收到的文件及依赖。`last_verified_at` 是本地撤回清单的核验时间，未知为 null，`revocations_stale` 表示无法确认最新撤回状态。首次预览的 `expected_local_release_id` 为 null，已有副本时返回其当前发布 ID 和强 ETag。`diff` 列出变化，`risks` 保留原始字段和值。`risks` 除发布方签名声明的风险外，还包括服务端从模板内容自行识别的项目，如手工启动命令、启动前命令、备用镜像地址、随附文件，规则见[模板与受管部署的风险规则](#模板与受管部署的风险规则)。在线来源不提供模板正文时，预览只列出签名声明的风险，确认导入时先要求接受这些风险，再按下载的原件核对。原件中有未确认的高危项时返回 422 `RISK_ACK_REQUIRED` 并列出全部高危风险，核对后可用同一预览和新的幂等键重新提交。
+
+`can_import` 表示内容允许在确认后保存。缺少硬件、镜像、权重或 `deployments.create` 仅影响 `blockers` 与 `can_deploy`。在线预览的 `REQUIREMENT_UNKNOWN` 表示部分条件待核验，不能进入部署配置。`can_deploy` 只反映本地预检，不预留资源。`preview_token` 绑定当前账号、租户、文件、签名清单和副本版本，有效期最长五分钟，截止时间为 `expires_at`。取消只需丢弃票据。重启后需重新预览。
+
+确认时必须具有 `templates.manage`。在线预览后向 `POST /api/v1/community/imports` 直接提交 `application/json` 格式的 `metadata`，无文件、外部地址或下载凭证。离线预览后提交 `multipart/form-data`，包含预览时的原始 `file` 和唯一的 `metadata` JSON（不超过 64 KiB）。`metadata` 须有 `preview_token, expected_local_release_id, accepted_risk_ids, intent` 四个字段。首次导入显式传 null 且不带 `If-Match`。已有副本时传当前发布 ID 和预览返回的强 ETag 作为 `If-Match`，过期或缺失返回 412 `REVISION_MISMATCH`。接收人独立勾选全部高危风险，无高危项传空数组。遗漏、重复或额外确认返回 422 `RISK_ACK_REQUIRED`，`params.required_risk_ids` 列出必选 ID，`params.risks` 按预览 `risks` 的格式给出这些风险的内容。
+
+`intent=import_only` 仅保存只读副本并返回 `next=copies`。`intent=configure` 再查 `deployments.create` 和资源，受阻时返回 422 `DEPLOYMENT_BLOCKED` 和 `params.blockers`，不保存。通过时返回 `next=configure`。成功均为 200，包含 `copy_id, release_id, reused, next`。`docker_args` 含有普通导入会拒绝的参数时，签名文件的预览和两种方式的确认都返回 400 和该参数的错误码，不保存；已导入的同一版本不受影响。导入不会下载镜像或权重，也不创建部署。升级保留旧版附件。
+
+`intent=deploy_only` 返回 `next=deploy_only`、`template_id`、`local_spec_name`，不推进可见副本。新暂存返回 `stage_id`，仅限该租户、账号和发布版，有效期 15 分钟。将相同的 `stage_id` 放入评估和创建的 JSON 请求体。每个窗口使用自己的授权，创建事务成功时消费一次。取消后、过期后或缺失授权时不能使用旧评估启动。复用当前可见版本时省略该字段。副本响应总是带布尔值 `can_deploy`，旧响应缺失时隐藏启动入口。
+
+普通依赖故障返回 500 `COMMUNITY_UNAVAILABLE`。只有控制面明确确认未执行的拒绝才返回 503。写入结果不明时返回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，先读取结果，再按原幂等键和原请求恢复，不得另发新键。
+
+在线确认沿用票据绑定的核验路径。目录路径要求三条签名流有效。按版路径在取件前后独立复查密钥、撤回清单和当前签名详情，不要求索引。写事务核对同一版本的摘要、签名流和本地副本修订号，不推进目录核验时间。同步追平后同版复用，冲突时停止。需要新文件时，由集群申请一次性凭证，限长读取并复核完整原件。同版复用已核验的本地原件。响应丢失或传输中断时用原键、原请求重试。已提交的结果直接返回，未完成的取件须重新申请凭证。版本或差异变化时重新预览。仅首次保存新副本可发送匿名回执，回执失败不影响导入。
+
+每次确认带唯一的 `Idempotency-Key`（1–128 个可见 ASCII 字符，不含空格和逗号）。同一租户、账号和方案内，24 小时内用相同键重试相同请求返回原结果。文件摘要、票据、预期版本、确认集合和意图均须一致。请求变化返回 409 `IDEMPOTENCY_CONFLICT`，已消费票据换键重放返回 409 `PREVIEW_CONSUMED`。票据过期或不匹配返回 403 `PREVIEW_INVALID`。重新预览并确认当前已装版本时，`reused=true`，沿用首次保存的原件。
+
+### 模板与受管部署的风险规则
+
+市场版本与受管部署用同一套规则，导入预览、部署评估、创建、编辑和刷新镜像来源都按它判断。除引擎参数和环境变量只识别已知种类外，凡是不能确定无害的设置都是高危项，列出具体内容，接受后才能继续。签名声明的风险照常列出，下表是服务端判断的设置，其中一部分签名规则也会列出。
+
+部署按实际启动的内容判断：命令、入口程序、启动前命令和环境变量都先填入模板放置解析器给出的变量，再判断和显示。之后增加的副本、重新调度的实例可能用别的显卡，解析器给出的变量也可能不同，所以判断不只看预览时的取值：
+
+- 解析器只会给出数字、布尔值或 `"0,1"`、`"0.25"` 这样由数字组成的文本时，引用变量不需要接受。服务端另外把全部变量设为 1、再设为 `true` 各判断一次，由此多出的高危项一并列出。
+- 其他解析器的变量，凡是被设置引用，该设置就是高危项 `unresolved_variable`，需要接受。内容是设置和引用的原文，后面是预览时的取值，如 `--tokenizer ${TOK} -> qwen/tok`。平台自己给出的变量不算，如 `${GPU_COUNT}`、`${GPUWORKS_API_PORT}`。脚本里解析器没有提到的变量名属于 shell，也不算。
+
+解析器的源码中出现其他文本（拒绝原因、比较用的文本和变量名除外），把 `gpu.names`、`gpu.vendor` 用在比较之外，或有服务端不认识的写法，都按可能给出文本处理。导入预览按模板原文判断，不填入变量。平台自己加的准备脚本和环境变量不算。端口、节点地址、模型路径、对外模型名这类由平台填写的值，在显示的内容里写作 `${GPUWORKS_API_PORT}` 这样的变量名。
+
+| 设置 | 高危项 `code` | 不算高危的情况 |
+|---|---|---|
+| 容器参数 `docker_args` | `docker_option`，每个选项一项，带取值；签名规则已把整组参数列为 `privileged_docker_args` 时不重复列出 | 选项在 [ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 9 的清单里且取值不指向节点，并且不运行程序、不影响加载哪些代码、不改变域名解析、不把日志发往别处。所以 `--health-cmd`、`--workdir`、`--add-host`、`--dns` 及其他域名解析选项、`--annotation` 总是高危；`--label` 的键带命名空间（含 `.` 或 `/`）、`--log-driver` 不是 `json-file`、`local`、`journald`、`none`，或 `--log-opt` 写了地址、凭据、证书类的键时也是高危 |
+| 环境变量 | `host_access_env`：厂商容器运行时据此交出设备或改动宿主机的变量（ADR 0129 决策 8）；`code_loading_env`：决定加载哪些代码的变量；`download_source_env`：更改下载来源的变量，或取值含网址 | 其他变量 |
+| 启动命令 | `manual_command`：手工脚本，以及任何命令模式下的完整命令 `cmd_display`，内容是入口程序加全部参数；镜像自己的入口程序写作 `<image entrypoint>`。命令模式选 `image-entry` 而没有填命令和入口程序时也算，内容就是 `<image entrypoint>` | 引擎自己的命令。模板带有手工脚本、但部署选用引擎命令（`command_mode` 为 `engine`）时，没有运行的脚本不列出 |
+| 模板的入口程序 | `custom_entrypoint`（`spec.entrypoint`） | 没有写入口程序，或手工脚本代替了它 |
+| 启动前命令 | `pre_start_argv`；启动前脚本由签名规则列为 `pre_start_script` | 手工脚本已包含准备步骤（`command_includes_preparation`） |
+| 随附文件 `assets` | `bundled_files`，每个文件一项，含解压位置 | 无 |
+| 镜像 | `third_party_image`（按摘要固定）、`third_party_mutable_image`（按标签） | 地址属于受信的发布者。平台在 quay.io、华为 SWR 的 `gpuworks` 镜像仓库不在其中，直接用作镜像时是高危 |
+| 备用镜像地址 `image_sources` | 同上 | 地址属于受信的发布者，或是平台在 quay.io、华为 SWR 的 `gpuworks` 镜像仓库 |
+| 主机目录与命名卷 | `host_mount`，每行一项，含来源与目标 | 无 |
+| 权重的挂载路径（模板组件、已注册模型、`model_mount_path`） | `model_mount`：发布者不受信，且路径不在模型目录内 | 路径是 `/model`、`/models`、`/draft`、`/engram`、`/cal` 或在其下，或发布者受信。主组件按可能装到该路径的全部来源判断：模板的权重来源加组件自己的来源；部署时按所选模型判断 |
+| 引擎参数 | `trust_remote_code`、`engine_plugin`、`privileged_args`；`callable` 引擎只要写了参数，整条命令行就是 `custom_entrypoint`（`spec.args`） | `callable` 以外的引擎的其他参数 |
+
+只有来自 Hugging Face 或 ModelScope 的模型能看出发布者，其他模型按不受信处理。挂载的已注册模型与模板组件一样参与 `trust_remote_code` 判断。
+
+引擎参数和环境变量没有无害清单，只识别上表列出的种类。引擎参数的规则覆盖远程代码及其来源仓库、插件文件和签名规则列出的选项，识别缩写、点号和 JSON 写法。它不识别引擎以其他方式加载代码或读取文件的参数，也不判断自定义入口程序如何使用收到的参数。
+
+编辑时按同一套规则比较前后两份启动配置，只拒绝新增或放宽的高危内容。两份配置都按上面的规则判断放置解析器的变量，与部署当前有没有实例、放在哪些显卡上无关。所以解析器只会给出数字时，去掉一个无害的覆盖、回到模板的值，可以直接保存；只改节点、显卡或副本数，不会带来新的高危内容。
+
+解析器可能给出文本时，引用其变量的每项设置各算一个高危内容：恢复一项被部署去掉或替换过的这类设置会被拒绝。引用也可能代表来源仓库或允许远程代码的选项，所以模板参数里有这类引用时，新开启远程代码，或新增不受信的仓库，同样会被拒绝。这时需要重新部署该模板。
+
+原来的启动配置已经无法生成启动命令时，没有可比较的已确认内容，编辑后的所有高危内容都算新增。
 
 ### 导入前检查
 
@@ -1056,8 +1167,8 @@ const importBody = {
 | PUT | `/api/v1/deployments/{id}/health-check` | 开关部署的健康检查并设阈值：`{"enabled": true, "threshold_sec": 60}`（`threshold_sec` 1–600，省略或 0 保持当前）。开启要求模型提供 chat、completions、embeddings、rerank 或 System One 决策，否则 400 `FIELD_INVALID`（`params.field` 为 `health_check`）；阈值越界 400 `FIELD_INVALID`；不重启实例，下一轮检查即按新设置。返回部署详情 | JWT |
 | PUT | `/api/v1/deployments/{id}/tokenize` | 开关网关对该部署的分词转发（`/v1/tokenize`、`/v1/detokenize`）：`{"enabled": false}`。`enabled` 必填，缺省 400 `FIELD_INVALID`（`params.field` 为 `enabled`），不是布尔 400；部署不存在 404。不重启实例，网关路由表随变更事件重建后生效。返回部署详情（带 `tokenize_enabled`） | JWT |
 | GET | `/api/v1/deployments/{id}/events` | 部署事件时间线（最新优先、游标分页、读取时折叠；`since`/`until` 只取时间窗口内的记录） | JWT |
-| POST | `/api/v1/deployments/{id}/clone` | 克隆已保存的部署配置，包括节点条件与放置策略。容器覆盖原样复制；存着平台已管的 docker 参数时 400，见[docker 参数里不允许的项](deployment-launch-sources.md#docker-参数里不允许的项)。即使上游目录已移除原模板或档位，也可从部署快照克隆。副本的对外模型名为原名加 `-` 和 4 位随机小写字母或数字；请求体 `{"name": ...}` 同时设定部署名与对外模型名，被本租户内的部署占用时 409 `SERVED_NAME_IN_USE`。会超出租户的[计数上限](#计数上限)时 409 `LIMIT_EXCEEDED`，什么都不写。 | JWT |
-| POST | `/api/v1/deployments/{id}/image-sources/refresh` | 让部署按模板档位当前的镜像来源拉取镜像（只改部署快照里的来源，下次拉取生效，不重启实例）。只在部署的 `image_sources_outdated` 为 `true` 时可用，否则 409 `DEPLOYMENT_IMAGE_SOURCES_CURRENT`；部署正在删除时 409 `DEPLOYMENT_DELETING`；期间快照被别的写入连续改动时 409 `DEPLOYMENT_CHANGED`；部署不存在 404。成功返回部署详情 | JWT |
+| POST | `/api/v1/deployments/{id}/clone` | 克隆已保存的部署配置，包括节点条件与放置策略。容器覆盖原样复制；存着平台已管的 docker 参数时 400，见[docker 参数里不允许的项](deployment-launch-sources.md#docker-参数里不允许的项)。即使上游目录已移除原模板或档位，也可从部署快照克隆。副本的对外模型名为原名加 `-` 和 4 位随机小写字母或数字；请求体 `{"name": ...}` 同时设定部署名与对外模型名，被本租户内的部署占用时 409 `SERVED_NAME_IN_USE`。由市场模板创建的部署返回 409 `DEPLOYMENT_CLONE_MANAGED`。会超出租户的[计数上限](#计数上限)时 409 `LIMIT_EXCEEDED`，什么都不写。 | JWT |
+| POST | `/api/v1/deployments/{id}/image-sources/refresh` | 让部署按模板档位当前的镜像来源拉取镜像（只改部署快照里的来源，下次拉取生效，不重启实例）。只在部署的 `image_sources_outdated` 为 `true` 时可用，否则 409 `DEPLOYMENT_IMAGE_SOURCES_CURRENT`；部署正在删除时 409 `DEPLOYMENT_DELETING`；期间快照被别的写入连续改动时 409 `DEPLOYMENT_CHANGED`；受管部署的新来源带来创建时未确认的高危项时 400 `DEPLOYMENT_EDIT_RISK_UNCONFIRMED`；部署不存在 404。成功返回部署详情 | JWT |
 | POST | `/api/v1/deployments/{id}/catalog-template` | 把运行中的部署写成推理模板：先对 chat、completions、embeddings、System One 决策等低成本操作各发一个最小请求，再按部署实际运行的启动参数、权重 commit 与 GPU 生成平铺 YAML，不写入目录。见[另存为推理模板](#另存为推理模板) | JWT |
 | POST | `/api/v1/deployments/{id}/stop` | 停止部署：删除全部实例，保留配置 | JWT |
 | POST | `/api/v1/deployments/{id}/start` | 启动已停止的部署，按保留的配置重新调度（每个副本的重试次数重新计）；已在运行则不做任何事；删除中的部署 409 `DEPLOYMENT_DELETING`；可休眠的部署按创建同样检查所在节点的宿主内存，海光节点放不下休眠显存池时 409 `SLEEP_HOST_BACKING_INSUFFICIENT`（参数同创建），部署保持停止。会超出租户的[计数上限](#计数上限)时 409 `LIMIT_EXCEEDED`，什么都不写。 | JWT |
@@ -1231,6 +1342,7 @@ const importBody = {
 | `wake_waiting_since`（可选） | RFC3339 时间 | 该部署有唤醒在等位时出现，值为等位起点 |
 | `wake_wait_limit_sec` | 整数 | 等位唤醒放弃前最多等多久（秒），目前是 1800；界面的等位提示按它写，不自带数字 |
 | `yield_policy_eligible` | 对象 | 该部署能否设出让策略（`never` 以外）：`{ok}`，不行时多一个 `reason`：`SLEEP_NOT_ENABLED`（没打开可休眠）、`SLEEP_ENGINE_UNSUPPORTED`（引擎不支持休眠）或 `YIELD_POLICY_SHAPE`（多机或 PD 部署）。设置出让策略的接口就是按它拒绝的，界面据此禁用策略并显示原因 |
+| `clone_eligible` | 对象 | 该部署能否克隆或「克隆并修改」：`{ok}`，不行时多一个 `reason`：`DEPLOYMENT_CLONE_MANAGED`（由市场模板或其私有派生模板创建）。列表行和 `GET /deployments/{id}/draft` 也带这个字段 |
 | `health_checkable` | 布尔 | 该部署的健康检查能否开启：模型提供 chat、completions、embeddings、rerank 或 System One 决策任一接口时为 `true`。`PUT /deployments/{id}/health-check` 按同一规则拒绝开启，界面只据此决定能否打开开关 |
 | `priority_scheduling` | 布尔 | 部署的引擎是否按请求优先级调度：存的是启动实际使用的值，创建与编辑只在最终有效的入口与参数允许时才存为开启，升级前存为开启而启动并不允许的部署，在升级后第一次启动时改为关闭（只做一次，每个部署记一条 `DEPLOYMENT_PRIORITY_SCHEDULING_OFF` 事件，写明原因；只在自己持有数据库的 server 启动时做，多成员控制面集群的业务代际不做这一步，与启动配置规范化相同）（见[请求优先级](../explanation/request-priority.md)） |
 | `schedule_capabilities` | 对象 | 该部署的定时计划能下什么动作：`sleep`、`wake`（各是 `{ok, reason?}`，`reason` 为 `SLEEP_NOT_ENABLED` 或 `SLEEP_ENGINE_UNSUPPORTED`，引擎不能休眠的部署两者都不行，界面也不显示休眠控件），以及 `replicas[]`：`{role?, minimum, maximum, ok, reason?}`，单机部署一项（无 `role`），PD 部署按模式的角色顺序每个角色一项；`minimum`/`maximum` 是定时副本数的范围（模式允许为空的 PD 角色 `minimum` 为 0），`ok` 为 `false` 时 `reason` 是不能定的原因（例如手动放置的多机或 PD 部署是 `SCHEDULE_REPLICAS_MANUAL_PLACEMENT`）。创建定时计划的接口按同一套规则校验。部署列表不带这三个字段 |
@@ -1328,7 +1440,7 @@ const importBody = {
 
 ### 编辑部署
 
-`GET /api/v1/deployments/{id}/draft` 返回 `{"deployment": {...}, "revision": "...", "locked": [...], "template_param_keys": [...], "extra_arg_param_keys": [...], "composite_flag_params": [...]}`：
+`GET /api/v1/deployments/{id}/draft` 返回 `{"deployment": {...}, "revision": "...", "locked": [...], "template_param_keys": [...], "extra_arg_param_keys": [...], "composite_flag_params": [...], "clone_eligible": {"ok": true}}`：
 
 - `deployment` 与 `POST /api/v1/deployments` 的请求同形。编辑时，`name` 修改部署的显示名称，省略或传空字符串会保留原名。`quick_params` 是部署保存的完整启动配置，只是不含请求里另有字段的键：未填对外模型名的部署记下的引擎名标记不写进 draft，编辑时保持；单机部署的手动放置写成 `placement_mode: "manual"` 加 `node_uuid`，厂商写在 `target_vendor`，二者不出现在 `node_requirements` 里。
 - 模板部署的 `model_source.provider` 是部署挂载的权重来源，前提是模板规格声明了它。规格可以由任何就绪的同仓库副本满足，导入到存储里的模型来源是 `local`，这不是规格提供的选择：这时 draft 不写 `provider`，评估重新选出就绪副本（写了会被评估以 `ACQUISITION_CANDIDATE_STALE` 拒绝，而这个字段在编辑里不能改）。
@@ -2416,6 +2528,8 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 | GET | `/api/v1/server/listen` | server 的监听地址：已保存的 `console`/`agent`/`gateway` 地址、当前实际打开的 `running` 套接字、`restart_pending`（保存的地址要重启才生效）、`config_path`，以及 `editable`/`overridden`（未用 server.yaml 启动或被 `--addr` 覆盖时不可编辑） | JWT(admin) |
 | PUT | `/api/v1/server/listen` | 保存监听地址 `{console, agent, gateway}` 到 server.yaml，重启后生效，返回同 GET。不合法 400 `SERVER_LISTEN_INVALID`，不是本机地址 400 `SERVER_LISTEN_NOT_LOCAL`，保存后本次请求所用的地址不再提供控制台 400 `SERVER_LISTEN_LOCKOUT`，没有 server.yaml 或被 `--addr` 覆盖 409 `SERVER_LISTEN_READ_ONLY`。控制面集群的成员上 409 `SERVER_SETTING_PER_MEMBER`（`setting` 为 `listen`，`config_path` 为本成员的 server.yaml）：监听地址是每个成员自己的，请求落在哪个成员由集群决定，所以在该成员主机上改它的 server.yaml，再逐台重启成员；什么都不改 | JWT(admin) |
 | POST | `/api/v1/server/restart` | 让服务管理器重启 server，202 `{"status":"restarting"}`；没有服务管理器时 409 `SERVER_RESTART_MANUAL`（`command`）。控制面集群的成员上 409 `SERVER_SETTING_PER_MEMBER`（`setting` 为 `restart`，`config_path`）：成员经自己的服务单元逐台重启，不重启任何成员 | JWT(admin) |
+| GET | `/api/v1/server/template-repository` | 读取模板市场来源、受信 Hub 标识、离线目录和设置版本。仅返回配置摘要 | JWT(admin) |
+| PUT | `/api/v1/server/template-repository` | 按 `revision` 选择 `flitai`、`private` 或 `offline`。使用 JSON 保存设置，或使用 multipart 的 `config` 和 `catalog` 上传签名离线目录 ZIP。私有源只允许内网直连，禁止公网回退 | JWT(admin) |
 | GET | `/api/v1/server/outbound-policy` | 出站私网访问策略：原始 `restrict_private_hosts`（默认 false）、`allow_private_hosts`、`editable` 与仅基于策略值的 `revision`；不返回配置文件其他字段 | JWT(admin) |
 | PUT | `/api/v1/server/outbound-policy` | 原子保存全部必填的 `restrict_private_hosts`、`allow_private_hosts` 与 `revision`，返回更新后的策略；写入 server.yaml 后立即生效。400 `SERVER_OUTBOUND_POLICY_INVALID`，409 `SERVER_OUTBOUND_POLICY_CONFLICT` / `SERVER_OUTBOUND_POLICY_READ_ONLY`，500 `SERVER_OUTBOUND_POLICY_UNAVAILABLE`；保留其他配置及注释，不支持安全编辑的文件保持原样 | JWT(admin) |
 | POST | `/api/v1/server/outbound-policy/check` | 只读检查 `{hosts:[]}` 中的纯主机名或 IP，返回 `{items:[{host,status}],total}`，状态为 `allowed` / `needs_allow` / `blocked` / `unresolved`。最多 32 项、每项 253 字节、请求体 16 KiB，总超时 10 秒；拒绝 URL、端口、CIDR 和嵌入凭据。只做 DNS 与当前出站策略检查，不连接上游、不写白名单，也不证明来源可达。非法请求返回 400 `SERVER_OUTBOUND_POLICY_INVALID`；不返回 DNS 地址或解析细节 | JWT(admin) |
@@ -2969,6 +3083,15 @@ Playground 与 `/v1` 网关的边界、外部模型命名 `external:<config-id>:
 | GET | `/api/v1/benchmarks/{id}/points/{seq}/timeline` | `benchmarks.read` | 租户 | 成员 |
 | GET | `/api/v1/benchmarks/{id}/report` | `benchmarks.read` | 租户 | 成员 |
 | PATCH | `/api/v1/branding` | `settings.manage` | 平台 | 管理员 |
+| GET | `/api/v1/community/copies` | `templates.read` | 目录 | 成员 |
+| DELETE | `/api/v1/community/copies/{id}` | `templates.manage` | 平台 | 管理员 |
+| POST | `/api/v1/community/copies/{id}/clone` | `templates.manage` | 平台 | 管理员 |
+| POST | `/api/v1/community/imports` | `templates.manage` | 平台 | 管理员 |
+| POST | `/api/v1/community/imports/preview` | `templates.manage` | 平台 | 管理员 |
+| POST | `/api/v1/community/imports/resolve-link` | `templates.read` | 目录 | 成员 |
+| GET | `/api/v1/community/plans` | `templates.read` | 目录 | 成员 |
+| GET | `/api/v1/community/plans/{plan_id}` | `templates.read` | 目录 | 成员 |
+| DELETE | `/api/v1/community/stages/{id}` | `templates.manage` | 平台 | 管理员 |
 | GET | `/api/v1/dashboard/attention` | `fleet.read` | 平台 | 成员 |
 | GET | `/api/v1/dashboard/summary` | `fleet.read` | 平台 | 成员 |
 | GET | `/api/v1/data-retention` | `settings.read` | 平台 | 成员 |
@@ -3273,6 +3396,8 @@ Playground 与 `/v1` 网关的边界、外部模型命名 `external:<config-id>:
 | PUT | `/api/v1/server/outbound-policy` | `server.configure` | 平台 | 管理员 |
 | POST | `/api/v1/server/outbound-policy/check` | `server.configure` | 平台 | 管理员 |
 | POST | `/api/v1/server/restart` | `server.configure` | 平台 | 管理员 |
+| GET | `/api/v1/server/template-repository` | `server.configure` | 平台 | 管理员 |
+| PUT | `/api/v1/server/template-repository` | `server.configure` | 平台 | 管理员 |
 | GET | `/api/v1/settings` | `settings.read` | 平台 | 成员 |
 | PUT | `/api/v1/settings/{key}` | `settings.manage` | 平台 | 管理员 |
 | GET | `/api/v1/slurm/clusters` | `clusters.read` | 平台 | 成员 |

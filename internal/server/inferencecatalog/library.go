@@ -15,6 +15,8 @@ import (
 // *store.Store is one.
 type LibraryStore interface {
 	InferenceModelByModelID(modelID string) (*store.InferenceModel, error)
+	// Private templates cannot become dependencies of a shared catalog.
+	ComponentInferenceModel(modelID string) (*store.InferenceModel, error)
 	DeleteUserInferenceSpec(modelID, specName string) (modelDeleted bool, err error)
 	DeleteUserInferenceTemplate(modelID string) error
 	// ImportUserInferenceCatalog adds user specs; one that exists is
@@ -26,11 +28,21 @@ type LibraryStore interface {
 	// ReconcileInferenceCatalogKeeping makes models the upstream catalog; the
 	// upstream rows keep names stay as they are.
 	ReconcileInferenceCatalogKeeping(models []store.InferenceModel, keep []store.InferenceCatalogKeep) error
+	// ImportTemplateCopy adds models[0], a user's copy of source, which is what
+	// was read for it. The copy of a private template made from a market
+	// release keeps that origin; store.ErrCommunityReadOnly refuses to mix it
+	// with other specs.
+	ImportTemplateCopy(ctx context.Context, source store.InferenceModel, models []store.InferenceModel) error
+	// InferenceModelIDTaken looks at every template, the ones the caller may
+	// not see included: a model ID is unique across them.
+	InferenceModelIDTaken(modelID string) (bool, error)
+	InferenceModelByID(id uint) (*store.InferenceModel, error)
 	// ReferencedCatalogPackageDigests are the packages rows refer to.
 	ReferencedCatalogPackageDigests() ([]string, error)
 	// CatalogPackageReferencesForGC are the same behind a committed write
 	// barrier: the only list a package may be pruned by.
 	CatalogPackageReferencesForGC(ctx context.Context) ([]string, error)
+	CommunityReceivedDigests() ([]string, error)
 }
 
 // PackageStore keeps immutable packages by their digest; *packages.Store is
@@ -46,9 +58,12 @@ type PackageStore interface {
 	Load(digest string) (Package, error)
 	ReadAsset(digest, modelID, file string) ([]byte, error)
 	ReadDocumentation(digest, modelID, file string) ([]byte, error)
+	// ReadReceived reads a signed original of at most limit bytes.
+	ReadReceived(sha string, limit int64) ([]byte, error)
 	Remove(digest string) error
 	// Prune removes every package not in referenced and names those removed.
 	Prune(referenced []string) ([]string, error)
+	PruneReceived(referenced []string) error
 }
 
 // Library is the use cases of the installed inference templates. It keeps no
@@ -93,7 +108,23 @@ func (l *Library) Update(apply func(*Change) error) error {
 		return err
 	}
 	l.prune()
+	l.pruneReceived()
 	return nil
+}
+
+// Signed originals have their own digests and lifetime. Collect them under
+// the same write lock, after commit. Startup retries failed cleanup.
+func (l *Library) pruneReceived() {
+	if l.packages == nil {
+		return
+	}
+	refs, err := l.store.CommunityReceivedDigests()
+	if err == nil {
+		err = l.packages.PruneReceived(refs)
+	}
+	if err != nil && l.log != nil {
+		l.log.Warn("prune received market files", "error", err)
+	}
 }
 
 var (

@@ -29,9 +29,12 @@ type jsonBody struct {
 	Optional bool
 	// Invalid writes the endpoint's own answer to a body that is not one
 	// JSON value (or is too large); nil writes writeJSONBodyError's. A key
-	// or a value the request type refuses is always answered by field
-	// (writeJSONFieldError), whatever the endpoint answers otherwise.
+	// or a value the request type refuses is normally answered by field
+	// (writeJSONFieldError).
 	Invalid func(http.ResponseWriter, error)
+	// RedactFields uses the same invalid-body answer for field errors when
+	// even the key could contain sensitive input. Validation stays strict.
+	RedactFields bool
 	// FromAgent marks a body an agent sends (enrollment, reports) rather
 	// than a management client: keys the server does not know are ignored,
 	// since an agent newer than the server may send fields this server
@@ -97,6 +100,9 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, rule jsonBody) ([]byte
 func decodeJSONBytes(w http.ResponseWriter, raw []byte, dest any, rule jsonBody) bool {
 	field, refused, err := decodeJSONBodyBytes(raw, dest, !rule.FromAgent)
 	switch {
+	case refused && rule.RedactFields:
+		rule.invalid(w, errors.New("invalid request field"))
+		return false
 	case refused:
 		writeJSONFieldError(w, field)
 		return false

@@ -67,7 +67,7 @@ func (f *holderGateFixture) republish(t *testing.T, class MaterialClass, name st
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err = buildMaterialManifest(f.data, MaterialInventory{Classes: requiredMaterialClasses, Files: f.files}, local, f.expected, 1, f.seedKey)
+	raw, err = buildMaterialManifest(f.data, MaterialInventory{Classes: manifestMaterialClasses, Files: f.files}, local, f.expected, 1, f.seedKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func newHolderGateFixture(t *testing.T) *holderGateFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := buildMaterialManifest(data, MaterialInventory{Classes: requiredMaterialClasses, Files: files}, local, expected, 1, f.seedKey)
+	raw, err := buildMaterialManifest(data, MaterialInventory{Classes: manifestMaterialClasses, Files: files}, local, expected, 1, f.seedKey)
 	if err != nil {
 		t.Fatal(err)
 	}

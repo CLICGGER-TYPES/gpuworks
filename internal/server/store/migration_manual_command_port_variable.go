@@ -67,8 +67,16 @@ func migrateManualCommandPortVariable(db *gorm.DB) error {
 			PDMode        string `gorm:"column:pd_mode"`
 		}
 		var rows []row
-		if err := db.Table("inference_specs").Select("id, manual_command, multi_node, pd_mode").
-			Where("manual_command <> ''").Find(&rows).Error; err != nil {
+		specs := db.Table("inference_specs").Select("id, manual_command, multi_node, pd_mode").
+			Where("manual_command <> ''")
+		// A marketplace original must match the signed file. A private copy
+		// must match its recorded config digest. Rewriting either in place
+		// would make deployment verification reject it after the upgrade.
+		if db.Migrator().HasTable("community_releases") {
+			specs = specs.Where("source <> ?", CommunitySpecSource).
+				Where("id NOT IN (SELECT private_id FROM private_origins)")
+		}
+		if err := specs.Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {

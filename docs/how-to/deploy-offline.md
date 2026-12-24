@@ -227,11 +227,45 @@ agent 程序本身由 server 下发和升级，平时升级 server 不用再导�
 
 **推理模板**　从同一发布源下载 `template_catalog.path` 指向的 `catalog/templates/<sha256>.tar.gz`，用 `template_catalog.sha256` 校验后将文件带到离线环境。
 
-管理员在「设置 → 版本与更新」选择「上传目录包」导入整个官方目录。此操作会替换内置档位并保留用户档位。如果只想导入其他集群单独导出的模型或档位，请在「推理模板」选择「导入模板 → 本地文件」。
+管理员在「设置 → 版本与更新」选择「上传目录包」导入整个官方目录。此操作会替换内置档位并保留用户档位。如果只想导入其他集群单独导出的模型或档位，请在「推理模板」选择「导入模板 → 导入本地模板」。
 
 **系统镜像目录**　下载签名索引中 `image_catalog_v10.path` 对应的文件（读 schema 9 的服务使用 `image_catalog_v9.path`，读 schema 8 的服务使用 `image_catalog_v8.path`，读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，最高支持 schema 4 的服务（如 v26.12.0）使用 `image_catalog_v4.path`，最高支持 schema 3 的服务（如 v26.11.4）使用 `<channel>/manifest.json`）。将文件带到离线环境，在「设置 → 版本与更新」选择「上传 manifest」。规则见[镜像目录](../reference/image-families.md#更新目录)。
 
 离线环境里「检查更新」会因为发布源不可达返回 502 `UPDATE_SOURCES_UNAVAILABLE`，不改库。
+
+### 配置模板市场仓库
+
+新安装的单机控制面默认从 [FlitAI 模板市场](https://flitai.io/marketplace) 获取模板。首次浏览或在线预览时，服务端从同一站点的 `/api/v1/catalog/trust.json` 读取公钥，验证密钥清单、撤回记录和索引后保存。连接或验签失败时不会切换站点。
+
+从没有模板市场的版本升级时，公网市场保持关闭，管理员启用前服务端不会连接 FlitAI。启用时先通过 `GET /api/v1/server/template-repository` 读取 `revision`，再向同一路径 `PUT` 提交 `{"revision":"<revision>","mode":"flitai","enabled":true}`。选择会保存，重启后仍有效。
+
+系统设置暂不展示仓库选择器。安装离线目录后，管理员可在「推理模板 → 模板市场」或导入页点击「切换市场来源」。已有私有仓库和离线配置继续生效，高可用控制面只读。
+
+**私有化安装** 可在首次启动前，在数据目录创建空文件 `marketplace/private-only`。每次启动都会检查此标记，即使之前已启用 FlitAI 也禁止访问公网市场。若需整机隔离，另在 `server.yaml` 设置 `auto_check_updates: false`，关闭使用报告和外部遥测，配置模型与镜像来源，并在网络层限制出口。
+
+- **内网市场** 管理员通过[仓库接口](../reference/api.md#市场签名方案的离线预览)指定兼容分发协议的 HTTPS 根地址或 `/marketplace` 页面。控制面必须信任站点的 TLS 证书，出站策略须允许访问该主机。无需手动安装信任文件。首次保存时校验签名目录并固定站点、发布方标识和公钥。失败时保留原配置。声明 FlitAI 标识的内网镜像须先具备已固定的 FlitAI 公钥，地址本身不能证明这一身份。后续只直连该仓库，拒绝公网解析结果、重定向和身份变更，不使用代理，不发送导入回执。故障时可浏览标明状态的本地已验证目录。
+- **完全离线** 使用上述标记并停用已有内网源。切换为离线时，已安装的目录若已过期或不能通过核验，服务端仍会断开在线来源，并移除该目录，请重新安装新的离线目录。可以导入单份签名文件或安装整份离线目录，在「推理模板 → 模板市场」浏览和导入。
+
+**首次离线信任** 若没有已固定的公钥，通过独立可信渠道获取 `trust.json`。其中 `hub_id` 标识发布方，`root` 是目录根公钥，分发官方模板还需独立的 `official` 公钥。每个公钥包含 `key_id` 和无填充 Base64url 编码的 Ed25519 `public_key`。只分发公钥，不要上传私钥。
+
+**打包市场目录** 在发布环境导出同一快照的三份签名流、每个版本的签名详情及未经修改的原件。每个版本按索引中的 `format` 仅放一种原件。使用源码树中的脚本打包。
+
+```text
+snapshot/
+  keys.json
+  revocations.json
+  index.json
+  releases/<release_id>/manifest.json
+  releases/<release_id>/template.yaml
+  releases/<other_release_id>/manifest.json
+  releases/<other_release_id>/template.tar.gz
+```
+
+```bash
+python3 scripts/pack_template_repository.py snapshot catalog.zip
+```
+
+通过受控介质传入 `catalog.zip`。在「推理模板 → 导入模板 → 导入离线包」选择 ZIP。首次导入且未预置信任文件时，再单独选择 `trust.json`。点击「安装离线目录」后会停止联网同步。要恢复联网，点击「切换市场来源」，选择 FlitAI 或重新填写内网仓库地址。已有离线目录会保留。ZIP 及其解压后内容各不超过 128 MiB。系统核验签名、有效期、撤回记录、版本和原件摘要，全部通过才替换旧目录。到期前按同一流程上传新版。目录包不含模型权重或容器镜像，部署前按上文分别准备。
 
 ## 离线边界
 

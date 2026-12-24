@@ -17,7 +17,7 @@ func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Requ
 	if !decodeJSONBody(w, r, &input) {
 		return
 	}
-	created, err := a.templateLibrary().Clone(inferencecatalog.CloneRequest{
+	created, err := a.callerTemplateLibrary(r, false).Clone(r.Context(), inferencecatalog.CloneRequest{
 		SourceModelID: input.SourceModelID, SpecSource: input.SpecSource, SpecName: input.SpecName,
 		ModelID: input.ModelID, DisplayTitle: input.DisplayTitle,
 	})

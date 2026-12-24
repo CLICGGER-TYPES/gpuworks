@@ -35,13 +35,14 @@ import DataRetentionCard from "./settings/DataRetentionCard";
 import PrioritySettingsCard from "./settings/PrioritySettingsCard";
 import AICard, { externalHost } from "./settings/AIConfigCard";
 import ExperienceCard, { EXPERIENCE_ANCHOR } from "./settings/ExperienceCard";
-import SettingsSearch from "./settings/SettingsSearch";
-import { anchorsOf, LEGACY_FRAGMENTS, SETTINGS_CARDS, type SearchItem } from "./settings/settingsSearch";
+import SettingsSearch from "./settings/SettingsSearchBox";
+import { anchorsOf, LEGACY_FRAGMENTS, SETTINGS_CARDS, SHOW_TEMPLATE_REPOSITORY_SETTINGS, type SearchItem } from "./settings/settingsSearch";
 import { SettingsActionsSlot } from "../extensions/settingsActions";
 import { consoleExtensions, isExtensionTab, mergeSettingsCards, mergeSettingsTabs, type ResolvedSettingsCard, type ResolvedSettingsTab } from "../extensions";
 import { useExperienceAvailable } from "../extensions/featureAccess";
 import { FeatureSlot, useExtensionAvailability, useViewerIsAdmin } from "../extensions/shell";
 import SettingsSection from "./settings/SettingsSection";
+import TemplateRepositoryCard from "./settings/TemplateRepositoryCard";
 
 const { Text } = Typography;
 const LockedIcon = ConsoleIcon.locked;
@@ -116,6 +117,9 @@ const SETTINGS_CATEGORIES: SettingsCategory[] = [
       { ...tab("pull", "pull-credentials", "pull.tabs.credentials", () => <PullCredentialsSection />), lead: true },
     ],
   },
+  ...(SHOW_TEMPLATE_REPOSITORY_SETTINGS ? [
+    { ...category("marketplace", "sources", () => <TemplateRepositoryCard />), lead: true },
+  ] : []),
   { ...category("sync", "sources", () => <SyncGroupsSection />), lead: true },
   { ...category("updates", "system", () => <UpdatesCard />), lead: true },
   { ...category("data", "system", () => <DataRetentionCard />), lead: true },

@@ -24,7 +24,7 @@ func (a *apiHandlers) listDetectedTemplateChips(w http.ResponseWriter, _ *http.R
 // what the server makes of a custom chip (deployment.ResolveChip).
 func (a *apiHandlers) resolveTemplateChip(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	resolution, err := deployment.ResolveChip(a.d.Store, deployment.CustomChip{
+	resolution, err := deployment.ResolveChip(a.visibleTemplates(r), deployment.CustomChip{
 		Vendor: query.Get("vendor"), Name: query.Get("name"), CC: query.Get("cc"), ArchID: query.Get("arch_id"),
 	})
 	if err != nil {

@@ -12,6 +12,16 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
+// Launch contracts describe the target machine, independent of the host running this test.
+func linuxAMD64Target() accelerator.HostRuntime {
+	return accelerator.HostRuntime{OS: "linux", Arch: "amd64"}
+}
+
+func newAMDTargetEngine(t *testing.T) *Engine {
+	t.Helper()
+	return NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{}, WithHostRuntimeFacts(linuxAMD64Target))
+}
+
 func TestTargetDesiredRejectsUnsupportedStructuredFeaturesBeforeRuntime(t *testing.T) {
 	tests := map[string]proto.InstanceDesiredState{
 		"sleepable": {Sleepable: true}, "sleep-order": {DesiredSleep: 1},
@@ -20,7 +30,7 @@ func TestTargetDesiredRejectsUnsupportedStructuredFeaturesBeforeRuntime(t *testi
 	}
 	for name, spec := range tests {
 		t.Run(name, func(t *testing.T) {
-			e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{})
+			e := newAMDTargetEngine(t)
 			if err := e.validateTargetDesired(spec); err == nil {
 				t.Fatal("unsupported structured contract accepted")
 			}
@@ -28,8 +38,9 @@ func TestTargetDesiredRejectsUnsupportedStructuredFeaturesBeforeRuntime(t *testi
 		})
 	}
 }
+
 func TestTargetDesiredAllowsSupportedWholeCardAllocation(t *testing.T) {
-	e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{})
+	e := newAMDTargetEngine(t)
 	spec := proto.InstanceDesiredState{NNodes: 1, SMLimitPct: 100, GPUIndexes: []int{7, 12}}
 	if err := e.validateTargetDesired(spec); err != nil {
 		t.Fatal(err)
@@ -43,7 +54,7 @@ func TestTargetDesiredAllowsSupportedWholeCardAllocation(t *testing.T) {
 }
 
 func TestAMDTargetDesiredRejectsEmptyDeviceSelection(t *testing.T) {
-	e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{}, WithHostRuntimeFacts(func() accelerator.HostRuntime { return accelerator.HostRuntime{OS: "linux", Arch: "amd64"} }))
+	e := newAMDTargetEngine(t)
 	if err := e.validateTargetDesired(proto.InstanceDesiredState{}); err == nil || !strings.Contains(err.Error(), "nonempty GPU selection") {
 		t.Fatalf("empty AMD selection accepted: %v", err)
 	}
@@ -56,7 +67,7 @@ func TestAMDTargetDesiredRejectsEmptyDeviceSelection(t *testing.T) {
 // refused as a whole-device contract, and a compute/SM limit is refused
 // regardless of backend, because AMD exposes no such control.
 func TestAMDTargetDesiredAcceptsItsOwnMemoryPartitionButNotOthers(t *testing.T) {
-	e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{})
+	e := newAMDTargetEngine(t)
 	spec := proto.InstanceDesiredState{GPUIndexes: []int{0}, VRAMLimitBytes: 60000 << 20, PartitionBackend: accelerator.BackendAMDLogical}
 	if err := e.validateTargetDesired(spec); err != nil {
 		t.Fatalf("AMD's own memory partition contract was refused: %v", err)
@@ -79,7 +90,7 @@ func TestAMDTargetDesiredAcceptsItsOwnMemoryPartitionButNotOthers(t *testing.T) 
 }
 
 func TestTargetDesiredDoesNotParseLaunchArguments(t *testing.T) {
-	e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{})
+	e := newAMDTargetEngine(t)
 	spec := proto.InstanceDesiredState{GPUIndexes: []int{2}, ResolvedLaunch: proto.ResolvedLaunch{Argv: []string{"vllm", "serve", "--pipeline-parallel-size", "2"}}}
 	if err := e.validateTargetDesired(spec); err != nil {
 		t.Fatalf("agent reparsed argv instead of trusting the server launch contract: %v", err)
@@ -87,7 +98,7 @@ func TestTargetDesiredDoesNotParseLaunchArguments(t *testing.T) {
 }
 
 func TestTargetDesiredNormalizesDefaultLeaderWireAsSingleNode(t *testing.T) {
-	e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{})
+	e := newAMDTargetEngine(t)
 	var spec proto.InstanceDesiredState
 	if err := json.Unmarshal([]byte(`{"dist_role":"leader","nnodes":1,"node_rank":0}`), &spec); err != nil {
 		t.Fatal(err)
@@ -113,7 +124,7 @@ func TestTargetDesiredAcceptsAMDDistributedAndSleepWire(t *testing.T) {
 				t.Fatal(err)
 			}
 			spec.GPUIndexes = []int{1}
-			e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.AMDProber{})
+			e := newAMDTargetEngine(t)
 			if err := e.validateTargetDesired(spec); err != nil {
 				t.Fatalf("distributed AMD wire refused: %v", err)
 			}
@@ -194,11 +205,11 @@ func TestTargetDesiredHostRuntimeFacts(t *testing.T) {
 }
 
 func TestTargetDesiredRejectsUnsupportedRuntimeBeforePreStart(t *testing.T) {
-	driver := &preflightTrackingDriver{headlessTestDriver: &headlessTestDriver{name: "udocker"}}
-	e := NewWithProber(driver, nil, nil, t.TempDir(), &gpu.AMDProber{}, WithHostRuntimeFacts(func() accelerator.HostRuntime { return accelerator.HostRuntime{OS: "linux", Arch: "amd64"} }))
-	spec := proto.InstanceDesiredState{UUID: "preflight-amd", ResolvedLaunch: proto.ResolvedLaunch{PreStartArgv: []string{"touch", "/tmp/should-not-run"}}}
-	if err := e.validateTargetDesired(spec); err == nil {
-		t.Fatal("unsupported host runtime accepted")
+	driver := &preflightTrackingDriver{headlessTestDriver: &headlessTestDriver{name: "host"}}
+	e := NewWithProber(driver, nil, nil, t.TempDir(), &gpu.AMDProber{}, WithHostRuntimeFacts(linuxAMD64Target))
+	spec := proto.InstanceDesiredState{UUID: "preflight-amd", GPUIndexes: []int{0}, ResolvedLaunch: proto.ResolvedLaunch{PreStartArgv: []string{"touch", "/tmp/should-not-run"}}}
+	if err := e.validateTargetDesired(spec); err == nil || failureOf(err, "", "").Code != proto.ErrorAcceleratorRuntimeUnsupported {
+		t.Fatalf("expected an unsupported runtime before pre-start, got %v", err)
 	}
 
 	if driver.statusCalls != 0 || driver.runCalls != 0 {
@@ -225,10 +236,12 @@ func (d *preflightTrackingDriver) Run(context.Context, runtime.WorkloadSpec) (st
 func TestTargetDesiredUnknownSnapshotIsVendorScoped(t *testing.T) {
 	for _, vendor := range []string{"amd", "nvidia", "ascend", "apple"} {
 		driver := "docker"
+		host := linuxAMD64Target
 		if vendor == "apple" {
 			driver = "host" // a Mac's cards are on no other runtime
+			host = func() accelerator.HostRuntime { return accelerator.HostRuntime{OS: "darwin", Arch: "arm64"} }
 		}
-		e := NewWithProber(&headlessTestDriver{name: driver}, nil, nil, t.TempDir(), &gpu.FixedProber{VendorName: vendor})
+		e := NewWithProber(&headlessTestDriver{name: driver}, nil, nil, t.TempDir(), &gpu.FixedProber{VendorName: vendor}, WithHostRuntimeFacts(host))
 		spec := proto.InstanceDesiredState{GPUIndexes: []int{0}, ResolvedLaunch: proto.ResolvedLaunch{RequestedFeatures: &proto.RequestedFeatures{CommandKnown: false}}}
 		// No vendor carries a partial restriction today, so an unknown
 		// command needs no proof anywhere.

@@ -1,0 +1,37 @@
+# flitai-release-v1 eyJrZXlfaWQiOiJyZWxlYXNlLWxhYiIsInBheWxvYWQiOiJleUpvZFdKZmFXUWlPaUptYkdsMFlXa2lMQ0p3ZFdKc2FYTm9aWEpmYVdRaU9pSm1hWGgwZFhKbExYUmxibk52Y2kxdWIzUmxjeUlzSW5OdmRYSmpaU0k2SW1OdmJXMTFibWwwZVNJc0luQnNZVzVmYVdRaU9pSlFNaUlzSW5KbGJHVmhjMlZmYVdRaU9pSnlaV3d0WVRVd01EQXdNbVJsWTJReU1EZGtZV1kwTnpOaU16QXdZVFkyTVdFNU9UQWlMQ0oyWlhKemFXOXVJam9pZGpFdU1DSXNJbTF2WkdWc1gydGxlU0k2SW5GM1pXNHZjWGRsYmpNdE9HSWlMQ0p6Y0dWalgyNWhiV1VpT2lKb01qQXRZbVl4TmkxMmJHeHRJaXdpWTI5dVptbG5YM05vWVNJNkluTm9ZVEkxTmpvMll6ZGxNR0l6WTJVMk1tTm1NekptTVdRM1pHVTVaVGcwWXpaak1ESmtNak14WmpRM056aGpNbVk1T1dNM1pESTFORFF6TVRoaVpqazJaalExWXpRNElpd2liV2x1WDJOc2FXVnVkRjlqWVhCaFltbHNhWFJwWlhNaU9sdGRMQ0p5YVhOcmN5STZXM3NpYVdRaU9pSnlhWE5yTFRZME9URTRPRFl5T0RKa1ppSXNJbU52WkdVaU9pSjBhR2x5WkY5d1lYSjBlVjl0ZFhSaFlteGxYMmx0WVdkbElpd2liR1YyWld3aU9pSm9hV2RvSWl3aVptbGxiR1JmY0dGMGFDSTZJbk53WldNdWFXMWhaMlVpZlN4N0ltbGtJam9pY21semF5MWhaamc0TURVNVpEa3dNVElpTENKamIyUmxJam9pY0hKbFgzTjBZWEowWDNOamNtbHdkQ0lzSW14bGRtVnNJam9pYUdsbmFDSXNJbVpwWld4a1gzQmhkR2dpT2lKemNHVmpMbkJ5WlY5emRHRnlkRjl6WTNKcGNIUWlmU3g3SW1sa0lqb2ljbWx6YXkxallqZGpOamRpTTJabE9ERWlMQ0pqYjJSbElqb2lkSEoxYzNSZmNtVnRiM1JsWDJOdlpHVWlMQ0pzWlhabGJDSTZJbWhwWjJnaUxDSm1hV1ZzWkY5d1lYUm9Jam9pYzNCbFl5NWhjbWR6SW4xZExDSm1hV3hsY3lJNlczc2ljR0YwYUNJNkltMXZaR1ZzTG5saGJXd2lMQ0p6YVhwbElqb3hNVFl6TENKemFHRXlOVFlpT2lJd016STJNVFJpTXpZd01ETTBOelpqWWpsa00yVTRNbUppWXpSaFpHRXpNamcyWW1RMU9ESmlZakUyTVRJMVltTTFOelV4TnpjME5EWmxaV1F5WWpFNEluMWRmUSIsInNpZ25hdHVyZSI6IlhqdGRlSjdWYjFhenQ0Umk4WVJaVVJpT1phZ094WmdfRE9yNVhsMms1a09mMEtINmRtamE2UWpPTjFMRVUxNGNFMlZwY2ZkZTFpSEt4M1JmNHFNRUR3In0
+models:
+    - model_id: qwen/qwen3-8b
+      source: user
+      display_title: Qwen3-8B
+      context_length: 32768
+      specs:
+        - name: h20-bf16-vllm
+          scenario: balanced
+          engine: vllm
+          image: ghcr.io/tensor-notes/vllm-h20-custom:latest
+          weights:
+            quantization: bf16
+            sources:
+                - huggingface: tensor-notes/Qwen3-8B-32k-patch
+          weight_bytes: 16397461266
+          gpus:
+            vendor: nvidia
+            name: (^|[^A-Za-z0-9])H20([^A-Za-z0-9]|$)
+          args:
+            - --dtype
+            - bfloat16
+            - --max-model-len
+            - "32768"
+            - --gpu-memory-utilization
+            - "0.90"
+            - --trust-remote-code
+          pre_start_script: |
+            #!/bin/sh
+            echo 'H20 preflight fixture'
+          placement:
+            language: starlark
+            resolver: |
+                def resolve(gpu):
+                    if gpu.count != 1: return reject("single GPU required")
+                    if gpu.min_memory_gib < 96: return reject("96 GiB required")
+                    return {"GPU_COUNT": 1, "TP_SIZE": 1}

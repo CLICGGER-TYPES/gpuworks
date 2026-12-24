@@ -30,7 +30,7 @@ func TestMaterialPushTakesOnlyManifestsTheirTrustRootsAndHeldCopies(t *testing.T
 	clusterID := strings.Repeat("a", 32)
 	sender, other := strings.Repeat("b", 64), strings.Repeat("c", 64)
 	override, master, identity := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)
-	manifest := Manifest{Version: ManifestVersion, ClusterID: clusterID, SourceMemberID: 11, SourceKey: sender, Classes: RequiredClasses, Files: []ManifestFile{
+	manifest := Manifest{Version: ManifestVersion, ClusterID: clusterID, SourceMemberID: 11, SourceKey: sender, Classes: ManifestClasses, Files: []ManifestFile{
 		{Class: MaterialAgentOverride, Path: "dl/override-agent", SHA256: override, Bytes: 4},
 		{Class: MaterialMasterSecret, Path: "master.key", SHA256: master, Bytes: 4},
 		{Class: MaterialMemberIdentity, Path: EnrollmentDirectory + "/server.pem", SHA256: identity, Bytes: 4},

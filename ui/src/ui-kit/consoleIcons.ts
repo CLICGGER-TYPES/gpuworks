@@ -48,6 +48,7 @@ import WorkHistory from "@hugeicons/core-free-icons/WorkHistoryIcon";
 import LinkSquare02 from "@hugeicons/core-free-icons/LinkSquare02Icon";
 import MoreHorizontal from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Copy01 from "@hugeicons/core-free-icons/Copy01Icon";
+import Tick02 from "@hugeicons/core-free-icons/Tick02Icon";
 import GitBranch from "@hugeicons/core-free-icons/GitBranchIcon";
 import Download01 from "@hugeicons/core-free-icons/Download01Icon";
 import ArrowExpand01 from "@hugeicons/core-free-icons/ArrowExpand01Icon";
@@ -108,6 +109,7 @@ export const ConsoleIcon = {
   external: createHugeIcon(LinkSquare02),
   more: createHugeIcon(MoreHorizontal),
   copy: createHugeIcon(Copy01),
+  check: createHugeIcon(Tick02),
   decision: createHugeIcon(GitBranch),
   locked: createHugeIcon(Locked),
   download: createHugeIcon(Download01),

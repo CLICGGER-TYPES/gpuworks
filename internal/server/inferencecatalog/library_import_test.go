@@ -61,7 +61,7 @@ func tunedDocument(t *testing.T, f *libraryFake) []byte {
 func calls(groups ...[]string) []string { return slices.Concat(groups...) }
 
 var (
-	pruned    = []string{"gc-references", "prune", "unlock"}
+	pruned    = []string{"gc-references", "prune", "received-references", "prune-received original", "unlock"}
 	discarded = []string{"references", "remove " + storedDigest, "unlock"}
 	// edited is an overwrite with tunedDocument up to its package: the
 	// document is checked before the lock.

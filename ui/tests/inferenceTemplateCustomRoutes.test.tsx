@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { after, afterEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createInstance } from "i18next";
@@ -30,6 +30,9 @@ const original = {
   evaluate: api.evaluate,
 };
 
+beforeEach(t => {
+  t.mock.method(api, "relatedInferenceTemplates", async (id: string) => ({ items: [], model_key: id }));
+});
 afterEach(() => {
   cleanup();
   Object.assign(api, original);
@@ -142,7 +145,7 @@ for (const locale of ["zh", "en"] as const) {
 
     render(
       <I18nextProvider i18n={i18n}>
-        <MemoryRouter initialEntries={["/inference-templates"]}>
+        <MemoryRouter initialEntries={["/inference-templates?view=builtin"]}>
           <Routes>
             <Route path="/inference-templates" element={<InferenceTemplatesPage />} />
           </Routes>
@@ -164,7 +167,7 @@ for (const locale of ["zh", "en"] as const) {
     assert.ok(await screen.findByText("Qwen3-8B"));
   });
 
-  test(`InferenceTemplateDetailPage shows Other badge and custom routes in Usage tab (${locale})`, async () => {
+  test(`InferenceTemplateDetailPage shows the Other type and custom routes under API (${locale})`, async () => {
     const { i18n, inferenceTemplates } = await makeI18n(locale);
     api.inferenceTemplate = (async () => yoloxModel) as never;
     api.detectedInferenceTemplateChips = (async () => ({ items: [], total: 0 })) as never;
@@ -185,9 +188,7 @@ for (const locale of ["zh", "en"] as const) {
     const opsRow = screen.getByText(inferenceTemplates.detail.operations, { exact: true }).closest('[role="listitem"]')!;
     assert.ok(within(opsRow).getByText(inferenceTemplates.filters.other, { exact: true }));
 
-    fireEvent.click(screen.getByRole("button", { name: locale === "zh" ? /详\s*情/ : inferenceTemplates.flat.details }));
-    const usageTab = await screen.findByRole("tab", { name: inferenceTemplates.detail.usage });
-    fireEvent.click(usageTab);
+    fireEvent.click(screen.getByRole("tab", { name: inferenceTemplates.record.api }));
 
     assert.ok(await screen.findByText("/detect"));
     assert.ok(screen.getByText("/v1/detect"));

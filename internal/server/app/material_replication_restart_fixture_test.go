@@ -367,7 +367,7 @@ func assertRestartFixtureCoverage(t *testing.T, f *restartMaterialFixture) {
 		t.Fatal(err)
 	}
 	var manifest materialManifest
-	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Classes) != len(requiredMaterialClasses) {
+	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Classes) != len(manifestMaterialClasses) {
 		t.Fatalf("incomplete fixture manifest: %v", err)
 	}
 }

@@ -1,0 +1,101 @@
+{
+  "test_only": true,
+  "keys": {
+    "flitai-release-v1": {
+      "key_id": "release-lab",
+      "public_key": "k4Dok4YiWF-2lOZylgG9S4F9hDwYSp38XxDn31oh0K8"
+    },
+    "flitai-detail-v1": {
+      "key_id": "detail-lab",
+      "public_key": "Zwhg7sIMMQ1ewqjNVU1UrwBjL17P_Nep8CXHe7eSqNc"
+    },
+    "official-spec-v1": {
+      "key_id": "official-lab",
+      "public_key": "DwgkQBQgFIBczbED4Po52zlsWpwI1pxln-kAsWM34LI"
+    }
+  },
+  "tampered": {
+    "original": "P1-R12",
+    "artifact": "P1-tampered.gpuworks-catalog.tar.gz",
+    "changed_path": "models/qwen/qwen3-8b/assets/sampling.json",
+    "size": 1909,
+    "file_sha": "sha256:41fc5833bec9ba35fcb9e3e3f0391eb9ab794081168b70d7264935f3eb299095",
+    "expected": "reject_attachment_digest"
+  },
+  "vectors": [
+    {
+      "name": "P1-R12",
+      "artifact": "P1-R12.gpuworks-catalog.tar.gz",
+      "detail": "P1-R12.detail.json",
+      "header_bytes": 1505,
+      "release_id": "rel-b4b9166f6d181c361c0ce86cd25324fc",
+      "plan_id": "P1",
+      "manifest_sha": "sha256:38598081ef449fc4b670431cd01eb48b4a9cf5cf3c77fbfb912db75dbe820430",
+      "file_sha": "sha256:6f14a72b9cacf439c89b50f2831ba10293ee585f6fcef0a262253d638f1f26e7",
+      "size": 1936,
+      "format": "tar.gz"
+    },
+    {
+      "name": "P2-R20",
+      "artifact": "P2-R20.yaml",
+      "detail": "P2-R20.detail.json",
+      "header_bytes": 1568,
+      "release_id": "rel-a500002decd207daf473b300a661a990",
+      "plan_id": "P2",
+      "manifest_sha": "sha256:f62ebd170f89105ae61e6c5aa39db759a241364785b3df289660905df4efa76f",
+      "file_sha": "sha256:e056f7123d560a5507d7d24a4014e7ea46386b4cc41ffa15ae75367b6358a7ec",
+      "size": 2731,
+      "format": "yaml"
+    },
+    {
+      "name": "qwen",
+      "artifact": "qwen.yaml",
+      "detail": "qwen.detail.json",
+      "header_bytes": 2380,
+      "release_id": "rel-ec2cde6603eab3738242b8f2b2f77fe9",
+      "plan_id": "pln-75a6e00c417d302d",
+      "manifest_sha": "sha256:f5b1a2b4755ee6dbdf44c1a3850ded5f35ffd68eb3dc441d2aea22700e5dd1f1",
+      "file_sha": "sha256:83f34840e1962e74200a8044c4cacf75165f257b45cd2dab96869e5fbd26daa0",
+      "size": 4049,
+      "format": "yaml",
+      "official_binding": {
+        "channel": "nightly",
+        "channel_version": "2026-12-17.92e8f057",
+        "package_digest": "92e8f057f09d1fd0db2a05acc7d037ae5b55937ed2a6f5ec4625cbb994e27b41",
+        "publisher_id": "pub-official",
+        "plan_id": "pln-75a6e00c417d302d",
+        "release_id": "rel-ec2cde6603eab3738242b8f2b2f77fe9",
+        "version": "v1.0",
+        "model_key": "qwen/qwen3-8b",
+        "spec_name": "bf16-vllm-nvidia-general",
+        "config_sha": "sha256:79c0576f4f66dba3f259baaee9c9a52e2ab8f09297f872a29f76145dde477517",
+        "manifest_sha": "sha256:f5b1a2b4755ee6dbdf44c1a3850ded5f35ffd68eb3dc441d2aea22700e5dd1f1"
+      }
+    },
+    {
+      "name": "bge",
+      "artifact": "bge.gpuworks-catalog.tar.gz",
+      "detail": "bge.detail.json",
+      "header_bytes": 3169,
+      "release_id": "rel-df99b0972e26ada6424ef424f9e728f8",
+      "plan_id": "pln-fe61cca5ce142040",
+      "manifest_sha": "sha256:449463079ca08bde24b324d13dfd0965889d24ef092b07091138ccd2a64dc794",
+      "file_sha": "sha256:87a231933de0e053324f247605db4ba961819754a15238d7c2c048c65af9c20b",
+      "size": 10059,
+      "format": "tar.gz",
+      "official_binding": {
+        "channel": "nightly",
+        "channel_version": "2026-12-17.92e8f057",
+        "package_digest": "92e8f057f09d1fd0db2a05acc7d037ae5b55937ed2a6f5ec4625cbb994e27b41",
+        "publisher_id": "pub-official",
+        "plan_id": "pln-fe61cca5ce142040",
+        "release_id": "rel-df99b0972e26ada6424ef424f9e728f8",
+        "version": "v1.0",
+        "model_key": "baai/bge-reranker-v2-m3",
+        "spec_name": "bf16-callable-hygon-6764e369",
+        "config_sha": "sha256:27471d46a2a04578c31b520583b0a6aa2a0a858cf31f45601211c4e0b9d9404f",
+        "manifest_sha": "sha256:449463079ca08bde24b324d13dfd0965889d24ef092b07091138ccd2a64dc794"
+      }
+    }
+  ]
+}

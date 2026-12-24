@@ -141,6 +141,22 @@ func importSQLiteSnapshot(ctx context.Context, target *gorm.DB, source *sql.DB, 
 				return fmt.Errorf("create import table %q: %w", table.name, err)
 			}
 		}
+		// A foreign key can refer to columns that only a separate unique index
+		// makes a key, and no row of either table can be written without it.
+		createIndexes := func(unique bool) error {
+			for _, index := range schema.indexes {
+				if index.unique() != unique {
+					continue
+				}
+				if err := tx.Exec(index.ddl).Error; err != nil {
+					return fmt.Errorf("create import index %q: %w", index.name, err)
+				}
+			}
+			return nil
+		}
+		if err := createIndexes(true); err != nil {
+			return err
+		}
 		for _, table := range schema.tables {
 			if err := copySQLiteImportTable(ctx, source, tx, table); err != nil {
 				return err
@@ -156,10 +172,8 @@ func importSQLiteSnapshot(ctx context.Context, target *gorm.DB, source *sql.DB, 
 				return err
 			}
 		}
-		for _, index := range schema.indexes {
-			if err := tx.Exec(index.ddl).Error; err != nil {
-				return fmt.Errorf("create import index %q: %w", index.name, err)
-			}
+		if err := createIndexes(false); err != nil {
+			return err
 		}
 		for _, trigger := range schema.triggers {
 			// Replay the executable's own trigger text. A same-named trigger with

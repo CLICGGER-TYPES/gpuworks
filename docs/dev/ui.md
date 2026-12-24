@@ -54,11 +54,11 @@ install-state records the Registry base URL.
 
 Before installation the local Registry applies `scripts/zeron-interactions.patch`
 to the pinned `breadcrumb`, `data-table`, and `tooltip` sources (backports of
-fixes merged upstream in `Carlosfengv/zeron-ui` `6640941b`). The manifest records
-the patch SHA-256 alongside upstream and local file hashes. When updating the pin
-to `6640941b` or later, verify all three interaction tests against the new
-upstream sources, remove the patch step and `scripts/zeron-interactions.patch`,
-then reinstall through the CLI.
+fixes merged upstream in `Carlosfengv/zeron-ui` `6640941b`). The patch also
+preserves the console's `dialog-header` and `dialog-footer` slots. The manifest
+records the patch SHA-256 alongside upstream and local file hashes. When updating
+the pin to `6640941b` or later, verify the three interactions and the dialog
+slots, remove the hunks already covered upstream, then reinstall through the CLI.
 
 1. Check out the approved revision separately and read its swap-to-zeronui and
    zeron-page-builder skills. Review dependency closure and public APIs.

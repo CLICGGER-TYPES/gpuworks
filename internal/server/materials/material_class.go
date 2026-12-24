@@ -28,9 +28,16 @@ const (
 	// MaterialBatchFile is a batch input, output or error file (ADR 0120
 	// decision 1), read at batch-files/<file id>.
 	MaterialBatchFile = memberdata.ClassBatchFile
+	// MaterialCatalogOriginal is a template file as its marketplace
+	// publisher signed it.
+	MaterialCatalogOriginal = memberdata.ClassCatalogOriginal
 )
 
-// RequiredClasses is every material class in manifest order.
+// ManifestClasses is what a material manifest names
+// (memberdata.ManifestClasses).
+var ManifestClasses = memberdata.ManifestClasses()
+
+// RequiredClasses is every material class.
 var RequiredClasses = memberdata.MaterialClasses()
 
 // EnrollmentDirectory holds the cluster enrollment bundle under the data

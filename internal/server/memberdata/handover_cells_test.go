@@ -48,6 +48,7 @@ var pathHandoverCells = map[string]handoverCells{
 	"gpuworks.db.dqlite/.transport/":    handoverGap("no row checks the transport keys after the event"),
 	"catalog-packages/":                 handoverGap("the matrix installs no catalog package"),
 	"catalog-packages/**/assets/":       handoverGap("the matrix installs no catalog package"),
+	"catalog-packages/received/":        handoverTest("app", "TestNativeACatalogOriginalOutlivesTheLeaderThatInstalledIt"),
 	"images/":                           handoverGap("C8 syncs a registry image to a node; no row imports an offline image"),
 	"benchmark-artifacts/":              handoverGap("K1 runs an estimating benchmark and reads no detail file after the event"),
 	"benchmark-artifacts/tokenizer-*":   handoverGap("K1 names no tokenizer file (GWKS-782)"),

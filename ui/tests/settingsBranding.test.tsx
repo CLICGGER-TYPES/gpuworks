@@ -216,6 +216,8 @@ test("a fragment selects a settings category and tab: its own key or a card it h
   assert.equal(settingsTabFor("#outbound-policy"), "access");
   assert.equal(settingsTabFor("#telemetry"), "integrations");
   assert.equal(settingsTabFor("#pull-proxies"), "pull");
+  assert.equal(settingsTabFor("#marketplace"), "general");
+  assert.equal(settingsTabFor("#template-repository"), "general");
   assert.equal(settingsTabFor("#sync-groups"), "sync");
   assert.equal(settingsTabFor("#ssh-key"), "access");
   assert.equal(settingsTabFor("#orphan-cleanup"), "inference");
@@ -256,6 +258,7 @@ test("the settings page opens on General, lists its categories in groups and swi
     assert.deepEqual(Object.keys(page.groups), ["sources", "system"]);
     for (const group of ["sources", "system"]) assert.ok(within(nav).getByRole("group", { name: page.groups[group] }));
     assert.deepEqual(within(within(nav).getByRole("group", { name: page.groups.sources })).getAllByRole("link").map((element) => element.textContent), [tabs.pull, tabs.sync]);
+    assert.equal(within(nav).queryByRole("link", { name: tabs.marketplace }), null);
     assert.deepEqual(within(within(nav).getByRole("group", { name: page.groups.system })).getAllByRole("link").map((element) => element.textContent), [tabs.updates, tabs.data, tabs.diagnostics]);
     const link = (label: string) => within(nav).getAllByRole("link").find((element) => element.textContent === label)!;
     assert.deepEqual(within(nav).getAllByRole("link").map((element) => element.textContent),

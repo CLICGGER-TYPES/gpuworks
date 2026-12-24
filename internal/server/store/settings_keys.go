@@ -12,6 +12,9 @@ import "errors"
 type SettingKey string
 
 const (
+	// SettingTemplateRepository selects the controller's signed template source.
+	SettingTemplateRepository SettingKey = "template_repository"
+
 	// SettingNetwork is the global network/acceleration preset (URL rewrites
 	// plus HTTP proxy) applied to every node without an override.
 	SettingNetwork SettingKey = "network"

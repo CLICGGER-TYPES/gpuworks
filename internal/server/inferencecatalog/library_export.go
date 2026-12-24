@@ -73,13 +73,22 @@ func (s *Snapshot) Archive() ([]byte, error) {
 	return archive, nil
 }
 
+// IncludesCommunity reports whether a template carries managed specs whose
+// signed originals must be exported separately.
+func IncludesCommunity(row *store.InferenceModel) bool {
+	return slices.ContainsFunc(row.Specs, func(s store.InferenceSpecRow) bool { return s.Source == store.CommunitySpecSource })
+}
+
 // SelectPortableSpecs leaves in row the specs a clone or an export takes: all
 // of them, or the one that source and name choose together. Both flatten the
 // source dimension, so it never picks between an identically named built-in
 // and user spec on the user's behalf. It is KindInvalid for half a choice or
 // an unknown source, KindNotFound for a spec row does not have, and
-// KindConflict when all are asked for and two share a name.
+// KindConflict for managed specs or when all are asked for and two share a name.
 func SelectPortableSpecs(row *store.InferenceModel, source, name string) error {
+	if source == store.CommunitySpecSource || source == "" && name == "" && IncludesCommunity(row) {
+		return conflict(productError(messages.ErrorCommunityManaged, "select a single managed copy", nil))
+	}
 	if (source != "" && source != "user" && source != "upstream") || (source == "") != (name == "") {
 		return invalid(productError(messages.ErrorTemplateExportSelection, "choose a spec and its source together", nil))
 	}

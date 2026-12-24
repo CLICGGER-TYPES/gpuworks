@@ -39,9 +39,19 @@ const evaluateSchemaVersion = 1
 // caller's: a refusal names only its deployments among the holders of the
 // cards (ADR 0099 decision 7).
 func (s *Service) Evaluate(ctx context.Context, tenant store.TenantID, evaluateReq dto.EvaluateRequest) (dto.EvaluateResponse, error) {
-	defaultPlacementMode(&evaluateReq.DeployRequest)
-	out := &evaluation{tenant: tenant}
-	s.evaluate(ctx, out, evaluateReq)
+	return s.EvaluateAs(ctx, Caller{Tenant: tenant}, evaluateReq)
+}
+
+// EvaluateAs obtains the account and tenant exclusively from authentication.
+// Internal tenant-only previews cannot issue a community ticket.
+func (s *Service) EvaluateAs(ctx context.Context, caller Caller, evaluateReq dto.EvaluateRequest) (dto.EvaluateResponse, error) {
+	tenant := caller.Tenant
+	scoped, err := s.forEvaluation(ctx, caller, &evaluateReq)
+	out := &evaluation{tenant: tenant, account: caller.Account, err: err}
+	if err == nil {
+		defaultPlacementMode(&evaluateReq.DeployRequest)
+		scoped.evaluate(ctx, out, evaluateReq)
+	}
 	if out.err != nil {
 		if tenant != store.DefaultTenantID {
 			return dto.EvaluateResponse{}, tenantRefusal(out.err)
@@ -61,10 +71,15 @@ func (s *Service) Evaluate(ctx context.Context, tenant store.TenantID, evaluateR
 // right after it.
 type evaluation struct {
 	// tenant is the caller's (Evaluate).
-	tenant       store.TenantID
-	resp         dto.EvaluateResponse
-	err          error
-	admissionErr error
+	tenant          store.TenantID
+	account         uint
+	ranks           []communityRank
+	launches        []deploy.ResolveLaunchInput // of ranks, for deploymentRisks
+	confirmedParams string
+	resp            dto.EvaluateResponse
+	err             error
+	admissionErr    error
+	checkErr        error
 }
 
 func (e *evaluation) answer(resp dto.EvaluateResponse) { e.resp = resp }
@@ -162,6 +177,9 @@ type evaluateState struct {
 	excludeDeployment uint
 	statedVendor      string
 	storedMultiEdit   *store.Deployment
+	// storedRecipe is the edited deployment when the preview runs the recipe
+	// it was launched with instead of the template's current content.
+	storedRecipe *store.Deployment
 
 	reqs         map[string][]string
 	profileNode  *store.Node
@@ -315,6 +333,27 @@ func (r *evaluateState) finish() bool {
 	if !r.errs.empty() {
 		r.out.fieldErrors(&r.resp, r.errs)
 		return false
+	}
+	if r.s.edited != nil {
+		err := r.checkPreviewedEdit()
+		if KindOf(err) == KindInternal && err != nil {
+			r.out.err = err
+			return false
+		}
+		if r.errs.add("", err) {
+			r.out.fieldErrors(&r.resp, r.errs)
+			return false
+		}
+	}
+	if r.s.review != nil && r.resp.OK {
+		check, err := r.communityCheck()
+		if err != nil {
+			r.out.checkErr = err
+			r.errs.add("", err)
+			r.out.fieldErrors(&r.resp, r.errs)
+			return false
+		}
+		r.resp.CommunityCheck = check
 	}
 	r.resp.Warnings = uniqueWarnings(r.resp.Warnings)
 	r.out.answer(r.resp)

@@ -1210,6 +1210,7 @@
     "hoursMinutes": "{{hours}} 小时 {{minutes}} 分钟"
   },
   "catalogTemplate": {
+    "managed": "将按本次运行参数另存为私有模板，并保留市场来源。保存后可独立编辑。",
     "open": "另存为模板",
     "title": "另存为推理模板",
     "testing": "正在实测 API，并按部署实际运行的内容生成模板…",

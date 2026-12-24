@@ -263,7 +263,7 @@ func TestNonSourceCorruptCanonicalReplicaHealedBySingleFileAndBatchReplication(t
 		ClusterID:      expected.ClusterID,
 		SourceMemberID: f.databases[0].ID,
 		SourceKey:      f.keys[0],
-		Classes:        slices.Clone(requiredMaterialClasses),
+		Classes:        slices.Clone(manifestMaterialClasses),
 		Files: []materialManifestFile{
 			{Class: MaterialAgentOverride, Path: "dl/large-override", SHA256: largeDigest, Bytes: int64(len(largeBody))},
 			{Class: MaterialAgentOverride, Path: "dl/small-override", SHA256: smallDigest, Bytes: int64(len(smallBody))},
@@ -479,7 +479,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 		ClusterID:      expected.ClusterID,
 		SourceMemberID: f.databases[0].ID,
 		SourceKey:      f.keys[0],
-		Classes:        slices.Clone(requiredMaterialClasses),
+		Classes:        slices.Clone(manifestMaterialClasses),
 		Files: []materialManifestFile{
 			{Class: MaterialAgentOverride, Path: "dl/source-only-override", SHA256: sourceOnlyDigest, Bytes: int64(len(sourceOnly))},
 			{Class: MaterialMasterSecret, Path: "master.key", SHA256: materialTestDigest(master), Bytes: int64(len(master))},
@@ -623,7 +623,7 @@ func TestSourceMemberRuntimeCheckCatchesCorruptOwnCanonicalReplica(t *testing.T)
 	// checkOwnPublishedMaterial also catches the corrupted own canonical replica
 	// even though the consumer path dl/source-only-override is untouched.
 	inv := MaterialInventory{
-		Classes: slices.Clone(requiredMaterialClasses),
+		Classes: slices.Clone(manifestMaterialClasses),
 		Files: []MaterialFile{
 			{Class: MaterialAgentOverride, Path: filepath.Join(sourceDataDir, "dl", "source-only-override"), SHA256: sourceOnlyDigest, Bytes: int64(len(sourceOnly))},
 			{Class: MaterialMasterSecret, Path: filepath.Join(sourceDataDir, "master.key"), SHA256: materialTestDigest(master), Bytes: int64(len(master))},
@@ -709,7 +709,7 @@ func TestAdmitsPublishedEntryChecksAllManifestSecretsAndMapsDBErrorTo503(t *test
 			ClusterID:      clusterID,
 			SourceMemberID: memberID,
 			SourceKey:      key,
-			Classes:        slices.Clone(requiredMaterialClasses),
+			Classes:        slices.Clone(manifestMaterialClasses),
 			Files:          files,
 		}
 		raw, err := json.Marshal(m)
@@ -927,7 +927,7 @@ func TestOwnCanonicalIndexIssuePinpointsBrokenFile(t *testing.T) {
 		ClusterID:      clusterID,
 		SourceMemberID: 7,
 		SourceKey:      localKey,
-		Classes:        slices.Clone(requiredMaterialClasses),
+		Classes:        slices.Clone(manifestMaterialClasses),
 		Files: []materialManifestFile{
 			{Class: MaterialAgentOverride, Path: "dl/a-first", SHA256: digestA, Bytes: int64(len(fileA))},
 			{Class: MaterialAgentOverride, Path: "dl/b-second", SHA256: digestB, Bytes: int64(len(fileB))},

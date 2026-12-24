@@ -32,7 +32,7 @@ func TestUpdatePublishesWritesThenPrunesUnderOneLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.wantCalls(t, "lock", "put", "write", "gc-references", "prune "+modelDigest+" "+storedDigest, "unlock")
+	f.wantCalls(t, "lock", "put", "write", "gc-references", "prune "+modelDigest+" "+storedDigest, "received-references", "prune-received original", "unlock")
 	for _, model := range models {
 		if model.PackageDigest != storedDigest {
 			t.Fatalf("model not attached: %+v", model)
@@ -94,10 +94,12 @@ func TestUpdateLogsWhatStopsThePrune(t *testing.T) {
 		log  string
 		want []string
 	}{
-		{"no references", func(f *libraryFake) { f.fail["gc-references"] = errDisk }, "list referenced inference catalog packages", []string{"lock", "gc-references", "unlock"}},
-		{"no prune", func(f *libraryFake) { f.fail["prune"] = errDisk }, "prune inference catalog packages", []string{"lock", "gc-references", "prune", "unlock"}},
-		{"pruned", func(f *libraryFake) { f.pruned = []string{"old"} }, "pruned unreferenced inference catalog packages", []string{"lock", "gc-references", "prune", "unlock"}},
-		{"nothing to prune", func(*libraryFake) {}, "", []string{"lock", "gc-references", "prune", "unlock"}},
+		{"no references", func(f *libraryFake) { f.fail["gc-references"] = errDisk }, "list referenced inference catalog packages", []string{"lock", "gc-references", "received-references", "prune-received original", "unlock"}},
+		{"no prune", func(f *libraryFake) { f.fail["prune"] = errDisk }, "prune inference catalog packages", []string{"lock", "gc-references", "prune", "received-references", "prune-received original", "unlock"}},
+		{"pruned", func(f *libraryFake) { f.pruned = []string{"old"} }, "pruned unreferenced inference catalog packages", []string{"lock", "gc-references", "prune", "received-references", "prune-received original", "unlock"}},
+		{"nothing to prune", func(*libraryFake) {}, "", []string{"lock", "gc-references", "prune", "received-references", "prune-received original", "unlock"}},
+		{"missing originals list", func(f *libraryFake) { f.fail["received-references"] = errDisk }, "prune received market files", []string{"lock", "gc-references", "prune", "received-references", "unlock"}},
+		{"failed original cleanup", func(f *libraryFake) { f.fail["prune-received"] = errDisk }, "prune received market files", []string{"lock", "gc-references", "prune", "received-references", "prune-received original", "unlock"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logged bytes.Buffer
@@ -224,12 +226,12 @@ func TestDeletePrunesAfterTheWrite(t *testing.T) {
 	if err := f.library().DeleteTemplate(tunedID); err != nil {
 		t.Fatal(err)
 	}
-	f.wantCalls(t, "lock", "delete-template "+tunedID, "gc-references", "prune", "unlock")
+	f.wantCalls(t, "lock", "delete-template "+tunedID, "gc-references", "prune", "received-references", "prune-received original", "unlock")
 	f.calls = nil
 	if modelDeleted, err := f.library().DeleteSpec(tunedID, "fast"); err != nil || !modelDeleted {
 		t.Fatalf("last spec: %t %v", modelDeleted, err)
 	}
-	f.wantCalls(t, "lock", "delete-spec "+tunedID+" fast", "gc-references", "prune", "unlock")
+	f.wantCalls(t, "lock", "delete-spec "+tunedID+" fast", "gc-references", "prune", "received-references", "prune-received original", "unlock")
 	if modelDeleted, err := f.library().DeleteSpec("acme/several", "one"); err != nil || modelDeleted {
 		t.Fatalf("one of several specs: %t %v", modelDeleted, err)
 	}

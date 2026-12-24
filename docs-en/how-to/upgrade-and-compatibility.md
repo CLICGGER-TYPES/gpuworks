@@ -239,13 +239,17 @@ Run the following commands in the actual installation directory on the control p
 
 ## Import an Inference Template From Another Channel
 
-If you only need a model spec published on another channel, you can import it without switching the platform's update channel:
+You can reuse a model spec from another release channel without changing the platform’s update channel.
 
-On the **Inference templates** page, choose **Import Templates → Online templates**, select Release or Nightly and search by model, spec or engine. Choose **Details** to check the image, hardware requirements, API, monitoring, assets and documentation. An administrator can choose **Import** and continue browsing. Only the chosen user spec and dependencies are added. The installation keeps its update channel. Deploy from the local catalog to record the selected channel and version on the deployment. After importing, check that local nodes, available GPU memory and images meet deployment requirements.
+If the management node can reach the release source, open **Inference templates → My Templates** or **Built-in Catalog** and choose **Import Templates → Online templates**. Select Release or Nightly and search by model, spec or engine. Choose **Details** to check the image, hardware requirements, API, monitoring, assets and documentation, then choose **Import**. Only the chosen user spec and its dependencies are added, and the platform keeps its update channel. Deployment details record the channel and version used at creation.
 
-Opening **Online templates** can contact the publisher even when automatic update checks are off. Each channel's index is cached for one hour. After an index, download or parsing failure, wait five minutes before retrying. If the catalog changed during import, reload it and review the spec again.
+Opening **Online templates** can contact the release source even when automatic update checks are off. Each channel's index is cached for one hour. After an index, download or parsing failure, wait five minutes before retrying. If the catalog changed during import, reload it and review the spec again.
 
-Choose **Export** on a model row or **Export template** on the model details page to download all specs or one spec. If names overlap, select one by source. The package contains configurations, documentation, assets and component metadata. In the target installation choose **Import Templates → Local file** to import the package or a YAML file. Prepare runtime images and weights separately.
+If the release source is out of reach, open the model details in the source installation and choose **Export template** to download a package containing all specs or a single spec. If names overlap, select by source. The package includes configurations, documentation, assets and component model metadata.
+
+In the target installation, an administrator can open **Inference Templates → My Templates** or **Built-in Catalog**, choose **Import Templates → Import local template**, and upload the `.gpuworks-catalog.tar.gz` package or a YAML file.
+
+For a signed original from the marketplace, choose **Import offline package**. When marketplace access is enabled, you can also choose **Import from a marketplace link**, paste the import link and check the exact release. Prepare runtime images and model weights separately and check the node and GPU memory requirements before deploying.
 
 For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuworks-upgrade) and [Installation Layout](../reference/install-layout.md). For the connection mechanism, see [Architecture](../explanation/architecture.md#连接与流).
 
@@ -281,7 +285,7 @@ For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuwo
 
 <!-- translation-source-sha256: 7c03f26b70c06db46693728108f4bcbd28a32584f98a42db728a005751222e07 ### Rollback -->
 
-<!-- translation-source-sha256: 90aaf0523a051c89d94cd271f1ecf600e1f11670e7c010ed39443aacb5e52439 ## Import an Inference Template From Another Channel -->
+<!-- translation-source-sha256: 474c51073c99722bc8e43e4dccd9720cf3e2cae8f7df759a9eeb51b3a808395f ## Import an Inference Template From Another Channel -->
 
 <!-- translation-localized-code-block: 3922c94b253dd971ff8ee6ae0ddcc7cfd4f7c28127fe2cdc7a322efe51808c1c 4afd6537a965876c65d49343fb5e1f684063bc8ac4f4c50eda0eac4ed077140b Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 

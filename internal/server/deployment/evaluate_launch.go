@@ -70,8 +70,8 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 		}
 		return false
 	}
-	if r.storedMultiEdit != nil {
-		r.model, err = r.s.d.Store.GetModel(r.storedMultiEdit.ModelID)
+	if r.storedRecipe != nil {
+		r.model, err = r.s.d.Store.GetModel(r.storedRecipe.ModelID)
 		if r.selection.Spec == nil {
 			applyCurrentModelAPIContract(&r.selection, r.model)
 		}

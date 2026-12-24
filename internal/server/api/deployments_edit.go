@@ -79,6 +79,10 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the generated task changed; preview the edit again", map[string]any{"revision": draft.Revision})
 		return
 	}
+	if err := a.deployments().CheckManagedEdit(r.Context(), a.deploymentCaller(r), dep, next); err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
 	changes := deploymentChanges(a.d.Store, dep, reqs, next, nextReqs)
 	if !a.readsLaunchSecrets(r) {
 		// A read token reaches the dry run, and a refused base_revision

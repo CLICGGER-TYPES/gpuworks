@@ -6,11 +6,12 @@ import (
 )
 
 // publishOwned announces a committed change of a row tenant owns: a
-// deployment, an instance, a batch, a benchmark run or an API key. The event
-// stream sends the key only to callers who may read the row (ADR 0099), so
-// the tenant is the row's, read or written by the change itself, never the
-// default tenant for want of one: 0 says it is not known, and the stream
-// then sends nobody the key.
+// deployment, an instance, a batch, a benchmark run or an API key (a private
+// copy of a template goes through publishTemplate). The event stream sends the
+// key only to callers who may read the row (ADR 0099), so the tenant is the
+// row's, read or written by the change itself, never the default tenant for
+// want of one: 0 says it is not known, and the stream then sends nobody the
+// key.
 func (s *Store) publishOwned(tenant TenantID, topic, key, reason string) {
 	if s.Bus == nil {
 		return
@@ -21,6 +22,13 @@ func (s *Store) publishOwned(tenant TenantID, topic, key, reason string) {
 // publishDeployment is publishOwned for deployment id.
 func (s *Store) publishDeployment(tenant TenantID, id uint, reason string) {
 	s.publishOwned(tenant, "deployment", uintKey(id), reason)
+}
+
+// publishTemplate announces a committed change of an inference template: a
+// private copy's with its tenant, any other's as the shared catalog's
+// (owner 0), whose keys every tenant may read.
+func (s *Store) publishTemplate(owner TenantID, id uint) {
+	s.publishOwned(owner, InferenceTemplateTopic, uintKey(id), "")
 }
 
 // tenantOwnedRow is a row whose tenant updateReturningTenant can answer.

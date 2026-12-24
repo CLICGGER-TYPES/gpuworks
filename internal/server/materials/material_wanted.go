@@ -159,6 +159,15 @@ func WantedAt(ctx context.Context, tx WantedSource) (Wanted, error) {
 		add(MaterialBatchFile, seg.SHA256, seg.ID, seg.Bytes)
 	}
 
+	originals, faults, err := catalogOriginalDigests(ctx, tx)
+	if err != nil {
+		return Wanted{}, err
+	}
+	result.Faults = append(result.Faults, faults...)
+	for _, digest := range originals {
+		add(MaterialCatalogOriginal, digest, digest, 0)
+	}
+
 	items, conflicts := materialsync.Settle(result.Items)
 	result.Items = items
 	for _, conflict := range conflicts {

@@ -189,6 +189,23 @@ func InspectMaterials(ctx context.Context, dataDir, served string, st materialmo
 		result.Files = append(result.Files, MaterialFile{Class: class, Path: path, SHA256: digest, Bytes: hashed, ScanSize: info.Size(), ScanModTime: info.ModTime()})
 		return nil
 	}
+	// addReceived adds a file that may reach this member after the row naming
+	// it; until then the reference is pending, not missing.
+	addReceived := func(class MaterialClass, dir, ref string) error {
+		pending, err := pendingMaterialReference(root, dir, ref)
+		if err != nil {
+			return fmt.Errorf("%s material: %w", class, err)
+		}
+		if pending != "" {
+			result.Pending = append(result.Pending, pending)
+			return nil
+		}
+		path, err := containedMaterialPath(dir, ref)
+		if err != nil {
+			return fmt.Errorf("%s material: %w", class, err)
+		}
+		return add(class, path)
+	}
 	addTree := func(class MaterialClass, path string) error {
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -427,19 +444,7 @@ func InspectMaterials(ctx context.Context, dataDir, served string, st materialmo
 			// this member's artifact directory also under restore staging
 			// (ADR 0095 decision 18).
 			detail := point.DetailPath
-			pending, err := pendingMaterialReference(root, artifactRoot, detail)
-			if err != nil {
-				return fmt.Errorf("%s material: %w", MaterialBenchmarkDetail, err)
-			}
-			if pending != "" {
-				result.Pending = append(result.Pending, pending)
-				continue
-			}
-			path, err := containedMaterialPath(artifactRoot, detail)
-			if err != nil {
-				return fmt.Errorf("%s material: %w", MaterialBenchmarkDetail, err)
-			}
-			if err := add(MaterialBenchmarkDetail, path); err != nil {
+			if err := addReceived(MaterialBenchmarkDetail, artifactRoot, detail); err != nil {
 				return err
 			}
 		}
@@ -453,19 +458,7 @@ func InspectMaterials(ctx context.Context, dataDir, served string, st materialmo
 		result.RowFaults = append(result.RowFaults, faults...)
 		for _, model := range models {
 			logo := reference(model.LogoPath)
-			pending, err := pendingMaterialReference(root, classRoot(MaterialModelLogo), logo)
-			if err != nil {
-				return fmt.Errorf("%s material: %w", MaterialModelLogo, err)
-			}
-			if pending != "" {
-				result.Pending = append(result.Pending, pending)
-				continue
-			}
-			path, err := containedMaterialPath(classRoot(MaterialModelLogo), logo)
-			if err != nil {
-				return fmt.Errorf("%s material: %w", MaterialModelLogo, err)
-			}
-			if err := add(MaterialModelLogo, path); err != nil {
+			if err := addReceived(MaterialModelLogo, classRoot(MaterialModelLogo), logo); err != nil {
 				return err
 			}
 		}
@@ -487,19 +480,23 @@ func InspectMaterials(ctx context.Context, dataDir, served string, st materialmo
 		result.RowFaults = append(result.RowFaults, segFaults...)
 		batchRoot := classRoot(MaterialBatchFile)
 		for _, file := range append(batchFiles, segFiles...) {
-			pending, err := pendingMaterialReference(root, batchRoot, file.ID)
-			if err != nil {
-				return fmt.Errorf("%s material: %w", MaterialBatchFile, err)
+			if err := addReceived(MaterialBatchFile, batchRoot, file.ID); err != nil {
+				return err
 			}
-			if pending != "" {
-				result.Pending = append(result.Pending, pending)
-				continue
-			}
-			path, err := containedMaterialPath(batchRoot, file.ID)
-			if err != nil {
-				return fmt.Errorf("%s material: %w", MaterialBatchFile, err)
-			}
-			if err := add(MaterialBatchFile, path); err != nil {
+		}
+		return nil
+	}
+	scans[MaterialCatalogOriginal] = func() error {
+		// The member that installed a release committed its row once it held the
+		// file itself, so any other member may still be fetching it.
+		digests, faults, err := catalogOriginalDigests(ctx, st)
+		if err != nil {
+			return err
+		}
+		result.RowFaults = append(result.RowFaults, faults...)
+		dir := classRoot(MaterialCatalogOriginal)
+		for _, digest := range digests {
+			if err := addReceived(MaterialCatalogOriginal, dir, digest); err != nil {
 				return err
 			}
 		}

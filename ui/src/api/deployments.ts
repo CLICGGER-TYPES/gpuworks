@@ -71,6 +71,7 @@ export type DeploymentListItem = Pick<
   | "health"
   | "operations"
   | "created_at"
+  | "clone_eligible"
 > & {
   // preparation is the first of the deployment's model_progress still being
   // prepared while it is active (dto.DeploymentListItem).
@@ -258,6 +259,8 @@ export interface Deployment {
   // than never, and schedule_capabilities what its schedule may order: the
   // server's decisions, which the pages render and do not re-derive.
   yield_policy_eligible: Eligibility;
+  // Whether the deployment may be cloned, as it is or modified.
+  clone_eligible?: Eligibility;
   schedule_capabilities: ScheduleCapabilities;
   // Whether the health check can be turned on: the server's decision, shown
   // as is.
@@ -289,6 +292,8 @@ export interface DeploymentDraft {
   template_param_keys?: string[];
   extra_arg_param_keys?: string[];
   composite_flag_params?: CompositeFlagParam[];
+  // Whether the draft may also start a new deployment (from=<id>).
+  clone_eligible?: Eligibility;
 }
 
 // live applies to the deployment at once; restart is read by a launch, so a

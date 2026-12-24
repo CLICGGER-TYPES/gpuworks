@@ -102,7 +102,7 @@ func bootstrapMaterialFixture(t *testing.T, fault string, entered chan struct{})
 	bundle := &enrollmentBundle{info: EnrollmentInfo{ClusterID: clusterID, CAFingerprint: pin, Protocol: store.ClusterProtocolVersion, PublicURL: members[0].EnrollmentOrigin}, tls: config, trust: trust}
 	body := []byte("shared immutable master bytes")
 	fileDigest := materialTestDigest(body)
-	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: 11, SourceKey: members[0].KeyFingerprint, Classes: slices.Clone(requiredMaterialClasses), Files: []materialManifestFile{{Class: MaterialMasterSecret, Path: "master.key", SHA256: fileDigest, Bytes: int64(len(body))}}}
+	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: 11, SourceKey: members[0].KeyFingerprint, Classes: slices.Clone(manifestMaterialClasses), Files: []materialManifestFile{{Class: MaterialMasterSecret, Path: "master.key", SHA256: fileDigest, Bytes: int64(len(body))}}}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)

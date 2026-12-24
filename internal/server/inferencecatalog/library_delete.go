@@ -51,6 +51,8 @@ func deleteRefused(err error) error {
 		return nil
 	case errors.As(err, &inUse):
 		return conflict(err)
+	case errors.Is(err, store.ErrCommunityReadOnly), errors.Is(err, store.ErrStateChanged):
+		return conflict(err)
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInferenceSpecNotFound):
 		return notFound(err)
 	case errors.Is(err, store.ErrInferenceSpecInUse), errors.Is(err, store.ErrInferenceModelReferenced), errors.Is(err, store.ErrInferenceTemplateMixedSources):

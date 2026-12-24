@@ -179,7 +179,7 @@ func TestMaterialStartupSweepPurgesRevokedMemberSecretSharedWithBusinessDataRow(
 		ClusterID:      f.bundle.info.ClusterID,
 		SourceMemberID: 2,
 		SourceKey:      f.invitedKey,
-		Classes:        requiredMaterialClasses,
+		Classes:        manifestMaterialClasses,
 		Files: []materialManifestFile{
 			{Class: MaterialMemberIdentity, Path: enrollmentDirectory + "/ca.key", SHA256: caKeyDigest, Bytes: int64(len(caKeyBody))},
 			{Class: MaterialMemberIdentity, Path: enrollmentDirectory + "/server.key", SHA256: revokedKeyDigest, Bytes: int64(len(revokedKeyBody))},

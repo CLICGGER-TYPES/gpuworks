@@ -1,7 +1,9 @@
 import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import type { FormInstance } from "antd";
 import type { Deployment, DeploymentDraft, EngineProfile, Model, Node } from "../../api";
+import { eligibilityRefusal } from "../../deploymentCapabilities";
 import type { DeployEdit } from "./DeployEditContext";
 import { deployDraftPayload } from "./deployHelpers";
 import { draftToFormValues } from "./deployDraftValues";
@@ -65,6 +67,7 @@ export default function useDeployEditMode({
   focus: string[];
   onSaved: () => void;
 }) {
+  const { t: tCommon } = useTranslation("common");
   const editing = opened?.mode === "edit";
   const draft = opened?.draft;
   const request = draft?.deployment ?? NO_REQUEST;
@@ -83,8 +86,9 @@ export default function useDeployEditMode({
       mode: opened?.mode ?? "create",
       deploymentID: opened?.id,
       locked: editing ? lockedControls(draft?.locked) : new Set<string>(),
+      cloneRefusal: eligibilityRefusal(tCommon, draft?.clone_eligible),
     }),
-    [opened?.mode, opened?.id, editing, draft?.locked],
+    [opened?.mode, opened?.id, editing, draft?.locked, draft?.clone_eligible, tCommon],
   );
   const baselineValues = (source: DeploymentDraft) =>
     draftToFormValues(source.deployment, engineProfile, modalities, source);

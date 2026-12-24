@@ -69,7 +69,7 @@ func TestTemplateWritesRefuseADockerOptionWithoutItsValue(t *testing.T) {
 	t.Run("clone", func(t *testing.T) {
 		f := newLibraryFake(t)
 		f.rows[tunedID].Specs[0].DockerArgs = stored
-		_, err := f.library().Clone(CloneRequest{SourceModelID: tunedID})
+		_, err := f.library().Clone(t.Context(), CloneRequest{SourceModelID: tunedID})
 		wantRefused(t, err)
 		wantNothingWritten(t, f, err)
 	})

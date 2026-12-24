@@ -1,7 +1,7 @@
 package inferencecatalog
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"strings"
 
@@ -25,10 +25,12 @@ type CloneRequest struct {
 // and answers the copy as it is stored. It is KindNotFound when the source
 // does not read, refuses a choice as SelectPortableSpecs does, and is
 // KindInvalid for docker args no import may state (ValidateWrittenDockerArgs),
-// for a model ID no template can have and for a failed write,
-// KindConflict when the copy's specs exist, KindInternal otherwise. A
-// KindInternal can also be the copy, already written, not reading back.
-func (l *Library) Clone(req CloneRequest) (*store.InferenceModel, error) {
+// for a model ID no template can have and for a failed write, KindConflict when
+// the copy's specs exist or the source must be copied from its market release,
+// KindNotFound when the model ID is somebody else's, and KindInternal
+// otherwise. A KindInternal can also be the copy, already written, not reading
+// back.
+func (l *Library) Clone(ctx context.Context, req CloneRequest) (*store.InferenceModel, error) {
 	var created *store.InferenceModel
 	var lookupErr error
 	err := l.Update(func(change *Change) error {
@@ -59,7 +61,7 @@ func (l *Library) Clone(req CloneRequest) (*store.InferenceModel, error) {
 		}
 		models := []store.InferenceModel{clone}
 		change.Attach(models)
-		if err := l.store.ImportUserInferenceCatalog(models, false); err != nil {
+		if err := l.store.ImportTemplateCopy(ctx, *source, models); err != nil {
 			return importRefused(err)
 		}
 		// The insert has committed. A failed readback cannot roll it back.
@@ -78,12 +80,12 @@ func (l *Library) Clone(req CloneRequest) (*store.InferenceModel, error) {
 func (l *Library) nextCopyID(sourceID string) (string, error) {
 	id := sourceID + "-copy"
 	for suffix := 2; ; suffix++ {
-		_, err := l.store.InferenceModelByModelID(id)
-		if errors.Is(err, store.ErrNotFound) {
-			return id, nil
-		}
+		taken, err := l.store.InferenceModelIDTaken(id)
 		if err != nil {
 			return "", err
+		}
+		if !taken {
+			return id, nil
 		}
 		id = fmt.Sprintf("%s-copy-%d", sourceID, suffix)
 	}
@@ -92,6 +94,9 @@ func (l *Library) nextCopyID(sourceID string) (string, error) {
 func copyOf(source *store.InferenceModel, modelID, title string) store.InferenceModel {
 	clone := *source
 	clone.ID, clone.ModelID, clone.Source = 0, modelID, "user"
+	if source.Source != "user" || clone.CloneModelKey == "" {
+		clone.CloneModelKey = source.ModelID
+	}
 	clone.PackageDigest = ""
 	clone.Specs = append([]store.InferenceSpecRow(nil), source.Specs...)
 	title = strings.TrimSpace(title)

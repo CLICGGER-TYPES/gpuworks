@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -28,6 +29,10 @@ func manyModelPackageFixture(t *testing.T, n int) fstest.MapFS {
 	return files
 }
 
+// Non-Linux systems perform the same copy and validation but must refuse
+// the final rename. A failure earlier in staging must not pass this check.
+const noReplaceUnavailable = "catalog package publication through a held root requires Linux rename without replacement"
+
 // The copy compared the whole staged tree after every entry, so a package of
 // a thousand entries took most of a minute to publish and a joining member
 // spent that inside its join. Four times the entries must cost about four
@@ -43,7 +48,14 @@ func TestPackageRootContextCopyScalesWithThePackage(t *testing.T) {
 		packageFileOperations = func() { operations++ }
 		_, published, err := PutRootContext(t.Context(), root, source)
 		packageFileOperations = nil
-		if err != nil || !published {
+		if runtime.GOOS != "linux" {
+			if published || err == nil || err.Error() != noReplaceUnavailable {
+				t.Fatalf("staging %d models: published=%v err=%v", n, published, err)
+			}
+			if stage := packageRootStage(t, root); stage != "" {
+				t.Fatalf("failed publication left %s", stage)
+			}
+		} else if err != nil || !published {
 			t.Fatalf("publishing %d models: published=%v err=%v", n, published, err)
 		}
 		return operations
@@ -107,7 +119,7 @@ func TestPackageRootContextRefusesAnEarlierEntryReplacedDuringTheCopy(t *testing
 					return root.WriteFile(stage+"/models/foreign", []byte("foreign"), 0644)
 				}
 			})
-			if err == nil || published {
+			if calls < 3 || err == nil || published || strings.Contains(err.Error(), noReplaceUnavailable) {
 				t.Fatalf("publication with a changed earlier entry: published=%v err=%v", published, err)
 			}
 			if _, statErr := root.Lstat(expected); !errors.Is(statErr, os.ErrNotExist) {

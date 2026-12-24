@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/assets"
 	"gpuworks.ai/gpuworks/internal/testenv/apiwire"
 	"gpuworks.ai/gpuworks/test/ocifixture"
 )
@@ -365,6 +366,11 @@ func assertNoStagedArchives(t *testing.T, stateDir string) {
 // where its image comes from (ADR 0048); the archive is loaded the one way an
 // operator asks for it, and the node fetches it itself.
 func TestHTTPImageDeployAcquireURL(t *testing.T) {
+	// buildBinary builds the agent for this host. Without its HAMi asset
+	// no number of status reports can make the requested 8 GiB slice ready.
+	if !assets.LibvgpuAvailable() {
+		t.Fatalf("NVIDIA dGPU requires the Linux amd64 agent with embedded libvgpu.so; test target is %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
 	const imageRef = "gpustack/l2-deploy-runner:cuda13.0-vllm0.25.1"
 	c := startArchiveImportCluster(t, imageRef)
 	version := c.importArchiveImage(t, "l2-deploy-runner")
@@ -404,18 +410,22 @@ func TestHTTPImageDeployAcquireURL(t *testing.T) {
 	// The vRAM limit names no backend, so the create settles it from the
 	// node's reported dGPU capabilities. Online only means the agent
 	// connected; the capabilities arrive with its status report.
+	var lastStatus, lastReason string
 	if !waitNodeUntil(t, c.base, c.adminToken, serverHealthTimeout, func(n processNode) bool {
 		if n.UUID != c.node.UUID || n.State != "online" || len(n.GPUs) != 1 {
 			return false
 		}
 		for _, capability := range n.GPUs[0].PartitionCapabilities {
-			if capability.Backend == "nvidia-dgpu" && capability.Status == "ready" {
-				return true
+			if capability.Backend == "nvidia-dgpu" {
+				lastStatus, lastReason = capability.Status, capability.ReasonCode
+				if capability.Status == "ready" {
+					return true
+				}
 			}
 		}
 		return false
 	}) {
-		t.Fatalf("node %s never reported a ready nvidia-dgpu capability within %s", c.node.UUID, serverHealthTimeout)
+		t.Fatalf("node %s never reported a ready nvidia-dgpu capability within %s (last status=%q reason=%q)", c.node.UUID, serverHealthTimeout, lastStatus, lastReason)
 	}
 
 	deployBody, _ := json.Marshal(map[string]any{

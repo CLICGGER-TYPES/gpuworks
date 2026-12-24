@@ -75,6 +75,19 @@ type deleter struct {
 // TestDeleteRegistryCoversEveryTable.
 var deleters = []deleter{
 	{
+		Resource: "community_release",
+		Form:     deleteImmediate,
+		SetFunc:  "deleteCommunityReleasesTx",
+		Tables: []tableFate{
+			{"community_releases", "", rowsDeleted, "a retired or unstaged version with no remaining references and its managed catalog spec"},
+			{"community_copies", "current_local_release_id", rowsUnlinked, "retirement clears the pointer before collection, and the last release removes the empty copy"},
+			{"community_operations", "object_id", rowsKept, "only the cancelled or expired stage goes away; other leases pin the release and idempotency receipts live until expiry"},
+			{"private_origins", "local_release_id", rowsKept, "private derivatives pin their original version"},
+			{"deployment_origins", "local_release_id", rowsKept, "deployment history pins the exact original after deletion"},
+		},
+		Referrers: "live deployments block copy retirement; active pointers, leases, private origins and deployment references keep the version",
+	},
+	{
 		Resource: "node",
 		Form:     deleteImmediate,
 		SetFunc:  "deleteNodesTx",
@@ -136,6 +149,7 @@ var deleters = []deleter{
 			{"lifecycle_schedules", "deployment_id", rowsDeleted, "its schedules"},
 			{"api_key_deployments", "deployment_id", rowsDeleted, "the grants of API keys scoped to it"},
 			{"deleted_deployments", "id", rowsKept, "the names the deletion writes, for the usage and statistics it leaves"},
+			{"deployment_origins", "deployment_id", rowsKept, "the deleted deployment's original release, effective parameters and artifact references remain part of its history"},
 			{"usage_hourly", "deployment_id", rowsKept, "usage history; retention removes it"},
 			{"usage_daily", "deployment_id", rowsKept, "usage history; retention removes it"},
 			{"card_time_hourly", "deployment_id", rowsKept, "metered card time: written under the tenant and owner it was sampled with and never rewritten when the deployment goes (ADR 0103 decision 1); no retention removes it yet (ADR 0103 step 3)"},

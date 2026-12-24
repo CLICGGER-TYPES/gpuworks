@@ -355,6 +355,13 @@ func acceptBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple,
 	}), nil
 }
 
+// numberFields are the fields of gpu that hold numbers and booleans, or lists
+// of them. A field that is not listed counts as text (NumbersOnly).
+var numberFields = []string{
+	"count", "memories_gib", "min_memory_gib", "indexes", "automatic", "nnodes",
+	"tensor_parallel", "pipeline_parallel", "data_parallel",
+}
+
 func gpuValue(gpu GPU) starlark.Value {
 	names := make([]starlark.Value, len(gpu.Names))
 	for index, name := range gpu.Names {

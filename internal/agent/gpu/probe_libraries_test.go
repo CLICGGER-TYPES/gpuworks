@@ -10,8 +10,18 @@ import (
 	"testing"
 )
 
+// Library resolution returns a canonical path even when TMPDIR is a symlink.
+func probeLibraryDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestSharedLibraryPathSkipsStaleCacheCandidates(t *testing.T) {
-	root := t.TempDir()
+	root := probeLibraryDir(t)
 	const name = "libgpuworks-test-candidate.so"
 	missing := filepath.Join(root, "missing", name)
 	dangling := filepath.Join(root, "dangling.so")

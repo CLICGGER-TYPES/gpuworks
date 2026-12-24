@@ -24,7 +24,9 @@ func (l *Library) persistEdited(catalog FlatCatalog) (digest string, created boo
 	for _, incoming := range catalog.Models {
 		existing, err := l.store.InferenceModelByModelID(incoming.ModelID)
 		if err != nil {
-			return "", false, fmt.Errorf("model %s has local files but no existing packaged template: %w", incoming.ModelID, err)
+			// The edit is wrong, whether there is no such template or it is
+			// somebody else's.
+			return "", false, invalid(fmt.Errorf("model %s has local files but no existing packaged template: %w", incoming.ModelID, err))
 		}
 		incomingNames := make(map[string]struct{}, len(incoming.Specs))
 		for _, spec := range incoming.Specs {

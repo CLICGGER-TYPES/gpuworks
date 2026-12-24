@@ -47,6 +47,8 @@ type libraryFake struct {
 	put        fs.FS
 	written    []store.InferenceModel // what the last import was given
 	kept       []store.InferenceCatalogKeep
+	hidden     []string             // IDs of templates the caller may not see
+	copied     store.InferenceModel // the source of the last copy
 }
 
 // newLibraryFake holds a template with documentation in the model's package
@@ -117,6 +119,10 @@ func (f *libraryFake) failure(key string) error {
 func (f *libraryFake) Lock()   { _ = f.call("lock") }
 func (f *libraryFake) Unlock() { _ = f.call("unlock") }
 
+func (f *libraryFake) ComponentInferenceModel(modelID string) (*store.InferenceModel, error) {
+	return f.InferenceModelByModelID(modelID)
+}
+
 func (f *libraryFake) InferenceModelByModelID(modelID string) (*store.InferenceModel, error) {
 	if err := f.call("model", modelID); err != nil {
 		return nil, err
@@ -130,6 +136,38 @@ func (f *libraryFake) InferenceModelByModelID(modelID string) (*store.InferenceM
 	}
 	row.Specs = slices.Clone(row.Specs)
 	return &row, nil
+}
+
+func (f *libraryFake) InferenceModelByID(id uint) (*store.InferenceModel, error) {
+	for modelID, row := range f.rows {
+		if row.ID == id {
+			return f.InferenceModelByModelID(modelID)
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+// InferenceModelIDTaken also knows hidden, which no other read answers.
+func (f *libraryFake) InferenceModelIDTaken(modelID string) (bool, error) {
+	_, err := f.InferenceModelByModelID(modelID)
+	if errors.Is(err, store.ErrNotFound) {
+		return slices.Contains(f.hidden, modelID), nil
+	}
+	return err == nil, err
+}
+
+// ImportTemplateCopy is an import that never overwrites, and is refused like
+// one.
+func (f *libraryFake) ImportTemplateCopy(_ context.Context, source store.InferenceModel, models []store.InferenceModel) error {
+	f.copied = source
+	return f.ImportUserInferenceCatalog(models, false)
+}
+
+func (f *libraryFake) ReadReceived(sha string, limit int64) ([]byte, error) {
+	if err := f.call("received", sha, fmt.Sprint(limit)); err != nil {
+		return nil, err
+	}
+	return f.files[sha], nil
 }
 
 func (f *libraryFake) DeleteUserInferenceSpec(modelID, specName string) (bool, error) {
@@ -222,6 +260,14 @@ func (f *libraryFake) ReadDocumentation(digest, modelID, file string) ([]byte, e
 }
 
 func (f *libraryFake) Remove(digest string) error { return f.call("remove", digest) }
+
+func (f *libraryFake) CommunityReceivedDigests() ([]string, error) {
+	return []string{"original"}, f.call("received-references")
+}
+
+func (f *libraryFake) PruneReceived(referenced []string) error {
+	return f.call("prune-received", referenced...)
+}
 
 func (f *libraryFake) Prune(referenced []string) ([]string, error) {
 	return f.pruned, f.call("prune", referenced...)

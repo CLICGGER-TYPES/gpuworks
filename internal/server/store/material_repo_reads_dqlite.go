@@ -139,6 +139,10 @@ func (a *materialReadTxAdapter) BatchResultSegmentRows(ctx context.Context) ([]m
 	return batchResultSegmentsToModel(rows), err
 }
 
+func (a *materialReadTxAdapter) CatalogOriginalRows(ctx context.Context) ([]materialmodel.CatalogOriginalRow, error) {
+	return a.tx.CatalogOriginalRows(ctx)
+}
+
 func (a *materialReadTxAdapter) AdmittedMaterialManifests(ctx context.Context, clusterID string) ([]materialmodel.MaterialManifestRecord, error) {
 	rows, err := a.tx.AdmittedMaterialManifests(ctx, clusterID)
 	return manifestRecordsToModel(rows), err
@@ -233,6 +237,13 @@ func (r *MaterialRepo) BatchFileDigestsAcrossTenants(ctx context.Context) ([]mat
 		return nil, errNilMaterialStore
 	}
 	return r.st.BatchFileDigestsAcrossTenants(ctx)
+}
+
+func (r *MaterialRepo) CatalogOriginalRows(ctx context.Context) ([]materialmodel.CatalogOriginalRow, error) {
+	if r == nil || r.st == nil {
+		return nil, errNilMaterialStore
+	}
+	return r.st.CatalogOriginalRows(ctx)
 }
 
 func (r *MaterialRepo) BatchResultSegmentRows(ctx context.Context) ([]materialmodel.BatchResultSegmentRow, error) {

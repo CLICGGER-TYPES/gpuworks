@@ -40,6 +40,9 @@ type DeploymentDraft struct {
 	// deployment's template snapshot (extra_args wins when both set the same
 	// flag). Omitted when no composite flag is active.
 	CompositeFlagParams []deploy.CompositeFlagParam `json:"composite_flag_params,omitempty"`
+	// CloneEligible is Deployment.CloneEligible: whether the draft
+	// may also start a new deployment.
+	CloneEligible Eligibility `json:"clone_eligible"`
 }
 
 // DeploymentEditRequest is PUT /deployments/{id}: the draft with the edit

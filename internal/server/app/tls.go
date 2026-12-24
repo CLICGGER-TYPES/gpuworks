@@ -38,7 +38,13 @@ func (c Config) listenerTLS() (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load server TLS certificate: %w", err)
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}, nil
+	// Serve and ServeTLS share one HTTP server. If the maintenance socket
+	// starts first, Serve needs the ALPN list to register the HTTP/2 handler.
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{"h2", "http/1.1"},
+	}, nil
 }
 
 func publicTLSListener(ln net.Listener) bool {

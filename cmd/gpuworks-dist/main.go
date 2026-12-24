@@ -8,9 +8,10 @@
 //	newer       tell whether a source already serves a newer build of a channel
 //	prune       pick old release directories a source no longer needs
 //	notices     sign the publisher's notices, or read them back from sources
+//	official-spec  attest a single spec using a dedicated local signing key
 //
 // Uploading is left to scripts/publish_dist.sh (rclone), so this tool never
-// holds storage credentials; it only needs the signing key for assemble and notices.
+// holds storage credentials. Only assemble and notices use the channel key.
 package main
 
 import (
@@ -55,6 +56,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = pruneCommand(args[1:], stdin, stdout)
 	case "notices":
 		err = noticesCommand(args[1:], stdout)
+	case "official-spec":
+		err = officialSpecCommand(args[1:], stdout)
 	case "-h", "--help", "help":
 		fmt.Fprintln(stdout, usage)
 		return 0
@@ -77,7 +80,8 @@ const usage = `usage:
   gpuworks-dist newer -channel nightly -built-at TIME [-source URL ...] [-edition NAME]   (exit 0: a newer build is published)
   gpuworks-dist prune -keep 30 [-protect ID ...] < rclone-lsjson-of-releases.json
   gpuworks-dist notices -in build/notices/notices.json -out FILE
-  gpuworks-dist notices -source URL [-source URL ...] [-expect FILE]`
+  gpuworks-dist notices -source URL [-source URL ...] [-expect FILE]
+  gpuworks-dist official-spec -dir MIRROR -channel NAME -channel-version VERSION -model ID -spec NAME -hub ID -release-id ID -version VERSION -manifest FILE -key-id ID -key-file PKCS8_PEM`
 
 // stringList is a repeatable string flag.
 type stringList []string

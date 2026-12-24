@@ -45,6 +45,12 @@ func FilterTemplates(catalog TemplateCatalog, filter TemplateFilter) ([]store.In
 	if err != nil {
 		return nil, internal(err)
 	}
+	return filter.Apply(models)
+}
+
+// Apply filters an already scoped catalog, including related plans that
+// share a model key. Its errors are KindInvalid.
+func (filter TemplateFilter) Apply(models []store.InferenceModel) ([]store.InferenceModel, error) {
 	kept, err := filter.keep(templatesWithWeight(models, filter.Weight))
 	return kept, invalid(err)
 }
