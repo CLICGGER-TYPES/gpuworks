@@ -11,11 +11,11 @@ The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4
 | `fp8-sglang-nvidia-h200-tp8-dflash2` | 8 × H200 / H20 (141 GB) | **Low latency, the default choice**: TP8 with the [DFlash2](https://huggingface.co/Inferact/GLM-5.4-DFlash2) draft (8 tokens per round); fastest on real chat and code, up to 48 concurrent requests |
 | `fp8-sglang-nvidia-h200-tp8-dflash2-c96` | Same | **Concurrency**: the recipe above with 96 requests at once instead of 48; more than that wait in line. Up to 48 requests its total output is 2%–9% lower; the KV pool holds about 420K tokens |
 | `fp8-sglang-nvidia-h200-tp8-cp8-dflash2` | Same | **Long prompts** (documents, RAG, agents): the eight GPUs share a prompt's tokens during prefill, so the first token arrives 1.8–2.5 times sooner; 5%–10% slower than the default recipe on short chat; the KV pool holds about 290K tokens |
-| `mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2` | Same | **Very long context**: the long-prompt recipe with 4-bit experts; the KV pool holds about 850K tokens, and older KV moves to host memory, so asking about the same documents again is fast. Prefill is about 40% slower than in the long-prompt recipe; up to 96 concurrent requests |
+| `mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2` | Same | **Very long context**: the long-prompt recipe with 4-bit experts; the KV pool holds about 900K tokens, and older KV moves to host memory, so asking about the same documents again is fast. Prefill is about 40% slower than in the long-prompt recipe; up to 96 concurrent requests |
 | `fp8-sglang-nvidia-h200-tp8-mtp` | Same | Low latency with the model's own MTP head (3 steps), no draft weights; steadier than DFlash2 on text that is hard to predict |
 | `fp8-sglang-nvidia-h200-dp8-ep8` | Same | Throughput: DP8 + EP8 + DeepEP with 5 MTP steps, up to 160 concurrent requests without waiting, and the highest total output with close to a hundred long prompts at once; each GPU keeps its own KV cache, so one request can hold about 114K tokens |
 
-The KV pool holds about 500K tokens in the DFlash2 and MTP recipes, about 420K in the concurrency recipe, about 290K in the long-prompt recipe and about 850K in the very-long-context recipe. That, not 1M, is the limit of a single request.
+The KV pool holds about 500K tokens in the DFlash2 and MTP recipes, about 420K in the concurrency recipe, about 290K in the long-prompt recipe and about 900K in the very-long-context recipe. That, not 1M, is the limit of a single request.
 
 ## What the template does for you
 
@@ -76,13 +76,13 @@ Time to first token on real text with 48 streams: 0.25 s for the cookbook recipe
 
 | Load | Long prompts (FP8) | Very long context (MXFP4) |
 | --- | ---: | ---: |
-| KV pool | about 290K tokens | **about 850K tokens** |
+| KV pool | about 290K tokens | **about 900K tokens** |
 | First token, 32K / 128K prompt | **1.75 / 7.0 s** | 2.82 / 11.2 s |
 | Prefill throughput, 16 × 8K | **20,233 tok/s** | 12,255 tok/s |
 | Output, 8K in / 512 out, 32 streams | **694 tok/s** | 532 tok/s |
 | Output, real text, 48 streams | **1,510 tok/s** | 1,245 tok/s |
 
-KV offload: nine documents of 120K tokens, more than the GPU pool holds, each asked about twice. The second question gets its first token in 1.0 s; without offload it takes 9.6 s, the same as the first. Host memory keeps up to twice the GPU pool, about 1.7M tokens in about 770 GB of host memory in total, or 80% of the free host memory if that is less. A single request still has to fit in the GPU pool.
+KV offload: nine documents of 120K tokens, more than the GPU pool holds, each asked about twice. The second question gets its first token in 1.0 s; without offload it takes 9.6 s, the same as the first. Host memory keeps up to twice the GPU pool, about 1.8M tokens in about 820 GB of host memory in total, or 80% of the free host memory if that is less. A single request still has to fit in the GPU pool: one of 875K tokens was answered correctly, with its first token after 84 s, and 2.6 s when asked again.
 
 **Against the throughput recipe in SGLang's cookbook (2026-12-24)**
 

@@ -808,7 +808,7 @@ specs:
   - --speculative-use-block-verification
   # Prefill splits a prompt's tokens across the eight cards; decode still splits
   # attention heads. Every card then holds the whole attention weights; 4-bit
-  # experts free the memory for a KV cache of about 850K tokens. With the FP8
+  # experts free the memory for a KV cache of about 900K tokens. With the FP8
   # checkpoint this layout leaves about 290K.
   - --enable-prefill-cp
   - --cp-strategy
@@ -823,8 +823,9 @@ specs:
   - '8192'
   - --cuda-graph-max-bs-prefill
   - '8192'
+  # 0.85 leaves too little for one very long prompt: 800K tokens run out of memory.
   - --mem-fraction-static
-  - '0.80'
+  - '0.82'
   - --max-running-requests
   - '96'
   - --cuda-graph-max-bs-decode
