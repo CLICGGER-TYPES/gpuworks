@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -100,7 +101,9 @@ func (s fixtureStorage) Capabilities() auditlog.Capabilities {
 
 type txFixtureStorage struct{ fixtureStorage }
 
-func (txFixtureStorage) appendAuditTx(context.Context, *gorm.DB, []auditlog.Event) error { return nil }
+func (txFixtureStorage) appendAuditTx(context.Context, *gorm.DB, []auditlog.Event, time.Time) error {
+	return nil
+}
 
 func TestAuditOptionsAreValidated(t *testing.T) {
 	outside, transactional := fixtureStorage{}, fixtureStorage{transactional: true}

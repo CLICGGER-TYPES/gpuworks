@@ -23,13 +23,6 @@ import (
 // writer briefly.
 const auditPruneBatch = 200
 
-const (
-	// auditObjectEvent is the object kind of an audit event itself.
-	auditObjectEvent = "audit_event"
-	// auditSourceRetention is the system actor of the anchors.
-	auditSourceRetention = "retention"
-)
-
 // auditCut is what one Prune deletes: every row up to last, 0 for none.
 type auditCut struct {
 	last uint64
@@ -129,7 +122,7 @@ func (s *Store) cutAuditRows(tx *gorm.DB, cut auditCut, now int64) (int, error) 
 		at = rows[i].link()
 	}
 	anchor := auditlog.Event{
-		At: now, TenantID: uint(DefaultTenantID), ActorKind: auditlog.ActorSystem, ActorName: auditSourceRetention,
+		At: now, TenantID: uint(DefaultTenantID), ActorKind: auditlog.ActorSystem, ActorName: AuditSourceRetention,
 		Action: auditlog.ActionTrim, ObjectKind: auditObjectEvent, ObjectID: strconv.FormatUint(at.ID, 10), Result: auditlog.ResultOK,
 	}
 	if broken != 0 {

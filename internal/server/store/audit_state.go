@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -21,8 +22,9 @@ import (
 //     changes is recorded by the store that made it.
 type auditState struct {
 	// storage keeps the events; nil is the main database.
-	storage auditlog.Storage
-	inner   bool
+	storage  auditlog.Storage
+	inner    bool
+	counters *auditCounters // shared with the stores bound from this one
 }
 
 // newAuditState is the state of a store opened with o.
@@ -30,7 +32,7 @@ func newAuditState(o OpenOptions) *auditState {
 	if !o.Audit {
 		return nil
 	}
-	return &auditState{storage: o.AuditStorage}
+	return &auditState{storage: o.AuditStorage, counters: &auditCounters{}}
 }
 
 func (a *auditState) enabled() bool { return a != nil }
@@ -40,7 +42,7 @@ func (a *auditState) bound() *auditState {
 	if a == nil {
 		return nil
 	}
-	return &auditState{storage: a.storage, inner: true}
+	return &auditState{storage: a.storage, inner: true, counters: a.counters}
 }
 
 // keepsAudit reports whether s's database keeps audit events. A Store built
@@ -63,9 +65,11 @@ func (s *Store) auditStorage() (auditlog.Storage, error) {
 var errAuditBound = errors.New("a store inside another one's transaction does not use the audit storage; the store that made it records the events")
 
 // transactionalAudit is what a storage that declares Transactional must also
-// be: one that writes on the business transaction's own handle.
+// be: one that writes on the business transaction's own handle. With a time in
+// retrySince it leaves out the events the same request has stored since then
+// (Audit.RetriedSince).
 type transactionalAudit interface {
-	appendAuditTx(ctx context.Context, tx *gorm.DB, events []auditlog.Event) error
+	appendAuditTx(ctx context.Context, tx *gorm.DB, events []auditlog.Event, retrySince time.Time) error
 }
 
 // validateAudit refuses audit options no store can honour.
