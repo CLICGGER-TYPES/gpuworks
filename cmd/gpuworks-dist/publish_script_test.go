@@ -154,6 +154,75 @@ esac
 	}
 }
 
+// The runner image pin check reaches Docker Hub through the configured proxy;
+// without one it keeps the caller's own environment. A failed check stops the
+// publish before any upload.
+func TestPublishScriptPinCheckProxy(t *testing.T) {
+	for _, tc := range []struct{ name, proxy, want string }{
+		{"no proxy configured", "", "https=http://operator.invalid:1 no=internal.invalid\n"},
+		{"proxy configured", "http://proxy.invalid:7890",
+			"https=http://proxy.invalid:7890 no=quay.io,.myhuaweicloud.com,goproxy.cn,sum.golang.google.cn,internal.invalid\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, bin := t.TempDir(), t.TempDir()
+			if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"publish_dist.sh", "dist_remotes.sh"} {
+				data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(repo, "scripts", name), string(data))
+			}
+			writeFile(t, filepath.Join(repo, "Makefile"), "dist-tool:\n\tcp \"$(DIST_TEST_WRAPPER)\" \"$(DIST_TOOL)\"\n")
+			writeExecutable(t, filepath.Join(bin, "go"), `#!/bin/sh
+case "$*" in
+  "run ./cmd/gpuworks database-migration") echo 230 ;;
+  "run ./cmd/gpuworks database-migrations") echo '{}' ;;
+  "run ./cmd/gpuworks-image-manifest "*" -pins-only")
+    echo "https=$HTTPS_PROXY no=$NO_PROXY" >"$DIST_TEST_CAPTURE.proxy"; exit 96 ;;
+  *) exit 97 ;;
+esac
+`)
+			wrapper, storage := filepath.Join(bin, "dist-helper"), filepath.Join(bin, "rclone")
+			writeExecutable(t, wrapper, "#!/bin/sh\nexec \"$DIST_TEST_EXECUTABLE\" -test.run '^TestPublishScriptProcess$' -- \"$@\"\n")
+			writeExecutable(t, storage, `#!/bin/sh
+case "$1 $2" in
+  "copy "*/releases/*) exit 3 ;;
+  "copyto "*/nightly/index.json) exit 4 ;;
+  *) echo "unexpected rclone command: $*" >&2; exit 97 ;;
+esac
+`)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			dist := buildDist(t, "2026-11-10T00:00:00Z", "gpuworks-abcdef01-linux-amd64.tar.gz")
+			cmd := exec.Command("sh", filepath.Join(repo, "scripts", "publish_dist.sh"), "nightly", dist)
+			cmd.Env = append(os.Environ(),
+				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "RCLONE="+storage,
+				"DIST_TEST_PROCESS=1", "DIST_TEST_PAST_ASSEMBLY=1", "DIST_TEST_EXECUTABLE="+executable,
+				"DIST_TEST_WRAPPER="+wrapper, "DIST_TEST_CAPTURE="+filepath.Join(repo, "capture"),
+				"HTTPS_PROXY=http://operator.invalid:1", "NO_PROXY=internal.invalid", "GPUWORKS_DIST_REGISTRY_PROXY="+tc.proxy,
+				"GPUWORKS_BUILD_COMMIT=abcdef0123456789", "GPUWORKS_BUILT_AT=2026-11-10T00:00:00Z",
+				"GPUWORKS_DIST_SIGNING_KEY=fixture", "GPUWORKS_DIST_SIGNING_KEY_ID=fixture",
+				"GPUWORKS_DIST_OSS_ACCESS_KEY_ID=fixture", "GPUWORKS_DIST_OSS_SECRET_ACCESS_KEY=fixture",
+				"GPUWORKS_DIST_OBS_ACCESS_KEY_ID=fixture", "GPUWORKS_DIST_OBS_SECRET_ACCESS_KEY=fixture",
+				"GPUWORKS_DIST_R2_ACCESS_KEY_ID=fixture", "GPUWORKS_DIST_R2_SECRET_ACCESS_KEY=fixture",
+				"GPUWORKS_DIST_R2_ENDPOINT=https://fixture.invalid", "TMPDIR="+t.TempDir())
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 96 || strings.Contains(string(out), "unexpected rclone") {
+				t.Fatalf("a failed pin check must stop the publish: %v\n%s", err, out)
+			}
+			if got := string(readTree(t, repo, "capture.proxy")); got != tc.want {
+				t.Fatalf("pin check environment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPublishScriptProcess(t *testing.T) {
 	if os.Getenv("DIST_TEST_PROCESS") != "1" {
 		return
@@ -189,6 +258,9 @@ func TestPublishScriptProcess(t *testing.T) {
 		body := fmt.Sprintf("%s\n%s\n%t\n", flags["-built-at"], digest, docsErr == nil)
 		if err := os.WriteFile(os.Getenv("DIST_TEST_CAPTURE"), []byte(body), 0o644); err != nil {
 			os.Exit(97)
+		}
+		if os.Getenv("DIST_TEST_PAST_ASSEMBLY") == "1" {
+			os.Exit(0)
 		}
 		os.Exit(91)
 	default:
