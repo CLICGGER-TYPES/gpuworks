@@ -242,7 +242,7 @@ func TestAMemberJoinsWhileAVoterIsDown(t *testing.T) {
 	formServedCluster(t, seed, second, third)
 
 	third.stop(t)
-	servedEventually(t, "seed ready with the third member down", 2*time.Minute, func() bool { return seed.ready() == http.StatusOK })
+	awaitSettled(t, seed, second)
 
 	replacement := newServedMember(t, "replacement", ports)
 	session, observed := replacement.joinObserved(t, seed)
