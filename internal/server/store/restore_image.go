@@ -134,6 +134,9 @@ func imageMigrationMarkers(ctx context.Context, source *sql.DB) ([]markerKey, er
 // numbering order records the higher ones only (GWKS-940). Markers this
 // executable does not know, or knows under another name, are refused.
 func validateRestoreImageMigrations(ctx context.Context, source *sql.DB) error {
+	if err := checkSourceAuditMarker(ctx, source, false); err != nil {
+		return err
+	}
 	applied, err := imageMigrationMarkers(ctx, source)
 	if err != nil {
 		return err

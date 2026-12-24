@@ -3,6 +3,10 @@ package datafloor
 import (
 	"errors"
 	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -100,5 +104,69 @@ func TestReleaseRefusedOnlyForDataItIsTooOldFor(t *testing.T) {
 func TestTheFloorFollowsTheStoresTenancyMarker(t *testing.T) {
 	if TenancyMarker != store.TenancyMarker {
 		t.Fatalf("TenancyMarker = %q, the store writes %q", TenancyMarker, store.TenancyMarker)
+	}
+}
+
+// Data that keeps audit events refuses a release below the floor whatever its
+// tenants, naming the first release that reads the audit marker; a release at
+// the floor or above it passes here and refuses the data itself when it
+// starts. A second tenant is named first, as before.
+func TestReleaseRefusedForDataWithAuditEvents(t *testing.T) {
+	audit := extapi.Marker{Name: "audit", Version: 1, WrittenBy: "v26.14.0"}
+	tenancy := func(v int) extapi.Marker { return extapi.Marker{Name: TenancyMarker, Version: v} }
+	for name, c := range map[string]struct {
+		markers []extapi.Marker
+		release Release
+		want    string
+	}{
+		"below the floor":         {[]extapi.Marker{audit, tenancy(1)}, Release{ID: "v26.11.4"}, "map[marker:audit needs:" + AuditReleaseNeeds + " release:v26.11.4 version:1]"},
+		"a local build":           {[]extapi.Marker{audit}, Release{ID: "dev"}, "map[marker:audit needs:" + AuditReleaseNeeds + " release:dev version:1]"},
+		"a second tenant too":     {[]extapi.Marker{audit, tenancy(2)}, Release{ID: "v26.11.4"}, "map[marker:tenancy needs:v26.12.0 release:v26.11.4 version:2]"},
+		"the floor":               {[]extapi.Marker{audit}, Release{ID: "v26.12.0"}, ""},
+		"newer":                   {[]extapi.Marker{audit}, Release{ID: "v27.1.0"}, ""},
+		"no audit events, tenant": {[]extapi.Marker{tenancy(1)}, Release{ID: "v26.11.4"}, ""},
+	} {
+		err := CheckRelease(c.markers, c.release)
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v, want no refusal", name, err)
+			}
+			continue
+		}
+		var refusal *messages.ProductError
+		if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorServerReleaseTooOldForData || fmt.Sprint(refusal.Params()) != c.want {
+			t.Errorf("%s: %v, want %s", name, err, c.want)
+		}
+	}
+}
+
+func TestTheFloorFollowsTheStoresAuditMarker(t *testing.T) {
+	if AuditMarker != store.AuditMarker {
+		t.Fatalf("AuditMarker = %q, the store writes %q", AuditMarker, store.AuditMarker)
+	}
+}
+
+// AuditReleaseNeeds was chosen before its line was cut. Once a later line is
+// registered without it, the release it names does not exist: set it to the
+// first line cut with the audit marker.
+func TestTheReleaseNamedForAuditEventsIsNotSkipped(t *testing.T) {
+	raw, err := os.ReadFile("../../../scripts/release-lines.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _ := strings.CutSuffix(AuditReleaseNeeds, ".0")
+	lines := strings.Fields(regexp.MustCompile(`(?m)^#.*$`).ReplaceAllString(string(raw), ""))
+	for _, registered := range lines {
+		core, ok := releaseCore(registered + ".0")
+		if !ok {
+			continue // building: next
+		}
+		needs, ok := releaseCore(AuditReleaseNeeds)
+		if !ok {
+			t.Fatalf("AuditReleaseNeeds = %q is not a release", AuditReleaseNeeds)
+		}
+		if slices.Compare(core[:], needs[:]) > 0 && !slices.Contains(lines, line) {
+			t.Errorf("%s is registered and %s is not: AuditReleaseNeeds names a release that does not exist", registered, line)
+		}
 	}
 }

@@ -48,7 +48,7 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 	}
 	var decision *SchedulingTx
 	err = s.schedulingWriteTransaction(ctx, func(tx *gorm.DB) error {
-		decision = &SchedulingTx{store: &Store{db: tx, readDB: tx, storeState: &storeState{secretbox: s.secretbox}}}
+		decision = &SchedulingTx{store: &Store{db: tx, readDB: tx, storeState: &storeState{audit: s.audit.bound(), secretbox: s.secretbox}}}
 		if err := s.rejectStaleSchedulingEpoch(tx, epoch); err != nil {
 			return err
 		}

@@ -186,11 +186,11 @@ func TestTheAccountStatesMarkerIsOneThisBuildReads(t *testing.T) {
 		t.Fatalf("compat reads %s at %d (listed %v), the store writes %d", AccountStatesMarker, got, ok, AccountStatesMarkerVersion)
 	}
 	stored := []extapi.Marker{{Name: AccountStatesMarker, Version: AccountStatesMarkerVersion, WrittenBy: "v26.12.1"}}
-	if err := compat.CheckStartup(stored); err != nil {
+	if err := compat.CheckStartup(stored, false); err != nil {
 		t.Fatalf("this build refuses its own account_states marker: %v", err)
 	}
 	newer := []extapi.Marker{{Name: AccountStatesMarker, Version: AccountStatesMarkerVersion + 1, WrittenBy: "v27.6.0"}}
-	if err := compat.CheckStartup(newer); extapi.CodeOf(err) != extapi.ErrorStateTooNew {
+	if err := compat.CheckStartup(newer, false); extapi.CodeOf(err) != extapi.ErrorStateTooNew {
 		t.Fatalf("account_states marker at the next version = %v, want %s", err, extapi.ErrorStateTooNew)
 	}
 	known := compat.CoreMarkers()

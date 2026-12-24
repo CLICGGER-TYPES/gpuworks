@@ -58,6 +58,9 @@ func InspectBackupSQLiteSchema(ctx context.Context, path string) (int, error) {
 	if err := checkBackupSQLiteIntegrity(ctx, tx); err != nil {
 		return 0, err
 	}
+	if err := checkSourceAuditMarker(ctx, tx, false); err != nil {
+		return 0, err
+	}
 	version, err := readBackupSQLiteMigrations(ctx, tx, coreMigrations(false))
 	if err != nil {
 		return version, err

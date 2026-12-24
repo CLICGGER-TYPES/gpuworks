@@ -128,7 +128,7 @@
 - `clustergeneration` / `clustermembers` / `restorehold` / `memberdata` / `materialsync`：控制面集群成员管理与数据布局。`clustergeneration` 对比集群代际并在被恢复取代时锁死业务（[ADR 0137](../adr/0137-membership-and-cluster-generation.md)）；`clustermembers` 经 enrollment 监听列出、移除或替换成员；`restorehold`（叶子包）记录恢复完成后的调度暂停标记；`memberdata`（[ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)）登记数据目录下每类文件的归属（复制物料、成员本地扇出、成员独占、可派生缓存）并提供带类型句柄；`materialsync`（[ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md)）计算成员间缺失与待清理的数据类文件清单。
 - `materials`：集群物料的复制、清单、证明、资格确认、持有方路由、读取补齐与清理，全部在 `dqlite` 标签后；成员的状态归 `Service`，`app` 经 `Host` 只接线一次。不导入 `store` 与 `app`（`make check-architecture` 守护）：值类型、错误与它声明的 `Repo` 接口在叶子包 `materialmodel`，`store` 的 `MaterialRepo()` 实现它。
 - `countlimit`：按租户统计资源数量限额的维度定义、非热路径计数与准入判定（[ADR 0102](../adr/0102-count-limits-and-resource-scope.md)）。
-- `datafloor`：多租户数据落盘后的最低 server 版本门槛校验（[ADR 0094](../adr/0094-tenant-as-ownership-scope.md) 决策 7.4），供 `gpuworks upgrade` 与控制台升级共用。
+- `datafloor`：多租户数据落盘、或数据库保留审计事件之后的最低 server 版本门槛校验（[ADR 0094](../adr/0094-tenant-as-ownership-scope.md) 决策 7.4、[ADR 0104](../adr/0104-audit-events.md) 决策 1），供 `gpuworks upgrade` 与控制台升级共用。
 - `dockerlimits`：按 Docker 语义解析旧部署 `docker_args` 中的 `--cpus`/`--cpu-quota`/`-m`/`--memory`，供升级迁移与模板导出校验（[ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)）。
 - `expose`（+`expose/cloudflared`）：经 Cloudflare 临时隧道或自有域名命名隧道把 server 暴露到公网；`expose/cloudflared` 以纯 Go 下载并解包 `cloudflared`。
 - `lifecycle` / `placewait`：`lifecycle` 持有休眠、唤醒与扩缩副本共用的串行锁与指定节点列表；`placewait` 在内存里记录等待其他部署出让加速卡的下一个副本，供 controller 写入、驻留仲裁读取。

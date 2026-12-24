@@ -82,7 +82,7 @@ func targetObjects(t *testing.T, st *Store) int {
 func TestRestoreDatabaseImageLoadsTheImageOnItsOwnSchema(t *testing.T) {
 	image := restoreImageFixture(t)
 	versions, err := ImageMigrationVersions(t.Context(), image)
-	if err != nil || len(versions) != len(migrations) || versions[len(versions)-1] != LatestMigration(false) {
+	if err != nil || len(versions) != len(plainMigrations) || versions[len(versions)-1] != LatestMigration(false) {
 		t.Fatalf("image markers = %d (last %v), %v", len(versions), versions[len(versions)-1:], err)
 	}
 	if extensions, err := ImageExtensionMigrationVersions(t.Context(), image); err != nil || extensions != nil {
@@ -96,7 +96,7 @@ func TestRestoreDatabaseImageLoadsTheImageOnItsOwnSchema(t *testing.T) {
 	if err := target.db.Raw("SELECT name FROM nodes ORDER BY id").Scan(&names).Error; err != nil || !reflect.DeepEqual(names, []string{"in-the-image"}) {
 		t.Fatalf("restored nodes = %v, %v", names, err)
 	}
-	if err := checkCurrentSchema(target.db); err != nil {
+	if err := checkCurrentSchema(target.db, false); err != nil {
 		t.Fatalf("a current image restores to a schema this executable opens: %v", err)
 	}
 	var triggers int
@@ -118,10 +118,10 @@ func TestRestoreDatabaseImageKeepsAnEarlierReleasesSchema(t *testing.T) {
 		t.Fatalf("an image one migration behind was refused: %v", err)
 	}
 	var markers int
-	if err := target.db.Raw("SELECT count(*) FROM schema_migrations").Scan(&markers).Error; err != nil || markers != len(migrations)-1 {
+	if err := target.db.Raw("SELECT count(*) FROM schema_migrations").Scan(&markers).Error; err != nil || markers != len(plainMigrations)-1 {
 		t.Fatalf("restored markers = %d, %v; no migration runs during a restore", markers, err)
 	}
-	if err := checkCurrentSchema(target.db); !errors.Is(err, ErrSchemaIncompatible) {
+	if err := checkCurrentSchema(target.db, false); !errors.Is(err, ErrSchemaIncompatible) {
 		t.Fatalf("the restored database is the earlier release's, not this one's: %v", err)
 	}
 }
@@ -131,7 +131,7 @@ func TestRestoreDatabaseImageKeepsAnEarlierReleasesSchema(t *testing.T) {
 // it is, and the cluster upgrade applies the missing migration afterwards.
 func TestRestoreDatabaseImageKeepsASchemaMissingAMigrationBelowItsHighest(t *testing.T) {
 	image := restoreImageFixture(t)
-	below := migrations[len(migrations)-2].Version
+	below := plainMigrations[len(plainMigrations)-2].Version
 	alterImage(t, image, fmt.Sprintf("DELETE FROM schema_migrations WHERE version = %d", below))
 	target := emptyRestoreTarget(t)
 	if err := target.RestoreDatabaseImage(t.Context(), image); err != nil {

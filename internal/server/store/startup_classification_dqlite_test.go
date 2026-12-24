@@ -334,7 +334,7 @@ func TestNativeStartupClassificationFailedSnapshotReadIsFatal(t *testing.T) {
 // unobserved; it is read again and found pending, not incompatible.
 func TestNativeStartupClassificationRetriesATransientPendingRead(t *testing.T) {
 	f := newClassificationFixture(t)
-	head := migrations[len(migrations)-1]
+	head := plainMigrations[len(plainMigrations)-1]
 	if err := f.st.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, head.Version).Error; err != nil {
 		t.Fatal(err)
 	}

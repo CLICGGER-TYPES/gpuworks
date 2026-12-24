@@ -3,7 +3,8 @@
 // downgrade is detected, never migrated). Persisted plugin state carries
 // version markers (extapi.Marker): the core's own, and one per package's
 // data. A core marker newer than this build knows refuses the start with
-// PLUGIN_STATE_TOO_NEW; a package's data marker newer than the installed
+// PLUGIN_STATE_TOO_NEW, and a database that keeps audit events refuses a
+// build that records none with AUDIT_REQUIRED; a package's data marker newer than the installed
 // build's storage.state_version, or a capability the build requires and
 // this server lacks, keeps that package from running. Check reports all of
 // it without changing anything, for `gpuworks plugin compat`.
@@ -35,20 +36,26 @@ import (
 // a tenant can be disabled, "mfa" at version 1 once an account can have a
 // second factor (store.MFAMarker, ADR 0143), and "metering" at version 1
 // once the metering facts exist (store.MeteringMarker, ADR 0103 decision
-// 7); a store test keeps each equal to what the store writes.
+// 7). A build that keeps audit events writes "audit" at version 1
+// (store.AuditMarker, ADR 0104 decision 1). A store test keeps each equal to what the store writes.
 var coreMarkers = knownCoreMarkers()
 
-// The versions of "tenancy", "account_states", "mfa" and "metering" this
-// build reads.
+// The versions of "tenancy", "account_states", "mfa", "metering" and "audit"
+// this build reads.
 const (
 	tenancyMarkerVersion       = 2
 	accountStatesMarkerVersion = 2
 	mfaMarkerVersion           = 1
 	meteringMarkerVersion      = 1
+	auditMarkerVersion         = 1
 )
 
+// auditMarker is the marker of a database that keeps audit events: a build
+// that records none may read it but not run on it.
+const auditMarker = "audit"
+
 func knownCoreMarkers() map[string]int {
-	out := map[string]int{"tenancy": tenancyMarkerVersion, "account_states": accountStatesMarkerVersion, "mfa": mfaMarkerVersion, "metering": meteringMarkerVersion}
+	out := map[string]int{"tenancy": tenancyMarkerVersion, "account_states": accountStatesMarkerVersion, "mfa": mfaMarkerVersion, "metering": meteringMarkerVersion, auditMarker: auditMarkerVersion}
 	// Every kind pushed state stores, the module-only ones among them.
 	for _, kind := range append(extapi.TableKinds(), extapi.ModuleTableKinds()...) {
 		out["pstate."+kind] = 1
@@ -61,10 +68,25 @@ func CoreMarkers() map[string]int { return maps.Clone(coreMarkers) }
 
 // CheckStartup refuses to start a server whose database holds a core
 // marker newer than this build reads (extapi.ErrorStateTooNew, naming the
-// server version to run instead). Package data markers are left to the
-// check before each package starts.
-func CheckStartup(stored []extapi.Marker) error {
-	return extapi.CheckMarkers(stored, CoreMarkers())
+// server version to run instead), or one that keeps audit events when
+// auditEnabled says this build records none (messages.ErrorAuditRequired).
+// Package data markers are left to the check before each package starts.
+func CheckStartup(stored []extapi.Marker, auditEnabled bool) error {
+	if err := extapi.CheckMarkers(stored, CoreMarkers()); err != nil {
+		return err
+	}
+	return checkAudit(stored, auditEnabled)
+}
+
+// checkAudit refuses the audit marker, at a version this build reads, when
+// the build records no audit events.
+func checkAudit(stored []extapi.Marker, auditEnabled bool) error {
+	for _, m := range stored {
+		if m.Name == auditMarker && m.Version >= 1 && m.Version <= auditMarkerVersion && !auditEnabled {
+			return messages.AuditRequired(m.Name, m.Version)
+		}
+	}
+	return nil
 }
 
 // Package is what Check needs of one installed package.
@@ -98,13 +120,17 @@ type Report struct {
 func (r Report) OK() bool { return len(r.Blocking) == 0 && len(r.Packages) == 0 }
 
 // Check compares the stored markers and the installed packages with this
-// build: core markers against core, each package's data marker against its
+// build: core markers against core and against whether the build records
+// audit events (auditEnabled), each package's data marker against its
 // storage.state_version, and each package's required capabilities against
 // offered.
-func Check(stored []extapi.Marker, core, offered map[string]int, pkgs []Package) Report {
+func Check(stored []extapi.Marker, core, offered map[string]int, pkgs []Package, auditEnabled bool) Report {
 	var r Report
 	for _, m := range extapi.TooNew(stored, core) {
 		r.Blocking = append(r.Blocking, finding(m.Name, extapi.CheckMarkers([]extapi.Marker{m}, core)))
+	}
+	if err := checkAudit(stored, auditEnabled); err != nil {
+		r.Blocking = append(r.Blocking, finding(auditMarker, err))
 	}
 	byName := map[string]extapi.Marker{}
 	for _, m := range stored {

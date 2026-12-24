@@ -107,6 +107,11 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
     const fallback = t("apiError.IMAGE_ARCHIVE_PREVIEW_FAILED", {});
     return t(`images:archivePreviewReason.${String(params.reason ?? "unreadable")}`, { defaultValue: fallback });
   }
+  if (error.code === "SERVER_RELEASE_TOO_OLD_FOR_DATA" && params.marker === "audit") {
+    // The code's own text speaks of tenants; marker says which record needs
+    // the newer release.
+    return t("settings:error.releaseTooOldForAudit", { ...params, defaultValue: error.fallback || error.code });
+  }
   if (error.code === "SETTING_REMOVED") {
     const target = params.setting === "default_model_source" ? "modelSource"
       : params.route === "/api/v1/pull/source-rules" ? "sourceRules"

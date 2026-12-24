@@ -39,7 +39,7 @@ func OpenMaintenance(ctx context.Context, path string, b *bus.Bus, o OpenOptions
 			o.Release()
 		}
 	}()
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := o.ValidateRuntime(); err != nil {
 		return nil, err
 	}
 	st, err = o.Backend.runtimeDatabase().openMaintenance(ctx, path, b, o)

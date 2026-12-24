@@ -83,6 +83,7 @@ type Store struct {
 // storeState is what the views of one Store share (Store.storeState).
 type storeState struct {
 	modelFiles modelFileGuard
+	audit      *auditState // nil: the store keeps no audit events (audit_state.go)
 	// extensions are the migration sets the store was opened with
 	// (ExtensionTables).
 	extensions []MigrationSet

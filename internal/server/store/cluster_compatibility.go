@@ -15,7 +15,7 @@ var ErrSchemaIncompatible = errors.New("database schema is not compatible with t
 // not the normal upgrade path. Markers rely on atomic schema migrations; this
 // does not diagnose arbitrary physical schema corruption.
 func (s *Store) CheckCurrentSchema(ctx context.Context) error {
-	return s.db.WithContext(ctx).Transaction(checkCurrentSchema)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return checkCurrentSchema(tx, s.keepsAudit()) })
 }
 
 // CheckClusterCompatibility checks the authoritative database in one read
@@ -26,7 +26,7 @@ func (s *Store) CheckClusterCompatibility(ctx context.Context, expected ClusterI
 		return ErrClusterIdentityConflict
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := checkCurrentSchema(tx); err != nil {
+		if err := checkCurrentSchema(tx, s.keepsAudit()); err != nil {
 			return err
 		}
 		actual, err := (&Store{db: tx, storeState: &storeState{}}).ClusterIdentity(ctx)
@@ -40,8 +40,11 @@ func (s *Store) CheckClusterCompatibility(ctx context.Context, expected ClusterI
 	})
 }
 
-func checkCurrentSchema(db *gorm.DB) error {
-	known := coreMigrations(false)
+func checkCurrentSchema(db *gorm.DB, audit bool) error {
+	if err := checkAuditMarker(db, audit); err != nil {
+		return err
+	}
+	known := coreMigrations(audit)
 	var applied []SchemaMigration
 	// One extra row suffices to reject newer/unknown schemas without loading an
 	// unbounded marker table. No AutoMigrate or write callback is used here.

@@ -83,9 +83,9 @@ func (s *Store) InitializeSchema(ctx context.Context) error {
 		db = s.schedulingDB
 	}
 	// Store holds mutexes, so schema setup uses its own value instead of copying s.
-	initializing := &Store{db: db.WithContext(ctx), schedulingDB: s.schedulingDB, Bus: s.Bus, storeState: &storeState{}}
+	initializing := &Store{db: db.WithContext(ctx), schedulingDB: s.schedulingDB, Bus: s.Bus, storeState: &storeState{audit: s.audit.bound()}}
 	initializing.readDB = initializing.db
-	if err := checkKnownSchema(initializing.db); err != nil {
+	if err := checkKnownSchema(initializing.db, s.keepsAudit()); err != nil {
 		return err
 	}
 	if err := initializing.migrate(); err != nil {
@@ -96,7 +96,10 @@ func (s *Store) InitializeSchema(ctx context.Context) error {
 
 // Reject newer databases before migrations or defaults can mutate them. An
 // older executable is not a rollback procedure for a newer schema.
-func checkKnownSchema(db *gorm.DB) error {
+func checkKnownSchema(db *gorm.DB, audit bool) error {
+	if err := checkAuditMarker(db, audit); err != nil {
+		return err
+	}
 	var exists int
 	if err := db.Raw("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'schema_migrations'").Row().Scan(&exists); err != nil {
 		return err
@@ -115,7 +118,7 @@ func checkKnownSchema(db *gorm.DB) error {
 	if err := db.Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Row().Scan(&current); err != nil {
 		return err
 	}
-	if supported := LatestMigration(false); current > supported {
+	if supported := LatestMigration(audit); current > supported {
 		return fmt.Errorf("database schema %d is newer than supported version %d; use a compatible server or explicit backup recovery", current, supported)
 	}
 	return nil

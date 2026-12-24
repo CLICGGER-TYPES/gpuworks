@@ -188,12 +188,13 @@ server 和 agent 目前没有强制的最低发行版本检查，**能连接不�
 | `account_states`（v2） | 租户支持停用之后（迁移 318） | 只认识 v1 的版本以 `PLUGIN_STATE_TOO_NEW` 拒启，防止停用租户的账号照常登录与发起新任务 | 每个库都会写入，不论是否停用过租户 |
 | `mfa`（v1） | 账号支持两步验证之后（迁移 319，[ADR 0143](../adr/0143-multi-factor-sign-in.md)） | 不认识它的版本以 `PLUGIN_STATE_TOO_NEW` 拒启；早于 v26.12.0 不读标记，已绑定 MFA 的账号可仅凭密码登录 | 每个库都会写入，不论是否有账号绑定，且永不删除 |
 | `metering`（v1） | 记录计量事实之后（[ADR 0103](../adr/0103-metering-facts.md) 决策 7） | v26.12.0 及以后不认识它的版本以 `PLUGIN_STATE_TOO_NEW` 拒启；早于 v26.12.0 不读标记，会往已关闭的计量小时里加 token | 每个库都会写入，且永不删除 |
+| `audit`（v1） | 含启用审计的编译模块的构建打开过这个库之后（迁移 340，[ADR 0104](../adr/0104-audit-events.md) 决策 1） | 认识它但不记录审计事件的构建以 `AUDIT_REQUIRED`（参数 `marker`、`stored_version`）拒启；v26.12.0 及以后不认识它的版本以 `PLUGIN_STATE_TOO_NEW` 拒启；早于 v26.12.0 的版本不论有几个租户，都在停服前以 `SERVER_RELEASE_TOO_OLD_FOR_DATA` 拒绝 | 防止有写入不被记录；没有这种模块的构建不写入，写入后永不删除 |
 {.full-width}
 
 排查与辅助库兼容规则：
 
 - **定位拒绝原因**：被拒的版本会在 server 日志记录 `msg="server exited"` 及错误码与参数（`code=PLUGIN_STATE_TOO_NEW params.marker=tenancy params.needs=<要运行的版本>`）。v26.12.0 及更早版本该行仅含英文文本，可对该版本运行只读的 `gpuworks plugin compat` 查看完整标记与参数（见 [CLI 参考](../reference/cli.md)）。
-- **离线维护命令同样校验**：`gpuworks migrate`、`reset-password`、`plugin` 子命令及诊断信息收集打开数据库时，与 server 启动执行相同的核心版本标记校验，遇不认识的标记返回 `PLUGIN_STATE_TOO_NEW` 且不做任何修改（只读的 `gpuworks plugin compat` 除外）。
+- **离线维护命令同样校验**：`gpuworks migrate`、`reset-password`、`plugin` 子命令及诊断信息收集打开数据库时，与 server 启动执行相同的核心版本标记校验，遇不认识的标记返回 `PLUGIN_STATE_TOO_NEW`、库里保留审计事件而本构建不记录时返回 `AUDIT_REQUIRED`，且不做任何修改（只读的 `gpuworks plugin compat` 除外）。
 - **观测库 `ux.db` 与统计库 `stats.db`**：两者不在升级备份中，旧版不兼容时需按[回滚](#回滚)单独处理。
   - 两者各记录写入时主库的 `tenancy` 版本：若主库恢复到该版本之前的快照，server 以 `DATA_FILE_AHEAD_OF_DATABASE`（参数 `file`、`version`、`database_version`）拒启，避免旧库将其他租户用过的 ID 再次分配给新对象。
   - 恢复到建第二个租户之后的快照时，两边版本一致可照常启动；server 每次启动会在记录请求或分配 ID 前，自动将主库的部署、API key 与账号下一个 ID 抬升到两库记录的最大值之上，无需人工介入。

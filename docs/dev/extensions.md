@@ -59,6 +59,7 @@ func main() {
 ```go
 type Module interface{ Name() string }                     // [a-z][a-z0-9_]{1,31}
 type Migrator interface{ Migrations() store.MigrationSet } // optional
+type AuditStoreUser interface{ UsesAuditStore() }          // optional
 type Initializer interface{ Init(ctx context.Context, h *app.Host) error }
 type Service interface {
 	Run(ctx context.Context) error
@@ -70,6 +71,8 @@ type LeaderHandover interface {
 ```
 
 模块名是它唯一的标识：`server.yaml` 里 `extensions.<名>` 一节、迁移命名空间、日志的 `module` 标签都用它。名字非法、重复，或迁移集的命名空间不是模块名，server 在打开数据库之前就拒绝启动。
+
+实现 `AuditStoreUser` 的模块使整个构建保留审计事件（[ADR 0104](../adr/0104-audit-events.md)）：`app.AuditEnabled` 为真时，打开数据库会应用可选的核心迁移 `audit_events` 并写核心标记 `audit`。此后没有这种模块的构建以 `AUDIT_REQUIRED` 拒绝这个库。副本库还不支持，这样的构建会拒绝打开它。今天只有表与标记，还没有写入审计事件的代码。
 
 `Init` 在 `app.New` 里、API 依赖构建完之后、路由构建之前按模块顺序执行，只执行一次。模块只能经 `Host` 接触 server：
 

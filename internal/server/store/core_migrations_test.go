@@ -19,6 +19,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
+// plainMigrations is the list of a build that keeps no audit events: what Open
+// applies.
+var plainMigrations = coreMigrations(false)
+
 // optionalStepFixture is a list whose middle step only a build that keeps
 // audit events has. ran counts how often each step was applied.
 func optionalStepFixture(ran map[string]int) []migration {
@@ -156,7 +160,7 @@ func TestInspectBackupSQLiteSchemaAcceptsAGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	below := migrations[len(migrations)-2].Version
+	below := plainMigrations[len(plainMigrations)-2].Version
 	if err := s.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, below).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -174,16 +178,13 @@ func TestInspectBackupSQLiteSchemaAcceptsAGap(t *testing.T) {
 var literalAuditCallers = []string{
 	"internal/server/cli/main.go: Run",
 	"internal/server/store/backup_sqlite_schema.go: InspectBackupSQLiteSchema",
-	"internal/server/store/cluster_compatibility.go: checkCurrentSchema",
 	"internal/server/store/cluster_upgrade.go: ClusterUpgradeFor",
 	"internal/server/store/cluster_upgrade.go: clusterUpgrader",
 	"internal/server/store/cluster_upgrade.go: pendingSchemaMigrations",
 	"internal/server/store/import_sqlite_schema.go: validateSQLiteImportMigrations",
 	"internal/server/store/legacy_expanded_compatibility.go: checkLegacyExpandedSchema",
+	"internal/server/store/legacy_expanded_compatibility.go: classifyJoinedSchemaClass",
 	"internal/server/store/migration_markers.go: SchemaInventoryOf",
-	"internal/server/store/migration_snapshot.go: migrateInMemory",
-	"internal/server/store/migrations.go: migrate",
-	"internal/server/store/replicated.go: checkKnownSchema",
 	"internal/server/store/restore_image.go: validateRestoreImageMigrations",
 	"internal/server/store/runtime_conversion_dqlite.go: InspectRuntimeSQLite",
 	"internal/server/store/runtime_conversion_dqlite.go: sqliteMissingMigrations",

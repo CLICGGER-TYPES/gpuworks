@@ -59,6 +59,7 @@ Official builds pass the zero value. The edition scoping of `Edition` and `Distr
 ```go
 type Module interface{ Name() string }                     // [a-z][a-z0-9_]{1,31}
 type Migrator interface{ Migrations() store.MigrationSet } // optional
+type AuditStoreUser interface{ UsesAuditStore() }          // optional
 type Initializer interface{ Init(ctx context.Context, h *app.Host) error }
 type Service interface {
 	Run(ctx context.Context) error
@@ -70,6 +71,8 @@ type LeaderHandover interface {
 ```
 
 A module's name is its only identity: its `extensions.<name>` section in `server.yaml`, its migration namespace and the `module` label on its log records all use it. An invalid or repeated name, or a migration set whose namespace is not the module's name, stops the server before the database is opened.
+
+A module that implements `AuditStoreUser` makes the whole build keep audit events ([ADR 0104](../adr/0104-audit-events.md)): when `app.AuditEnabled` is true, opening the database applies the optional core migration `audit_events` and writes the core marker `audit`. From then on a build without such a module refuses that database with `AUDIT_REQUIRED`. The replicated database does not support this yet, and such a build refuses to open it. Today there are only the table and the marker; no code records an audit event yet.
 
 `Init` runs once, in `app.New`, in module order, after the API dependencies are built and before the router. A module reaches the server only through the `Host`:
 
@@ -687,7 +690,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: b76a8e8851205efc202b60cc91feba41f2719c3a1457927d50ea88ed10913890 ## How a build composes -->
 
-<!-- translation-source-sha256: 640ff0959110bf3710459bdba7b170a18b7fe8a9444cb884fd2aeec2019bfaea ## Modules and the Host -->
+<!-- translation-source-sha256: 3fbc777d671cbc03534db418ac23ed721f86f93b0f996a2a7e7d14ce2f13536b ## Modules and the Host -->
 
 <!-- translation-source-sha256: 598d355ba73821c3b48200914588ce531a0a25ae88ec9e137f0d6290f900901a ## Identity connectors -->
 

@@ -126,7 +126,7 @@ For complete definitions of domain terms such as nodes, deployments, and PD disa
 - `clustergeneration` / `clustermembers` / `restorehold` / `memberdata` / `materialsync`: Control-plane cluster membership and data layout. `clustergeneration` compares cluster generations and latches business refusal when superseded by a restore ([ADR 0137](../adr/0137-membership-and-cluster-generation.md)); `clustermembers` lists, removes, and replaces members over the enrollment listener; `restorehold` (leaf) records the post-restore scheduling hold marker; `memberdata` ([ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)) registers every data-directory path by kind (replicated material, member-local fan-out, member-local by design, derivable cache) and provides typed handles; `materialsync` ([ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md)) computes missing and obsolete data-class files across cluster members.
 - `materials`: Replication, manifests, proof, eligibility, holder routes, completion on read and cleanup of cluster material, all behind the `dqlite` tag. A member's state belongs to `Service`, which `app` wires once through `Host`. It imports neither `store` nor `app` (guarded by `make check-architecture`): the value types, the errors and the `Repo` interface it declares are in the leaf package `materialmodel`, and `store`'s `MaterialRepo()` implements that interface.
 - `countlimit`: Per-tenant resource count limit dimension definitions, off-hot-path counters, and admission checks ([ADR 0102](../adr/0102-count-limits-and-resource-scope.md)).
-- `datafloor`: Minimum server release floor enforced on upgrade once multi-tenant data exists ([ADR 0094](../adr/0094-tenant-as-ownership-scope.md) decision 7.4), shared by `gpuworks upgrade` and console upgrades.
+- `datafloor`: Minimum server release floor enforced on upgrade once multi-tenant data exists or the database keeps audit events ([ADR 0094](../adr/0094-tenant-as-ownership-scope.md) decision 7.4, [ADR 0104](../adr/0104-audit-events.md) decision 1), shared by `gpuworks upgrade` and console upgrades.
 - `dockerlimits`: Parses `--cpus`/`--cpu-quota`/`-m`/`--memory` from legacy `docker_args` with Docker semantics, for upgrade migration and template export checks ([ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)).
 - `expose` (+`expose/cloudflared`): Publishes the server on a public address via Cloudflare quick or named tunnels; `expose/cloudflared` downloads and unpacks `cloudflared` in pure Go.
 - `lifecycle` / `placewait`: `lifecycle` holds the serialization lock and target-node lists shared by sleep, wake, and replica orders; `placewait` tracks in memory the deployments whose next replica waits for other deployments to yield cards, written by the controller and read by the residency arbiter.
@@ -259,7 +259,7 @@ React + Vite; build artifacts are output to `internal/server/webui/dist` and emb
 
 <!-- translation-source-sha256: 588f105fae27aee99bc97d2ac52f14f46b799973a21cad8eb22dd0a76d9b9965 # Code Map -->
 
-<!-- translation-source-sha256: 91d5d90856b269d478dd65ea67b175936978b02d167cc747053e1d6a6c1f592e ## Server Side (`internal/server/`) -->
+<!-- translation-source-sha256: 6d359707aebb5b97ef9eea54fe74900b27472e58cbcad008a089298df94d6e65 ## Server Side (`internal/server/`) -->
 
 <!-- translation-source-sha256: e2dd63c55d526631ffcd1383481e1bd92717e12bac2d8806c2605d95e51ffcc2 ## Agent Side (`internal/agent/`) -->
 

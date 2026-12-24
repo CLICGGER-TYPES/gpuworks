@@ -1,7 +1,8 @@
 // Package datafloor answers which server releases may run on the data a
 // server holds: once the data has had a second tenant, none older than the
 // first release that refuses a core version marker it does not read (ADR
-// 0094 decision 7.4). Every way this repository switches the server binary
+// 0094 decision 7.4), and the same once the data keeps audit events (ADR 0104
+// decision 1). Every way this repository switches the server binary
 // asks it: `gpuworks upgrade` (--force included), the console's upgrade and
 // the console's list of releases. It reads nothing itself; callers pass the
 // stored markers.
@@ -32,6 +33,17 @@ const TenancyMarker = "tenancy"
 // switch to a release below ReleaseFloor is refused: version 2, written
 // when the first tenant beside the default one is created.
 const TenancyReleaseFloorVersion = 2
+
+// AuditMarker is the core marker of a database that keeps audit events, the
+// store's store.AuditMarker (a test keeps the two equal). From version 1 on a
+// release below ReleaseFloor is refused: it reads no marker, and its writes
+// would be missing from the record (ADR 0104 decision 1).
+const AuditMarker = "audit"
+
+// AuditReleaseNeeds is the first release that reads AuditMarker, the one to
+// choose instead of a refused one. The releases between ReleaseFloor and it
+// refuse such data themselves when they start.
+const AuditReleaseNeeds = "v26.14.0"
 
 // ReleaseFloorBuiltAt is when the commit ReleaseFloor was tagged from was
 // made (UTC). A nightly build is named by its commit, not a version, so it
@@ -96,7 +108,7 @@ func releaseCore(release string) ([3]int, bool) {
 
 // CheckRelease refuses switching the server to r when the stored markers
 // need a newer release: SERVER_RELEASE_TOO_OLD_FOR_DATA naming the release,
-// ReleaseFloor and the marker.
+// the one needed and the marker.
 func CheckRelease(stored []extapi.Marker, r Release) error {
 	if !BelowReleaseFloor(r) {
 		return nil
@@ -106,6 +118,13 @@ func CheckRelease(stored []extapi.Marker, r Release) error {
 			return messages.NewProductError(messages.ErrorServerReleaseTooOldForData,
 				fmt.Sprintf("this server's data has had more than one tenant (tenancy marker version %d); %s would serve their accounts as one: switch to %s or newer, or restore the snapshot taken before the upgrade", m.Version, r.ID, ReleaseFloor),
 				map[string]any{"release": r.ID, "needs": ReleaseFloor, "marker": m.Name, "version": m.Version})
+		}
+	}
+	for _, m := range stored {
+		if m.Name == AuditMarker && m.Version >= 1 {
+			return messages.NewProductError(messages.ErrorServerReleaseTooOldForData,
+				fmt.Sprintf("this server's data keeps audit events (audit marker version %d); %s would write without recording them: switch to %s or newer, or restore the snapshot taken before the upgrade", m.Version, r.ID, AuditReleaseNeeds),
+				map[string]any{"release": r.ID, "needs": AuditReleaseNeeds, "marker": m.Name, "version": m.Version})
 		}
 	}
 	return nil

@@ -122,6 +122,9 @@ func inspectSQLiteSource(ctx context.Context, db *sql.DB, markers func(context.C
 }
 
 func validateSQLiteImportMigrations(ctx context.Context, db *sql.DB) error {
+	if err := checkSourceAuditMarker(ctx, db, false); err != nil {
+		return err
+	}
 	rows, err := db.QueryContext(ctx, "SELECT version FROM schema_migrations")
 	if err != nil {
 		return fmt.Errorf("SQLite import requires current schema_migrations: %w", err)

@@ -35,8 +35,8 @@ func newUpgradeFixture(t *testing.T) upgradeFixture {
 		}
 	}
 	fail := false
-	head := migrations[len(migrations)-1].Version
-	list := append(append([]migration{}, migrations...),
+	head := plainMigrations[len(plainMigrations)-1].Version
+	list := append(append([]migration{}, plainMigrations...),
 		migration{Version: head + 1, Name: "upgrade_fixture_one", Apply: func(tx *gorm.DB) error {
 			return tx.Exec(`CREATE TABLE upgrade_fixture_one (id INTEGER PRIMARY KEY)`).Error
 		}},
@@ -79,10 +79,10 @@ func TestPendingMigrationsRequireAPrefix(t *testing.T) {
 	if pending, err := pendingMigrationsOf(f.st.db, f.next.list); err != nil || pending != 2 {
 		t.Fatalf("newer executable: pending = %d, %v; want 2", pending, err)
 	}
-	if _, err := pendingMigrationsOf(f.st.db, migrations[:len(migrations)-1]); !errors.Is(err, ErrSchemaIncompatible) {
+	if _, err := pendingMigrationsOf(f.st.db, plainMigrations[:len(plainMigrations)-1]); !errors.Is(err, ErrSchemaIncompatible) {
 		t.Fatalf("older executable: %v; want ErrSchemaIncompatible", err)
 	}
-	renamed := append([]migration{}, migrations...)
+	renamed := append([]migration{}, plainMigrations...)
 	renamed[len(renamed)-1].Name = "another_branch"
 	if _, err := pendingMigrationsOf(f.st.db, renamed); !errors.Is(err, ErrSchemaIncompatible) {
 		t.Fatalf("diverged executable: %v; want ErrSchemaIncompatible", err)
@@ -124,7 +124,7 @@ func TestUpgradeWindowAppliesMigrationsOnceAndReopens(t *testing.T) {
 	ctx := context.Background()
 	f := newUpgradeFixture(t)
 	f.reportAll(t)
-	applied := len(migrations)
+	applied := len(plainMigrations)
 
 	status, err := f.next.begin(ctx)
 	if err != nil || status.Phase.Phase != MaintenanceUpgrading || status.Base != applied {
@@ -246,7 +246,7 @@ func TestJoinedSchemaBehindTheExecutableWaits(t *testing.T) {
 	if class, err := classifyJoinedSchemaClass(ctx, st.db, expected); err != nil || class != joinedSchemaCurrent {
 		t.Fatalf("current schema: class %d, %v", class, err)
 	}
-	head := migrations[len(migrations)-1]
+	head := plainMigrations[len(plainMigrations)-1]
 	if err := st.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, head.Version).Error; err != nil {
 		t.Fatal(err)
 	}

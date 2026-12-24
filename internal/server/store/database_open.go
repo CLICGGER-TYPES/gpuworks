@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"gpuworks.ai/gpuworks/internal/securefile"
+	"gpuworks.ai/gpuworks/internal/server/auditlog"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/sqliteutil"
 )
@@ -35,6 +36,13 @@ type OpenOptions struct {
 	// OpenExpandedRuntimeWith) run on; the zero value is SQLite. Open and
 	// OpenWith are SQLite whatever it says.
 	Backend RuntimeBackend
+	// Audit makes the store keep audit events (ADR 0104): its database gets
+	// the audit table and marker, and from then on opens only with Audit.
+	// SQLite only: the runtime opens refuse it on a replicated Backend.
+	Audit bool
+	// AuditStorage keeps the audit events instead of the main database; nil
+	// is the main database. It needs Audit.
+	AuditStorage auditlog.Storage
 	// Release runs once a Store that OpenMaintenance (or a maintenance read)
 	// returned has closed, or when the open fails: the command line hangs the
 	// data directory's server.lock on it, so the lock outlives the database.
@@ -45,7 +53,7 @@ type OpenOptions struct {
 // OpenWith is Open with extension schemas.
 func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) {
 	defer func() { err = sqliteutil.WrapOpenError(dsn, err) }()
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := errors.Join(validateMigrationSets(o.Extensions), o.validateAudit()); err != nil {
 		return nil, err
 	}
 	if err := refuseBesideReplica(dsn); err != nil {
@@ -53,7 +61,7 @@ func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) 
 	}
 	policies := o.Policies
 	inMemory := isInMemoryDSN(dsn)
-	s := &Store{Bus: b, storeState: &storeState{}}
+	s := &Store{Bus: b, storeState: &storeState{audit: newAuditState(o)}}
 	defer func() {
 		if result == nil {
 			err = errors.Join(err, s.Close())
@@ -89,6 +97,9 @@ func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) 
 	// The observability stores (tsdb, logstore) already run this way.
 	gdb.Exec("PRAGMA synchronous=NORMAL;")
 	gdb.Exec("PRAGMA busy_timeout=5000;")
+	if err := checkAuditMarker(gdb, o.Audit); err != nil {
+		return nil, err
+	}
 
 	if !inMemory {
 		// Opened with mode=ro (belt) and query_only (braces, see readOnlyDSN)

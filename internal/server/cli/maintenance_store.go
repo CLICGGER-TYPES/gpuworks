@@ -46,7 +46,7 @@ func (o Options) openMaintenanceStore(dbPath string, policy securefile.Policy, l
 	if err != nil {
 		return nil, err
 	}
-	if err := checkMaintenanceMarkers(st); err != nil {
+	if err := o.checkMaintenanceMarkers(st); err != nil {
 		return nil, errors.Join(err, st.Close())
 	}
 	return st, nil
@@ -85,14 +85,14 @@ func (o Options) releaseGuard(_ context.Context, dataDir, release, builtAt strin
 	return datafloor.CheckRelease(markers, target)
 }
 
-// checkMaintenanceMarkers refuses st when it holds a core marker newer than
-// this build reads, as serve's start does.
-func checkMaintenanceMarkers(st *store.Store) error {
+// checkMaintenanceMarkers refuses st when it holds a core marker this build
+// may not run on, as serve's start does.
+func (o Options) checkMaintenanceMarkers(st *store.Store) error {
 	markers, err := st.PluginMarkers()
 	if err != nil {
 		return fmt.Errorf("read plugin state markers: %w", err)
 	}
-	return compat.CheckStartup(markers)
+	return compat.CheckStartup(markers, app.AuditEnabled(o.Extensions))
 }
 
 func (o Options) maintenanceOptions(policy securefile.Policy) store.OpenOptions {
@@ -100,6 +100,7 @@ func (o Options) maintenanceOptions(policy securefile.Policy) store.OpenOptions 
 		Policies:   []securefile.Policy{policy},
 		Extensions: app.MigrationSets(o.Extensions),
 		Backend:    o.servingBackend(),
+		Audit:      app.AuditEnabled(o.Extensions),
 	}
 }
 

@@ -292,7 +292,7 @@
     }
   },
   "common": { "save": "保存", "saved": "已保存", "delete": "删除", "add": "添加", "edit": "编辑", "cancel": "取消" },
-  "error": { "save": "保存失败：{{detail}}", "update": "更新失败：{{detail}}", "import": "导入失败：{{detail}}", "delete": "删除失败：{{detail}}", "add": "添加失败：{{detail}}" },
+  "error": { "save": "保存失败：{{detail}}", "update": "更新失败：{{detail}}", "import": "导入失败：{{detail}}", "delete": "删除失败：{{detail}}", "add": "添加失败：{{detail}}", "releaseTooOldForAudit": "{{release}} 早于此服务端数据所需的版本：数据中保留审计事件，而该版本不会记录。请选择 {{needs}} 或更新的版本。" },
   "pull": {
     "loadFailed": "加载失败：{{detail}}",
     "invalidField": "“{{field}}”设置无效：{{detail}}",

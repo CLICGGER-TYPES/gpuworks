@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/extpkg/layout"
@@ -12,23 +13,23 @@ import (
 )
 
 func TestCheckStartupRefusesUnknownAndNewerCoreMarkers(t *testing.T) {
-	if err := CheckStartup(nil); err != nil {
+	if err := CheckStartup(nil, false); err != nil {
 		t.Fatalf("no markers = %v", err)
 	}
 	// Package data markers never stop the core.
-	if err := CheckStartup([]extapi.Marker{{Name: extapi.PluginDataMarker("acme_x"), Version: 9, WrittenBy: "v29.0.0"}}); err != nil {
+	if err := CheckStartup([]extapi.Marker{{Name: extapi.PluginDataMarker("acme_x"), Version: 9, WrittenBy: "v29.0.0"}}, false); err != nil {
 		t.Fatalf("package marker stopped the core: %v", err)
 	}
 	// Pushed state at the version this build writes starts; a newer version
 	// of it, or a core marker this build does not know, is newer than it.
-	if err := CheckStartup([]extapi.Marker{{Name: "pstate.node_holds", Version: 1, WrittenBy: "v27.2.0"}}); err != nil {
+	if err := CheckStartup([]extapi.Marker{{Name: "pstate.node_holds", Version: 1, WrittenBy: "v27.2.0"}}, false); err != nil {
 		t.Fatalf("pushed state this build writes = %v", err)
 	}
 	err := CheckStartup([]extapi.Marker{
 		{Name: "pstate.node_holds", Version: 1, WrittenBy: "v27.2.0"},
 		{Name: "pstate.availability", Version: 2, WrittenBy: "v27.4.1"},
 		{Name: "pstate.quota_limits", Version: 1, WrittenBy: "v27.3.0"},
-	})
+	}, false)
 	if extapi.CodeOf(err) != extapi.ErrorStateTooNew {
 		t.Fatalf("unknown core marker = %v", err)
 	}
@@ -50,7 +51,7 @@ func TestCheckReportsEveryFinding(t *testing.T) {
 		{ID: "acme_b", Version: "1.0.0", Manifest: &extapi.Manifest{Storage: &extapi.StorageDecl{StateVersion: 1}, Requires: map[string]int{"table.availability": 1, "node.app": 1}, MinCoreHint: "v27.3"}},
 		{ID: "acme_c", Version: "2.0.0", ManifestErr: &extapi.Error{Code: extapi.ErrorManifestTooNew, Params: map[string]any{"min_core_hint": "v29.1"}, Message: "too new"}},
 	}
-	r := Check(stored, map[string]int{"pstate.availability": 1}, map[string]int{"table.availability": 1}, pkgs)
+	r := Check(stored, map[string]int{"pstate.availability": 1}, map[string]int{"table.availability": 1}, pkgs, false)
 	if r.OK() || len(r.Blocking) != 1 || r.Blocking[0].Subject != "pstate.availability" || r.Blocking[0].Code != extapi.ErrorStateTooNew {
 		t.Fatalf("blocking = %+v", r.Blocking)
 	}
@@ -68,7 +69,7 @@ func TestCheckReportsEveryFinding(t *testing.T) {
 	if r.Packages[1].Params["capability"] != "node.app" || r.Packages[1].Params["id"] != "acme_b" {
 		t.Fatalf("incompatible params = %v", r.Packages[1].Params)
 	}
-	if ok := Check(nil, nil, nil, nil); !ok.OK() {
+	if ok := Check(nil, nil, nil, nil, false); !ok.OK() {
 		t.Fatal("an empty data directory is not compatible")
 	}
 }
@@ -104,5 +105,43 @@ func TestInstalledReadsCurrentManifests(t *testing.T) {
 	}
 	if !os.IsNotExist(pkgs[2].ManifestErr) {
 		t.Fatalf("acme_c = %+v", pkgs[2])
+	}
+}
+
+// A database that keeps audit events starts only with a build that records
+// them; one written in a newer encoding is too new for either build.
+func TestTheAuditMarkerNeedsABuildThatRecordsAuditEvents(t *testing.T) {
+	at := func(version int) []extapi.Marker {
+		return []extapi.Marker{{Name: "audit", Version: version, WrittenBy: "v27.4.0"}}
+	}
+	for _, c := range []struct {
+		version int
+		enabled bool
+		want    string
+	}{
+		{1, true, ""}, {1, false, "AUDIT_REQUIRED"},
+		{2, true, "PLUGIN_STATE_TOO_NEW"}, {2, false, "PLUGIN_STATE_TOO_NEW"},
+	} {
+		got := ""
+		if err := CheckStartup(at(c.version), c.enabled); err != nil {
+			got = finding("", err).Code
+		}
+		if got != c.want {
+			t.Errorf("CheckStartup of audit %d, audit events %v = %q, want %q", c.version, c.enabled, got, c.want)
+		}
+		var found []string
+		for _, f := range Check(at(c.version), CoreMarkers(), nil, nil, c.enabled).Blocking {
+			found = append(found, f.Subject+" "+f.Code)
+		}
+		want := []string{"audit " + c.want}
+		if c.want == "" {
+			want = nil
+		}
+		if !slices.Equal(found, want) {
+			t.Errorf("Check of audit %d, audit events %v = %v, want %v", c.version, c.enabled, found, want)
+		}
+	}
+	if err := CheckStartup(nil, true); err != nil {
+		t.Errorf("a database without the marker, audit events on = %v", err)
 	}
 }

@@ -60,7 +60,7 @@ func (s *Store) migrateInMemory() error {
 	if !empty {
 		return s.migrate()
 	}
-	stmts, err := migratedSchemas.statements(false)
+	stmts, err := migratedSchemas.statements(s.keepsAudit())
 	if err != nil {
 		return err
 	}

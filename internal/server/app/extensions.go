@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"regexp"
+	"slices"
 
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -42,6 +43,12 @@ type Module interface {
 type Migrator interface {
 	Migrations() store.MigrationSet
 }
+
+// AuditStoreUser is optional on a Module: a build with one keeps audit events
+// (ADR 0104) in the main database. The build that keeps them once must keep
+// them from then on: one without such a module refuses the database
+// (AUDIT_REQUIRED). The replicated database does not keep them yet.
+type AuditStoreUser interface{ UsesAuditStore() }
 
 // Initializer is optional on a Module: Init registers what the module adds
 // through the Host. It runs once per New, in module order, before the API
@@ -161,6 +168,15 @@ func MigrationSets(ext Extensions) []store.MigrationSet {
 		}
 	}
 	return out
+}
+
+// AuditEnabled reports whether this build keeps audit events: whether a module
+// is an AuditStoreUser.
+func AuditEnabled(ext Extensions) bool {
+	return slices.ContainsFunc(ext.Modules, func(m Module) bool {
+		_, uses := m.(AuditStoreUser)
+		return uses
+	})
 }
 
 // ModuleNames are the modules' names, in order: the server.yaml extensions

@@ -27,7 +27,7 @@ func databaseThrough(t *testing.T, last int) (string, *gorm.DB) {
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
 	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
-	for _, m := range migrations {
+	for _, m := range plainMigrations {
 		if m.Version <= last {
 			through = append(through, m)
 		}

@@ -172,7 +172,7 @@ func TestTheMFAMarkerIsWrittenAndReadByThisBuild(t *testing.T) {
 		t.Fatalf("compat reads %s at %d (listed %v), the store writes %d", MFAMarker, got, ok, MFAMarkerVersion)
 	}
 	stored := []extapi.Marker{{Name: MFAMarker, Version: MFAMarkerVersion, WrittenBy: "v26.13.1"}}
-	if err := compat.CheckStartup(stored); err != nil {
+	if err := compat.CheckStartup(stored, false); err != nil {
 		t.Fatalf("this build refuses its own mfa marker: %v", err)
 	}
 	known := compat.CoreMarkers()

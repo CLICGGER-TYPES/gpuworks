@@ -135,7 +135,7 @@ var conversionEuid = func() uint32 { return uint32(os.Geteuid()) }
 // InspectRuntimeSQLite reports, without changing anything, whether dataDir
 // holds a SQLite main database to convert, and refuses what would make the
 // conversion fail: an unfinished conversion or restore, both databases, no
-// master key, a schema newer than this build, too little space.
+// master key, audit events, a schema newer than this build, too little space.
 func InspectRuntimeSQLite(dataDir string) (bool, error) {
 	dbPath := filepath.Join(dataDir, "gpuworks.db")
 	for _, marker := range []string{dbPath + ".maintenance", filepath.Join(dataDir, ".restore-in-progress")} {
@@ -165,6 +165,9 @@ func InspectRuntimeSQLite(dataDir string) (bool, error) {
 			return false, err
 		}
 		return false, &RuntimeConversionPreconditionError{Reason: ConversionMasterKeyMissing, Path: keyPath}
+	}
+	if err := checkSQLiteAuditMarker(dbPath, false); err != nil {
+		return false, err
 	}
 	version, err := sqliteSchemaVersion(dbPath)
 	if err != nil {
@@ -234,6 +237,17 @@ func ConvertRuntimeSQLite(ctx context.Context, dataDir string) (RuntimeConversio
 		return RuntimeConversion{}, &RuntimeConversionError{Database: dbPath, OperationDir: operation, Migrated: missing > 0, Err: err}
 	}
 	return RuntimeConversion{Outcome: RuntimeConversionConverted, OperationDir: operation}, nil
+}
+
+// checkSQLiteAuditMarker refuses to convert a SQLite database that keeps
+// audit events the replicated one would not keep.
+func checkSQLiteAuditMarker(path string, audit bool) error {
+	db, err := openSQLiteImportReader(context.Background(), path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return checkSourceAuditMarker(context.Background(), db, audit)
 }
 
 // sqliteSchemaVersion is the highest core migration a SQLite database

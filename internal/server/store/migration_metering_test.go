@@ -300,11 +300,11 @@ func TestTheMeteringMarkerIsOneThisBuildReads(t *testing.T) {
 		t.Fatalf("compat reads %s at %d (listed %v), the store writes %d", MeteringMarker, got, ok, MeteringMarkerVersion)
 	}
 	stored := []extapi.Marker{{Name: MeteringMarker, Version: MeteringMarkerVersion, WrittenBy: "v26.12.1"}}
-	if err := compat.CheckStartup(stored); err != nil {
+	if err := compat.CheckStartup(stored, false); err != nil {
 		t.Fatalf("this build refuses its own metering marker: %v", err)
 	}
 	newer := []extapi.Marker{{Name: MeteringMarker, Version: MeteringMarkerVersion + 1, WrittenBy: "v27.6.0"}}
-	if err := compat.CheckStartup(newer); err == nil {
+	if err := compat.CheckStartup(newer, false); err == nil {
 		t.Fatal("a newer metering marker did not refuse the start")
 	}
 }

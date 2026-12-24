@@ -45,6 +45,10 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 	if !validClusterDigest(expected.ClusterID, 16) || !validClusterDigest(expected.CAFingerprint, 32) || expected.Protocol != ClusterProtocolVersion {
 		return 0, ErrClusterIdentityConflict
 	}
+	// A cluster keeps no audit events yet, so no member opens with them.
+	if err := checkAuditMarker(tx, false); err != nil {
+		return 0, err
+	}
 	class := joinedSchemaCurrent
 	if err := checkLegacyExpandedSchema(tx); err == nil {
 		class = joinedSchemaLegacy
@@ -52,7 +56,7 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 		if retryableClassificationRead(err) {
 			return 0, err
 		}
-		if currentErr := checkCurrentSchema(tx); currentErr != nil {
+		if currentErr := checkCurrentSchema(tx, false); currentErr != nil {
 			if retryableClassificationRead(currentErr) {
 				return 0, currentErr
 			}

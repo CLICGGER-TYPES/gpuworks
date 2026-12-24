@@ -1465,6 +1465,7 @@ var migrations = []migration{
 	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
 	{Version: 333, Name: "retired_cache_dispositions", Apply: createRetiredCacheDispositions},
 	{Version: 334, Name: "shared_model_removal_target", Apply: addSharedModelRemovalTarget},
+	{Version: 340, Name: "audit_events", Audit: true, Apply: addAuditEvents},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1729,7 +1730,7 @@ func enabledMigrations(list []migration, audit bool) []migration {
 }
 
 func (s *Store) migrate() error {
-	return migrateDB(s.db, coreMigrations(false))
+	return migrateDB(s.db, coreMigrations(s.keepsAudit()))
 }
 
 // Migrations run before either check of ADR 0094 decision 5 applies: they
