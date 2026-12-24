@@ -14,6 +14,7 @@ import (
 const (
 	CodeGLIBCTooOld             = "GLIBC_TOO_OLD"
 	CodeDGPUMemoryLimit         = "DGPU_MEMORY_LIMIT_EXCEEDED"
+	CodeHygonDriverLibMissing   = "HYGON_DRIVER_LIB_MISSING"
 	CodeKVCacheInsufficient     = "KV_CACHE_INSUFFICIENT"
 	CodeKVOffloadUnsupported    = "KV_OFFLOAD_UNSUPPORTED"
 	CodeKVDiskTierUnsupported   = "KV_DISK_TIER_UNSUPPORTED"
@@ -214,6 +215,11 @@ var signatures = []signature{
 			return c.NeededBytes > c.LimitBytes
 		},
 		hypothesis: "The engine ran into the instance's dGPU memory limit: the interposer refused an allocation past it, or the engine found less memory than it needs on a device the limit sizes. Compare the limit with the weights per GPU plus KV cache; fixes are a larger dGPU memory limit, a lower gpu_memory_utilization or max_model_len, or a whole GPU.",
+	},
+	{
+		code:       CodeHygonDriverLibMissing,
+		match:      re(`librocm_smi64\.so\.2:\s*cannot open shared object file`),
+		hypothesis: "A Hygon DTK 26.04 engine or PyTorch build could not open a host driver shared library (librocm_smi64.so.2 from /opt/hyhal/lib): the node's Hygon driver and /opt/hyhal userspace are older than DTK 26.04 requires (older HYHAL only ships librocm_smi64.so.1), /opt/hyhal was not mounted into the container, or a custom LD_LIBRARY_PATH / launch command overrode the /opt/hyhal library path (templates source /opt/hyhal/env.sh). Check the node's Hygon driver version, /opt/hyhal/lib on the host, the container's mounts, and LD_LIBRARY_PATH; fixes are upgrading the host Hygon driver and /opt/hyhal to a DTK 26.04-compatible release, using an image matching the node's current driver, or removing the custom LD_LIBRARY_PATH override.",
 	},
 	{
 		code:       CodeKVCacheInsufficient,
