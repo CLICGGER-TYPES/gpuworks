@@ -123,6 +123,28 @@ func TestVariableNames(t *testing.T) {
 		"k = \"A\"\n    return {k: 1}":                       "false",
 		"v = {}\n    v[gpu.names[0]] = 1\n    return v":      "false",
 		`return reject("A")`:                                 "true",
+
+		// The items of a loop over written-out texts are the only names.
+		"v = {}\n    for k in [\"A\", \"B\"]:\n        v[k] = 1\n    return v":                                     "A B true",
+		"v = {}\n    for k in (\"A\", \"B\"):\n        v = v | {k: 1}\n    return v":                               "A B true",
+		"v = {}\n    for k in [\"A\"]:\n        v[k] = 1\n    for k in [\"B\"]:\n        v[k] = 1\n    return v":   "A B true",
+		"v = {}\n    for k in [\"A\", gpu.names[0]]:\n        v[k] = 1\n    return v":                              "false",
+		"v = {}\n    for k in gpu.names:\n        v[k] = 1\n    return v":                                          "false",
+		"v, l = {}, [\"A\"]\n    for k in l:\n        v[k] = 1\n    return v":                                      "false",
+		"v = {}\n    for k in {\"A\": 1}:\n        v[k] = 1\n    return v":                                         "A false",
+		"v = {}\n    for k in [\"A\"]:\n        v[k] = 1\n    for k in gpu.names:\n        v[k] = 1\n    return v": "false",
+		"v = {}\n    for k in [\"A\"]:\n        k = gpu.vendor\n        v[k] = 1\n    return v":                    "false",
+		"v = {}\n    for k in [\"A\"]:\n        (k, n) = (gpu.vendor, 1)\n        v[k] = 1\n    return v":          "false",
+		"v = {}\n    for k, n in [(\"A\", 1)]:\n        v[k] = 1\n    return v":                                    "false",
+		"v = {}\n    for k in [\"AB\"]:\n        v[k[0]] = 1\n    return v":                                        "false",
+		"v = {}\n    for k in [\"AB\"]:\n        v[k[1:]] = 1\n    return v":                                       "false",
+		"v = {}\n    for k in [\"A\"]:\n        v[k + \"B\"] = 1\n    return v":                                    "false",
+		"v = {}\n    for k in [\"A\"]:\n        v[k * 2] = 1\n    return v":                                        "false",
+		"v = {}\n    for k in [\"A%s\"]:\n        v[k % gpu.vendor] = 1\n    return v":                             "false",
+		"v = {}\n    for gpu in [\"A\"]:\n        v[gpu] = 1\n    return v":                                        "false",
+		"def f(k):\n        return {k: 1}\n    for k in [\"A\"]:\n        v = f(gpu.vendor)\n    return v":         "false",
+		"f = lambda k: {k: 1}\n    for k in [\"A\"]:\n        v = f(gpu.vendor)\n    return v":                     "false",
+		"v = [{k: 1} for k in gpu.names][0]\n    for k in [\"A\"]:\n        v[k] = 1\n    return v":                "false",
 	} {
 		names, all := VariableNames(resolverOf(body))
 		if got := strings.TrimSpace(strings.Join(append(names, fmt.Sprint(all)), " ")); !reflect.DeepEqual(got, want) {

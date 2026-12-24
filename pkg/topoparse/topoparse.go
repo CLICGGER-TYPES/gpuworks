@@ -12,7 +12,9 @@ import (
 	"strings"
 )
 
-// LinkClass ranks interconnect quality (higher = better/faster).
+// LinkClass is the kind of link between two cards. The values are stored with
+// a node's topology, so they never change; PHB is numbered below NODE although
+// it is the shorter path, and code that ranks links orders the classes itself.
 type LinkClass int
 
 const (

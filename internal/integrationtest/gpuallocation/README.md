@@ -28,6 +28,7 @@ gpuallocation/
     schedule_test.go       Local case types, assertions, selection matrix
     combinations_test.go   Full product of scheduler facts, independent expectations
     topology_test.go       Topology x capacity x pinning
+    topology_hosts_test.go Topologies of real hosts x cards taken x TP; slices then groups
     parallel_matrix_test.go TP/PP/DP/node shape x memory x pin width
   planning/           Persisted facts -> claims, snapshots, quota room
     ledger_test.go         Claim kind x instance state; sleep/wake sequences

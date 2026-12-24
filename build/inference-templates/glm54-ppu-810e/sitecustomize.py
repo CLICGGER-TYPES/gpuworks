@@ -35,7 +35,7 @@ _W4A8_MOE = _MOE_MODE == "w4a8"
 
 _PATCHED = set()
 _EXPERT_RE = re.compile(
-    r"\.mlp\.experts\.(\d+)\.(gate_proj|up_proj|down_proj)\.(weight|weight_scale_inv)$"
+    r"\.mlp\.experts\.(\d+)\.(gate_proj|up_proj|down_proj)\.(weight|weight_scale_inv|weight_packed|weight_scale|weight_shape)$"
 )
 _LAYER_RE = re.compile(r"\.layers\.(\d+)\.")
 _MSE_ALPHAS = (0.55, 0.62, 0.70, 0.78, 0.85, 0.92, 1.00)
@@ -74,6 +74,12 @@ def _quant_fp32_to_mse_int4_packed(w_f32, torch_mod):
     return packed.contiguous(), best_sc.to(torch_mod.float32).contiguous()
 
 
+def _unpack_ct_int4_to_ppu_u8(w_packed_i32, torch_mod):
+    """Convert compressed-tensors unsigned (q+8) LSB-first int32 [N, K//8] to PPU
+    signed two's-complement LSB-first uint8 [N, K//2] via bit-exact XOR 0x88."""
+    return (w_packed_i32.contiguous().view(torch_mod.uint8) ^ 0x88).contiguous()
+
+
 def _stream_mxfp8_weights(
     weights,
     local_expert_ids=None,
@@ -84,7 +90,8 @@ def _stream_mxfp8_weights(
     bf16_dense=None,
     torch_mod=None,
 ):
-    """Streaming generator converting MXFP8 (1x32 UE8M0) checkpoint tensors to BF16/INT8/W4A8."""
+    """Streaming generator converting MXFP8 (1x32 UE8M0) or compressed-tensors
+    Channel-INT4-W4A8 checkpoints on-the-fly to PPU BF16/INT8/W4A8 layout."""
     if torch_mod is None:
         import torch as torch_mod
     if w4a8_moe is None:
@@ -99,6 +106,7 @@ def _stream_mxfp8_weights(
     )
     fp8_dtype = getattr(torch_mod, "float8_e4m3fn", None)
     pending = {}
+    pending_i8 = {}
 
     def emit_pair(base_name, w_t, s_t, is_expert):
         w_gpu = w_t.to(dev, non_blocking=False)
@@ -120,6 +128,13 @@ def _stream_mxfp8_weights(
         del w_f32
         return [(f"{base_name}.weight", q), (f"{base_name}.weight_scale", sc)]
 
+    def emit_i8_to_bf16(base_name, w_t, s_t):
+        w_gpu = w_t.to(dev, non_blocking=False).to(torch_mod.float32)
+        s_gpu = s_t.to(dev, non_blocking=False).to(torch_mod.float32)
+        w_bf16 = (w_gpu * s_gpu).to(torch_mod.bfloat16).contiguous()
+        del w_gpu, s_gpu
+        return [(f"{base_name}.weight", w_bf16)]
+
     for name, tensor in weights:
         if num_hidden_layers is not None:
             lm = _LAYER_RE.search(name)
@@ -134,6 +149,47 @@ def _stream_mxfp8_weights(
         is_expert = m is not None
         if is_expert and local_expert_ids is not None:
             if int(m.group(1)) not in local_expert_ids:
+                continue
+
+        # Metadata tensor from compressed-tensors pack-quantized checkpoints.
+        if name.endswith(".weight_shape"):
+            continue
+
+        # Pre-quantized compressed-tensors Channel-INT4 routed experts:
+        # int32 unsigned (q+8) LSB-first -> uint8 signed two's-complement LSB-first.
+        if is_expert and w4a8_moe and name.endswith(".weight_packed") and tensor.dtype == torch_mod.int32:
+            base = name[: -len(".weight_packed")]
+            w_gpu = tensor.to(dev, non_blocking=False)
+            w_u8 = _unpack_ct_int4_to_ppu_u8(w_gpu, torch_mod)
+            del w_gpu
+            yield f"{base}.weight", w_u8
+            continue
+
+        if is_expert and w4a8_moe and name.endswith(".weight_scale"):
+            sc = tensor.to(dev, non_blocking=False).to(torch_mod.float32).contiguous()
+            yield name, sc
+            continue
+
+        # Pre-quantized compressed-tensors INT8 dense/attention/shared-expert -> BF16
+        # so PPU runs native acblas BF16 Tensor Cores (2.5x-4.6x faster than SM80 INT8 dense).
+        if not is_expert and bf16_dense:
+            if name.endswith(".weight") and tensor.dtype == torch_mod.int8:
+                base = name[: -len(".weight")]
+                prev = pending_i8.pop(base, None)
+                if prev is not None and prev[0] == "s":
+                    for out_item in emit_i8_to_bf16(base, tensor, prev[1]):
+                        yield out_item
+                else:
+                    pending_i8[base] = ("w", tensor)
+                continue
+            if name.endswith(".weight_scale"):
+                base = name[: -len(".weight_scale")]
+                prev = pending_i8.pop(base, None)
+                if prev is not None and prev[0] == "w":
+                    for out_item in emit_i8_to_bf16(base, prev[1], tensor):
+                        yield out_item
+                else:
+                    pending_i8[base] = ("s", tensor)
                 continue
 
         if name.endswith(".weight_scale_inv") and tensor.dtype == torch_mod.uint8:
@@ -161,6 +217,10 @@ def _stream_mxfp8_weights(
     for base, item in pending.items():
         kind, tensor = item[0], item[1]
         suffix = ".weight" if kind == "w" else ".weight_scale_inv"
+        yield base + suffix, tensor
+
+    for base, (kind, tensor) in pending_i8.items():
+        suffix = ".weight" if kind == "w" else ".weight_scale"
         yield base + suffix, tensor
 
 
@@ -328,7 +388,8 @@ def patch_model_config(mod):
         if _ADAPTER_ON:
             hf_cfg = self.hf_config
             qc = getattr(hf_cfg, "quantization_config", None)
-            if isinstance(qc, dict) and qc.get("quant_method") == "mxfp8":
+            qmethod = qc.get("quant_method") if isinstance(qc, dict) else None
+            if qmethod == "mxfp8":
                 mtn = list(qc.get("modules_to_not_convert", []))
                 new_qc = {
                     "quant_method": "w8a8_int8",
@@ -338,6 +399,25 @@ def patch_model_config(mod):
                 self.quantization = "w8a8_int8"
                 print(
                     f"[gpuworks-glm54-ppu] Rewrote MXFP8 config -> w8a8_int8 "
+                    f"(bf16_dense={_BF16_DENSE}, moe_mode={_MOE_MODE})",
+                    flush=True,
+                )
+            elif qmethod == "compressed-tensors" and _W4A8_MOE:
+                ign = list(qc.get("ignore", []))
+                new_qc = {
+                    "quant_method": "w8a8_int8",
+                    "ignore": ign + [
+                        "lm_head",
+                        "model.visual",
+                        "visual",
+                        "loop_region_gate_1_0",
+                        "loop_region_gate_1_1",
+                    ],
+                }
+                hf_cfg.quantization_config = new_qc
+                self.quantization = "w8a8_int8"
+                print(
+                    f"[gpuworks-glm54-ppu] Rewrote compressed-tensors W4A8 config -> w8a8_int8 "
                     f"(bf16_dense={_BF16_DENSE}, moe_mode={_MOE_MODE})",
                     flush=True,
                 )
@@ -725,6 +805,39 @@ def patch_weight_utils_ep_filter(mod):
                 mod._drop_file_cache_after_load(st_file)
 
     mod.safetensors_weights_iterator = _patched_iter
+
+    orig_mt = getattr(mod, "buffered_multi_thread_safetensors_weights_iterator", None)
+    if orig_mt is not None:
+        def _patched_mt(
+            hf_weights_files,
+            max_workers,
+            disable_mmap=False,
+            prefetch=False,
+            prefetch_num_threads=4,
+            drop_cache_after_load=False,
+            max_inflight_bytes=None,
+        ):
+            if disable_mmap or len(hf_weights_files) <= 10:
+                yield from orig_mt(
+                    hf_weights_files,
+                    max_workers,
+                    disable_mmap=disable_mmap,
+                    prefetch=prefetch,
+                    prefetch_num_threads=prefetch_num_threads,
+                    drop_cache_after_load=drop_cache_after_load,
+                    max_inflight_bytes=max_inflight_bytes,
+                )
+                return
+            yield from _patched_iter(
+                hf_weights_files,
+                disable_mmap=disable_mmap,
+                prefetch=prefetch,
+                prefetch_num_threads=prefetch_num_threads,
+                drop_cache_after_load=drop_cache_after_load,
+            )
+
+        mod.buffered_multi_thread_safetensors_weights_iterator = _patched_mt
+
     mod._gw_ep_prefilter_patched = True
 
 

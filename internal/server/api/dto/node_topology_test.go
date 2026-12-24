@@ -101,6 +101,24 @@ func TestParseNodeTopologyNamesCrossCPUPairs(t *testing.T) {
 	}
 }
 
+// TestParseNodeTopologySYSUnderOneCPU: the raw cell and class stay as the tool
+// reported them, the tier and the spread say the pair does not cross CPUs.
+func TestParseNodeTopologySYSUnderOneCPU(t *testing.T) {
+	stored := `{"GPUs":[{"Index":0,"CPUAffinity":"48-95","NUMANode":2},{"Index":1,"CPUAffinity":"48-95","NUMANode":2}],` +
+		`"Matrix":[[{"Raw":"X","Class":7},{"Raw":"SYS","Class":1}],[{"Raw":"SYS","Class":1},{"Raw":"X","Class":7}]]}`
+	topo := ParseNodeTopology(stored)
+	raw, err := json.Marshal(topo.Matrix[0][1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"raw":"SYS","class":1,"nvlink_bonds":0,"tier":"host"}`; string(raw) != want {
+		t.Fatalf("link\n got %s\nwant %s", raw, want)
+	}
+	if len(topo.Spread.CrossCPUPairs) != 0 {
+		t.Fatalf("cross pairs = %v", topo.Spread.CrossCPUPairs)
+	}
+}
+
 func TestParseNodeTopologyUnparseableIsNil(t *testing.T) {
 	for _, raw := range []string{"", "not json", `{"GPUs":"x"}`, `[1,2]`, `{"Matrix":[[{"Class":"NV"}]]}`} {
 		if got := ParseNodeTopology(raw); got != nil {

@@ -112,16 +112,18 @@ These two comparisons use a different tool and request count from the measuremen
 
 ## T-Head PPU-ZW810E Recipes and Benchmarks (2026-12-24)
 
-The four PPU-ZW810E recipes load the official upstream MXFP8 checkpoint (`ZhipuAI/GLM-5.4` / `zai-org/GLM-5.4`, 726.69 GiB) directly without offline quantization or weight re-serialization. The bundled `glm54-ppu-sm80.tar.gz` runtime adapter pre-filters non-local EP experts before `safe_open.get_tensor()`, converts dense/attention/DSA/shared-expert projections to BF16 (`acblas` Tensor Cores), converts local routed experts on GPU at load time to MSE-W4A8 or per-channel INT8 (106–126 s full 744B load on local NVMe), and enables `Inferact/GLM-5.4-DFlash2` compatibility (Speculators config normalization, bit-exact 12→48 GQA KV-head expansion, and LoopLM layer-106 capture).
+The three W4A8 PPU-ZW810E recipes use the shared **365 GiB** per-channel INT4/INT8 checkpoint [`gpuworks/GLM-5.4-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/GLM-5.4-Channel-INT4-w4a8) (49.8% smaller than the 726.69 GiB MXFP8 checkpoint and shared directly with the Hygon BW1000 recipes so multi-vendor clusters cache a single copy); the full-8-bit `int8-sglang-ppu-810e-tp16-dflash2` recipe loads the official upstream MXFP8 checkpoint (`ZhipuAI/GLM-5.4` / `zai-org/GLM-5.4`, 726.69 GiB). The bundled `glm54-ppu-sm80.tar.gz` runtime adapter supports both checkpoints automatically: it pre-filters non-local EP experts in both single- and multi-threaded safetensors loaders before `safe_open.get_tensor()`, unpacks `compressed-tensors` INT4 routed experts bit-exactly via `uint8 ^ 0x88` (or converts MXFP8 experts on GPU at load time), dequantizes dense/attention/DSA/shared-expert layers to BF16 (`acblas` Tensor Cores), and enables `Inferact/GLM-5.4-DFlash2` compatibility (Speculators config normalization, bit-exact 12→48 GQA KV-head expansion, and LoopLM layer-106 capture).
 
 | Recipe | Hardware | Precision & Speculative | KV Pool | Best For |
 | --- | --- | --- | ---: | --- |
-| `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 + DFlash2 | 252K | **8-card single-node low-latency coding/reasoning** |
-| `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 + DFlash2 | 506K | **16-card low-latency + 256K–500K long context** |
-| `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time INT8 MegaMoE + DFlash2 | 200K | **Full 8-bit MoE precision + low latency** |
-| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E (96 GB)** | BF16 Dense + Load-time MSE-W4A8 + built-in MTP (3 steps) | ~4.2M | **High-concurrency serving (up to C=224) and concurrent cold prefill** |
+| `w4a8-sglang-ppu-810e-tp8-dflash2` | **8 × PPU-ZW810E (96 GB)** | 365 GiB W4A8 + BF16 Dense + DFlash2 | 250K | **8-card single-node low-latency coding/reasoning** |
+| `w4a8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E (96 GB)** | 365 GiB W4A8 + BF16 Dense + DFlash2 | 506K | **16-card low-latency + 256K–500K long context** |
+| `int8-sglang-ppu-810e-tp16-dflash2` | **16 × PPU-ZW810E (96 GB)** | 727 GiB MXFP8 → Load-time INT8 MegaMoE + DFlash2 | 200K | **Full 8-bit MoE precision + low latency** |
+| `w4a8-sglang-ppu-810e-dep16` | **16 × PPU-ZW810E (96 GB)** | 365 GiB W4A8 + BF16 Dense + built-in MTP (3 steps) | ~4.2M | **High-concurrency serving (up to C=224) and concurrent cold prefill** |
 
-**Measured on PPU-ZW810E with real weights** (image `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`, `temperature=0`):
+- **Verified directly on the shared 365 GiB `gpuworks/GLM-5.4-Channel-INT4-w4a8` checkpoint (8 × PPU-ZW810E, `tp8-dflash2`, `temperature=0`, thinking enabled)**: `55.40 + 0.75 GB/card` loaded (`245–274 s` over NFS), **250,240-token** BF16 KV pool, **122.1 tok/s** math reasoning (`63.6 tok/s` C++, `60.2 tok/s` Python, `50.6 tok/s` Chinese essay, **74.14 tok/s** 4-scene thinking mean, `spec_accept_length=5.175`), **20/20 (100%)** GSM8K/math accuracy, **2/2** parallel tool calling, multimodal vision PASS, and 32K cold prefill **2,069.9 tok/s** (`13.85 s` → `0.58 s` warm prefix cache, **23.7×** speedup).
+
+**Full 4-recipe matrix measured on PPU-ZW810E** (image `swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r1`, `temperature=0`, local NVMe MXFP8 baseline):
 
 | Recipe | GPUs | Weight VRAM / Card | Load Time | Single-Stream Mean (4 tasks, 1024 tok) | Coding Decode / Peak | Concurrency Throughput | Math Eval (30 Qs) |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |

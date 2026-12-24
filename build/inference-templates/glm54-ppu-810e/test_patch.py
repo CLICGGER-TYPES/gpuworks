@@ -173,5 +173,137 @@ class EpExpertRangeTest(unittest.TestCase):
             self.sc._ep_rank_and_size = orig_fn
 
 
+class CompressedTensorsW4A8ReuseTest(unittest.TestCase):
+    def setUp(self):
+        self.sc = _load_sitecustomize()
+
+    def test_xor_0x88_is_bit_exact_for_all_signed_int4_pairs(self):
+        # Verify compressed-tensors unsigned (q+8) LSB-first int32 packing viewed
+        # as uint8 and XORed with 0x88 matches PPU two's-complement LSB-first uint8
+        # packing for every possible pair of signed INT4 values in [-8, 7].
+        import struct
+
+        for q0 in range(-8, 8):
+            for q1 in range(-8, 8):
+                # Pack 8 values (4 pairs) into little-endian int32 the way compressed-tensors does
+                vals = [q0, q1, q1, q0, -8, 7, 0, -1]
+                packed_i32 = 0
+                for idx, q in enumerate(vals):
+                    packed_i32 |= ((q + 8) & 0x0F) << (4 * idx)
+                raw_bytes = struct.pack("<I", packed_i32)
+                converted = bytes(b ^ 0x88 for b in raw_bytes)
+                expected = bytes(
+                    ((vals[2 * i] & 0x0F) | ((vals[2 * i + 1] & 0x0F) << 4))
+                    for i in range(4)
+                )
+                self.assertEqual(converted, expected)
+
+    def test_expert_regex_matches_compressed_tensors_and_mxfp8_suffixes(self):
+        for suffix in ("weight", "weight_scale_inv", "weight_packed", "weight_scale", "weight_shape"):
+            name = f"model.language_model.layers.23.mlp.experts.42.gate_proj.{suffix}"
+            m = self.sc._EXPERT_RE.search(name)
+            self.assertIsNotNone(m, f"failed to match {name}")
+            self.assertEqual(int(m.group(1)), 42)
+            self.assertEqual(m.group(2), "gate_proj")
+            self.assertEqual(m.group(3), suffix)
+
+    def test_compressed_tensors_stream_converts_experts_and_dense_cleanly(self):
+        import struct
+
+        class FakeTensor:
+            def __init__(self, values, dtype, shape=None):
+                self.values = values
+                self.dtype = dtype
+                self._shape = shape
+
+            def to(self, *args, **kwargs):
+                dt = kwargs.get("dtype")
+                if dt is None:
+                    for a in args:
+                        if isinstance(a, str) and a in ("int8", "int32", "uint8", "float32", "bfloat16"):
+                            dt = a
+                return FakeTensor(self.values, dt or self.dtype, self._shape)
+
+            def contiguous(self):
+                return self
+
+            def view(self, dtype):
+                if self.dtype == "int32" and dtype == "uint8":
+                    out = []
+                    for v in self.values:
+                        out.extend(struct.pack("<I", v & 0xFFFFFFFF))
+                    return FakeTensor(out, "uint8")
+                return FakeTensor(self.values, dtype)
+
+            def __xor__(self, mask):
+                return FakeTensor([b ^ mask for b in self.values], self.dtype)
+
+            def __mul__(self, other):
+                return FakeTensor([a * b for a, b in zip(self.values, other.values)], "float32")
+
+        fake_torch = types.SimpleNamespace(
+            int8="int8",
+            int32="int32",
+            uint8="uint8",
+            float32="float32",
+            bfloat16="bfloat16",
+            float8_e4m3fn="float8_e4m3fn",
+            cuda=types.SimpleNamespace(is_available=lambda: False),
+            device=lambda x: x,
+        )
+
+        # Pack [-8, 7, 0, -1, 3, -4, 1, -2] as unsigned (q+8) LSB-first int32
+        qs = [-8, 7, 0, -1, 3, -4, 1, -2]
+        word = 0
+        for i, q in enumerate(qs):
+            word |= ((q + 8) & 0x0F) << (4 * i)
+
+        inputs = [
+            # Local expert 0 (kept & converted)
+            ("model.language_model.layers.3.mlp.experts.0.gate_proj.weight_shape", FakeTensor([1, 8], "int64")),
+            ("model.language_model.layers.3.mlp.experts.0.gate_proj.weight_packed", FakeTensor([word], "int32")),
+            ("model.language_model.layers.3.mlp.experts.0.gate_proj.weight_scale", FakeTensor([0.25], "bfloat16")),
+            # Non-local expert 128 (filtered out)
+            ("model.language_model.layers.3.mlp.experts.128.gate_proj.weight_packed", FakeTensor([word], "int32")),
+            # INT8 dense layer (dequantized to BF16)
+            ("model.language_model.layers.0.self_attn.q_a_proj.weight", FakeTensor([10.0, -20.0], "int8")),
+            ("model.language_model.layers.0.self_attn.q_a_proj.weight_scale", FakeTensor([0.5, 0.5], "float32")),
+            # NextN layer 78 (filtered out for target)
+            ("model.language_model.layers.78.mlp.experts.0.gate_proj.weight_packed", FakeTensor([word], "int32")),
+            # Untouched BF16 layer
+            ("lm_head.weight", FakeTensor([1.0], "bfloat16")),
+        ]
+
+        out = dict(
+            self.sc._stream_mxfp8_weights(
+                inputs,
+                local_expert_ids={0},
+                is_nextn=False,
+                num_hidden_layers=78,
+                w4a8_moe=True,
+                bf16_dense=True,
+                torch_mod=fake_torch,
+            )
+        )
+
+        self.assertNotIn("model.language_model.layers.3.mlp.experts.0.gate_proj.weight_shape", out)
+        self.assertNotIn("model.language_model.layers.3.mlp.experts.128.gate_proj.weight", out)
+        self.assertNotIn("model.language_model.layers.78.mlp.experts.0.gate_proj.weight", out)
+
+        exp_w = out["model.language_model.layers.3.mlp.experts.0.gate_proj.weight"]
+        self.assertEqual(exp_w.dtype, "uint8")
+        want_u8 = [((qs[2 * i] & 0x0F) | ((qs[2 * i + 1] & 0x0F) << 4)) for i in range(4)]
+        self.assertEqual(exp_w.values, want_u8)
+
+        exp_sc = out["model.language_model.layers.3.mlp.experts.0.gate_proj.weight_scale"]
+        self.assertEqual(exp_sc.dtype, "float32")
+
+        dense_w = out["model.language_model.layers.0.self_attn.q_a_proj.weight"]
+        self.assertEqual(dense_w.dtype, "bfloat16")
+        self.assertEqual(dense_w.values, [5.0, -10.0])
+        self.assertNotIn("model.language_model.layers.0.self_attn.q_a_proj.weight_scale", out)
+        self.assertIn("lm_head.weight", out)
+
+
 if __name__ == "__main__":
     unittest.main()
