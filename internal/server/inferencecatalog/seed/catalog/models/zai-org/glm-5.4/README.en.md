@@ -9,16 +9,19 @@ The weights are [hf-dwarez/GLM-5.4-FP8](https://huggingface.co/hf-dwarez/GLM-5.4
 | Recipe | Hardware | Use it for |
 | --- | --- | --- |
 | `fp8-sglang-nvidia-h200-tp8-dflash2` | 8 × H200 / H20 (141 GB) | **Low latency, the default choice**: TP8 with the [DFlash2](https://huggingface.co/Inferact/GLM-5.4-DFlash2) draft (8 tokens per round); fastest on real chat and code, up to 48 concurrent requests |
+| `fp8-sglang-nvidia-h200-tp8-dflash2-c96` | Same | **Concurrency**: the recipe above with 96 requests at once instead of 48; more than that wait in line. Up to 48 requests its total output is 2%–9% lower; the KV pool holds about 420K tokens |
+| `fp8-sglang-nvidia-h200-tp8-cp8-dflash2` | Same | **Long prompts** (documents, RAG, agents): the eight GPUs share a prompt's tokens during prefill, so the first token arrives 1.8–2.5 times sooner; 5%–10% slower than the default recipe on short chat; the KV pool holds about 290K tokens |
 | `fp8-sglang-nvidia-h200-tp8-mtp` | Same | Low latency with the model's own MTP head (3 steps), no draft weights; steadier than DFlash2 on text that is hard to predict |
-| `fp8-sglang-nvidia-h200-dp8-ep8` | Same | Throughput: DP8 + EP8 + DeepEP with 5 MTP steps, up to 160 concurrent requests; each GPU keeps its own KV cache, so one request can hold about 114K tokens |
+| `fp8-sglang-nvidia-h200-dp8-ep8` | Same | Throughput: DP8 + EP8 + DeepEP with 5 MTP steps, up to 160 concurrent requests without waiting, and the highest total output with close to a hundred long prompts at once; each GPU keeps its own KV cache, so one request can hold about 114K tokens |
 
-The KV pool of the two TP8 recipes holds about 500K tokens. That, not 1M, is the limit of a single request.
+The KV pool holds about 500K tokens in the DFlash2 and MTP recipes, about 420K in the concurrency recipe and about 290K in the long-prompt recipe. That, not 1M, is the limit of a single request.
 
 ## What the template does for you
 
-- **Opens the small-batch kernels to Hopper.** SGLang limits an FP8 projection kernel written for small decode batches to Blackwell, although H200 has every instruction it uses, and does not match the sparse decode attention's split to the head count of an 8-GPU rank. The start script changes both: on single-stream long output, MTP goes from 179 to 207 tok/s and DFlash2 from 181 to 205 tok/s (temperature 0, same prompts). If the source does not match, the script exits with an error instead of running half patched.
+- **Opens the small-batch kernels to Hopper.** SGLang limits an FP8 projection kernel written for small decode batches to Blackwell, although H200 has every instruction it uses, and does not match the sparse decode attention's split to the head count of an 8-GPU rank. The start script changes both: with MTP, single-stream long output goes from 189 to 207 tok/s and short questions from 220 to 240 tok/s (same prompts). If the source does not match, the script exits with an error instead of running half patched.
 - **Makes DFlash2 run on eight GPUs.** The draft has 12 KV heads, which eight GPUs cannot share evenly, so SGLang refuses to start. The script stores each head twice, for 24, which computes the same result, and passes the draft the last-layer feature SGLang leaves out.
-- **Keeps prefill chunks at 8192.** A larger chunk falls outside the captured graphs: at 32768, 16 concurrent 1K prompts run the DFlash2 recipe out of memory and the engine exits.
+- **Splits prefill and decode differently in the long-prompt recipe.** Prefill divides the tokens among the eight GPUs, while decode still divides the attention heads. SGLang supports the combination but does not enable it for GLM-5.4; the start script does, and keeps the small-batch kernels working on the split weights. In return every GPU stores the whole attention weights, which shrinks the KV pool.
+- **Keeps prefill chunks at 8192.** A larger chunk falls outside the captured graphs: at 32768, 16 concurrent 1K prompts run the DFlash2 recipe out of memory and the engine exits, and a single 32K prompt does the same to the long-prompt recipe.
 
 ## Measured on 8 × H200 (2026-12-23)
 
@@ -49,10 +52,42 @@ The KV pool of the two TP8 recipes holds about 500K tokens. That, not 1M, is the
 | MTP | 590 | 752 | **818** | — | — |
 | DP8 throughput | — | 583 | — | 931 | **1,148** |
 
+**Against the low-latency recipe in SGLang's cookbook (2026-12-24)**
+
+Same machine, weights and requests. With the cookbook's arguments unchanged, one 32K prompt runs the engine out of memory, so its prefill chunk is also set to 8192 here. Random tokens use SGLang's own benchmark tool; real text sends 12 requests per stream.
+
+| Load | Cookbook low latency | DFlash2 | Long prompts |
+| --- | ---: | ---: | ---: |
+| First token, 4K prompt | 0.49 s | 0.49 s | **0.27 s** |
+| First token, 32K prompt | 3.92 s | 3.86 s | **1.75 s** |
+| First token, 128K prompt | 17.6 s | 17.4 s | **7.0 s** |
+| Prefill throughput, 16 × 8K | 9,052 tok/s | 9,118 tok/s | **20,233 tok/s** |
+| Output, 8K in / 512 out, 32 streams | 415 tok/s | 420 tok/s | **694 tok/s** |
+| Output, 1K in / 256 out, 48 streams | 893 tok/s | 935 tok/s | **1,310 tok/s** |
+| Output, real text, 1 stream | 185 tok/s | **269 tok/s** | 247 tok/s |
+| Output, real text, 16 streams | 842 tok/s | **1,025 tok/s** | 926 tok/s |
+| Output, real text, 48 streams | 1,352 tok/s | **1,597 tok/s** | 1,510 tok/s |
+
+Time to first token on real text with 48 streams: 0.25 s for the cookbook recipe, 0.43 s for DFlash2 and 0.51 s for long prompts.
+
+**Against the throughput recipe in SGLang's cookbook (2026-12-24)**
+
+| Load | Cookbook throughput | Concurrency | DP8 throughput |
+| --- | ---: | ---: | ---: |
+| Output, real text, 96 streams | 1,581 tok/s | **2,132 tok/s** | 1,553 tok/s |
+| Output, real text, 160 streams | 1,831 tok/s | **2,355 tok/s** | 1,848 tok/s |
+| First token, real text, 96 / 160 streams | 0.51 / **0.78 s** | **0.45** / 7.3 s | 0.52 / 1.1 s |
+| Output, 1K in / 256 out, 160 streams | **1,606 tok/s** | 1,228 tok/s | — |
+| Output, 8K in / 512 out, 96 streams | **669 tok/s** | 437 tok/s | — |
+
+At 160 streams 64 requests wait in line with the concurrency recipe, which delays the first token. The DP8 recipe has the cookbook's arguments and performs the same; choose it when prompts are long and concurrency is high.
+
+These two comparisons use a different tool and request count from the measurement tables before them, so do not compare numbers across them.
+
 - What speculative decoding gains depends on the text. DFlash2 leads by 31% on short questions and by 6%–20% on mixed text, ties with MTP on long output, and is about 11%–14% slower on random tokens. Two runs of one configuration differ by about 4% on long output at temperature 1.
-- Time to first token (one request, random input): 1K 0.15 s, 4K 0.48 s, 32K 4.0 s, 128K 17.5 s.
-- 48 concurrent 8K prompts: every request succeeds on all three recipes, at 8,400–12,600 tok/s in total.
-- Accuracy: on the first 300 GSM8K questions DFlash2 answers 295 correctly and MTP 296. Chat, thinking and tool calls work.
+- Time to first token (DFlash2 and MTP, one request, random input): 1K 0.15 s, 4K 0.48 s, 32K 4.0 s, 128K 17.5 s.
+- 48 concurrent 8K prompts: every request succeeds on the DFlash2, MTP and DP8 recipes, at 8,400–12,600 tok/s in total.
+- Accuracy: on the first 300 GSM8K questions DFlash2 answers 295 correctly, MTP 296 and the long-prompt recipe 296. Chat, thinking and tool calls work.
 - Image input: digits, coloured shapes, chart values and UI screenshots were all read correctly. The exception is an image that is one flat colour with nothing in it, whose colour the model often gets wrong. If you need such images, add `--disable-custom-all-reduce` to the deployment arguments: every one was then correct, at the cost of single-stream long output falling from 205 to 160 tok/s and 48-stream real text from 1,359 to 1,317 tok/s.
 
 ## Deploying
