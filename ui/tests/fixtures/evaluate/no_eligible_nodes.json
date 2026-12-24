@@ -301,6 +301,13 @@
           "engine_version": "0.34.0rc1"
         },
         {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "vllm",
+          "engine_version": "0.35.0.dev1"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1",
           "reason": "catalog_match",
           "compatible": true,

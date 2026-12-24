@@ -10,10 +10,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // launchOption is one combination of the server-owned launch switches a
@@ -81,6 +85,23 @@ func TestBuiltinSpecsLaunchUnderEverySupportedOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st, err := store.Open(memdb.DSN(t, "seed_launch_option_sweep"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
+		t.Fatal(err)
+	}
+	imageKVCache := map[string]deploy.ImageKVOffload{}
+	imageKVFor := func(ref string) deploy.ImageKVOffload {
+		if kv, ok := imageKVCache[ref]; ok {
+			return kv
+		}
+		kv := planning.ImageKVOffloadOf(st, ref)
+		imageKVCache[ref] = kv
+		return kv
+	}
 	specs, combinations, skippedPD, skippedMultiNode := 0, 0, 0, 0
 	perOption := map[string]int{}
 	refusals := map[string][]string{}
@@ -107,10 +128,11 @@ func TestBuiltinSpecsLaunchUnderEverySupportedOption(t *testing.T) {
 				continue
 			}
 			specs++
+			imageKV := imageKVFor(spec.Image)
 			for _, option := range options {
 				combinations++
 				perOption[option.String()]++
-				if err := resolveOnSomePlacement(engine, vendor, spec, option); err != nil {
+				if err := resolveOnSomePlacement(engine, vendor, spec, option, imageKV); err != nil {
 					key := option.String() + ": " + refusalKey(err)
 					refusals[key] = append(refusals[key], where)
 				}
@@ -180,9 +202,9 @@ var errNoPlacement = errors.New("no offered GPU count is accepted by the placeme
 // GPU set to the launch: the resolver's variables, the GPU count, and the
 // tensor-parallel degree the set gives each data-parallel replica. It answers
 // nil when one of them launches, else the first refusal.
-func resolveOnSomePlacement(engine deploy.Engine, vendor string, spec inferencecatalog.InferenceSpec, option launchOption) error {
+func resolveOnSomePlacement(engine deploy.Engine, vendor string, spec inferencecatalog.InferenceSpec, option launchOption, imageKV deploy.ImageKVOffload) error {
 	for _, nodes := range releasePlacementNodeCounts(spec) {
-		err := resolveOnNodeCount(engine, vendor, spec, option, nodes)
+		err := resolveOnNodeCount(engine, vendor, spec, option, imageKV, nodes)
 		if !errors.Is(err, errNoPlacement) {
 			return err
 		}
@@ -199,7 +221,7 @@ func releasePlacementNodeCounts(spec inferencecatalog.InferenceSpec) []int {
 	return []int{1}
 }
 
-func resolveOnNodeCount(engine deploy.Engine, vendor string, spec inferencecatalog.InferenceSpec, option launchOption, nodes int) error {
+func resolveOnNodeCount(engine deploy.Engine, vendor string, spec inferencecatalog.InferenceSpec, option launchOption, imageKV deploy.ImageKVOffload, nodes int) error {
 	dp, err := deploy.PlacementDataParallel(engine.Name(), 0, spec.Args, nil)
 	if err != nil {
 		return err
@@ -243,6 +265,7 @@ func resolveOnNodeCount(engine deploy.Engine, vendor string, spec inferencecatal
 			}
 		}
 		input := builtinLaunchInput(engine, vendor, spec, option, gpus, tp, variables)
+		input.Params.ImageKV = imageKV
 		if nodes > 1 {
 			input.Params.NNodes, input.Params.MasterAddr, input.Params.MasterPort = nodes, "192.0.2.1", 29500
 		}

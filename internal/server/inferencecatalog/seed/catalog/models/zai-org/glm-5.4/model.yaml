@@ -2097,22 +2097,27 @@ specs:
       mode: stream
 # Single-node 8 x Ascend 910B (Atlas A2, 64 GiB HBM2e, HCCS) with MSE-W4A8
 # quantized GLM-5.4 weights (400.5 GB, 48.35 GiB/card at TP8+EP8) and a
-# hybrid TP8-MLP / replicated-attention 5-layer DFlash2 block-diffusion draft
-# model (50.30 GiB/card, 6.16 GiB / 52,043 INT8 KV tokens, 0.79 GiB FULL graphs
-# up to capture size 256). assets/runtime-910b-dflash2.tar.gz applies eight
-# SHA-256-checked patches to vllm_ascend before startup: GLM-5.4 DFlash2 aux
-# hidden capture & cache layout, hybrid TP8-MLP draft_tp=1 support, fused Ascend
-# Triton local-expert top-k masking, 48-core SRAM-hoisted Triton 2-tap grouped
-# convolution, and FULL-graph redundant draft metadata elimination.
+# 8 x Ascend 910B (64 GiB) W4A8 recommended profile with TP8-sharded 5-layer
+# DFlash2 block-diffusion draft (12 -> 24 KV heads expanded bit-exact at startup,
+# 48.57-49.42 GiB/card weights, 0.52 GiB FULL graphs up to capture size 256),
+# 8.20 GiB/card pure HBM L1 INT8 KV cache (101,534 tokens, 96K single-request
+# context), and one-click native Host DRAM L2 KV offload (128 GiB total =
+# 16 GiB/card = 215,141 tokens, 316,675 total hierarchical KV pool).
+# assets/runtime-910b-dflash2.tar.gz applies nine SHA-256-checked patches to
+# vllm_ascend before startup: GLM-5.4 DFlash2 aux hidden capture & cache layout,
+# hybrid TP8-MLP draft_tp=1 support, fused Ascend Triton local-expert top-k
+# masking, 48-core SRAM-hoisted Triton 2-tap grouped convolution, FULL-graph
+# redundant draft metadata elimination, and AscendOffloadingConnector per-layer
+# KVCacheTensor sizing fix.
 - name: w4a8-vllm-ascend-910b-tp8-dflash2
-  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · DFlash2 极速
-  display_name_en: Ascend 910B · W4A8 · 8 cards · DFlash2 fast
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · DFlash2 极速（96K + KV 卸载）
+  display_name_en: Ascend 910B · W4A8 · 8 cards · DFlash2 fast (96K + KV offload)
   scenario: latency
   engine: vllm
-  image: quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
   image_sources:
-  - quay.nju.edu.cn/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
-  - quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
   weights:
     quantization: w4a8
     sources:
@@ -2127,11 +2132,48 @@ specs:
   shm_bytes: 137438953472
   assets:
   - file: assets/runtime-910b-dflash2.tar.gz
-    sha256: 11ac7cb87e282198f8ff4182f9dae49f4f5c45579bdef6289d4dac169234434c
-    size_bytes: 8891
+    sha256: 7c0ec64111a6e523a44e67b332099065fd30e5420c049751f570e22a1b574abf
+    size_bytes: 9557
     unpack_to: /opt/gpuworks/glm54-910b
   pre_start_script: |-
     python3 /opt/gpuworks/glm54-910b/apply.py || exit $?
+    # Expand DFlash2 KV heads 12 -> 24 (bit-exact GQA duplication) so draft runs
+    # at draft_tensor_parallel_size=8 (3 KV heads/card), cutting draft KV by 4x
+    # and ACLGraph memory from 1.32 GiB to 0.52 GiB.
+    draft=/tmp/glm-5.4-dflash2-tp8
+    if [ ! -f "$draft/model.safetensors" ] || [ ! -f "$draft/config.json" ]; then
+      mkdir -p "$draft"
+      python3 - "$draft" <<'GPUWORKS_DRAFT_HEADS' || exit $?
+    import glob, json, os, shutil, sys, torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    dst = sys.argv[1]
+    with open("/draft/config.json", "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    kv_heads = int(cfg.get("num_key_value_heads", 12))
+    head_dim = int(cfg.get("head_dim", 64))
+    out = {}
+    for path in sorted(glob.glob("/draft/*.safetensors")):
+        with safe_open(path, "pt") as f:
+            for key in f.keys():
+                t = f.get_tensor(key)
+                if kv_heads == 12 and key.endswith(("self_attn.k_proj.weight", "self_attn.v_proj.weight")):
+                    t = t.view(12, head_dim, -1).repeat_interleave(2, 0).reshape(24 * head_dim, -1).contiguous()
+                out[key] = t
+    save_file(out, os.path.join(dst, "model.safetensors"), metadata={"format": "pt"})
+    cfg["num_key_value_heads"] = 24
+    with open(os.path.join(dst, "config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    for name in os.listdir("/draft"):
+        if name == "config.json" or name.endswith(".safetensors") or name.endswith(".index.json"):
+            continue
+        src = os.path.join("/draft", name)
+        target = os.path.join(dst, name)
+        if os.path.isfile(src) and not os.path.exists(target):
+            shutil.copy2(src, target)
+    GPUWORKS_DRAFT_HEADS
+    fi
     exec /bin/bash -c '
       if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
         source /usr/local/Ascend/ascend-toolkit/set_env.sh
@@ -2168,7 +2210,169 @@ specs:
   - --block-size
   - '128'
   - --max-model-len
-  - '36864'
+  - '98304'
+  - --max-num-seqs
+  - '64'
+  - --max-num-batched-tokens
+  - '2048'
+  - --gpu-memory-utilization
+  - '0.96'
+  - --kv-cache-memory-bytes
+  - '8804682956'
+  - --kv-offloading-backend
+  - native
+  - --kv-offloading-size
+  - '128'
+  - --async-scheduling
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --tool-call-parser
+  - glm47
+  - --reasoning-parser
+  - glm47
+  - --enable-auto-tool-choice
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,32,64,128,256]}'
+  - --additional-config
+  - '{"enable_fused_mc2":0,"multistream_overlap_shared_expert":true,"weight_nz_mode":2,"quantized_all_reduce_config":{"enable":true,"quant_dtype":"int8"}}'
+  - --speculative-config
+  - '{"method":"dflash","model":"/tmp/glm-5.4-dflash2-tp8","num_speculative_tokens":7,"enforce_eager":false,"kv_cache_dtype":"auto","draft_tensor_parallel_size":8}'
+  env:
+    HCCL_BUFFSIZE: '256'
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_OP_EXPANSION_MODE: AIV
+    HF_HUB_OFFLINE: '1'
+    OMP_NUM_THREADS: '1'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    TASK_QUEUE_ENABLE: '1'
+    TRANSFORMERS_OFFLINE: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: |
+      # 8 x Ascend 910B (64 GiB): target W4A8 + TP8-sharded 5-layer DFlash2 draft
+      # (~48.57-49.42 GiB/card weights), 8.20 GiB/card INT8 HBM L1 KV cache
+      # (101,534 tokens, 96K single-request context), 0.52 GiB FULL graphs, plus
+      # 128 GiB Host DRAM L2 KV offload (215,141 tokens -> 316,675 total pool).
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("requires at least 64 GiB HBM per Ascend 910B device")
+          return accept(
+              gpu_memory_mib_per_device=58982,
+              prefer=100,
+              variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1},
+          )
+  components:
+  - name: primary
+    role: primary
+    weights:
+      quantization: w4a8
+      sources:
+      - modelscope:
+          repo_id: gpuworks/GLM-5.4-w4a8-Ascend
+          revision: bdc9a81bdca9481ae965b8274fb630e9943a6279
+    weight_bytes: 400561403356
+    mount_path: /model
+  - name: inferact-dflash2
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: gpuworks/GLM-5.4-DFlash2
+          revision: c2ab8fd344d6c1e646f5b185090aa9de07f8bff7
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 428b793910c9be5b32fe2113d88fd7c65943a44d
+    weight_bytes: 3842902753
+    mount_path: /draft
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+# Ultra-long-context 8 x Ascend 910B (64 GiB) W4A8 profile with 8-way Decode
+# Context Parallelism (DCP=8) + DFlash2 (K=7). Sharding INT8 MLA/DSA KV blocks
+# across all 8 NPUs expands pure HBM KV capacity to 241,531 tokens (1.84x 128K
+# concurrency) with 16K-120K NIAH 5/5 pass, trading some BS=1 decode speed for
+# pure HBM 128K context capacity without relying on Host DRAM.
+- name: w4a8-vllm-ascend-910b-tp8-dcp8-dflash2
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · DCP8 128K 长上下文
+  display_name_en: Ascend 910B · W4A8 · 8 cards · DCP8 128K context
+  scenario: balanced
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/GLM-5.4-w4a8-Ascend
+        revision: bdc9a81bdca9481ae965b8274fb630e9943a6279
+  weight_bytes: 400561403356
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  start_timeout_sec: 3600
+  shm_bytes: 137438953472
+  assets:
+  - file: assets/runtime-910b-dflash2.tar.gz
+    sha256: 7c0ec64111a6e523a44e67b332099065fd30e5420c049751f570e22a1b574abf
+    size_bytes: 9557
+    unpack_to: /opt/gpuworks/glm54-910b
+  pre_start_script: |-
+    python3 /opt/gpuworks/glm54-910b/apply.py || exit $?
+    exec /bin/bash -c '
+      if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+        source /usr/local/Ascend/ascend-toolkit/set_env.sh
+      fi
+      for ir_env in /usr/local/Ascend/cann/share/info/ascendnpu-ir/bin/set_env.sh /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh; do
+        if [ -f "$ir_env" ]; then
+          source "$ir_env"
+          break
+        fi
+      done
+      if [ -f /usr/local/Ascend/nnal/atb/set_env.sh ]; then
+        source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1
+      fi
+      if [ "$(getconf PAGESIZE 2>/dev/null || echo 4096)" = 4096 ]; then
+        for jemalloc in /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+          if [ -f "$jemalloc" ]; then
+            export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+            break
+          fi
+        done
+      fi
+      exec "$@"
+    ' -- "$@"
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --dtype
+  - bfloat16
+  - --decode-context-parallel-size
+  - '8'
+  - --enable-expert-parallel
+  - --language-model-only
+  - --kv-cache-dtype
+  - int8
+  - --block-size
+  - '128'
+  - --max-model-len
+  - '131072'
   - --max-num-seqs
   - '64'
   - --max-num-batched-tokens
@@ -2205,9 +2409,9 @@ specs:
   placement:
     language: starlark
     resolver: |
-      # 8 x Ascend 910B (64 GiB): target W4A8 (~48.35 GiB/card) + hybrid TP8-MLP
-      # 5-layer DFlash2 draft (~1.95 GiB/card) = 50.30 GiB/card weights, leaving
-      # ~6.16 GiB/card for INT8 KV cache (~52,043 tokens) and 0.79 GiB FULL graphs.
+      # 8 x Ascend 910B (64 GiB): target W4A8 + DFlash2 draft (~49.44 GiB/card)
+      # with 8-way DCP sharding INT8 KV blocks across all 8 NPUs (241,531 pure
+      # HBM tokens, 1.84x 128K concurrency).
       def resolve(gpu):
           if gpu.nnodes != 1 or gpu.count != 8:
               return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
@@ -2215,7 +2419,7 @@ specs:
               return reject("requires at least 64 GiB HBM per Ascend 910B device")
           return accept(
               gpu_memory_mib_per_device=58982,
-              prefer=100,
+              prefer=85,
               variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1},
           )
   components:
@@ -2262,10 +2466,10 @@ specs:
   display_name_en: Ascend 910B · W4A8 · 8 cards · MTP throughput
   scenario: throughput
   engine: vllm
-  image: quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
   image_sources:
-  - quay.nju.edu.cn/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
-  - quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
   weights:
     quantization: w4a8
     sources:
@@ -2280,8 +2484,8 @@ specs:
   shm_bytes: 137438953472
   assets:
   - file: assets/runtime-910b-dflash2.tar.gz
-    sha256: 11ac7cb87e282198f8ff4182f9dae49f4f5c45579bdef6289d4dac169234434c
-    size_bytes: 8891
+    sha256: 7c0ec64111a6e523a44e67b332099065fd30e5420c049751f570e22a1b574abf
+    size_bytes: 9557
     unpack_to: /opt/gpuworks/glm54-910b
   pre_start_script: |-
     python3 /opt/gpuworks/glm54-910b/apply.py || exit $?
@@ -2398,10 +2602,10 @@ specs:
   display_name_en: Ascend 910B · W4A8 · 8 cards · 64K context
   scenario: balanced
   engine: vllm
-  image: quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
   image_sources:
-  - quay.nju.edu.cn/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
-  - quay.io/atlas-ci/vllm-atlas-temp@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1
   weights:
     quantization: w4a8
     sources:
@@ -2416,8 +2620,8 @@ specs:
   shm_bytes: 137438953472
   assets:
   - file: assets/runtime-910b-dflash2.tar.gz
-    sha256: 11ac7cb87e282198f8ff4182f9dae49f4f5c45579bdef6289d4dac169234434c
-    size_bytes: 8891
+    sha256: 7c0ec64111a6e523a44e67b332099065fd30e5420c049751f570e22a1b574abf
+    size_bytes: 9557
     unpack_to: /opt/gpuworks/glm54-910b
   pre_start_script: |-
     python3 /opt/gpuworks/glm54-910b/apply.py || exit $?
