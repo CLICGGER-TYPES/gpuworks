@@ -1,6 +1,9 @@
 package topoparse
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Tier is how a link between two cards performs for traffic between them,
 // coarser than LinkClass and named for what a person can do about it.
@@ -53,7 +56,7 @@ type Spread struct {
 	// the cards of each; cards whose node is unknown are left out.
 	NUMA []NUMAGroup
 	// CrossCPUPairs are the pairs (lower index first, in order) whose link
-	// is TierCrossCPU.
+	// crosses CPUs (Topology.TierOfLink).
 	CrossCPUPairs [][2]int
 }
 
@@ -95,14 +98,75 @@ func (t *Topology) SpreadOf(cards []int) Spread {
 		s.NUMA = append(s.NUMA, NUMAGroup{NUMA: numa, GPUs: gpus})
 	}
 	sort.Slice(s.NUMA, func(i, j int) bool { return s.NUMA[i].NUMA < s.NUMA[j].NUMA })
+	cpus := t.CPUGroups()
 	for i, a := range chosen {
 		for _, b := range chosen[i+1:] {
-			if TierOf(t.LinkBetween(a, b).Class) == TierCrossCPU {
+			if cpus.TierOfLink(a, b, t.LinkBetween(a, b).Class) == TierCrossCPU {
 				s.CrossCPUPairs = append(s.CrossCPUPairs, [2]int{a, b})
 			}
 		}
 	}
 	return s
+}
+
+// CPUGroups says which cards share a CPU: card index to a group number, by
+// the CPU affinity the vendor tool printed. It is nil when the affinities say
+// nothing: none is printed, or every card has the same one and it may be all
+// the CPUs of the host, which a tool prints when it knows no card's place.
+type CPUGroups map[int]int
+
+// CPUGroups groups the topology's cards by CPU affinity.
+func (t *Topology) CPUGroups() CPUGroups {
+	if t == nil {
+		return nil
+	}
+	groups := CPUGroups{}
+	byAffinity := map[string]int{}
+	for _, g := range t.GPUs {
+		if g.CPUAffinity == "" || g.CPUAffinity == "N/A" {
+			continue
+		}
+		id, ok := byAffinity[g.CPUAffinity]
+		if !ok {
+			id = len(byAffinity)
+			byAffinity[g.CPUAffinity] = id
+		}
+		groups[g.Index] = id
+	}
+	if len(byAffinity) == 0 {
+		return nil
+	}
+	if len(byAffinity) == 1 {
+		for affinity := range byAffinity {
+			if mayBeEveryCPU(affinity) {
+				return nil
+			}
+		}
+	}
+	return groups
+}
+
+// mayBeEveryCPU is whether an affinity could be all CPUs of the host: one run
+// from CPU 0. "48-95" and "0-47,96-143" leave CPUs out, so they name a place.
+func mayBeEveryCPU(affinity string) bool {
+	return !strings.Contains(affinity, ",") && (affinity == "0" || strings.HasPrefix(affinity, "0-"))
+}
+
+// TierOfLink is the tier of the link between cards a and b. A tool may print
+// SYS for every pair without a direct fast link, even under one CPU (ppu-smi
+// on a PPU-ZW810E host); cards known to share a CPU do not cross CPUs, so
+// such a link is TierHost.
+func (c CPUGroups) TierOfLink(a, b int, class LinkClass) Tier {
+	tier := TierOf(class)
+	if tier != TierCrossCPU {
+		return tier
+	}
+	ga, aok := c[a]
+	gb, bok := c[b]
+	if aok && bok && ga == gb {
+		return TierHost
+	}
+	return tier
 }
 
 // LinkBetween is the link between cards a and b as the matrix states it, in

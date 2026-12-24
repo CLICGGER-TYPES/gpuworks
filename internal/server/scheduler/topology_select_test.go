@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"math/bits"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"testing"
@@ -77,8 +79,8 @@ func TestSelectGroup16CardPPUZW810E(t *testing.T) {
 	if !reflect.DeepEqual(got8, socket1) {
 		t.Fatalf("TP=8 full idle: got %v (conn=%s score=%d), want single-socket %v", got8, conn8, score8, socket1)
 	}
-	if conn8 != "same_cpu" || score8 != 15 {
-		t.Fatalf("TP=8 full idle classification: conn=%s score=%d, want same_cpu/15", conn8, score8)
+	if conn8 != "same_cpu" || score8 != 20 {
+		t.Fatalf("TP=8 full idle classification: conn=%s score=%d, want same_cpu/20", conn8, score8)
 	}
 
 	// (2) If one card in socket1 (GPU 0) is busy, TP=8 must switch cleanly to intact socket0.
@@ -248,5 +250,180 @@ func BenchmarkSelectGroup16CardPPU(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		selectGroup(gpus, 8, topo)
+	}
+}
+
+// uniformTopo is n cards, eight to a NUMA node, every pair joined by link.
+func uniformTopo(n int, link topoparse.Link) (*topoparse.Topology, []GPU) {
+	numa := make([]int, n)
+	gpus := make([]GPU, n)
+	for i := range gpus {
+		numa[i] = i / 8
+		gpus[i] = gpu(i, 64, true, numa[i])
+	}
+	return makeMatrixTopo(n, numa, func(int, int) topoparse.Link { return link }), gpus
+}
+
+// PHB stays under one host bridge, NODE crosses between two.
+func TestSelectGroupPrefersPHBOverNODE(t *testing.T) {
+	topo := makeMatrixTopo(4, []int{0, 0, 0, 0}, func(i, j int) topoparse.Link {
+		if i%2 == j%2 {
+			return topoparse.Link{Raw: "PHB", Class: topoparse.LinkPHB}
+		}
+		return topoparse.Link{Raw: "NODE", Class: topoparse.LinkNODE}
+	})
+	gpus := []GPU{gpu(0, 48, true, 0), gpu(1, 48, true, 0), gpu(2, 48, true, 0), gpu(3, 48, true, 0)}
+	if got, _, _ := selectGroup(gpus, 2, topo); !reflect.DeepEqual(got, []int{0, 2}) {
+		t.Fatalf("got %v, want the PHB pair [0 2]", got)
+	}
+}
+
+func TestSelectGroupPartlyUnknownNUMAIsNotSameCPU(t *testing.T) {
+	_, conn, score := selectGroup([]GPU{gpu(0, 48, true, 0), gpu(1, 48, true, -1)}, 2, nil)
+	if conn != "cross" || score != -10 {
+		t.Fatalf("conn=%s score=%d, want cross/-10", conn, score)
+	}
+}
+
+// GPU 0 is full, GPU 1 already carries a slice, GPU 4 is the last empty card
+// of its NUMA node: a new slice joins GPU 1 and every empty card stays empty.
+func TestSchedulePartitionJoinsASharedCard(t *testing.T) {
+	topo, gpus := uniformTopo(8, topoparse.Link{Raw: "SYS", Class: topoparse.LinkSYS})
+	for i := range gpus {
+		gpus[i].NUMANode = i / 4
+		topo.GPUs[i].NUMANode = i / 4
+		gpus[i].PartitionBackends = []string{"nvidia-dgpu"}
+		if i == 0 || i > 4 {
+			gpus[i].AllocatedBytes = gpus[i].MemoryTotal
+		}
+	}
+	gpus[1].AllocatedBytes = 12 * giB
+	node := NodeSnapshot{UUID: "n1", DtypeSupported: true, DiskAvailBytes: 1 << 50, GPUs: gpus, Topology: topo}
+	res := Schedule(Request{WeightBytes: 4 * giB, PerGPULimitBytes: 8 * giB, PartitionBackend: "nvidia-dgpu", GPUMemUtil: 0.9}, node)
+	if !res.OK || !reflect.DeepEqual(res.Plan.GPUIndexes, []int{1}) {
+		t.Fatalf("got ok=%v plan=%+v, want GPU 1", res.OK, res.Plan)
+	}
+}
+
+// The exact search skips interchangeable cards and prunes; it must still
+// return what scoring every group returns.
+func TestExactDomainMatchesExhaustiveSearch(t *testing.T) {
+	links := []topoparse.Link{
+		{Raw: "SYS", Class: topoparse.LinkSYS}, {Raw: "NODE", Class: topoparse.LinkNODE}, {Raw: "PHB", Class: topoparse.LinkPHB},
+		{Raw: "PIX", Class: topoparse.LinkPIX}, {Raw: "NV2", Class: topoparse.LinkNVLink, NVLinkBonds: 2}, {Raw: "NV4", Class: topoparse.LinkNVLink, NVLinkBonds: 4}, {},
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for round := range 400 {
+		const n = 8
+		// Links between blocks of cards, so that many cards are interchangeable.
+		block := make([]int, n)
+		numa := make([]int, n)
+		gpus := make([]GPU, n)
+		for i := range n {
+			block[i] = rng.IntN(1 + round%n)
+			numa[i] = block[i]%3 - 1
+			gpus[i] = gpu(i, 48, true, numa[i])
+		}
+		var between [n][n]topoparse.Link
+		for a := range n {
+			for b := a; b < n; b++ {
+				between[a][b] = links[rng.IntN(len(links))]
+				between[b][a] = between[a][b]
+			}
+		}
+		topo := makeMatrixTopo(n, numa, func(i, j int) topoparse.Link { return between[block[i]][block[j]] })
+		for i := range n {
+			topo.GPUs[i].CPUAffinity = []string{"", "0-7", "8-15"}[block[i]%3]
+		}
+		tv := buildTopoView(gpus, topo)
+		all := []int{0, 1, 2, 3, 4, 5, 6, 7}
+		for k := 2; k < n; k++ {
+			var want groupScore
+			for mask := uint(0); mask < 1<<n; mask++ {
+				if bits.OnesCount(mask) != k {
+					continue
+				}
+				var pos []int
+				for i := range n {
+					if mask&(1<<i) != 0 {
+						pos = append(pos, i)
+					}
+				}
+				if sc := tv.scorePositions(pos); want.pos == nil || sc.betterThan(want) {
+					want = sc
+				}
+			}
+			got := tv.exactDomain(all, k, tv.greedyDomain(all, k))
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("round %d k=%d: got %+v, want %+v", round, k, got, want)
+			}
+		}
+	}
+}
+
+// Uniform fabrics give branch and bound nothing to prune on; enumerating
+// interchangeable cards once is what keeps them cheap: with two kinds of card
+// a group is only how many of each it takes.
+func TestUniformFabricHasFewDistinctGroups(t *testing.T) {
+	topo, gpus := uniformTopo(16, topoparse.Link{Raw: "HCCS", Class: topoparse.LinkNVLink})
+	tv := buildTopoView(gpus, topo)
+	dom := make([]int, 16)
+	for i := range dom {
+		dom[i] = i
+	}
+	classes := 0
+	for _, before := range tv.twinPredecessors(dom) {
+		if before < 0 {
+			classes++
+		}
+	}
+	if classes != 2 {
+		t.Fatalf("a uniform two-NUMA host has %d kinds of card, want 2", classes)
+	}
+}
+
+func BenchmarkSelectGroup16CardUniform(b *testing.B) {
+	topo, gpus := uniformTopo(16, topoparse.Link{Raw: "HCCS", Class: topoparse.LinkNVLink})
+	b.ReportAllocs()
+	for b.Loop() {
+		selectGroup(gpus, 8, topo)
+	}
+}
+
+// Eight PIX pairs under two CPUs: many distinct groups, few of them pruned.
+func BenchmarkSelectGroup16CardPIXPairs(b *testing.B) {
+	topo, gpus := uniformTopo(16, topoparse.Link{})
+	for i := range 16 {
+		for j := range 16 {
+			if i != j {
+				topo.Matrix[i][j] = topoparse.Link{Raw: "NODE", Class: topoparse.LinkNODE}
+				if i/2 == j/2 {
+					topo.Matrix[i][j] = topoparse.Link{Raw: "PIX", Class: topoparse.LinkPIX}
+				}
+			}
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		selectGroup(gpus, 8, topo)
+	}
+}
+
+// All cards of this host sit under one CPU, and ppu-smi prints SYS between
+// the two that have no direct link.
+func TestSelectGroupOneCPUHostIsSameCPU(t *testing.T) {
+	topo := makeMatrixTopo(4, []int{2, 2, 3, 3}, func(i, j int) topoparse.Link {
+		if i+j == 3 && i*j == 0 {
+			return topoparse.Link{Raw: "SYS", Class: topoparse.LinkSYS}
+		}
+		return topoparse.Link{Raw: "ICN1", Class: topoparse.LinkNVLink, NVLinkBonds: 1}
+	})
+	gpus := make([]GPU, 4)
+	for i := range gpus {
+		topo.GPUs[i].CPUAffinity = "48-95,144-191"
+		gpus[i] = gpu(i, 96, true, 2+i/2)
+	}
+	if _, conn, score := selectGroup(gpus, 4, topo); conn != "same_cpu" || score != 20 {
+		t.Fatalf("conn=%s score=%d, want same_cpu/20", conn, score)
 	}
 }

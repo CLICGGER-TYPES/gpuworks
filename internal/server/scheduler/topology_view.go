@@ -2,15 +2,17 @@ package scheduler
 
 import (
 	"math/bits"
+	"slices"
 	"sort"
 
 	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 const (
-	// exactEnumBitLimit caps bitmask exact search to 16 cards (max C(16,8)=12870),
-	// where branch-and-bound seeded by multi-start greedy completes in tens of
-	// microseconds. Nodes with more eligible cards fall back to multi-start greedy.
+	// exactEnumBitLimit caps bitmask exact search to 16 cards (max C(16,8)=12870).
+	// Interchangeable cards are enumerated once (twinPredecessors), so the regular
+	// fabrics real hosts have need far fewer groups than that. Nodes with more
+	// eligible cards fall back to multi-start greedy.
 	exactEnumBitLimit = 16
 	maxExactComb      = 13000
 )
@@ -19,8 +21,8 @@ type topoView struct {
 	cards         []GPU
 	n             int
 	numaOf        []int
-	cpuGroupOf    []int // >=0 when CPUAffinity is reported, -1 otherwise
-	linkClass     [][]topoparse.LinkClass
+	cpuGroupOf    []int // topoparse.CPUGroups, -1 when unknown
+	linkRank      [][]int
 	linkBonds     [][]int
 	crossAdj      [][]bool
 	fastAdj       [][]bool
@@ -34,16 +36,37 @@ type groupScore struct {
 	crossCPUPairs int
 	allFast       bool
 	fastConnected bool
-	minClass      topoparse.LinkClass
+	minRank       int // linkRank of the weakest pair; 0 when a link is unknown
 	fastEdges     int
-	cpuGroups     int // lower is better; 0 when no card reports CPUAffinity
+	cpuGroups     int // lower is better; 0 when no card's CPU is known
 	numaCount     int // lower is better
 	sumFastBonds  int
-	sumLinkClass  int
+	sumLinkRank   int
 	fitNoSYS      int // lower is better (best-fit, preserves intact larger domains)
 	fitFast       int
 	fitNUMA       int
-	indexes       []int // ascending GPU indexes, deterministic final tie-breaker
+	pos           []int // ascending positions in topoView.cards, deterministic final tie-breaker
+}
+
+// linkRank orders link classes for placement, higher is better: PHB stays
+// within one PCIe host bridge while NODE also crosses between two, so PHB
+// ranks above NODE whatever topoparse numbers them. 0 is an unknown link.
+func linkRank(class topoparse.LinkClass) int {
+	switch class {
+	case topoparse.LinkSYS:
+		return 1
+	case topoparse.LinkNODE:
+		return 2
+	case topoparse.LinkPHB:
+		return 3
+	case topoparse.LinkPXB:
+		return 4
+	case topoparse.LinkPIX:
+		return 5
+	case topoparse.LinkNVLink:
+		return 6
+	}
+	return 0
 }
 
 func buildTopoView(eligible []GPU, topo *topoparse.Topology) *topoView {
@@ -61,7 +84,7 @@ func buildTopoView(eligible []GPU, topo *topoparse.Topology) *topoView {
 
 	numaOf := make([]int, n)
 	cpuGroupOf := make([]int, n)
-	cpuIDByAff := make(map[string]int)
+	cpus := topo.CPUGroups()
 	hasCPUGroup := false
 	for i, g := range cards {
 		numa := g.NUMANode
@@ -73,12 +96,7 @@ func buildTopoView(eligible []GPU, topo *topoparse.Topology) *topoView {
 		numaOf[i] = numa
 
 		cpuGroupOf[i] = -1
-		if tg, ok := topoGPUByIdx[g.Index]; ok && tg.CPUAffinity != "" {
-			id, exists := cpuIDByAff[tg.CPUAffinity]
-			if !exists {
-				id = len(cpuIDByAff)
-				cpuIDByAff[tg.CPUAffinity] = id
-			}
+		if id, ok := cpus[g.Index]; ok {
 			cpuGroupOf[i] = id
 			hasCPUGroup = true
 		}
@@ -90,13 +108,13 @@ func buildTopoView(eligible []GPU, topo *topoparse.Topology) *topoView {
 	}
 
 	cliquePair := make([][]bool, n)
-	linkClass := make([][]topoparse.LinkClass, n)
+	ranks := make([][]int, n)
 	linkBonds := make([][]int, n)
 	crossAdj := make([][]bool, n)
 	fastAdj := make([][]bool, n)
 	for i := range n {
 		cliquePair[i] = make([]bool, n)
-		linkClass[i] = make([]topoparse.LinkClass, n)
+		ranks[i] = make([]int, n)
 		linkBonds[i] = make([]int, n)
 		crossAdj[i] = make([]bool, n)
 		fastAdj[i] = make([]bool, n)
@@ -131,11 +149,15 @@ func buildTopoView(eligible []GPU, topo *topoparse.Topology) *topoView {
 					lk.Class = topoparse.LinkSYS
 				}
 			}
-			linkClass[i][j] = lk.Class
-			linkClass[j][i] = lk.Class
+			tier := cpus.TierOfLink(cards[i].Index, cards[j].Index, lk.Class)
+			if lk.Class == topoparse.LinkSYS && tier == topoparse.TierHost {
+				lk.Class = topoparse.LinkNODE
+			}
+			ranks[i][j] = linkRank(lk.Class)
+			ranks[j][i] = ranks[i][j]
 			linkBonds[i][j] = lk.NVLinkBonds
 			linkBonds[j][i] = lk.NVLinkBonds
-			if topoparse.TierOf(lk.Class) == topoparse.TierCrossCPU {
+			if tier == topoparse.TierCrossCPU {
 				crossAdj[i][j] = true
 				crossAdj[j][i] = true
 			}
@@ -151,7 +173,7 @@ func buildTopoView(eligible []GPU, topo *topoparse.Topology) *topoView {
 		n:           n,
 		numaOf:      numaOf,
 		cpuGroupOf:  cpuGroupOf,
-		linkClass:   linkClass,
+		linkRank:    ranks,
 		linkBonds:   linkBonds,
 		crossAdj:    crossAdj,
 		fastAdj:     fastAdj,
@@ -220,11 +242,19 @@ func componentSizes(n int, connected func(i, j int) bool) []int {
 	return sizes
 }
 
-// pickSingleGPU uses best-fit packing to avoid fracturing intact multi-GPU
-// fast-interconnect or NUMA domains when smaller partial domains exist.
+// pickSingleGPU puts a request that shares its card on one already shared, so
+// empty cards stay free for whole-card work, then uses best-fit packing to
+// avoid fracturing intact multi-GPU fast-interconnect or NUMA domains when
+// smaller partial domains exist.
 func pickSingleGPU(tv *topoView) int {
 	best := 0
 	for i := 1; i < tv.n; i++ {
+		if a, b := partlyClaimed(tv.cards[i]), partlyClaimed(tv.cards[best]); a != b {
+			if a {
+				best = i
+			}
+			continue
+		}
 		if tv.noSYSCompSize[i] != tv.noSYSCompSize[best] {
 			if tv.noSYSCompSize[i] < tv.noSYSCompSize[best] {
 				best = i
@@ -247,16 +277,16 @@ func pickSingleGPU(tv *topoView) int {
 	return best
 }
 
+// partlyClaimed is whether the card carries platform work and has memory left.
+// Only a request that shares its card is ever offered one.
+func partlyClaimed(g GPU) bool { return g.AllocatedBytes > 0 && g.unclaimed() > 0 }
+
+// scorePositions scores the cards at pos, which is ascending. The score keeps
+// pos itself: a caller that reuses the slice clones it.
 func (tv *topoView) scorePositions(pos []int) groupScore {
 	k := len(pos)
-	indexes := make([]int, k)
-	for i, p := range pos {
-		indexes[i] = tv.cards[p].Index
-	}
-	sort.Ints(indexes)
-
-	crossPairs, fastEdges, sumFastBonds, sumLinkClass := 0, 0, 0, 0
-	minClass := topoparse.LinkSelf
+	crossPairs, fastEdges, sumFastBonds, sumLinkRank := 0, 0, 0, 0
+	minRank := linkRank(topoparse.LinkNVLink)
 	for i := 0; i < k; i++ {
 		u := pos[i]
 		for j := i + 1; j < k; j++ {
@@ -268,15 +298,13 @@ func (tv *topoView) scorePositions(pos []int) groupScore {
 				fastEdges++
 				sumFastBonds += tv.linkBonds[u][v]
 			}
-			cls := tv.linkClass[u][v]
-			sumLinkClass += int(cls)
-			if cls < minClass {
-				minClass = cls
-			}
+			rank := tv.linkRank[u][v]
+			sumLinkRank += rank
+			minRank = min(minRank, rank)
 		}
 	}
 	if k < 2 {
-		minClass = topoparse.LinkUnknown
+		minRank = 0
 	}
 	totalPairs := k * (k - 1) / 2
 	allFast := k >= 2 && fastEdges == totalPairs
@@ -303,16 +331,16 @@ func (tv *topoView) scorePositions(pos []int) groupScore {
 		crossCPUPairs: crossPairs,
 		allFast:       allFast,
 		fastConnected: fastConn,
-		minClass:      minClass,
+		minRank:       minRank,
 		fastEdges:     fastEdges,
 		cpuGroups:     cpuGroups,
 		numaCount:     numaCount,
 		sumFastBonds:  sumFastBonds,
-		sumLinkClass:  sumLinkClass,
+		sumLinkRank:   sumLinkRank,
 		fitNoSYS:      fitNoSYS,
 		fitFast:       fitFast,
 		fitNUMA:       fitNUMA,
-		indexes:       indexes,
+		pos:           pos,
 	}
 }
 
@@ -392,8 +420,8 @@ func (a groupScore) betterThan(b groupScore) bool {
 	if a.fastConnected != b.fastConnected {
 		return a.fastConnected
 	}
-	if a.minClass != b.minClass {
-		return a.minClass > b.minClass
+	if a.minRank != b.minRank {
+		return a.minRank > b.minRank
 	}
 	if a.fastEdges != b.fastEdges {
 		return a.fastEdges > b.fastEdges
@@ -407,8 +435,8 @@ func (a groupScore) betterThan(b groupScore) bool {
 	if a.sumFastBonds != b.sumFastBonds {
 		return a.sumFastBonds > b.sumFastBonds
 	}
-	if a.sumLinkClass != b.sumLinkClass {
-		return a.sumLinkClass > b.sumLinkClass
+	if a.sumLinkRank != b.sumLinkRank {
+		return a.sumLinkRank > b.sumLinkRank
 	}
 	if a.fitNoSYS != b.fitNoSYS {
 		return a.fitNoSYS < b.fitNoSYS
@@ -419,16 +447,11 @@ func (a groupScore) betterThan(b groupScore) bool {
 	if a.fitNUMA != b.fitNUMA {
 		return a.fitNUMA < b.fitNUMA
 	}
-	for i := 0; i < len(a.indexes) && i < len(b.indexes); i++ {
-		if a.indexes[i] != b.indexes[i] {
-			return a.indexes[i] < b.indexes[i]
-		}
-	}
-	return false
+	return slices.Compare(a.pos, b.pos) < 0
 }
 
 func (tv *topoView) classify(sc groupScore) (string, int) {
-	if len(sc.indexes) <= 1 {
+	if len(sc.pos) <= 1 {
 		return "single", 0
 	}
 	if sc.allFast {
@@ -441,15 +464,11 @@ func (tv *topoView) classify(sc groupScore) (string, int) {
 		if sc.fastConnected {
 			return "same_cpu", 20
 		}
-		if sc.numaCount > 1 || (tv.hasCPUGroup && sc.cpuGroups == 1) {
+		// A pair with no known link may well cross CPUs, so the group is
+		// called same-CPU only when every link is known.
+		if sc.minRank > 0 {
 			return "same_cpu", 5
 		}
-		return "cross", -10
-	}
-	// Some vendor matrices (e.g. PPU ICN hypercubes) report SYS for non-adjacent
-	// pairs even inside one CPU socket; recognize a fast-connected single-socket fabric.
-	if sc.fastConnected && tv.hasCPUGroup && sc.cpuGroups == 1 {
-		return "same_cpu", 15
 	}
 	return "cross", -10
 }

@@ -187,6 +187,16 @@ test("multi-node selection keeps its inventory behavior without manual single-no
   assert.ok(!free.closest(".ant-select-item-option")?.classList.contains("ant-select-item-option-disabled"));
 });
 
+test("scheduler-chosen GPUs of a pending answer or another node are not previewed", () => {
+  const view = render(<Grid value={candidates(true)} automatic={[1]} pending />);
+  const previewed = () => view.container.querySelectorAll(".is-auto-preview").length;
+  assert.equal(previewed(), 0);
+  view.rerender(<Grid value={candidates(true, "another-node")} automatic={[1]} />);
+  assert.equal(previewed(), 0);
+  view.rerender(<Grid value={candidates(true)} automatic={[1]} />);
+  assert.equal(previewed(), 1);
+});
+
 test("manual node previews scheduler-chosen GPUs when none are pinned and switches cleanly on click", async () => {
   render(<Grid value={candidates(true)} automatic={[1]} />);
   const gpu0 = screen.getByRole("button", { name: "0" }) as HTMLButtonElement;
