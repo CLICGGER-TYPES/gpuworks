@@ -1,6 +1,7 @@
 package testenv
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"gpuworks.ai/gpuworks/pkg/safetensors"
 )
 
 // ModelHub is an offline HuggingFace/ModelScope-compatible repository server.
@@ -48,13 +51,8 @@ func FakeModelHub(t testing.TB) *ModelHub {
 		files = generated
 	}
 	declared := int64(8 << 30)
-	var index struct {
-		Metadata struct {
-			TotalSize int64 `json:"total_size"`
-		} `json:"metadata"`
-	}
-	if err := json.Unmarshal(files["model.safetensors.index.json"], &index); err == nil && index.Metadata.TotalSize > 0 {
-		declared = index.Metadata.TotalSize
+	if info, err := safetensors.ParseIndexJSON(bytes.NewReader(files["model.safetensors.index.json"])); err == nil && info.TotalBytes > 0 {
+		declared = info.TotalBytes
 	}
 	h := &ModelHub{
 		Repo: repo, Revision: revision, ModelScopeDefaultRef: "master",

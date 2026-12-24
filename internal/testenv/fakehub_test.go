@@ -13,6 +13,21 @@ import (
 	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
 
+func TestFakeModelHubReadsDecimalIndexTotal(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join("test", "fake-model", "testdata", "qwen3-4b-fake")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	index := `{"metadata":{"total_size":55562855904.0}}`
+	if err := os.WriteFile(filepath.Join(dir, "model.safetensors.index.json"), []byte(index), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := FakeModelHub(t).WeightBytes; got != 55562855904 {
+		t.Fatalf("fixture weight bytes = %d, want the index total 55562855904", got)
+	}
+}
+
 func TestFakeModelHubMetadataAndRangeDownload(t *testing.T) {
 	h := FakeModelHub(t)
 	meta, err := modelmeta.Fetch(context.Background(), modelrepo.SourceHF, h.Repo, h.Revision, "", h.Endpoint)
