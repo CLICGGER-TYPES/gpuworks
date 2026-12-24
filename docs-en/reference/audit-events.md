@@ -33,7 +33,14 @@ A settings change has the object kind `setting`, and the key of the setting as i
 
 ## Events that were not recorded
 
-When appending an event fails, or a write request answers 2xx without having recorded an event, the answer of the request does not change: the server logs one Error line and counts it in the metric `gpuworks_audit_dropped_total{reason}` or `gpuworks_audit_unreported_total`. Both counters start with the process and are sampled once a minute, and have data only in a build that keeps audit events. Write routes that do not record audit events yet count in the second one as well.
+When an event cannot be stored, what happens to the write depends on where the event goes:
+
+- **An event in the same transaction as the write** (a change in the main database, with the events in the main database too): the whole write is rolled back with it, the request gets an error, and the change is not in effect. This is not a lost event, and no metric counts it.
+- **An event appended after the write has taken effect**: when the append fails or takes more than 2 seconds, neither the write nor the answer of the request changes; the server logs one Error line and counts the event in the metric `gpuworks_audit_dropped_total{reason}`. On a single server this applies to the settings stored in `server.yaml` (`auth_policy` and `session_policy`); when the events are in a storage outside the main database, it applies to every write.
+
+When a write request answers 2xx without having recorded an event, the answer does not change either: the server logs one Error line and counts the request in the metric `gpuworks_audit_unreported_total`. Write routes that do not record audit events yet count in it as well.
+
+Both counters start with the process and are sampled once a minute. Only a build that keeps audit events has these two metrics; the metric catalog of other builds does not list them.
 
 ## Hash and encoding
 
@@ -107,7 +114,7 @@ The first two are found with a chain head kept outside the database (the `id` an
 
 <!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
 
-<!-- translation-source-sha256: dee4aedaa709984627a7eea71fc0e59dba24b6e50733e203b7ea6cbe91aa740b ## Events that were not recorded -->
+<!-- translation-source-sha256: f862d6a8a97e2148a2b95bfc7944f5c842fb79cdd425accc9cad57b5fdabe621 ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 
