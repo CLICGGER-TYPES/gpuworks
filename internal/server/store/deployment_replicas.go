@@ -87,7 +87,11 @@ func scaleDeploymentReplicas(tx *gorm.DB, id uint, from, replicas int, drain []s
 // replicas writes (planning.PlanReplicaUnits derives it from the list): the
 // placement that lists them, the nodes they run on (the first replica's
 // leader first), that leader, and the replica count.
+//
+// From is the stored placement the list was derived from: the patch is
+// written only while it is still the stored one.
 type ReplicaUnitsPatch struct {
+	From      string
 	Placement string
 	NodeIDs   string
 	NodeID    uint
@@ -98,7 +102,9 @@ type ReplicaUnitsPatch struct {
 // in one update. A stored master address belongs to the first replica's
 // leader it was resolved for; when the list leads the first replica from
 // another node it is cleared, so every replica rendezvous on its own leader.
-// A replica left out of the list drains by the controller's hand.
+// A replica left out of the list drains by the controller's hand. A placement
+// another write changed since patch.From was read is ErrStateChanged and
+// writes nothing.
 func (s *Store) SetDeploymentReplicaUnits(id uint, patch ReplicaUnitsPatch) error {
 	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -121,6 +127,9 @@ func setDeploymentReplicaUnits(tx *gorm.DB, id uint, patch ReplicaUnitsPatch) (T
 			return 0, ErrNotFound
 		}
 		return 0, err
+	}
+	if dep.Placement != patch.From {
+		return 0, ErrStateChanged
 	}
 	// More replicas, or a unit the list did not have (a moved one drains its
 	// running replica, and the new one would wait), are new work, refused

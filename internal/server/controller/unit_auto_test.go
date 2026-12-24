@@ -26,7 +26,7 @@ func (f *failoverFixture) occupy(t *testing.T, node *store.Node, name string) *s
 
 func (f *failoverFixture) auto(t *testing.T, dep *store.Deployment) {
 	t.Helper()
-	if err := f.st.SetDeploymentUnitsAuto(dep.ID, true, ""); err != nil {
+	if err := f.st.SetDeploymentUnitsAuto(dep.ID, true, "", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -160,7 +160,7 @@ func TestAnAutomaticReplicaWaitsForItsOwnLeavingInstances(t *testing.T) {
 func TestAnAutomaticPDRoleMovesOffATakenNode(t *testing.T) {
 	f := newPDFixture(t, "auto-pd", twoPrefillOneDecode)
 	spare := addPDSpare(t, f, "auto-pd-n3")
-	if err := f.st.SetDeploymentUnitsAuto(f.dep.ID, true, ""); err != nil {
+	if err := f.st.SetDeploymentUnitsAuto(f.dep.ID, true, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	decode := f.nodes["n2"]

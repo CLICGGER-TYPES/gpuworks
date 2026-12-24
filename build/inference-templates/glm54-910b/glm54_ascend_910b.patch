@@ -1,5 +1,14 @@
 --- a/vllm_ascend/models/glm54/config.py
 +++ b/vllm_ascend/models/glm54/config.py
+@@ -256,7 +256,7 @@
+             if child.get("kv_connector") in (*ASCEND_STORE_CONNECTORS, "MooncakePullConnector", "MooncakeConnectorV2"):
+                 _validate_glm54_transfer(vllm_config, KVTransferConfig(**child))
+         return
+-    if connector in ASCEND_STORE_CONNECTORS:
++    if connector in (*ASCEND_STORE_CONNECTORS, "OffloadingConnector", "AscendOffloadingConnector"):
+         return
+     if connector not in ("MooncakePullConnector", "MooncakeConnectorV2"):
+         raise ValueError("GLM-5.4 PD requires MooncakePullConnector or MooncakeConnectorV2")
 @@ -299,8 +299,8 @@
      if model.dtype != torch.bfloat16 or not config.q_lora_rank or not config.qk_rope_head_dim:
          raise ValueError("GLM-5.4 requires BF16 with Q-LoRA and RoPE")
@@ -604,4 +613,31 @@
 +        if batch_desc.cg_mode == CUDAGraphMode.FULL:
              return None
          return super()._build_uniform_attn_metadata(batch_desc, *args, **kwargs)
+--- a/vllm_ascend/distributed/kv_transfer/kv_pool/kv_offload/native/offloading_connector.py
++++ b/vllm_ascend/distributed/kv_transfer/kv_pool/kv_offload/native/offloading_connector.py
+@@ -349,7 +349,23 @@
+         role: KVConnectorRole,
+         kv_cache_config: KVCacheConfig,
+     ) -> None:
+-        super().__init__(vllm_config, role, kv_cache_config)
++        sizing_config = kv_cache_config
++        tensors = kv_cache_config.kv_cache_tensors
++        if (
++            kv_cache_config.hisparse_host_num_blocks is None
++            and kv_cache_config.num_blocks > 0
++            and len(tensors) > 1
++            and all(t.offset == 0 and t.layer_stride == 0 for t in tensors)
++        ):
++            total_size = sum(t.size for t in tensors)
++            sizing_config = replace(
++                kv_cache_config,
++                kv_cache_tensors=[replace(tensors[0], size=total_size), *tensors[1:]],
++            )
++        super().__init__(vllm_config, role, sizing_config)
++        self._kv_cache_config = kv_cache_config
++        if self.connector_scheduler is not None:
++            self.connector_scheduler.kv_cache_config = kv_cache_config
+         connector_worker = self.connector_worker
+         if connector_worker is not None:
+             self.connector_worker = AscendOffloadingConnectorWorker(
  

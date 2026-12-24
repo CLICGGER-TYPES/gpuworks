@@ -251,20 +251,9 @@ func (s *Store) HealthCheckedDeployments() ([]Deployment, error) {
 // write changed meanwhile is ErrStateChanged and writes nothing, and a
 // deployment deleted meanwhile is ErrNotFound.
 func (s *Store) SetDeploymentPlacement(id uint, from, placement, nodeIDs string, nodeID uint) error {
-	tenant, res := updateReturningTenant[Deployment](acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND placement = ?", id, from),
-		map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		var n int64
-		if err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Count(&n).Error; err != nil {
-			return err
-		}
-		if n == 0 {
-			return ErrNotFound
-		}
-		return ErrStateChanged
+	tenant, err := setDeploymentPlacement(s.db, id, from, placement, nodeIDs, nodeID)
+	if err != nil {
+		return err
 	}
 	s.publishDeployment(tenant, id, "placement")
 	return nil

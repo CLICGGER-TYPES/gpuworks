@@ -59,11 +59,11 @@ func TestPlacementWritesCommitOnlyInTheCurrentTerm(t *testing.T) {
 	if err := current.DB().Model(&InstanceModelFile{}).Count(&reads).Error; err != nil || reads != 0 {
 		t.Fatalf("model file records of the refused placement = %d err=%v", reads, err)
 	}
-	err = old.ScheduleDeploymentReplicaUnits(t.Context(), dep.ID, ReplicaUnitsPatch{Placement: `{"tp":2}`, NodeIDs: "[9]", NodeID: 9, Replicas: 2})
+	err = old.ScheduleDeploymentReplicaUnits(t.Context(), dep.ID, ReplicaUnitsPatch{From: dep.Placement, Placement: `{"tp":2}`, NodeIDs: "[9]", NodeID: 9, Replicas: 2})
 	if !errors.Is(err, ErrStaleSchedulingGeneration) {
 		t.Fatalf("replica list from a superseded term = %v, want ErrStaleSchedulingGeneration", err)
 	}
-	err = old.ScheduleDeploymentPlacement(t.Context(), dep.ID, `{"tp":4}`, "[9]", 9)
+	err = old.ScheduleDeploymentPlacement(t.Context(), dep.ID, dep.Placement, `{"tp":4}`, "[9]", 9)
 	if !errors.Is(err, ErrStaleSchedulingGeneration) {
 		t.Fatalf("placement from a superseded term = %v, want ErrStaleSchedulingGeneration", err)
 	}
@@ -83,10 +83,10 @@ func TestPlacementWritesCommitOnlyInTheCurrentTerm(t *testing.T) {
 	if err := current.CreateInstances(t.Context(), []*Instance{{UUID: "new-term", DeploymentID: dep.ID, NodeID: node.ID}}, nil); err != nil {
 		t.Fatalf("a placement in the new term: %v", err)
 	}
-	if err := current.ScheduleDeploymentPlacement(t.Context(), dep.ID, `{"tp":4}`, "[9]", 9); err != nil {
+	if err := current.ScheduleDeploymentPlacement(t.Context(), dep.ID, dep.Placement, `{"tp":4}`, "[9]", 9); err != nil {
 		t.Fatalf("a placement move in the new term: %v", err)
 	}
-	if err := current.ScheduleDeploymentReplicaUnits(t.Context(), dep.ID, ReplicaUnitsPatch{Placement: `{"tp":2}`, NodeIDs: "[9]", NodeID: 9, Replicas: 2}); err != nil {
+	if err := current.ScheduleDeploymentReplicaUnits(t.Context(), dep.ID, ReplicaUnitsPatch{From: `{"tp":4}`, Placement: `{"tp":2}`, NodeIDs: "[9]", NodeID: 9, Replicas: 2}); err != nil {
 		t.Fatalf("a replica list move in the new term: %v", err)
 	}
 	stored, err = current.GetDeployment(dep.ID)

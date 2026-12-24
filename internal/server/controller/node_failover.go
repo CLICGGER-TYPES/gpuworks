@@ -273,8 +273,9 @@ func (c *Controller) anotherNodeMayRun(deployment *unitDeployment, lost []store.
 
 // failoverNamedUnits moves the ranks of a multi-node or PD deployment off
 // lost nodes, and undoes a move whose lost node came back before the unit
-// ran on its new one. It reports whether it rewrote the placement: the pass
-// then ends, and the next one reconciles the new placement.
+// ran on its new one. It reports whether the placement was rewritten, by it
+// or by another write meanwhile (placementMoved): the pass then ends, and the
+// next one reconciles the new placement.
 func (c *Controller) failoverNamedUnits(ctx context.Context, deployment *unitDeployment, match planning.UnitMatch) (bool, error) {
 	dep := deployment.dep
 	if len(deployment.units) == 0 || deployment.units[0].Pool() {
@@ -317,6 +318,9 @@ func (c *Controller) failoverNamedUnits(ctx context.Context, deployment *unitDep
 		events = append(events, store.EventRecord{Kind: nodeReplaceEventKind, Code: EventNodeReplaced, Params: params})
 	}
 	if err := c.writeUnits(ctx, dep, deployment, plan.units, events...); err != nil {
+		if c.placementMoved(dep, err) {
+			return true, nil
+		}
 		if !staleTerm(err) {
 			c.log.Warn("node replacement could not be written", "dep", dep.ID, "err", err)
 			c.q.addAfter(depKey(dep.ID), c.retryBackoff)
@@ -338,7 +342,7 @@ func (c *Controller) failoverNamedUnits(ctx context.Context, deployment *unitDep
 // moved unit has not run on its new node yet, and forgets a move once the
 // unit runs there; an undone move is forgotten once the unit runs on its
 // node again, or what it starts with is edited (returnedLaunch). It reports
-// whether it rewrote the placement.
+// whether the placement was rewritten, as failoverNamedUnits does.
 func (c *Controller) revertFailovers(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, match planning.UnitMatch) (bool, error) {
 	var pd *planning.PDPlacement
 	if deployment.pd != nil {
@@ -385,6 +389,11 @@ func (c *Controller) revertFailovers(ctx context.Context, dep *store.Deployment,
 		events = append(events, store.EventRecord{Kind: nodeReplaceEventKind, Code: EventNodeReplaceReverted, Params: params})
 	}
 	if err := c.writeUnits(ctx, dep, deployment, units, events...); err != nil {
+		if c.placementMoved(dep, err) {
+			// The next pass undoes the moves whose units are still there.
+			c.failover.set(dep.ID, append(keep, reverted...))
+			return true, nil
+		}
 		if !staleTerm(err) {
 			c.log.Warn("node replacement could not be undone", "dep", dep.ID, "err", err)
 			c.failover.set(dep.ID, append(keep, reverted...))

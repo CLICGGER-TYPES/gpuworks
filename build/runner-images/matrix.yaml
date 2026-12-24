@@ -1332,6 +1332,31 @@ items:
       验证 DeepSeek-V4.1-Flash-1214 W4A8（DP8+EP8+DSpark K=5+1M 上下文）：
       64/256 并发持续输出 4,034.5 / 8,507.9 tok/s，GSM8K-100 98/100，4K-285K NIAH 100%。
 
+  - id: cann9.3-910b-vllm0.35.0.dev1
+    revision: r1
+    capabilities:
+      kv_offload:
+        memory_tier: supported
+    backend: cann
+    builder: prebuilt
+    engine: vllm
+    platforms: [linux/arm64]
+    manual_only: true
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev1-r1]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f
+    args: {ENGINE_VERSION: "0.35.0.dev1"}
+    note: >-
+      上游 quay.io/atlas-ci/vllm-atlas-temp（linux/arm64，CANN 9.3.0，torch 2.10.0 /
+      torch_npu 2.10.0.post7，vLLM g65ada0c40，vllm-ascend gc6b4ce634）原样发布，
+      已同步至华为 SWR 与 quay.io 公网仓库及离线网盘；标记为 manual_only 以免覆盖存量
+      CANN 9.1/9.2 机队的自动选档，由 zai-org/glm-5.4 昇腾 910B 模板固定引用。
+      真机证据：2026-12-24 在 8 × Ascend 910B2（64 GiB HBM2e，HCCS，aarch64，内核 5.15.0-25-generic，
+      CANN 9.3.0.P257）验证 GLM-5.4 MSE-W4A8 + DFlash2-TP8（101,534 HBM L1 tokens）启用原生
+      Host DRAM 内存层 KV 卸载（--kv-offloading-backend native --kv-offloading-size 128，
+      扩展 215,141 Host DRAM L2 tokens，总分级池 316,675 tokens）：连续灌入 3 份独立 46.9K 长文档
+      全量驱逐 HBM 后换题重载，外部前缀缓存命中率 99.96%（140,544 tokens），TTFT 由 25.6 s 降至
+      7.28–9.60 s（2.66×–3.52×），口令召回 3/3 全通，BS=1 数学解码 97.8 tok/s。
+
   - id: cann9.2-950-vllm0.30.0rc2
     revision: r1
     backend: cann

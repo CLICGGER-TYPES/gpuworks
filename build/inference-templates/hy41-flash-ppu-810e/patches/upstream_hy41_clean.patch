@@ -1,0 +1,808 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index a29d3dd97833..0bcd486b3a7d 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -328,7 +328,7 @@ def init_history(self, num_req_slots: int, device) -> None:
+         )
+         self.pad_row = num_req_slots
+ 
+-    def history_row(self, ids: list[int]) -> list[int]:
++    def history_row(self, ids: list[int], req=None) -> list[int]:
+         """Left-pad up to n - 1 predecessors into a history row. The hash reads every
+         id at or above MM_PAD_SHIFT_VALUE as an image token, so multimodal pad ids
+         clamp to it and fit the int32 history."""
+@@ -1631,9 +1631,11 @@ def __init__(
+                     self.rows,
+                     dim // FP8_BLOCK_SIZE,
+                     # INT8 lookup decodes E8M0 scales from the checkpoint bytes.
+-                    dtype=torch.uint8
+-                    if weight_dtype == torch.int8
+-                    else torch.float8_e8m0fnu,
++                    dtype=(
++                        torch.uint8
++                        if weight_dtype == torch.int8
++                        else torch.float8_e8m0fnu
++                    ),
+                 ),
+                 requires_grad=False,
+             )
+diff --git a/python/sglang/srt/layers/quantization/compressed_tensors/compressed_tensors.py b/python/sglang/srt/layers/quantization/compressed_tensors/compressed_tensors.py
+index 7c6048014f6b..993113628a3b 100644
+--- a/python/sglang/srt/layers/quantization/compressed_tensors/compressed_tensors.py
++++ b/python/sglang/srt/layers/quantization/compressed_tensors/compressed_tensors.py
+@@ -5,6 +5,7 @@
+ 
+ import logging
+ import re
++from collections.abc import Mapping
+ from contextlib import suppress
+ from typing import (
+     TYPE_CHECKING,
+@@ -52,6 +53,7 @@
+     CompressedTensorsW4A16Mxfp4,
+     CompressedTensorsW4A16Mxfp4MoE,
+     CompressedTensorsW4A16Nvfp4MoE,
++    CompressedTensorsW4AFP8,
+     CompressedTensorsW4AFP8MoE,
+     CompressedTensorsW8A8Fp8,
+     CompressedTensorsW8A8Fp8MoE,
+@@ -124,6 +126,38 @@
+ )
+ 
+ 
++def _flatten_config_groups(groups: Mapping[str, Any]) -> Dict[str, Any]:
++    """Flatten nested compressed-tensors config_groups whose child entries
++    declare their own ``targets`` (e.g. ``dfly_private_lm_head`` and
++    ``dfly_lc_proj`` nested under ``draft_fp8_block_dfly``)."""
++    flat: Dict[str, Any] = {}
++    for name, grp in groups.items():
++        if not isinstance(grp, Mapping):
++            continue
++        nested = {
++            k: v for k, v in grp.items() if isinstance(v, Mapping) and "targets" in v
++        }
++        flat[name] = {k: v for k, v in grp.items() if k not in nested}
++        if nested:
++            flat.update(_flatten_config_groups(nested))
++    return flat
++
++
++def _lm_head_supports_block_quant(layer: torch.nn.Module, block_n: int) -> bool:
++    """Whether ``layer`` is a ParallelLMHead whose vocab shards align to ``block_n``."""
++    org_vocab_size = getattr(layer, "org_vocab_size", None)
++    num_embeddings = getattr(layer, "num_embeddings", None)
++    num_embeddings_padded = getattr(layer, "num_embeddings_padded", None)
++    tp_size = getattr(layer, "tp_size", None)
++    if None in (org_vocab_size, num_embeddings, num_embeddings_padded, tp_size):
++        return False
++    if num_embeddings != org_vocab_size or num_embeddings_padded != org_vocab_size:
++        return False
++    if num_embeddings_padded % tp_size != 0:
++        return False
++    return (num_embeddings_padded // tp_size) % block_n == 0
++
++
+ class CompressedTensorsConfig(QuantizationConfig):
+     def __init__(
+         self,
+@@ -454,6 +488,8 @@ def _quantization_scheme_map_from_config(
+         # quant_config and also store the details for later use.
+ 
+         config_groups = config.get("config_groups", dict())
++        if isinstance(config_groups, Mapping):
++            config_groups = _flatten_config_groups(config_groups)
+         for _, quant_config in config_groups.items():
+             targets = quant_config.get("targets")
+             for target in targets:
+@@ -545,12 +581,20 @@ def _is_dynamic_token_w4a8(
+             and is_dynamic
+         )
+ 
+-    def _is_wint4afp8(self, weight_quant: BaseModel, input_quant: BaseModel) -> bool:
++    def _is_wint4afp8(
++        self,
++        weight_quant: BaseModel,
++        input_quant: BaseModel,
++        quant_format: Optional[str] = None,
++    ) -> bool:
+         """Detect W4AFP8: packed INT4 weights + 8-bit dynamic per-token activations."""
+         if weight_quant is None or input_quant is None:
+             return False
++        effective_format = (
++            quant_format if quant_format is not None else self.quant_format
++        )
+         return (
+-            self.quant_format == CompressionFormat.pack_quantized.value
++            effective_format == CompressionFormat.pack_quantized.value
+             and weight_quant.num_bits == 4
+             and weight_quant.type == QuantizationType.INT
+             and weight_quant.symmetric
+@@ -560,12 +604,20 @@ def _is_wint4afp8(self, weight_quant: BaseModel, input_quant: BaseModel) -> bool
+             and input_quant.dynamic  # currently not support static input scales
+         )
+ 
+-    def _is_wint4abf16(self, weight_quant: BaseModel, input_quant: BaseModel) -> bool:
++    def _is_wint4abf16(
++        self,
++        weight_quant: BaseModel,
++        input_quant: BaseModel,
++        quant_format: Optional[str] = None,
++    ) -> bool:
+         """Detect W4A16: packed INT4 weights with no activation quantization (activations stay BF16)."""
+         if weight_quant is None or input_quant is not None:
+             return False
++        effective_format = (
++            quant_format if quant_format is not None else self.quant_format
++        )
+         return (
+-            self.quant_format == CompressionFormat.pack_quantized.value
++            effective_format == CompressionFormat.pack_quantized.value
+             and weight_quant.num_bits == 4
+             and weight_quant.type == QuantizationType.INT
+             and weight_quant.symmetric
+@@ -905,6 +957,17 @@ def _get_scheme_from_parts(
+             )
+ 
+         if is_activation_quantization_format(quant_format):
++            if (
++                self._is_wint4afp8(weight_quant, input_quant, quant_format)
++                and input_quant.type == QuantizationType.FLOAT
++                and not _is_npu
++                and not _is_xpu
++            ):
++                return CompressedTensorsW4AFP8(
++                    weight_quant=weight_quant,
++                    input_quant=input_quant,
++                )
++
+             if self._is_fp4a16_nvfp4(weight_quant, input_quant):
+                 return CompressedTensorsW4A16Fp4()
+ 
+@@ -1094,6 +1157,7 @@ def _get_moe_scheme_from_dict(
+ 
+         weight_quant = scheme_dict.get("weights")
+         input_quant = scheme_dict.get("input_activations")
++        scheme_format = scheme_dict.get("format")
+ 
+         # MXFP4 MoE on NPU is served by NPUCompressedTensorsW4A8mxfp4MoE. Detect
+         # it before the WNA16 branch: MXFP4 weights are FP4 (float) group-32 so
+@@ -1142,7 +1206,7 @@ def _get_moe_scheme_from_dict(
+                         )
+                     logger.info_once("Using CompressedTensorsWNA16TritonMoE (ROCm)")
+                     return CompressedTensorsWNA16TritonMoE(
+-                        self, weight_quant=weight_quant
++                        self, weight_quant=weight_quant, scheme_format=scheme_format
+                     )
+                 else:
+                     moe_backend = get_moe_runner_backend()
+@@ -1168,7 +1232,9 @@ def _get_moe_scheme_from_dict(
+                             f"Using CompressedTensorsWNA16TritonMoE ({reason})"
+                         )
+                         return CompressedTensorsWNA16TritonMoE(
+-                            self, weight_quant=weight_quant
++                            self,
++                            weight_quant=weight_quant,
++                            scheme_format=scheme_format,
+                         )
+                     if (
+                         _is_sail
+@@ -1184,7 +1250,9 @@ def _get_moe_scheme_from_dict(
+                                 "(moe_runner_backend=deep_gemm)"
+                             )
+                             return CompressedTensorsWNA16DeepGemmMoE(
+-                                self, weight_quant=weight_quant
++                                self,
++                                weight_quant=weight_quant,
++                                scheme_format=scheme_format,
+                             )
+                         # The DeepGEMM W4A16 kernel receives only the packed
+                         # weights and scales: asymmetric zero points and the
+@@ -1196,7 +1264,9 @@ def _get_moe_scheme_from_dict(
+                             "Marlin."
+                         )
+                     logger.info_once("Using CompressedTensorsWNA16MarlinMoEMethod")
+-                    return CompressedTensorsWNA16MoE(self, weight_quant=weight_quant)
++                    return CompressedTensorsWNA16MoE(
++                        self, weight_quant=weight_quant, scheme_format=scheme_format
++                    )
+             else:
+                 if (
+                     self._is_dynamic_token_w4(weight_quant, input_quant)
+@@ -1246,13 +1316,15 @@ def _get_moe_scheme_from_dict(
+                     "The W8A8Int8 Fused MoE scheme is implemented only for "
+                     "NPU and SAIL for now."
+                 )
+-        elif self._is_wint4afp8(weight_quant, input_quant):
++        elif self._is_wint4afp8(weight_quant, input_quant, scheme_format):
+             # On NPU prefer the dedicated NPU W4A8Int8 path when activations are INT8.
+             if _is_npu and self._is_dynamic_token_w4a8(weight_quant, input_quant):
+                 logger.info_once("Using NPUCompressedTensorsW4A8Int8DynamicMoE")
+                 return NPUCompressedTensorsW4A8Int8DynamicMoE(self)
+             logger.info_once("Using CompressedTensorsW4AFP8MoE")
+-            return CompressedTensorsW4AFP8MoE(self, weight_quant, input_quant)
++            return CompressedTensorsW4AFP8MoE(
++                self, weight_quant, input_quant, scheme_format=scheme_format
++            )
+         elif self._is_dynamic_token_w4a8(weight_quant, input_quant):
+             if _is_npu:
+                 logger.info_once("Using NPUCompressedTensorsW4A8Int8DynamicMoE")
+@@ -1392,13 +1464,17 @@ def get_lm_head_scheme(
+         if matched_target is None:
+             return None
+         weights = self.target_scheme_map[matched_target].get("weights")
+-        if weights is not None and weights.block_structure:
+-            # The vocab-parallel weight loader shards output_dim=0 params by
+-            # vocab index; a block weight_scale's first dim is vocab/block_n,
+-            # which that loader cannot shard or even load at TP=1.
++        if (
++            weights is not None
++            and weights.block_structure
++            and not _lm_head_supports_block_quant(layer, weights.block_structure[0])
++        ):
++            # The vocab-parallel weight loader can only shard a block
++            # weight_scale when every TP rank's vocab slice aligns to block_n.
+             raise NotImplementedError(
+-                "Block-quantized lm_head is not supported; use channel or "
+-                "tensor weight scales for the head."
++                "Block-quantized lm_head requires unpadded vocab shards aligned "
++                "to the weight block size; otherwise use channel or tensor "
++                "weight scales for the head."
+             )
+         return self.get_linear_scheme(
+             layer=layer, layer_name=layer_name, matched_target=matched_target
+@@ -1650,7 +1726,9 @@ def create_moe_runner(
+         self.fuse_routed_scaling_factor_in_topk = getattr(
+             layer.scheme, "fuse_routed_scaling_factor_in_topk", False
+         )
+-        return layer.scheme.create_moe_runner(layer, moe_runner_config)
++        result = layer.scheme.create_moe_runner(layer, moe_runner_config)
++        self.runner = layer.scheme.runner
++        return result
+ 
+     def get_moe_runner_backend(self, layer):
+         return layer.scheme.get_moe_runner_backend(layer)
+diff --git a/python/sglang/srt/layers/quantization/compressed_tensors/schemes/__init__.py b/python/sglang/srt/layers/quantization/compressed_tensors/schemes/__init__.py
+index a3fed0c16143..5aacd25f95df 100644
+--- a/python/sglang/srt/layers/quantization/compressed_tensors/schemes/__init__.py
++++ b/python/sglang/srt/layers/quantization/compressed_tensors/schemes/__init__.py
+@@ -7,6 +7,7 @@
+ from .compressed_tensors_w4a4_mxint4_moe import CompressedTensorsMxInt4MoE
+ from .compressed_tensors_w4a4_nvfp4 import CompressedTensorsW4A4Fp4
+ from .compressed_tensors_w4a4_nvfp4_moe import CompressedTensorsW4A4Nvfp4MoE
++from .compressed_tensors_w4a8_fp8 import CompressedTensorsW4AFP8
+ from .compressed_tensors_w4a8_fp8_moe import CompressedTensorsW4AFP8MoE
+ from .compressed_tensors_w4a8_int8_moe import NPUCompressedTensorsW4A8Int8DynamicMoE
+ from .compressed_tensors_w4a8_mxfp4_moe import NPUCompressedTensorsW4A8mxfp4MoE
+@@ -72,6 +73,7 @@
+     "CompressedTensorsW4A4Nvfp4MoE",
+     "NPUCompressedTensorsW4A8Int8DynamicMoE",
+     "CompressedTensorsMxInt4MoE",
++    "CompressedTensorsW4AFP8",
+     "CompressedTensorsW4AFP8MoE",
+     "NPUCompressedTensorsW4A8mxfp4MoE",
+ ]
+diff --git a/python/sglang/srt/layers/vocab_parallel_embedding.py b/python/sglang/srt/layers/vocab_parallel_embedding.py
+index 3dfe47c568be..9db8bdfa6c18 100644
+--- a/python/sglang/srt/layers/vocab_parallel_embedding.py
++++ b/python/sglang/srt/layers/vocab_parallel_embedding.py
+@@ -28,7 +28,11 @@
+ )
+ from sglang.srt.layers.layer_boundary import get_attn_tp_context
+ from sglang.srt.layers.linear import _resolve_linear_group
+-from sglang.srt.layers.parameter import BasevLLMParameter
++from sglang.srt.layers.parameter import (
++    BasevLLMParameter,
++    BlockQuantScaleParameter,
++    copy_with_check,
++)
+ from sglang.srt.layers.quantization.base_config import (
+     QuantizationConfig,
+     QuantizeMethodBase,
+@@ -434,6 +438,32 @@ def weight_loader(self, param: Parameter, loaded_weight: torch.Tensor):
+         start_idx = self.shard_indices.org_vocab_start_index
+         shard_size = self.shard_indices.org_vocab_end_index - start_idx
+ 
++        if isinstance(param, BlockQuantScaleParameter):
++            block_n = self.weight_block_size[0]
++            if start_idx % block_n != 0 or shard_size % block_n != 0:
++                raise ValueError(
++                    f"Block-quantized ParallelLMHead requires vocab shard "
++                    f"[{start_idx}, {start_idx + shard_size}) aligned to "
++                    f"block_n={block_n}."
++                )
++            scale_start = start_idx // block_n
++            scale_size = shard_size // block_n
++            expected_rows = (self.org_vocab_size + block_n - 1) // block_n
++            if self.use_presharded_weights:
++                expected_rows //= self.tp_size
++            if loaded_weight.shape[output_dim] != expected_rows:
++                raise ValueError(
++                    f"Block-quantized ParallelLMHead scale shape mismatch: "
++                    f"{expected_rows=} {self.use_presharded_weights=} "
++                    f"{loaded_weight.shape[output_dim]=}"
++                )
++            if not self.use_presharded_weights:
++                loaded_weight = loaded_weight.narrow(
++                    output_dim, scale_start, scale_size
++                )
++            copy_with_check(param.data, loaded_weight)
++            return
++
+         # If param packed on the same dim we are sharding on, then
+         # need to adjust offsets of loaded weight by pack_factor.
+         if packed_dim is not None and packed_dim == output_dim:
+diff --git a/python/sglang/srt/mem_cache/memory_pool.py b/python/sglang/srt/mem_cache/memory_pool.py
+index 18974b17f079..f6674fb840c9 100644
+--- a/python/sglang/srt/mem_cache/memory_pool.py
++++ b/python/sglang/srt/mem_cache/memory_pool.py
+@@ -2815,9 +2815,11 @@ def _mha_buffers(self):
+             v=tuple(self.v_buffer),
+             k_data_ptrs=self.k_data_ptrs,
+             v_data_ptrs=self.v_data_ptrs,
+-            layout=KVBufferLayout.NHD
+-            if self.kv_cache_layout == "page_major"
+-            else KVBufferLayout(self.kv_cache_layout),
++            layout=(
++                KVBufferLayout.NHD
++                if self.kv_cache_layout == "page_major"
++                else KVBufferLayout(self.kv_cache_layout)
++            ),
+         )
+ 
+     def get_kv_scale_buf_infos(self):
+@@ -2850,9 +2852,11 @@ def _mha_buffer_info(self) -> MHABufferInfo:
+         return MHABufferInfo(
+             buffers=buffers,
+             page_size=self.page_size,
+-            head_num=self.row_dim // self.head_dim
+-            if self.head_dim == self.v_head_dim
+-            else self.head_num,
++            head_num=(
++                self.row_dim // self.head_dim
++                if self.head_dim == self.v_head_dim
++                else self.head_num
++            ),
+             head_dim=self.head_dim,
+             v_head_dim=self.v_head_dim,
+             dtype=self.store_dtype,
+@@ -4309,9 +4313,11 @@ def _mha_scale_buffers(self):
+         return KVScaleBuffers(
+             k=tuple(self.k_scale_buffer),
+             v=tuple(self.v_scale_buffer),
+-            layout=KVScaleLayout.MXFP8_INTERLEAVED
+-            if self.mxfp8_sf_interleaved
+-            else KVScaleLayout.TOKEN,
++            layout=(
++                KVScaleLayout.MXFP8_INTERLEAVED
++                if self.mxfp8_sf_interleaved
++                else KVScaleLayout.TOKEN
++            ),
+         )
+ 
+     def _create_buffers(self):
+@@ -5557,9 +5563,11 @@ def _mla_buffer_info(self):
+         )
+         return MLABufferInfo(
+             buffers=tuple(self.kv_buffer[start:end]),
+-            data_ptrs=self.data_ptrs
+-            if (start, end) == (0, self.layer_num)
+-            else self.data_ptrs[start:end],
++            data_ptrs=(
++                self.data_ptrs
++                if (start, end) == (0, self.layer_num)
++                else self.data_ptrs[start:end]
++            ),
+             layer_indices=tuple(range(start, end)),
+             device_layer_num=self.layer_num,
+             page_size=self.page_size,
+@@ -5569,9 +5577,11 @@ def _mla_buffer_info(self):
+             dtype=self.store_dtype,
+             device=self.data_ptrs.device,
+             packed_fp8=self.dsa_kv_cache_store_fp8,
+-            scales=None
+-            if self.kv_scale_buffer is None
+-            else tuple(self.kv_scale_buffer[start:end]),
++            scales=(
++                None
++                if self.kv_scale_buffer is None
++                else tuple(self.kv_scale_buffer[start:end])
++            ),
+         )
+ 
+     def layer_buffer_rows(self, layer_index: int) -> int:
+@@ -5600,9 +5610,11 @@ def _create_post_capture_owner_buffers(
+             )
+             slots.append(i)
+         tensors = [
+-            torch.empty(shape, dtype=store_dtype, device=self.device)
+-            if shape[0] == 0
+-            else None
++            (
++                torch.empty(shape, dtype=store_dtype, device=self.device)
++                if shape[0] == 0
++                else None
++            )
+             for shape in shapes
+         ]
+         if descs:
+@@ -6373,6 +6385,8 @@ def __init__(
+         fp8_cast_on_write: bool = False,
+         use_fp4_indexer: bool = False,
+         post_capture_active: bool = False,
++        indexpool_layer_ids: Optional[Tuple[int, ...]] = None,
++        indexpool_mrope: bool = False,
+     ):
+         override_dim = (
+             kv_cache_dim if kv_cache_dim != kv_lora_rank + qk_rope_head_dim else None
+@@ -6481,6 +6495,13 @@ def __init__(
+             device=device,
+             max_running_requests=max_running_requests,
+         )
++        self._init_indexpool_ring_buffers(
++            indexpool_layer_ids=indexpool_layer_ids,
++            indexpool_mrope=indexpool_mrope,
++            index_head_dim=index_head_dim,
++            device=device,
++            max_running_requests=max_running_requests,
++        )
+         self._finalize_allocation_log(size)
+ 
+     def layer_buffer_rows(self, layer_index: int) -> int:
+@@ -6591,9 +6612,11 @@ def get_device_pool_infos(self) -> tuple[DevicePoolInfo, ...]:
+                 key_layout=(
+                     IndexKeyLayout.PAGED_FP4_KEYS
+                     if self.index_k_fp4
+-                    else IndexKeyLayout.PAGED_FP4_KEYS_WITH_SCALES
+-                    if self.use_fp4_indexer
+-                    else IndexKeyLayout.PAGED_FP8_KEYS_WITH_SCALES
++                    else (
++                        IndexKeyLayout.PAGED_FP4_KEYS_WITH_SCALES
++                        if self.use_fp4_indexer
++                        else IndexKeyLayout.PAGED_FP8_KEYS_WITH_SCALES
++                    )
+                 ),
+             ),
+         )
+@@ -6749,12 +6772,108 @@ def set_compress_tail_for_request(
+             self._compress_tail_k[idx][req_pool_idx, slots] = key_tail
+             self._compress_tail_score[idx][req_pool_idx, slots] = score_tail
+ 
++    def _init_indexpool_ring_buffers(
++        self,
++        *,
++        indexpool_layer_ids: Optional[Tuple[int, ...]],
++        indexpool_mrope: bool,
++        index_head_dim: int,
++        device: str,
++        max_running_requests: Optional[int],
++    ) -> None:
++        if not indexpool_layer_ids:
++            self._indexpool_raw_keys: dict[int, torch.Tensor] = {}
++            self._indexpool_mrope_xyz: Optional[torch.Tensor] = None
++            return
++        if max_running_requests is None:
++            raise ValueError(
++                "DSATokenToKVPool with IndexPool ring requires max_running_requests"
++            )
++        from sglang.srt.configs.hy_v4_flash import INDEXPOOL_RING_SIZE
++
++        # +2: +1 mirrors req_to_token_pool padding row, +1 trailing masked-scatter sink row.
++        req_pool_size = max_running_requests + 2
++        with self.memory_saver_adapter.region(GPU_MEMORY_TYPE_KV_CACHE):
++            with (
++                torch.cuda.use_mem_pool(self.custom_mem_pool)
++                if self.custom_mem_pool
++                else nullcontext()
++            ):
++                self._indexpool_raw_keys = {
++                    int(layer_id): torch.zeros(
++                        (req_pool_size, INDEXPOOL_RING_SIZE, index_head_dim),
++                        dtype=torch.bfloat16,
++                        device=device,
++                    )
++                    for layer_id in sorted(indexpool_layer_ids)
++                }
++                self._indexpool_mrope_xyz = (
++                    torch.zeros(
++                        (req_pool_size, INDEXPOOL_RING_SIZE, 3),
++                        dtype=torch.int32,
++                        device=device,
++                    )
++                    if indexpool_mrope
++                    else None
++                )
++
++    def get_indexpool_raw_key_buffer(self, layer_id: int) -> Optional[torch.Tensor]:
++        return self._indexpool_raw_keys.get(layer_id)
++
++    def get_indexpool_mrope_buffer(self) -> Optional[torch.Tensor]:
++        return self._indexpool_mrope_xyz
++
++    def get_request_row_buf_infos(self) -> Tuple[List[int], List[int], List[int]]:
++        if not self._indexpool_raw_keys:
++            return [], [], []
++        buffers = [
++            self._indexpool_raw_keys[layer_id]
++            for layer_id in sorted(self._indexpool_raw_keys)
++        ]
++        if self._indexpool_mrope_xyz is not None:
++            buffers.append(self._indexpool_mrope_xyz)
++        return (
++            [buf.data_ptr() for buf in buffers],
++            [buf.nbytes for buf in buffers],
++            [buf[0].nbytes for buf in buffers],
++        )
++
++    def _get_indexpool_ring_cpu_copy(self, req_pool_index):
++        if not self._indexpool_raw_keys or req_pool_index is None:
++            return None, None
++        raw_cpu = {
++            layer_id: buf[req_pool_index].to("cpu", non_blocking=True, copy=True)
++            for layer_id, buf in self._indexpool_raw_keys.items()
++        }
++        mrope_cpu = (
++            self._indexpool_mrope_xyz[req_pool_index].to(
++                "cpu", non_blocking=True, copy=True
++            )
++            if self._indexpool_mrope_xyz is not None
++            else None
++        )
++        return raw_cpu, mrope_cpu
++
++    def _load_indexpool_ring_cpu_copy(self, raw_cpu, mrope_cpu, req_pool_index) -> None:
++        if not self._indexpool_raw_keys or req_pool_index is None or raw_cpu is None:
++            return
++        for layer_id, saved in raw_cpu.items():
++            buf = self._indexpool_raw_keys.get(layer_id)
++            if buf is not None:
++                buf[req_pool_index] = saved.to(buf.device, non_blocking=True)
++        if self._indexpool_mrope_xyz is not None and mrope_cpu is not None:
++            self._indexpool_mrope_xyz[req_pool_index] = mrope_cpu.to(
++                self._indexpool_mrope_xyz.device, non_blocking=True
++            )
++
+     def _clear_buffers(self):
+         super()._clear_buffers()
+         self.index_key_cache.clear()
+         if hasattr(self, "_compress_tail_k") and self._compress_tail_k is not None:
+             del self._compress_tail_k
+             del self._compress_tail_score
++        self._indexpool_raw_keys = {}
++        self._indexpool_mrope_xyz = None
+ 
+     def move_kv_cache(self, tgt_loc: torch.Tensor, src_loc: torch.Tensor):
+         """Move latent KV and the DSA indexer cache (key + scale) in lockstep."""
+@@ -6846,7 +6965,14 @@ def get_cpu_copy(self, indices, mamba_indices=None, req_pool_index=None):
+         compress_tail = self._get_compress_tail_cpu_copy(req_pool_index)
+         if compress_tail is not None:
+             cpu_copy["tail_k"], cpu_copy["tail_score"] = compress_tail
+-        torch.cuda.synchronize()
++        indexpool_raw, indexpool_mrope = self._get_indexpool_ring_cpu_copy(
++            req_pool_index
++        )
++        if indexpool_raw is not None:
++            cpu_copy["indexpool_raw_keys"] = indexpool_raw
++        if indexpool_mrope is not None:
++            cpu_copy["indexpool_mrope_xyz"] = indexpool_mrope
++        current_platform.synchronize()
+         return cpu_copy
+ 
+     def load_cpu_copy(
+@@ -6870,7 +6996,12 @@ def load_cpu_copy(
+             kv_cache_cpu_dict.get("tail_score"),
+             req_pool_index,
+         )
+-        torch.cuda.synchronize()
++        self._load_indexpool_ring_cpu_copy(
++            kv_cache_cpu_dict.get("indexpool_raw_keys"),
++            kv_cache_cpu_dict.get("indexpool_mrope_xyz"),
++            req_pool_index,
++        )
++        current_platform.synchronize()
+ 
+     def get_state_buf_infos(self):
+         return self.index_key_cache.state_buf_infos()
+@@ -6882,6 +7013,10 @@ def get_kv_size_bytes(self):
+         if self.index_k_fp4:  # the FP4 keys' exponents
+             for scales in self.index_key_cache.scale_buffer:
+                 kv_size_bytes += get_tensor_size_bytes(scales)
++        for raw_buf in self._indexpool_raw_keys.values():
++            kv_size_bytes += get_tensor_size_bytes(raw_buf)
++        if self._indexpool_mrope_xyz is not None:
++            kv_size_bytes += get_tensor_size_bytes(self._indexpool_mrope_xyz)
+         return kv_size_bytes
+ 
+ 
+diff --git a/python/sglang/srt/model_executor/model_runner_components/ngram_embedding_manager.py b/python/sglang/srt/model_executor/model_runner_components/ngram_embedding_manager.py
+index e50babb91df0..a94f3c8849ba 100644
+--- a/python/sglang/srt/model_executor/model_runner_components/ngram_embedding_manager.py
++++ b/python/sglang/srt/model_executor/model_runner_components/ngram_embedding_manager.py
+@@ -289,7 +289,7 @@ def _prepare_engram_history(self, batch: ScheduleBatch) -> None:
+                 # decode paths, which a PD decode request has not run yet.
+                 # Slice the tail first: origin_input_ids can be ~100k tokens.
+                 tail = (req.origin_input_ids[-(n1 + 1) :] + req.output_ids)[-(n1 + 1) :]
+-                rows.append(self.engram_hasher.history_row(tail[:-1]))
++                rows.append(self.engram_hasher.history_row(tail[:-1], req=req))
+             # Pinned copies keep the admission fence from stalling the CPU.
+             slots = async_h2d(
+                 [req.kv.req_pool_idx for req in batch.reqs],
+@@ -306,7 +306,7 @@ def _prepare_engram_history(self, batch: ScheduleBatch) -> None:
+         for req, start in zip(batch.reqs, batch.prefix_lens, strict=True):
+             lo = max(0, start - n1)
+             ids = req.full_untruncated_fill_ids[lo:start]
+-            rows.append(self.engram_hasher.history_row(ids))
++            rows.append(self.engram_hasher.history_row(ids, req=req))
+         # The forward stream waits on the schedule stream, which orders this copy.
+         batch.engram_history = async_h2d(
+             rows, dtype=torch.int32, device=self.engram_hasher.history.device
+diff --git a/python/sglang/srt/parser/hunyuan_reasoning.py b/python/sglang/srt/parser/hunyuan_reasoning.py
+index 7462dd6a0772..c1fdc0ea4ea8 100644
+--- a/python/sglang/srt/parser/hunyuan_reasoning.py
++++ b/python/sglang/srt/parser/hunyuan_reasoning.py
+@@ -35,7 +35,7 @@ def normalize_hunyuan_reasoning_effort(
+     elif effort in ("none", "no_think"):
+         normalized_effort = "no_think"
+     elif effort in ("minimal", "low"):
+-        normalized_effort = "low"
++        normalized_effort = "low" if reasoning_config.supports_low_effort else "high"
+     elif effort in ("medium", "high", "xhigh", "max"):
+         normalized_effort = "high"
+     else:
+diff --git a/python/sglang/srt/parser/template_detection.py b/python/sglang/srt/parser/template_detection.py
+index 4c95ae89d0ba..b68e80840196 100644
+--- a/python/sglang/srt/parser/template_detection.py
++++ b/python/sglang/srt/parser/template_detection.py
+@@ -73,6 +73,7 @@ class ReasoningToggleConfig:
+     default_effort: Optional[str] = None
+     # Whether the template also applies default_effort to an explicit None.
+     default_effort_covers_null: bool = False
++    supports_low_effort: bool = True
+ 
+     @property
+     def always_on(self) -> bool:
+@@ -103,6 +104,27 @@ def _parse_template(template: str) -> Optional[jinja2.nodes.Template]:
+         return None
+ 
+ 
++def _hunyuan_supports_low_effort(template: str) -> bool:
++    # Preserve Hy3 behavior unless the template explicitly restricts effort.
++    tree = _parse_template(template)
++    if tree is None:
++        return True
++    for test in tree.find_all(jinja2.nodes.Compare):
++        if (
++            isinstance(test.expr, jinja2.nodes.Name)
++            and test.expr.name == "reasoning_effort"
++            and len(test.ops) == 1
++            and test.ops[0].op == "notin"
++            and isinstance(test.ops[0].expr, jinja2.nodes.List)
++        ):
++            items = test.ops[0].expr.items
++            if all(isinstance(item, jinja2.nodes.Const) for item in items):
++                allowed = [item.value for item in items]
++                if "high" in allowed and "no_think" in allowed:
++                    return "low" in allowed
++    return True
++
++
+ def _unset_guard_covers_none(test: jinja2.nodes.Node, param: str) -> Optional[bool]:
+     """For ``param is not defined [or param is none]`` in either order, whether
+     the ``is none`` term is present; None for any other test."""
+@@ -518,8 +540,8 @@ def _is_hunyuan(ctx):
+         (tc and sep)
+         or (
+             tc
+-            and ctx.reasoning_config
+-            == ReasoningToggleConfig(special_case="hunyuan_effort")
++            and ctx.reasoning_config is not None
++            and ctx.reasoning_config.special_case == "hunyuan_effort"
+             and ctx.has_vocab_pattern(r"^<arg_key(?::[^>]+)?>$")
+             and ctx.has_vocab_pattern(r"^<arg_value(?::[^>]+)?>$")
+         )
+@@ -819,7 +841,11 @@ def detect_reasoning_pattern(
+     for rule in REASONING_MODE_RULES:
+         if rule.predicate(ctx):
+             config = rule.value
+-            if config.special_case == "mistral":
++            if config.special_case == "hunyuan_effort":
++                config = replace(
++                    config, supports_low_effort=_hunyuan_supports_low_effort(template)
++                )
++            elif config.special_case == "mistral":
+                 omission = _template_omission_default(template, "reasoning_effort")
+                 if omission is not None:
+                     config = replace(
+diff --git a/python/sglang/srt/sampling/host_verify_tree.py b/python/sglang/srt/sampling/host_verify_tree.py
+index 5d5800714778..4f8b3cc9d2df 100644
+--- a/python/sglang/srt/sampling/host_verify_tree.py
++++ b/python/sglang/srt/sampling/host_verify_tree.py
+@@ -58,8 +58,11 @@ def from_block(cls, draft_tokens: torch.Tensor) -> HostVerifyTree:
+         Only the tokens need a copy; the links are fixed by the shape.
+         """
+         bs, width = draft_tokens.shape
+-        next_token = torch.full((bs, width), -1, dtype=torch.int64)
+-        next_token[:, :-1] = torch.arange(1, width, dtype=torch.int64)
++        children = torch.arange(1, width, dtype=torch.int64, device=draft_tokens.device)
++        next_token = torch.full(
++            (bs, width), -1, dtype=torch.int64, device=draft_tokens.device
++        )
++        next_token[:, :-1] = torch.where(draft_tokens[:, 1:] < 0, -1, children)
+         next_sibling = torch.full((bs, width), -1, dtype=torch.int64)
+         return cls.from_device(next_token, next_sibling, draft_tokens)
+ 
+diff --git a/python/sglang/srt/speculative/sharded_verify.py b/python/sglang/srt/speculative/sharded_verify.py
+index 1707f7019cf6..598d71d36c13 100644
+--- a/python/sglang/srt/speculative/sharded_verify.py
++++ b/python/sglang/srt/speculative/sharded_verify.py
+@@ -266,11 +266,12 @@ def _mc_gather_keys(keys: torch.Tensor, tp_group) -> Optional[torch.Tensor]:
+         keys = torch.stack((keys, keys), dim=1)
+     width = keys.shape[1]
+     if _mc_state is None:
++        if torch.cuda.is_current_stream_capturing():
++            return None
+         _mc_state = _mc_build(tp_group, 4 * width * world, keys.device)
+         _mc_width = width
+-    if _mc_state is False:
++    if _mc_state is False or width != _mc_width:
+         return None
+-    assert width == _mc_width, (width, _mc_width)
+     out = triton_symm_mem_ag.all_gather_inner(
+         _mc_state, keys.view(torch.bfloat16), 4 * width * world, safe=False
+     )
+@@ -565,6 +566,8 @@ def _ll_keys(keys: torch.Tensor, tp_group) -> Optional[torch.Tensor]:
+     when the LL exchange is unavailable."""
+     global _ll_state
+     if _ll_state is None:
++        if torch.cuda.is_current_stream_capturing():
++            return None
+         _ll_state = _ll_build(tp_group, keys.device)
+     if _ll_state is False:
+         return None
+@@ -602,6 +605,26 @@ def _ll_keys(keys: torch.Tensor, tp_group) -> Optional[torch.Tensor]:
+     return tokens
+ 
+ 
++def prebuild_sharded_verify(
++    tp_group,
++    *,
++    shard_width: int,
++    device: torch.device | str,
++) -> None:
++    """Eagerly initialize LL and multimem key-exchange symmetric memory before
++    CUDA-graph capture so capture never triggers a collective rendezvous or sync."""
++    global _ll_state, _mc_state, _mc_width
++    world = tp_group.world_size
++    if world <= 1 or (world & (world - 1)) != 0:
++        return
++    if world <= 16 and _ll_state is None:
++        _ll_state = _ll_build(tp_group, device)
++    if _mc_state is None:
++        width = max(2, key_splits(shard_width))
++        _mc_state = _mc_build(tp_group, 4 * width * world, device)
++        _mc_width = width
++
++
+ def sharded_target_tokens(
+     logits: torch.Tensor,
+     shard: VocabShard,
+diff --git a/python/sglang/srt/speculative/spec_info.py b/python/sglang/srt/speculative/spec_info.py
+index a4d014982f62..5689ca2545d6 100644
+--- a/python/sglang/srt/speculative/spec_info.py
++++ b/python/sglang/srt/speculative/spec_info.py
+@@ -186,6 +186,7 @@ def supports_decode_radix_cache(self) -> bool:
+         decode prefix tree does not account for."""
+         return self in (
+             SpeculativeAlgorithm.DFLASH,
++            SpeculativeAlgorithm.DFLY,
+             SpeculativeAlgorithm.DSPARK,
+             SpeculativeAlgorithm.EAGLE,
+             SpeculativeAlgorithm.EAGLE3,
+@@ -273,7 +274,7 @@ def build_disagg_draft_input(
+             return build_dspark_disagg_draft_input(
+                 batch, last_tokens_tensor, future_map
+             )
+-        if self.is_dflash():
++        if self.is_dflash() or self.is_dfly():
+             from sglang.srt.speculative.dflash_disaggregation import (
+                 build_dflash_disagg_draft_input,
+             )

@@ -270,7 +270,7 @@ func PlanReplicaUnits(dep *store.Deployment, reqs nodelabel.Requirements, facts 
 	if err != nil {
 		return store.ReplicaUnitsPatch{}, err
 	}
-	return store.ReplicaUnitsPatch{Placement: string(encoded), NodeIDs: string(nodeIDs), NodeID: ids[0], Replicas: len(units)}, nil
+	return store.ReplicaUnitsPatch{From: dep.Placement, Placement: string(encoded), NodeIDs: string(nodeIDs), NodeID: ids[0], Replicas: len(units)}, nil
 }
 
 // listedReplicas are the replicas the deployment lists now, each by the
