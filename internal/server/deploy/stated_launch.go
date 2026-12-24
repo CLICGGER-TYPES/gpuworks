@@ -8,7 +8,8 @@ import placementeval "gpuworks.ai/gpuworks/internal/server/placement"
 // one rank or that the platform chooses (ports, addresses, the model's mount
 // and its served name) are written as their ${GPUWORKS_NAME} references, so
 // launches that differ only in them read the same. DockerArgs are the whole
-// launch's.
+// launch's. Nothing waits for such a launch to start, so it has no startup
+// budget, and its tensor degree is not compared with the resolver's.
 type StatedLaunch struct {
 	ResolvedLaunch
 	// Script is the complete manual script with its variables filled in, ""

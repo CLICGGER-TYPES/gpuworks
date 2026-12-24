@@ -68,7 +68,7 @@ func (l judgedLaunch) highRiskParts() (map[string]string, error) {
 // placement resolver.
 type openSetting struct {
 	field string
-	name  string // what the reference belongs to: "KEY=" of a variable, "--option " of an argument
+	name  string // what the reference belongs to: "KEY=" of a variable, "--option " of an argument (ownOptions)
 	text  string // as the template or the deployment wrote it
 }
 
@@ -93,6 +93,28 @@ func (l judgedLaunch) opens(script bool) func(name string) bool {
 	}
 }
 
+// ownOptions are the options the template and the deployment write in front of
+// a reference. What the platform puts there is no option of the reference, and
+// changes with settings that have nothing to do with it.
+func (l judgedLaunch) ownOptions() map[string]bool {
+	overrides := l.input.ContainerOverrides
+	lists := [][]string{l.input.Params.TemplateArgs, l.input.Params.ExtraArgs, l.input.Entrypoint, l.input.PreStartArgv}
+	for _, text := range []string{overrides.EntrypointDisplay, overrides.CmdDisplay} {
+		if args, err := deploy.ParseArgsText(text); err == nil { // a script has no options
+			lists = append(lists, args)
+		}
+	}
+	out := map[string]bool{}
+	for _, args := range lists {
+		for i, arg := range args {
+			if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.HasPrefix(arg, "-") && !strings.Contains(args[i-1], "=") && len(placement.References(arg)) > 0 {
+				out[args[i-1]] = true
+			}
+		}
+	}
+	return out
+}
+
 // openSettings are the settings of a launch, spec, whose references are still
 // there. A script is one setting for each variable it refers to.
 func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
@@ -109,10 +131,11 @@ func (l judgedLaunch) openSettings(spec ic.InferenceSpec) []openSetting {
 			}
 		}
 	}
+	options := l.ownOptions()
 	list := func(field string, args []string) {
 		for i, arg := range args {
 			option := ""
-			if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.HasPrefix(arg, "-") && !strings.Contains(args[i-1], "=") {
+			if i > 0 && options[args[i-1]] && !strings.HasPrefix(arg, "-") {
 				option = args[i-1] + " "
 			}
 			add(field, option, arg)

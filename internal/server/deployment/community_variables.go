@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/distribution/officialspec"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 )
@@ -60,8 +61,8 @@ func (r resolverReading) sets(planned map[string]any) []map[string]any {
 			continue
 		}
 		ones[name], switched[name] = int64(1), true
-		if placement.Canonical(name) == placement.VarTPSize {
-			switched[name] = int64(1) // a launch needs a number here
+		if degree := placement.Canonical(name); degree == placement.VarTPSize || degree == placement.VarDistributedTPSize {
+			switched[name] = int64(1) // true is no degree
 		}
 	}
 	return []map[string]any{ones, switched}
@@ -81,6 +82,8 @@ func (l judgedLaunch) with(variables map[string]any) (judgedLaunch, error) {
 		l.input.PlacementVariables = set
 		unplaced := l
 		unplaced.input.Params.AssignedGPUs, unplaced.input.Params.TensorParallel, unplaced.input.Params.PipelineParallel = 0, 0, 0
+		// Preparing for sleep reads settings that may hold references.
+		unplaced.input.Params.Sleepable = false
 		for _, launch := range []judgedLaunch{l, unplaced} {
 			_, _, failed := launch.spec()
 			if failed == nil {
@@ -146,8 +149,8 @@ func (l judgedLaunch) placedElsewhere(shown map[string]bool) ([]officialspec.Exp
 		repeated := map[string]bool{}
 		for _, risk := range references {
 			for _, known := range earlier {
-				if id, on := filledIn(risk, known); on && shown[id] {
-					id, _ = filledIn(risk, set)
+				if id, on := l.filledIn(risk, known); on && shown[id] {
+					id, _ = l.filledIn(risk, set)
 					repeated[id] = true
 				}
 			}
@@ -168,7 +171,8 @@ func (l judgedLaunch) placedElsewhere(shown map[string]bool) ([]officialspec.Exp
 
 // filledIn is the ID of a risk whose value has references, with the variables
 // in their place, and whether none of them is zero, false or empty.
-func filledIn(risk officialspec.Exposure, variables map[string]any) (string, bool) {
+func (l judgedLaunch) filledIn(risk officialspec.Exposure, variables map[string]any) (string, bool) {
+	variables = l.variablesIn(risk.Field, variables)
 	for _, name := range placement.References(risk.Value) {
 		value, ok := placement.Lookup(variables, name)
 		text, isText := value.(string)
@@ -177,6 +181,31 @@ func filledIn(risk officialspec.Exposure, variables map[string]any) (string, boo
 		}
 	}
 	return risk.WithValue(expanded(risk.Value, variables)).ID, true
+}
+
+// variablesIn are those of variables that the launch fills in in a field. The
+// template's settings get all of them. A command the deployment states gets the
+// prefixed names if it is a manual one, else none (deploy.ResolveLaunch): a
+// bare name belongs to its shell, unless it comes from the template's
+// entrypoint, which stands in front of a command that is no script.
+func (l judgedLaunch) variablesIn(field string, variables map[string]any) map[string]any {
+	overrides := l.input.ContainerOverrides
+	if field != "spec.args" && field != "spec.manual_command" || strings.TrimSpace(overrides.CmdDisplay) == "" {
+		return variables
+	}
+	out := map[string]any{}
+	if deploy.CommandMode(overrides.CommandMode) == deploy.CommandManual {
+		out = placement.Prefixed(variables)
+	}
+	if deploy.ManualScript(overrides) != "" {
+		return out
+	}
+	for _, name := range placement.References(l.input.Entrypoint...) {
+		if value, ok := placement.Lookup(variables, name); ok {
+			out[name] = value
+		}
+	}
+	return out
 }
 
 func expanded(text string, variables map[string]any) string {
@@ -197,7 +226,7 @@ func (l judgedLaunch) openRisks(planned map[string]any) ([]officialspec.Exposure
 	var out []officialspec.Exposure
 	for _, setting := range l.openSettings(spec) {
 		value := setting.name + setting.text
-		if now := expanded(setting.text, planned); now != setting.text {
+		if now := expanded(setting.text, l.variablesIn(setting.field, planned)); now != setting.text {
 			value += " -> " + now
 		}
 		out = append(out, officialspec.UnresolvedRisk(setting.field, value))

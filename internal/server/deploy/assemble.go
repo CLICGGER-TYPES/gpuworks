@@ -225,7 +225,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	mode := command.Mode
-	manualScript := manualScriptOf(overrides)
+	manualScript := ManualScript(overrides)
 	var commandArgv []string
 	if manualScript == "" {
 		commandArgv, err = parseOptionalCommand(ParamFieldContainerCmd, overrides.CmdDisplay)
@@ -408,8 +408,12 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	// A create request with automatic placement has no GPU count yet. Validate
 	// the concrete topology after scheduling; applying the temporary builder TP
 	// of one here would reject a valid multi-GPU template before placement.
-	if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	// A launch that is only judged never starts, and its variables may be
+	// references or values for other cards.
+	if input.stated == nil {
+		if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
 	}
 	if !(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
 		if err := validateEngineTopology(input.Engine, launch, params, !input.StoredLaunch); err != nil {
@@ -451,8 +455,10 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	}
 	launch.EngineAPIKey = EngineAPIKey(input.Engine.Name(), launch)
 	warnings = append(warnings, EngineAPIKeyWarnings(input.Engine.Name(), launch)...)
-	if err := resolveStartupBudget(input, &launch); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	if input.stated == nil {
+		if err := resolveStartupBudget(input, &launch); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
 	}
 	return launch, warnings, nil
 }

@@ -131,6 +131,12 @@ func TestEditJudgesTheVariablesOfTheResolver(t *testing.T) {
 	switched.Env = map[string]string{"VLLM_USE_MODELSCOPE": "${COUNT}"}
 	scripted := plain
 	scripted.PreStartScript = "export LD_LIBRARY_PATH=/opt/lib:${LD_LIBRARY_PATH} N=${COUNT}"
+	limited := plain
+	limited.Env = map[string]string{"VLLM_ENGINE_READY_TIMEOUT_S": "${COUNT}"}
+	positional := plain
+	positional.ExtraArgs = []string{"${TOK}"}
+	eager := true
+	switchedOn := editedLaunch{Quick: deploy.LaunchConfig{EnforceEager: &eager}}
 	env := func(name, value string) editedLaunch {
 		return editedLaunch{Overrides: deploy.ContainerOverrides{Env: map[string]string{name: value}}}
 	}
@@ -154,6 +160,11 @@ func TestEditJudgesTheVariablesOfTheResolver(t *testing.T) {
 		"repository beside remote code":     {tokenizer, texts, editedLaunch{}, editedLaunch{Quick: deploy.LaunchConfig{TrustRemote: true}}, "spec.args"},
 		"another edit beside a text":        {tokenizer, texts, editedLaunch{}, editedLaunch{Quick: deploy.LaunchConfig{MaxModelLen: 1024}}, ""},
 		"another edit beside a script":      {scripted, texts, editedLaunch{}, env("OTHER", "1"), ""},
+		"another edit beside a start limit": {limited, numbers, editedLaunch{}, env("OTHER", "1"), ""},
+		"start limit beside a text":         {limited, texts, editedLaunch{}, env("OTHER", "1"), ""},
+		"switch in front of a reference":    {positional, texts, editedLaunch{}, switchedOn, ""},
+		"switch taken back":                 {positional, texts, switchedOn, editedLaunch{}, ""},
+		"another option for a text":         {plain, texts, script(`["serve","--seed","${GPUWORKS_TOK}"]`), script(`["serve","--max-num-seqs","${GPUWORKS_TOK}"]`), "spec.args"},
 		"script with a text":                {plain, texts, script("exec serve"), script("exec serve ${GPUWORKS_TOK}"), "spec.args"},
 	} {
 		t.Run(name, func(t *testing.T) {

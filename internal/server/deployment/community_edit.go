@@ -71,8 +71,8 @@ func (s *Service) forManagedEdit(ctx context.Context, tenantID store.TenantID, r
 // with the edit applied. An edit that leaves the launch as it is passes, so a
 // deployment of a revoked release can still be renamed or scaled down. One
 // that only moves the deployment to other nodes or cards passes too: a launch
-// is judged with the variables of every placement (resolverVariables). The
-// preview applies the same check (checkPreviewedEdit).
+// is judged by what the resolver can answer, not by its cards
+// (resolverReading). The preview applies the same check (checkPreviewedEdit).
 func (s *Service) CheckManagedEdit(ctx context.Context, caller Caller, stored, next *store.Deployment) error {
 	managed, err := s.d.Store.ManagedDeploymentsAcrossTenants([]*store.Deployment{stored})
 	if err != nil {

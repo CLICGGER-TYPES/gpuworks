@@ -3,6 +3,7 @@ package placement
 import (
 	"regexp"
 	"slices"
+	"strings"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -29,11 +30,13 @@ func NumbersOnly(source string) bool {
 	w := &numberWalk{}
 	// The items of a card's list can be replaced by texts, so what reads as
 	// arithmetic may join decimals to an address.
-	return w.block(file.Stmts[0].(*syntax.DefStmt).Body) && !(w.decimal && w.joins)
+	// A piece of a text with a separator can be the separator alone.
+	return w.block(file.Stmts[0].(*syntax.DefStmt).Body) && !(w.decimal && w.joins) && !(w.separated && w.cuts)
 }
 
 type numberWalk struct {
-	decimal, joins bool // the source writes a decimal as a text, or has a "+" or "*"
+	decimal, joins  bool // the source writes a decimal as a text, or has a "+" or "*"
+	separated, cuts bool // it writes a text with a "." or ",", or may take a piece out of a text
 }
 
 func (w *numberWalk) block(statements []syntax.Stmt) bool {
@@ -143,6 +146,7 @@ func (w *numberWalk) value(expression syntax.Expr) bool {
 		text, _ := e.Value.(string)
 		decimal := decimalText.MatchString(text)
 		w.decimal = w.decimal || decimal
+		w.separated = w.separated || strings.ContainsAny(text, ".,")
 		return decimal || digitsText.MatchString(text)
 	case *syntax.Ident:
 		return e.Name == "True" || e.Name == "False" || e.Name == "None" || e.Name != "gpu" && !predefined(e.Name)
@@ -158,8 +162,11 @@ func (w *numberWalk) value(expression syntax.Expr) bool {
 			return !ok || !w.key(entry.Key) || !w.value(entry.Value)
 		})
 	case *syntax.IndexExpr:
+		_, name := variableName(e.Y)
+		w.cuts = w.cuts || !name && !holdsItems(e.X)
 		return w.value(e.X) && w.key(e.Y)
 	case *syntax.SliceExpr:
+		w.cuts = true
 		return w.values(e.X, e.Lo, e.Hi, e.Step)
 	case *syntax.CondExpr:
 		return w.values(e.Cond, e.True, e.False)
@@ -174,6 +181,17 @@ func (w *numberWalk) value(expression syntax.Expr) bool {
 		return w.call(e)
 	}
 	return false
+}
+
+// holdsItems reports whether e is sure to be no text: an index of it gives a
+// whole item. Every field of gpu that can be indexed is a list.
+func holdsItems(e syntax.Expr) bool {
+	if paren, ok := e.(*syntax.ParenExpr); ok {
+		return holdsItems(paren.X)
+	}
+	_, table := e.(*syntax.DictExpr)
+	_, list := listed(e)
+	return table || list || cardField(e)
 }
 
 // key is a key of a dictionary. The name of a variable is no value: the walk

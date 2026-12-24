@@ -46,7 +46,7 @@ func RequestedAPIPort(extraArgs, templateArgs []string, overrides ContainerOverr
 
 // requestedManualCommandPort is the port number a manual command states.
 func requestedManualCommandPort(overrides ContainerOverrides) (int, error) {
-	if script := manualScriptOf(overrides); script != "" {
+	if script := ManualScript(overrides); script != "" {
 		return requestedManualPort(script)
 	}
 	tokens, err := ParseCommandDisplay(ParamFieldContainerCmd, overrides.CmdDisplay)
