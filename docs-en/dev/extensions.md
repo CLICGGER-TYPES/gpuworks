@@ -72,7 +72,7 @@ type LeaderHandover interface {
 
 A module's name is its only identity: its `extensions.<name>` section in `server.yaml`, its migration namespace and the `module` label on its log records all use it. An invalid or repeated name, or a migration set whose namespace is not the module's name, stops the server before the database is opened.
 
-A module that implements `AuditStoreUser` makes the whole build keep audit events ([ADR 0104](../adr/0104-audit-events.md)): when `app.AuditEnabled` is true, opening the database applies the optional core migration `audit_events` and writes the core marker `audit`. From then on a build without such a module refuses that database with `AUDIT_REQUIRED`. The replicated database does not support this yet, and such a build refuses to open it. Today there are the table, the marker and the storage in the main database ([Audit Event Storage and Hash Chain](../reference/audit-events.md)); no feature records an audit event yet.
+A module that implements `AuditStoreUser` makes the whole build keep audit events ([ADR 0104](../adr/0104-audit-events.md)): when `app.AuditEnabled` is true, opening the database applies the optional core migration `audit_events` and writes the core marker `audit`. From then on a build without such a module refuses that database with `AUDIT_REQUIRED`. The replicated database does not support this yet, and such a build refuses to open it. Today there are the table, the marker and the storage in the main database ([Audit Event Storage and Hash Chain](../reference/audit-events.md)); so far only changes of request priority classes record audit events.
 
 `Init` runs once, in `app.New`, in module order, after the API dependencies are built and before the router. A module reaches the server only through the `Host`:
 
@@ -690,7 +690,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: b76a8e8851205efc202b60cc91feba41f2719c3a1457927d50ea88ed10913890 ## How a build composes -->
 
-<!-- translation-source-sha256: de5946289cdb5395b3f1d312c5f41db0da344800185e232728f99f87c2a7f22c ## Modules and the Host -->
+<!-- translation-source-sha256: 2b62b96fc665cf344e4b5b9b8482032ef4ce29a6b2f12ac993c08c759ae4619c ## Modules and the Host -->
 
 <!-- translation-source-sha256: 598d355ba73821c3b48200914588ce531a0a25ae88ec9e137f0d6290f900901a ## Identity connectors -->
 

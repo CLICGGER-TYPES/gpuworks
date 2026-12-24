@@ -2,7 +2,7 @@
 
 A build that keeps audit events stores each event as one row of the table `audit_events` in the main database, and the rows form one hash chain ([ADR 0104](../adr/0104-audit-events.md)). This page is the exact description of the table, the encoding of the chain and the rules for verifying it, for tools that compute the hashes again elsewhere.
 
-Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. No feature writes audit events yet, no interface reads them, and nothing prunes them on a schedule.
+Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. Only creating, changing and deleting request priority classes, and choosing the default one, write audit events so far; no interface reads them yet, and nothing prunes them on a schedule.
 
 ## What a row holds
 
@@ -97,7 +97,7 @@ The chain detects changes made without computing the hashes again: a row in the 
 
 The first two are found with a chain head kept outside the database (the `id` and `hash` of the last row of a verification): in later verifications the `hash` of that `id` must be the same. The third is found only with a copy of the events kept outside the database. Restoring a backup also takes the chain back to its head at the time of the backup, and later rows use those `id`s again.
 
-<!-- translation-source-sha256: 22076311ee64baa5a44c87a4433498204c5ae410247b7b3123fefd627c5c083f # Audit Event Storage and Hash Chain -->
+<!-- translation-source-sha256: fdbf4e0fe4d20d71d3257115c010ec1a5d9386a6d981fb1c8649b67ca04f636f # Audit Event Storage and Hash Chain -->
 
 <!-- translation-source-sha256: 40c183a6b68672ea195667154e62e7d9fa5e9872e3de987e092bc4816ce2c325 ## What a row holds -->
 
