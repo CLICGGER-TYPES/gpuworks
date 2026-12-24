@@ -75,11 +75,11 @@ function OpenNetworkDetail({ id, open, managementRevision, tab: requested, onTab
     const finish = (next: NetworkDetail | null, cause: Error | null) => {
       if (pendingRead.current !== request) return;
       pendingRead.current = null;
-      // A batch emits one event per node. Discard the superseded snapshot
-      // and read once more for all changes received during this request.
-      if (refreshPending.current) return read();
+      // Events request a follow-up, but must not starve the drawer of results
+      // when nodes keep reconnecting. Only a newer request supersedes this one.
       if (next) setDetail(next);
       setError(cause);
+      if (refreshPending.current) read();
     };
     request.then(next => finish(next, null), (cause: Error) => finish(null, cause));
   }, [id]);
@@ -98,7 +98,7 @@ function OpenNetworkDetail({ id, open, managementRevision, tab: requested, onTab
   }, [testRunning, load]);
 
   const current = detail?.id === id ? detail : null;
-  const staleRoles = current?.builtin && error !== null;
+  const staleRoles = current?.builtin === true && error !== null;
   const readError = error && (
     <Notice role="alert" tone="danger" title={staleRoles ? t("management.refreshFailed") : error.message}
       action={<Button variant="secondary" size="sm" onClick={load}>{t("detail.retry")}</Button>} />
@@ -161,9 +161,9 @@ function OpenNetworkDetail({ id, open, managementRevision, tab: requested, onTab
             <>
               {/* What the network is, point by point; what its switches do is said beside them (ManagementNodesTable). */}
               <Notice className="mb-4" title={t("management.intro.title")}><ul className="detail-points">{(["source", "fixed", "roles"] as const).map((key) => <li key={key}>{t(`management.intro.${key}`)}</li>)}</ul></Notice>
-              {!staleRoles && <DetailSection title={t("detail.resolved", { count: current.nodes.length })}>
-                <ManagementNodesTable nodes={current.nodes} onChanged={() => { load(); onChanged(); }} />
-              </DetailSection>}
+              <DetailSection title={t("detail.resolved", { count: current.nodes.length })}>
+                <ManagementNodesTable nodes={current.nodes} stale={staleRoles} onChanged={() => { load(); onChanged(); }} />
+              </DetailSection>
             </>
           ) : (
             <NetworkOverview
