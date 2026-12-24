@@ -138,7 +138,9 @@ func TestNoOtherPackageRegistersRoutes(t *testing.T) {
 		}
 		switch dir = filepath.ToSlash(dir); {
 		case dir == "api" || dir == "batch" || entry.Name() == "testdata" || dir == "webui/dist":
-			return filepath.SkipDir // the api package's coverage test has these
+			// The api package's coverage test has these, and
+			// TestPathsAreAnsweredOnlyWhereRoutesAreKnown any router apart.
+			return filepath.SkipDir
 		case dir == "app" || dir == "materials" || dir == ".":
 			return nil
 		}
