@@ -115,7 +115,7 @@ func runRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T, transferToNonSe
 	}
 	// Its writes are refused as any revoked member's are.
 	setting := store.SettingKey("revoked-leader-setting")
-	if err := f.stores[lead].SetBusinessSetting(ctx, setting, "by the revoked leader"); !errors.Is(err, store.ErrClusterAdmissionRejected) {
+	if err := f.stores[lead].SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), setting, "by the revoked leader"); !errors.Is(err, store.ErrClusterAdmissionRejected) {
 		t.Fatalf("a write by the revoked leader: %v", err)
 	}
 
@@ -163,7 +163,7 @@ func runRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T, transferToNonSe
 			t.Fatalf("member %d refuses reads after the removal: %d", i, code)
 		}
 	}
-	if err := f.stores[rest[0]].SetBusinessSetting(ctx, setting, "by the remaining members"); err != nil {
+	if err := f.stores[rest[0]].SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), setting, "by the remaining members"); err != nil {
 		t.Fatalf("a write by a remaining member: %v", err)
 	}
 	if got := f.stores[rest[1]].GetSetting(setting); got != "by the remaining members" {

@@ -21,10 +21,10 @@ type AuthSessionSettings interface {
 
 // AuthSessionPolicyManager saves auth_policy and session_policy through the
 // server's live settings (replicated DB on a cluster member, server.yaml on a
-// single server).
+// single server), which record the change as a's.
 type AuthSessionPolicyManager interface {
-	SetAuthPolicy(ctx context.Context, localPassword, externalProvision string) error
-	SetSessionPolicy(ctx context.Context, idleTimeout, maxLifetime time.Duration) error
+	SetAuthPolicy(ctx context.Context, a store.Audit, localPassword, externalProvision string) error
+	SetSessionPolicy(ctx context.Context, a store.Audit, idleTimeout, maxLifetime time.Duration) error
 }
 
 func (a *apiHandlers) currentSessionPolicy() auth.SessionPolicy {
@@ -71,7 +71,7 @@ func (a *apiHandlers) overlayAuthSessionSettings(out map[string]json.RawMessage)
 // saveAuthOrSessionSetting routes auth_policy and session_policy saves through
 // the server's live settings when wired so the saving cluster member enforces
 // the change immediately and a single server persists it to server.yaml.
-func (a *apiHandlers) saveAuthOrSessionSetting(ctx context.Context, key store.SettingKey, body []byte) (handled bool, err error) {
+func (a *apiHandlers) saveAuthOrSessionSetting(ctx context.Context, by store.Audit, key store.SettingKey, body []byte) (handled bool, err error) {
 	mgr, ok := a.d.Server.(AuthSessionPolicyManager)
 	if !ok {
 		return false, nil
@@ -82,13 +82,13 @@ func (a *apiHandlers) saveAuthOrSessionSetting(ctx context.Context, key store.Se
 		if err != nil {
 			return true, err
 		}
-		return true, mgr.SetAuthPolicy(ctx, p.LocalPassword, p.ExternalProvision)
+		return true, mgr.SetAuthPolicy(ctx, by, p.LocalPassword, p.ExternalProvision)
 	case store.SettingSessionPolicy:
 		p, err := auth.DecodeSessionPolicySetting(string(body))
 		if err != nil {
 			return true, err
 		}
-		return true, mgr.SetSessionPolicy(ctx, p.IdleTimeout, p.MaxLifetime)
+		return true, mgr.SetSessionPolicy(ctx, by, p.IdleTimeout, p.MaxLifetime)
 	default:
 		return false, nil
 	}

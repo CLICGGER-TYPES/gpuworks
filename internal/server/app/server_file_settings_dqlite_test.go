@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/clustersettings"
 	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Three members over one replicated database, each started with its own
@@ -118,10 +119,10 @@ func TestServerFileSettingsSavedThroughOneMemberAreEnforcedByEveryMember(t *test
 		if err := members[through].SetUpdateChannel(channel); err != nil {
 			t.Fatalf("channel through member %d: %v", through, err)
 		}
-		if err := members[through].SetAuthPolicy(ctx, ap); err != nil {
+		if err := members[through].SetAuthPolicy(ctx, ap, f.stores[through].SettingRowWriter(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"))); err != nil {
 			t.Fatalf("auth policy through member %d: %v", through, err)
 		}
-		if err := members[through].SetSessionPolicy(ctx, sp); err != nil {
+		if err := members[through].SetSessionPolicy(ctx, sp, f.stores[through].SettingRowWriter(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"))); err != nil {
 			t.Fatalf("session policy through member %d: %v", through, err)
 		}
 		current.UpdateChannel, current.Outbound, current.Auth, current.Session = channel, policy, ap, sp

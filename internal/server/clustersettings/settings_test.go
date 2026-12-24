@@ -168,10 +168,11 @@ func TestAMemberFollowsAnotherMembersSave(t *testing.T) {
 	if err := other.ReplaceOutbound(OutboundPolicy{AllowPrivateHosts: []string{}}, revisionOf(yaml.Outbound)); err != nil {
 		t.Fatal(err)
 	}
-	if err := other.SetAuthPolicy(context.Background(), AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto}); err != nil {
+	write := st.SettingRowWriter(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"))
+	if err := other.SetAuthPolicy(context.Background(), AuthPolicy{LocalPassword: serverconfig.LocalPasswordAll, ExternalProvision: serverconfig.ProvisionAuto}, write); err != nil {
 		t.Fatal(err)
 	}
-	if err := other.SetSessionPolicy(context.Background(), SessionPolicy{IdleTimeout: 45 * time.Minute, MaxLifetime: 48 * time.Hour}); err != nil {
+	if err := other.SetSessionPolicy(context.Background(), SessionPolicy{IdleTimeout: 45 * time.Minute, MaxLifetime: 48 * time.Hour}, write); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Current().UpdateChannel; got != "release" {

@@ -37,7 +37,7 @@ func TestSchedulingFencingFactsAreNotPublicSettings(t *testing.T) {
 		if !IsInternalSchedulingSetting(SettingKey(key)) {
 			t.Errorf("%q is not recognized as a fencing fact", key)
 		}
-		if err := st.SetBusinessSetting(context.Background(), SettingKey(key), `"client"`); !errors.Is(err, ErrInternalSchedulingSetting) {
+		if err := st.SetBusinessSetting(context.Background(), testAudit(), SettingKey(key), `"client"`); !errors.Is(err, ErrInternalSchedulingSetting) {
 			t.Errorf("client write to %q = %v, want ErrInternalSchedulingSetting", key, err)
 		}
 		if got := st.GetSetting(SettingKey(key)); got != facts[key] {

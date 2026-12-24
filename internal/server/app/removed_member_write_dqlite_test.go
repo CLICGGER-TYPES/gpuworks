@@ -50,7 +50,7 @@ func TestNativeRevokedMemberCannotCommitOnAnyWritePath(t *testing.T) {
 		read  func() int
 	}{
 		{"business setting (was checked per method)", func(st *store.Store, n int) error {
-			return st.SetBusinessSetting(ctx, setting, string(rune('0'+n)))
+			return st.SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), setting, string(rune('0'+n)))
 		}, func() int {
 			if v := leader.GetSetting(setting); len(v) == 1 {
 				return int(v[0] - '0')
@@ -206,7 +206,7 @@ func TestNativeRevokedMemberStopsServingAtItsNextAnswer(t *testing.T) {
 				}
 				// A write of its own is an answer, and closes it.
 				revoked.OnWriterRefused(func() { eligibility.Invalidate(closeWriterRefused) })
-				if err := revoked.SetBusinessSetting(ctx, key, `"x"`); !errors.Is(err, store.ErrClusterAdmissionRejected) {
+				if err := revoked.SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), key, `"x"`); !errors.Is(err, store.ErrClusterAdmissionRejected) {
 					t.Fatalf("revoked member's write: %v", err)
 				}
 				deadline := time.Now().Add(10 * time.Second)
@@ -229,7 +229,7 @@ func TestNativeRevokedMemberStopsServingAtItsNextAnswer(t *testing.T) {
 			// is in order: the next confirmation reopens it and its writes
 			// commit again. Nothing has to be restarted or reset.
 			revoked.OnWriterRefused(func() { eligibility.Invalidate(closeWriterRefused) })
-			if err := revoked.SetBusinessSetting(ctx, key, `"refused"`); !errors.Is(err, store.ErrClusterAdmissionRejected) {
+			if err := revoked.SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), key, `"refused"`); !errors.Is(err, store.ErrClusterAdmissionRejected) {
 				t.Fatalf("revoked member's write: %v", err)
 			}
 			if err := f.stores[0].DB().Model(&store.ClusterAdmission{}).Where("key_fingerprint = ?", f.keys[1]).Update("revoked_at", nil).Error; err != nil {
@@ -238,7 +238,7 @@ func TestNativeRevokedMemberStopsServingAtItsNextAnswer(t *testing.T) {
 			if ready, err := eligibility.Reprove(ctx); err != nil || !ready || !eligibility.Eligible() {
 				t.Fatalf("confirmation after the admission was restored: ready=%t err=%v", ready, err)
 			}
-			if err := revoked.SetBusinessSetting(ctx, key, `"back"`); err != nil {
+			if err := revoked.SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), key, `"back"`); err != nil {
 				t.Fatalf("readmitted member's write: %v", err)
 			}
 		})

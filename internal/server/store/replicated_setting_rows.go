@@ -33,9 +33,19 @@ func (s *Store) LookupSettingRow(key string) (string, bool, error) {
 	return st.Value, true, nil
 }
 
-// SaveSettingRow is SetBusinessSetting by a plain key.
+// SaveSettingRow is SetBusinessSetting by a plain key, for a write that is not
+// recorded.
 func (s *Store) SaveSettingRow(ctx context.Context, key, value string) error {
-	return s.SetBusinessSetting(ctx, SettingKey(key), value)
+	return s.setBusinessSetting(ctx, nil, SettingKey(key), value, nil)
+}
+
+// SettingRowWriter is the write a replicated setting saves a's change through
+// (replicated.Write): SetBusinessSetting that calls committed once the row has
+// committed, before a separate audit storage is waited for.
+func (s *Store) SettingRowWriter(a Audit) func(ctx context.Context, key, value string, committed func()) error {
+	return func(ctx context.Context, key, value string, committed func()) error {
+		return s.setBusinessSetting(ctx, &a, SettingKey(key), value, committed)
+	}
 }
 
 // SeedSettingRow writes value when the row does not exist, under the member

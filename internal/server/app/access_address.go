@@ -29,6 +29,7 @@ func (a *App) configureServerSettings(
 	a.settings.replicated = st.RuntimeBackend().Replicated()
 	a.settings.clusterMember = ha != nil && ha.clusterMember()
 	a.settings.cluster = memberSettings
+	a.settings.store = st
 	a.settings.markers = st.PluginMarkers
 	a.settings.dataFileTenancy = a.dataFileTenancy
 	a.settings.readPrivateHosts = readPrivateHosts

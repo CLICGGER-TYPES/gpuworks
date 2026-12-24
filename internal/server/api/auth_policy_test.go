@@ -41,14 +41,14 @@ func (s *liveAuthSessionServer) SessionDurations() (time.Duration, time.Duration
 	return s.idleTimeout, s.maxLifetime
 }
 
-func (s *liveAuthSessionServer) SetAuthPolicy(_ context.Context, lp, ep string) error {
+func (s *liveAuthSessionServer) SetAuthPolicy(_ context.Context, _ store.Audit, lp, ep string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.localPassword, s.externalProvision = lp, ep
 	return nil
 }
 
-func (s *liveAuthSessionServer) SetSessionPolicy(_ context.Context, idle, maxLife time.Duration) error {
+func (s *liveAuthSessionServer) SetSessionPolicy(_ context.Context, _ store.Audit, idle, maxLife time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.idleTimeout, s.maxLifetime = idle, maxLife
@@ -199,10 +199,10 @@ func TestGetSettingsOverlaysLiveAuthAndSessionPolicyOverStaleDBRows(t *testing.T
 	}
 
 	// Stale DB rows (e.g. from a cluster backup) are overridden by the live values.
-	if err := st.SetBusinessSetting(t.Context(), store.SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), store.SettingSessionPolicy, `{"idle_timeout":"24h0m0s","max_lifetime":"168h0m0s"}`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingSessionPolicy, `{"idle_timeout":"24h0m0s","max_lifetime":"168h0m0s"}`); err != nil {
 		t.Fatal(err)
 	}
 	got = readSettings()
@@ -216,7 +216,7 @@ type readOnlyAuthSessionServer struct {
 	liveAuthSessionServer
 }
 
-func (s *readOnlyAuthSessionServer) SetAuthPolicy(context.Context, string, string) error {
+func (s *readOnlyAuthSessionServer) SetAuthPolicy(context.Context, store.Audit, string, string) error {
 	return &ServerSettingsError{
 		Code:     ErrorServerSettingReadOnly,
 		Fallback: "the server was started without server.yaml, so auth_policy cannot be changed here",
@@ -224,7 +224,7 @@ func (s *readOnlyAuthSessionServer) SetAuthPolicy(context.Context, string, strin
 	}
 }
 
-func (s *readOnlyAuthSessionServer) SetSessionPolicy(context.Context, time.Duration, time.Duration) error {
+func (s *readOnlyAuthSessionServer) SetSessionPolicy(context.Context, store.Audit, time.Duration, time.Duration) error {
 	return &ServerSettingsError{
 		Code:     ErrorServerSettingReadOnly,
 		Fallback: "the server was started without server.yaml, so session_policy cannot be changed here",

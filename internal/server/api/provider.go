@@ -535,11 +535,11 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	// The generic settings route carries an arbitrary key from the URL path.
 	// This is the one boundary where an untyped key legitimately enters the
 	// store; every in-process caller names a store.Setting* constant instead.
-	if err := setSettingWithWriteRetry(r.Context(), a.d.Store.RuntimeBackend(), func(ctx context.Context) error {
-		if handled, err := a.saveAuthOrSessionSetting(ctx, store.SettingKey(key), body); handled {
+	if err := setSettingWithWriteRetry(r.Context(), a.d.Store.RuntimeBackend(), a.audit(r), func(ctx context.Context, by store.Audit) error {
+		if handled, err := a.saveAuthOrSessionSetting(ctx, by, store.SettingKey(key), body); handled {
 			return err
 		}
-		return a.d.Store.SetBusinessSetting(ctx, store.SettingKey(key), string(body))
+		return a.d.Store.SetBusinessSetting(ctx, by, store.SettingKey(key), string(body))
 	}, settingsWriteRetryBudget); err != nil {
 		var settingsErr *ServerSettingsError
 		if errors.As(err, &settingsErr) {
