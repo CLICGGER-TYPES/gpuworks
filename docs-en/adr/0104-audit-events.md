@@ -184,7 +184,7 @@ Adding audit after the fact fails the way adding tenants after the fact does: ea
 
 ## Implementation status
 
-Partly implemented (2026-12-24). In place: the storage interface, table, chain and verification of step 1; `store.Audit`, the per-request mark and the settings writes of step 2; the coverage checks of step 3. Only the four routes of request priority classes and `PUT /api/v1/settings/{key}` write events. Every other write route is listed in `auditRoutesPending` or `memberRoutesPending`, which the budget `audit_routes_pending` guards and which take no new route.
+Partly implemented (2026-12-24). In place: the storage interface, table, chain and verification of step 1; `store.Audit`, the per-request mark and the settings writes of step 2; the coverage checks of step 3; the two reads of step 6 (of one tenant and of the platform) with their encrypted cursors, in `internal/server/auditaccess`. Nothing calls them yet: the Host methods do not exist, and the reads themselves check no right. Only the four routes of request priority classes and `PUT /api/v1/settings/{key}` write events. Every other write route is listed in `auditRoutesPending` or `memberRoutesPending`, which the budget `audit_routes_pending` guards and which take no new route.
 
 The coverage checks differ from decision 2 and amendment item 5 above and from step 3 below in these ways:
 
@@ -296,6 +296,6 @@ Under the 2026-12-20 product boundary decision, this ADR keeps every core mechan
 
 <!-- translation-source-sha256: 818f70980212ddb4540044fe49935c6f4959450f2baacc395c6149283d89cf7a ## Trade-offs -->
 
-<!-- translation-source-sha256: dbe6b71b9309ab92b51e2e3b8858905984b20c47d7e7ed09c137167920fff95c ## Implementation status -->
+<!-- translation-source-sha256: 18d7b7d927c1bda6b9e287fcf586720bd63f0b0f834140b35623981e008b425d ## Implementation status -->
 
 <!-- translation-source-sha256: f86dd4c9e1af0090eda4ebaede9252fa14fcaef434164257df9f8783fe9e96f8 ## Amendment (2026-12-20): Core Audit Substrate Activated by Compiled Modules -->

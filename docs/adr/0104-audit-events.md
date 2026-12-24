@@ -184,7 +184,7 @@ ADR 0071 已经承诺了审计：限制覆盖「持久化、审计」（决策 1
 
 ## 实施状态
 
-部分实施（2026-12-24）。已有：步骤 1 的存储接口、表、链与校验；步骤 2 的 `store.Audit`、请求记号与设置的写入；步骤 3 的覆盖检查。写事件的只有请求优先级类的四条路由与 `PUT /api/v1/settings/{key}`，其余写入路由逐条列在 `auditRoutesPending` 与 `memberRoutesPending` 里，由预算 `audit_routes_pending` 守护，不收新路由。
+部分实施（2026-12-24）。已有：步骤 1 的存储接口、表、链与校验；步骤 2 的 `store.Audit`、请求记号与设置的写入；步骤 3 的覆盖检查；步骤 6 的两个读取（一个租户的与平台的）和它们的加密游标，在 `internal/server/auditaccess`，还没有调用方：宿主接口没有做，权限也不由它检查。写事件的只有请求优先级类的四条路由与 `PUT /api/v1/settings/{key}`，其余写入路由逐条列在 `auditRoutesPending` 与 `memberRoutesPending` 里，由预算 `audit_routes_pending` 守护，不收新路由。
 
 覆盖检查落地时与上文决策 2、修订第 5 条和下文步骤 3 的写法有这些不同：
 

@@ -1613,6 +1613,18 @@ forbid_import ./internal/server/store \
 forbid_import ./internal/server/store \
   'gpuworks/internal/server/network' \
   'store does not import network'
+# The reads of the audit events (ADR 0104 decision 7) answer response types,
+# which bring deploy, placement and inferenceapi with them. The store hands
+# them a narrow reader and knows neither.
+forbid_import ./internal/server/store \
+  'gpuworks/internal/server/auditaccess' \
+  'store does not import auditaccess'
+forbid_import ./internal/server/store \
+  'gpuworks/internal/server/api/dto' \
+  'store does not import api/dto'
+forbid_import ./internal/server/auditaccess \
+  'gpuworks/internal/server/store' \
+  'auditaccess does not import store'
 # The network use cases, testing a network among them, answer with typed
 # errors that the HTTP handlers map onto a status, as deployment does.
 network_imports=$(pkg_imports ./internal/server/network)
