@@ -1,6 +1,7 @@
 package placement
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -272,15 +273,24 @@ func (w *numberWalk) call(e *syntax.CallExpr) bool {
 }
 
 // VariableNames are the names a resolver's source writes as the key of a
-// dictionary: no variable has another name, unless all is false because a key
-// is computed or the source does not parse.
+// dictionary, or as an item of the loop whose variable is the key: no variable
+// has another name, unless all is false because a key is computed or the source
+// does not parse.
 func VariableNames(source string) (names []string, all bool) {
 	file, err := syntax.LegacyFileOptions().Parse("placement.star", source, 0)
 	if err != nil {
 		return nil, false
 	}
 	all = true
-	key := func(e syntax.Expr) {
+	loops := textLoops(file)
+	var key func(e syntax.Expr)
+	key = func(e syntax.Expr) {
+		if name, ok := e.(*syntax.Ident); ok && len(loops[name.Name]) > 0 {
+			for _, item := range loops[name.Name] {
+				key(item)
+			}
+			return
+		}
 		literal, ok := e.(*syntax.Literal)
 		if !ok {
 			all = false
@@ -310,4 +320,62 @@ func VariableNames(source string) (names []string, all bool) {
 		return true
 	})
 	return names, all
+}
+
+// textLoops are the names that only ever hold an item of a list written out in
+// the source, with those items: the variables of loops over such lists. A name
+// that anything else in the source gives a value is not among them, whatever
+// function it is in.
+func textLoops(file *syntax.File) map[string][]syntax.Expr {
+	loops, others := map[string][]syntax.Expr{}, map[string]bool{}
+	var bound func(target syntax.Expr)
+	bound = func(target syntax.Expr) {
+		if name, ok := target.(*syntax.Ident); ok {
+			others[name.Name] = true
+		} else if paren, ok := target.(*syntax.ParenExpr); ok {
+			bound(paren.X)
+		} else if targets, ok := listed(target); ok {
+			for _, t := range targets {
+				bound(t)
+			}
+		}
+	}
+	parameters := func(list []syntax.Expr) {
+		for _, parameter := range list {
+			syntax.Walk(parameter, func(node syntax.Node) bool {
+				if name, ok := node.(*syntax.Ident); ok {
+					others[name.Name] = true
+				}
+				return true
+			})
+		}
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.ForStmt:
+			name, single := n.Vars.(*syntax.Ident)
+			items, written := listed(n.X)
+			if !single || !written || slices.ContainsFunc(items, func(item syntax.Expr) bool { return !isText(item) }) {
+				bound(n.Vars)
+				break
+			}
+			loops[name.Name] = append(loops[name.Name], items...)
+		case *syntax.AssignStmt:
+			bound(n.LHS)
+		case *syntax.ForClause:
+			bound(n.Vars)
+		case *syntax.DefStmt:
+			bound(n.Name)
+			parameters(n.Params)
+		case *syntax.LambdaExpr:
+			parameters(n.Params)
+		case *syntax.LoadStmt:
+			for _, name := range n.To {
+				bound(name)
+			}
+		}
+		return true
+	})
+	maps.DeleteFunc(loops, func(name string, _ []syntax.Expr) bool { return others[name] })
+	return loops
 }
