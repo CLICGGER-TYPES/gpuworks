@@ -1,6 +1,9 @@
 package topoparse
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Tier is how a link between two cards performs for traffic between them,
 // coarser than LinkClass and named for what a person can do about it.
@@ -107,9 +110,9 @@ func (t *Topology) SpreadOf(cards []int) Spread {
 }
 
 // CPUGroups says which cards share a CPU: card index to a group number, by
-// the CPU affinity the vendor tool printed. It is nil when the affinities do
-// not tell the cards apart, which includes a host that prints every CPU for
-// every card because it knows no card's place.
+// the CPU affinity the vendor tool printed. It is nil when the affinities say
+// nothing: none is printed, or every card has the same one and it may be all
+// the CPUs of the host, which a tool prints when it knows no card's place.
 type CPUGroups map[int]int
 
 // CPUGroups groups the topology's cards by CPU affinity.
@@ -130,10 +133,23 @@ func (t *Topology) CPUGroups() CPUGroups {
 		}
 		groups[g.Index] = id
 	}
-	if len(byAffinity) < 2 {
+	if len(byAffinity) == 0 {
 		return nil
 	}
+	if len(byAffinity) == 1 {
+		for affinity := range byAffinity {
+			if mayBeEveryCPU(affinity) {
+				return nil
+			}
+		}
+	}
 	return groups
+}
+
+// mayBeEveryCPU is whether an affinity could be all CPUs of the host: one run
+// from CPU 0. "48-95" and "0-47,96-143" leave CPUs out, so they name a place.
+func mayBeEveryCPU(affinity string) bool {
+	return !strings.Contains(affinity, ",") && (affinity == "0" || strings.HasPrefix(affinity, "0-"))
 }
 
 // TierOfLink is the tier of the link between cards a and b. A tool may print

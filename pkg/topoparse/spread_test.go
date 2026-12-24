@@ -105,11 +105,14 @@ func TestSYSBetweenCardsOfOneCPUDoesNotCross(t *testing.T) {
 	if tier := topo.CPUGroups().TierOfLink(0, 1, LinkSYS); tier != TierHost {
 		t.Fatalf("SYS under one CPU = %s, want host", tier)
 	}
-	// One affinity for every card tells nothing about where they sit.
-	for i := range topo.GPUs {
-		topo.GPUs[i].CPUAffinity = "0-95"
-	}
-	if got := topo.SpreadOf([]int{0, 1}).CrossCPUPairs; !reflect.DeepEqual(got, [][2]int{{0, 1}}) {
-		t.Fatalf("pairs with undistinguished affinity = %v, want [[0 1]]", got)
+	// One affinity for every card: it names their CPU when it leaves CPUs of
+	// the host out, and may be the whole host when it is one run from CPU 0.
+	for affinity, crosses := range map[string]bool{"48-95,144-191": false, "0-47,96-143": false, "48-95": false, "0-95": true, "0": true, "": true, "N/A": true} {
+		for i := range topo.GPUs {
+			topo.GPUs[i].CPUAffinity = affinity
+		}
+		if got := topo.SpreadOf([]int{0, 1}).CrossesCPU(); got != crosses {
+			t.Errorf("affinity %q on every card: crosses = %v, want %v", affinity, got, crosses)
+		}
 	}
 }

@@ -408,3 +408,22 @@ func BenchmarkSelectGroup16CardPIXPairs(b *testing.B) {
 		selectGroup(gpus, 8, topo)
 	}
 }
+
+// All cards of this host sit under one CPU, and ppu-smi prints SYS between
+// the two that have no direct link.
+func TestSelectGroupOneCPUHostIsSameCPU(t *testing.T) {
+	topo := makeMatrixTopo(4, []int{2, 2, 3, 3}, func(i, j int) topoparse.Link {
+		if i+j == 3 && i*j == 0 {
+			return topoparse.Link{Raw: "SYS", Class: topoparse.LinkSYS}
+		}
+		return topoparse.Link{Raw: "ICN1", Class: topoparse.LinkNVLink, NVLinkBonds: 1}
+	})
+	gpus := make([]GPU, 4)
+	for i := range gpus {
+		topo.GPUs[i].CPUAffinity = "48-95,144-191"
+		gpus[i] = gpu(i, 96, true, 2+i/2)
+	}
+	if _, conn, score := selectGroup(gpus, 4, topo); conn != "same_cpu" || score != 20 {
+		t.Fatalf("conn=%s score=%d, want same_cpu/20", conn, score)
+	}
+}
