@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
@@ -24,17 +26,6 @@ import (
 // not record yet. An action is not needed: a route on routesWithoutAction is
 // here too.
 
-// auditedReads are the reads that are recorded all the same: they copy a
-// node's files out.
-var auditedReads = []string{"GET /api/v1/storages/{id}/files/download"}
-
-// auditedGets are the GET routes that act. They are GETs because a WebSocket
-// and a browser's redirect are.
-var auditedGets = []string{
-	"GET /api/v1/auth/complete",
-	"GET /api/v1/nodes/{uuid}/terminal",
-}
-
 // auditSentinel is in the query and the headers of every request, and in the
 // body where the route takes free text. No column of an event may hold it.
 const auditSentinel = "sentinel-7f3a9c"
@@ -45,6 +36,9 @@ type auditCase struct {
 	// places; for the settings route it begins with the key.
 	storage string
 	deps    func(*Deps)
+	// afterEffect: the write takes effect outside the main database, so its
+	// event is appended afterwards and cannot take the write back.
+	afterEffect bool
 	// request prepares what the write needs, and returns its path and body
 	// and the object the event must name.
 	request func(t *testing.T, rig *tokenRig) (path, body string, object auditCaseObject)
@@ -123,8 +117,9 @@ func auditListProblems(routes []string, lists map[string][]string) []string {
 
 // Every write route leaves exactly one ok event when it succeeds, naming its
 // action, the object, the caller, the caller's address and credential, and
-// nothing of the request's body, query or headers; or it is on the closed list
-// of exemptions; or it is still pending.
+// nothing of the request's body, query or headers, and changes nothing when
+// that event cannot be stored; or it is on the closed list of exemptions; or it
+// is still pending.
 //
 //	go test -tags tenantguard ./internal/server/api -run TestEveryWriteRouteAppendsAuditEvent
 func TestEveryWriteRouteAppendsAuditEvent(t *testing.T) {
@@ -157,7 +152,7 @@ func TestEveryWriteRouteAppendsAuditEvent(t *testing.T) {
 		}
 		for _, c := range auditCases[route] {
 			t.Run(strings.TrimSpace(route+" "+c.storage), func(t *testing.T) {
-				for _, problem := range auditCaseProblems(t, route, c, nil) {
+				for _, problem := range append(auditCaseProblems(t, route, c, nil), auditRollbackProblems(t, route, c)...) {
 					t.Error(problem)
 				}
 			})
@@ -165,12 +160,22 @@ func TestEveryWriteRouteAppendsAuditEvent(t *testing.T) {
 	}
 }
 
-// auditCaseProblems runs c against route on a store of its own that keeps its
-// events in the main database, and is what is wrong with the events it left.
-// change, when set, alters the store first.
-func auditCaseProblems(t *testing.T, route string, c auditCase, change func(*store.Store)) []string {
+// auditCaseRun is one case on a store of its own that keeps its events in the
+// main database.
+type auditCaseRun struct {
+	st     *store.Store
+	rig    *tokenRig
+	object auditCaseObject
+	req    *http.Request
+}
+
+// auditCaseRuns numbers the stores, so that each run of a test has its own.
+var auditCaseRuns atomic.Int64
+
+// newAuditCaseRun prepares the request of c, which send sends.
+func newAuditCaseRun(t *testing.T, route string, c auditCase) auditCaseRun {
 	t.Helper()
-	st, err := store.OpenWith(memdb.DSN(t, "audit"), bus.New(), store.OpenOptions{Audit: true})
+	st, err := store.OpenWith(memdb.DSN(t, fmt.Sprintf("audit%d", auditCaseRuns.Add(1))), bus.New(), store.OpenOptions{Audit: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,12 +187,7 @@ func auditCaseProblems(t *testing.T, route string, c auditCase, change func(*sto
 	}
 	rig := newTokenRigOn(t, st, with...)
 	path, body, object := c.request(t, rig)
-	if change != nil {
-		change(st)
-	}
-	had, missed := len(auditRows(t, st)), unreported(st)
-
-	method, pattern, _ := strings.Cut(route, " ")
+	method, _, _ := strings.Cut(route, " ")
 	req := httptest.NewRequest(method, path+"?audit_sentinel="+auditSentinel, strings.NewReader(body))
 	for name, value := range map[string]string{
 		"Authorization": "Bearer " + rig.session, "Content-Type": "application/json",
@@ -195,8 +195,76 @@ func auditCaseProblems(t *testing.T, route string, c auditCase, change func(*sto
 	} {
 		req.Header.Set(name, value)
 	}
+	return auditCaseRun{st: st, rig: rig, object: object, req: req}
+}
+
+func (r auditCaseRun) send() *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	rig.h.ServeHTTP(rec, req)
+	r.rig.h.ServeHTTP(rec, r.req)
+	return rec
+}
+
+// auditRollbackProblems is what is wrong when the event of c cannot be stored:
+// the write must fail and leave the database as it was. A write that took
+// effect elsewhere stands, and its event is counted as lost.
+//
+// Known limit: an event that commits on its own before the write is not seen.
+func auditRollbackProblems(t *testing.T, route string, c auditCase) []string {
+	t.Helper()
+	run := newAuditCaseRun(t, route, c)
+	if err := run.st.DB().Exec(`CREATE TRIGGER fail_events AFTER INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'injected'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	before := auditedTables(t, run.st)
+	rec := run.send()
+	succeeded := rec.Code >= 200 && rec.Code <= 299
+	var problems []string
+	if c.afterEffect {
+		counters, _ := run.st.AuditCounters()
+		if !succeeded || counters.Dropped[store.AuditDropFailed] != 1 {
+			problems = append(problems, fmt.Sprintf("a write that took effect lost its event: %d %s, %v dropped, want it to stand and one counted", rec.Code, rec.Body, counters.Dropped))
+		}
+	} else if succeeded {
+		problems = append(problems, fmt.Sprintf("the write succeeded without its event: %d", rec.Code))
+	}
+	for table, rows := range auditedTables(t, run.st) {
+		if rows != before[table] {
+			problems = append(problems, table+" changed although the event was not stored")
+		}
+	}
+	return problems
+}
+
+// auditedTables are the rows of every table but the sessions, which each
+// request renews.
+func auditedTables(t *testing.T, st *store.Store) map[string]string {
+	t.Helper()
+	var names []string
+	if err := st.DB().Raw(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('management_sessions', 'sqlite_sequence')`).Scan(&names).Error; err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, name := range names {
+		var rows []map[string]any
+		if err := st.DB().Table(name).Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		out[name] = fmt.Sprint(rows)
+	}
+	return out
+}
+
+// auditCaseProblems runs c against route, and is what is wrong with the events
+// it left. change, when set, alters the store first.
+func auditCaseProblems(t *testing.T, route string, c auditCase, change func(*store.Store)) []string {
+	t.Helper()
+	run := newAuditCaseRun(t, route, c)
+	st, rig, object := run.st, run.rig, run.object
+	if change != nil {
+		change(st)
+	}
+	had, missed := len(auditRows(t, st)), unreported(st)
+	rec := run.send()
 	if rec.Code < 200 || rec.Code > 299 {
 		return []string{fmt.Sprintf("the write did not succeed: %d %s", rec.Code, rec.Body)}
 	}
@@ -208,6 +276,7 @@ func auditCaseProblems(t *testing.T, route string, c auditCase, change func(*sto
 	if object.tenant == 0 {
 		object.tenant = store.DefaultTenantID
 	}
+	method, pattern, _ := strings.Cut(route, " ")
 	problems := auditEventProblems(auditRows(t, st)[had:], map[string]string{
 		"tenant_id": fmt.Sprint(object.tenant), "actor_kind": store.AuditActorSession,
 		"actor_user_id": fmt.Sprint(claims.UserID), "actor_name": claims.Username,
@@ -349,60 +418,27 @@ func TestAuditCoverageFailsAGap(t *testing.T) {
 	}, nil), "left 0 events")
 	expectProblem(t, auditEventProblems([]map[string]string{{"request_id": "a"}, {"request_id": "b"}}, nil), "left 2 events")
 
+	// A write that commits before its event, and one that calls itself done
+	// although the event did not take part.
+	apart := auditCases[auditSettingsRoute][0]
+	apart.deps, apart.request = func(d *Deps) {
+		d.Server = policyServer{ServerSettings: StaticServerSettings{}, st: d.Store, save: func(ctx context.Context, st *store.Store, by store.Audit, key store.SettingKey, value string) error {
+			if err := st.SetSetting(key, value); err != nil {
+				return err
+			}
+			return saveInFile(ctx, st, by, key, value)
+		}}
+	}, settingCase("session_policy", "", nil, `{"idle_timeout":"45m","max_lifetime":"48h"}`).request
+	problems := auditRollbackProblems(t, auditSettingsRoute, apart)
+	expectProblem(t, problems, "succeeded without its event")
+	expectProblem(t, problems, "settings changed although the event was not stored")
+	covered := auditCases[route][0]
+	covered.afterEffect = true
+	expectProblem(t, auditRollbackProblems(t, route, covered), "a write that took effect lost its event")
+
 	// A key of the settings route that is stored apart, without a case.
 	settings := auditCases[auditSettingsRoute]
 	expectProblem(t, auditSettingProblems(slices.DeleteFunc(slices.Clone(settings), func(c auditCase) bool {
 		return strings.HasPrefix(c.storage, "session_policy ")
 	})), "session_policy")
-}
-
-// A GET that writes, or that sends a node a call that may change something, is
-// audited or says here why it is not.
-var auditUnrecordedGets = map[string]string{
-	"GET /api/v1/storages/settings":         "fills in the control plane's id the first time it is missing: a default of the server, not something the caller does",
-	"GET /api/v1/community/plans":           "may move the server's own checkpoint of when it last verified the publisher's signed listing; nothing the caller chose",
-	"GET /api/v1/community/plans/{plan_id}": "may move the server's own checkpoint of when it last verified the publisher's signed listing; nothing the caller chose",
-}
-
-// auditGetProblems is what is wrong with the GETs among exclusions.
-func auditGetProblems(exclusions map[string]string, audited []string, unrecorded map[string]string) []string {
-	var problems []string
-	for route, why := range exclusions {
-		reason, listed := unrecorded[route]
-		switch acts := strings.HasPrefix(route, "GET ") && (why == exWrites || why == exChangingRPC); {
-		case !acts && listed:
-			problems = append(problems, route+" neither writes nor sends, so it needs no audit reason")
-		case !acts:
-		case listed == slices.Contains(audited, route):
-			problems = append(problems, route+" writes or sends: put it on auditedGets, or give it a reason in auditUnrecordedGets, not both")
-		case listed && strings.TrimSpace(reason) == "":
-			problems = append(problems, route+" has an empty audit reason")
-		}
-	}
-	for route := range unrecorded {
-		if _, ok := exclusions[route]; !ok {
-			problems = append(problems, route+" has an audit reason, but is not an excluded route")
-		}
-	}
-	return problems
-}
-
-func TestGetsThatWriteAreAuditedOrSayWhyNot(t *testing.T) {
-	for _, problem := range auditGetProblems(readRouteExclusions, auditedGets, auditUnrecordedGets) {
-		t.Error(problem)
-	}
-	exclusions := map[string]string{"GET /writes": exWrites, "GET /sends": exChangingRPC, "GET /reads": exDependency, "POST /writes": exWrites}
-	problems := auditGetProblems(exclusions, nil, nil)
-	expectProblem(t, problems, "GET /writes writes or sends")
-	expectProblem(t, problems, "GET /sends writes or sends")
-	if len(problems) != 2 {
-		t.Errorf("problems = %q, want the two GETs", problems)
-	}
-	for want, reasons := range map[string]map[string]string{
-		"empty audit reason":           {"GET /writes": " "},
-		"needs no audit reason":        {"GET /writes": "why", "GET /reads": "why"},
-		"but is not an excluded route": {"GET /writes": "why", "GET /gone": "why"},
-	} {
-		expectProblem(t, auditGetProblems(exclusions, []string{"GET /sends"}, reasons), want)
-	}
 }

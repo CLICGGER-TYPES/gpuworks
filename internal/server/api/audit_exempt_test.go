@@ -4,20 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
-	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
-
-	"gorm.io/gorm"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/agentupgrade"
@@ -26,222 +20,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-// effectWatch records what the server does while a route's handler runs (its
-// write ledger is open): the caller's session is renewed before that.
-type effectWatch struct {
-	mu   sync.Mutex
-	open int
-	ran  bool
-
-	writes   []string // tables written, or the statement when it is raw SQL
-	commits  int
-	nodes    []string // calls to a node, by the dependency that made them
-	requests []string // outbound requests and connections
-	lookups  []string // DNS servers asked
-}
-
-func (w *effectWatch) record(into *[]string, what string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.open > 0 {
-		*into = append(*into, what)
-	}
-}
-
-func (w *effectWatch) reset() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.ran, w.commits = false, 0
-	w.writes, w.nodes, w.requests, w.lookups = nil, nil, nil, nil
-}
-
-// watchEffects watches the ledgers and the process's own ways out: the default
-// transport, which the outbound clients clone, and the default resolver. A
-// store and the calls to nodes are watched apart (watchStore, watchNodes).
-func watchEffects(t *testing.T) *effectWatch {
-	t.Helper()
-	w := &effectWatch{}
-	t.Cleanup(rpccontext.ObserveLedgers(rpccontext.LedgerObserver{
-		Opened: func(*rpccontext.Ledger) { w.mu.Lock(); w.open++; w.ran = true; w.mu.Unlock() },
-		Closed: func(*rpccontext.Ledger) { w.mu.Lock(); w.open--; w.mu.Unlock() },
-		Sent: func(_ context.Context, s rpccontext.Send) {
-			switch s {
-			case rpccontext.CommitSend:
-				w.mu.Lock()
-				if w.open > 0 {
-					w.commits++
-				}
-				w.mu.Unlock()
-			case rpccontext.RPCSend:
-				w.record(&w.nodes, "a call counted as changing a node")
-			default:
-				w.record(&w.requests, "a request counted as a call")
-			}
-		},
-		Requested: func(req *http.Request) { w.record(&w.requests, req.Method+" "+req.URL.Host) },
-	}))
-	transport, resolver := http.DefaultTransport, net.DefaultResolver
-	counting := transport.(*http.Transport).Clone()
-	counting.DisableKeepAlives = true // each request dials, so each is seen
-	dialer := &net.Dialer{}
-	counting.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		w.record(&w.requests, "dial "+address)
-		return dialer.DialContext(ctx, network, address)
-	}
-	http.DefaultTransport = counting
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(_ context.Context, _, address string) (net.Conn, error) {
-		w.record(&w.lookups, address)
-		return nil, errors.New("no DNS in this test")
-	}}
-	t.Cleanup(func() { http.DefaultTransport, net.DefaultResolver = transport, resolver })
-	return w
-}
-
-// watchStore records every statement of st that writes.
-func (w *effectWatch) watchStore(t *testing.T, st *store.Store) {
-	t.Helper()
-	db := st.DB()
-	name := "audit-exempt:" + t.Name()
-	table := func(tx *gorm.DB) { w.record(&w.writes, tx.Statement.Table) }
-	statement := func(tx *gorm.DB) {
-		sql := strings.TrimSpace(tx.Statement.SQL.String())
-		switch verb, _, _ := strings.Cut(strings.ToUpper(sql), " "); verb {
-		case "", "SELECT", "PRAGMA", "EXPLAIN", "SAVEPOINT", "RELEASE", "ROLLBACK":
-		case "WITH":
-			for _, change := range []string{"INSERT ", "UPDATE ", "DELETE ", "REPLACE "} {
-				if strings.Contains(strings.ToUpper(sql), change) {
-					w.record(&w.writes, sql)
-					return
-				}
-			}
-		default:
-			w.record(&w.writes, sql)
-		}
-	}
-	for _, err := range []error{
-		db.Callback().Create().Before("gorm:create").Register(name, table),
-		db.Callback().Update().Before("gorm:update").Register(name, table),
-		db.Callback().Delete().Before("gorm:delete").Register(name, table),
-		db.Callback().Raw().After("gorm:raw").Register(name, statement),
-		db.Callback().Query().After("gorm:query").Register(name, statement),
-		db.Callback().Row().After("gorm:row").Register(name, statement),
-	} {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// watchNodes records every call to a node made through a function of d, a read
-// included, and supplies the functions and the sync and streams d lacks, so a
-// handler that skips a missing one is caught too. The other interfaces that
-// reach a node are covered by the route's class (route_sessions.go), which
-// make check-architecture proves from the source.
-func (w *effectWatch) watchNodes(d *Deps) {
-	for key, group := range depsMemberGroups {
-		if group != memberCall || key == "AgentConnect" {
-			continue
-		}
-		field, ok := depsFunc(d, key)
-		if !ok {
-			continue
-		}
-		next := reflect.ValueOf(field.Interface())
-		field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
-			w.record(&w.nodes, key)
-			if !next.IsNil() {
-				return next.Call(args)
-			}
-			out := make([]reflect.Value, field.Type().NumOut())
-			for i := range out {
-				out[i] = reflect.New(field.Type().Out(i)).Elem()
-				if out[i].Type() == reflect.TypeFor[error]() {
-					out[i].Set(reflect.ValueOf(errNoNode))
-				}
-			}
-			return out
-		}))
-	}
-	call := func(string) { w.record(&w.nodes, "NodeSync") }
-	d.NodeSync = nodeSyncCallbacks{
-		full: func(uuid string) error { call(uuid); return errNoNode }, request: call, network: call, redial: call,
-		kube: func(uint) { call("") },
-	}
-	d.NodeStreams = watchedStreams{w}
-}
-
-var errNoNode = errors.New("node not connected")
-
-// depsFunc is the function field of d named by a key of depsMemberGroups, one
-// level of hook struct deep.
-func depsFunc(d *Deps, key string) (reflect.Value, bool) {
-	at := reflect.ValueOf(d).Elem()
-	for _, name := range strings.Split(key, ".") {
-		if at.Kind() != reflect.Struct {
-			return at, false
-		}
-		if at = at.FieldByName(name); !at.IsValid() {
-			return at, false
-		}
-	}
-	return at, at.Kind() == reflect.Func && at.CanSet()
-}
-
-type watchedStreams struct{ w *effectWatch }
-
-func (s watchedStreams) opened() error {
-	s.w.record(&s.w.nodes, "NodeStreams")
-	return errNoNode
-}
-func (s watchedStreams) OpenLogtail(context.Context, string, string) (net.Conn, error) {
-	return nil, s.opened()
-}
-func (s watchedStreams) OpenLargeFileRead(context.Context, string, string) (net.Conn, error) {
-	return nil, s.opened()
-}
-func (s watchedStreams) DataLaneAttached(string) bool                { return false }
-func (s watchedStreams) AwaitDataLane(context.Context, string) error { return s.opened() }
-func (s watchedStreams) UploadStorageFile(context.Context, string, proto.StreamHeader, io.Reader) (proto.StorageFilesStatus, error) {
-	return proto.StorageFilesStatus{}, s.opened()
-}
-func (s watchedStreams) OpenStorageDownload(context.Context, string, proto.StreamHeader) (proto.StorageDownloadHead, io.ReadCloser, error) {
-	return proto.StorageDownloadHead{}, nil, s.opened()
-}
-
-// problems is what the handler did that e does not allow. Only a read-only
-// computation may reach no node and send nothing; the others are held to their
-// writes.
-func (w *effectWatch) problems(e auditExemption) []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	var out []string
-	if !w.ran {
-		out = append(out, "the handler did not run")
-	}
-	for _, written := range w.writes {
-		if !slices.Contains(e.writes, written) {
-			out = append(out, "it wrote "+written)
-		}
-	}
-	if w.commits != 0 && len(e.writes) == 0 {
-		out = append(out, fmt.Sprintf("it committed %d times", w.commits))
-	}
-	if e.category == auditReadOnlyCompute {
-		for _, node := range w.nodes {
-			out = append(out, "it called a node: "+node)
-		}
-	}
-	if e.category == auditReadOnlyCompute || !e.fetches {
-		for _, request := range w.requests {
-			out = append(out, "it sent a request: "+request)
-		}
-	}
-	if !e.resolves && !e.fetches && len(w.lookups) != 0 {
-		out = append(out, fmt.Sprintf("it asked DNS %d times", len(w.lookups)))
-	}
-	return out
-}
 
 // exemptRequest is a request that makes an exempt route succeed.
 type exemptRequest struct {
@@ -253,15 +31,20 @@ type exemptRequest struct {
 }
 
 // Every exempt route of the API but the mounts and the retired ones is sent a
-// request it answers 2xx. Its handler writes nothing, or only what its entry
-// says. A read-only computation also calls no node, not even to read, and
-// sends no request of any kind, except what its entry says. The retired routes
+// request it answers 2xx. Its handler, and the work it leaves running, writes
+// nothing, or only what its entry says, sends no request of any kind and,
+// except for inference, calls no node, not even to read. The retired routes
 // answer 410.
 //
-// Known limits: the gateway and the console's files are stand-ins here, so
-// their entries rest on review; the recover route of the cluster has a case of
-// its own; and a handler that only reads a stored credential, without using it,
-// is not seen.
+// Known limits:
+//   - The gateway and the console's files are stand-ins, so their entries rest
+//     on review. So are the assistant behind ai/ask and mcp, and the notices
+//     behind updates/prefetch, whose one write TestRefreshingNoticesWritesOnlyReadMarks
+//     of the app package shows.
+//   - The recover route of the cluster has a case of its own.
+//   - Work handed to a timer or to a goroutine that already ran is not waited for.
+//   - A handler that only reads a stored credential, without using it, is not
+//     seen.
 func TestAuditExemptRoutesChangeNothing(t *testing.T) {
 	watch := watchEffects(t)
 	requests := exemptRequests(t, watch)
@@ -280,9 +63,8 @@ func TestAuditExemptRoutesChangeNothing(t *testing.T) {
 	sort.Strings(routes)
 	for _, route := range routes {
 		e := auditExemptRoutes[route]
-		if strings.TrimSpace(e.reason) == "" || !slices.Contains([]auditExemptCategory{auditProbeOrHealth, auditReadOnlyCompute, auditDataPlane,
-			auditSessionChunk, auditAgentTelemetry, auditSessionKeepAlive, auditRetiredRoute, auditNarrowSkip}, e.category) {
-			t.Errorf("%s needs a reason and one of the closed categories: %+v", route, e)
+		for _, problem := range auditExemptionProblems(e) {
+			t.Errorf("%s: %s", route, problem)
 		}
 		if apart[route] != "" {
 			continue
@@ -300,8 +82,8 @@ func TestAuditExemptRoutesChangeNothing(t *testing.T) {
 			if req.path == "" {
 				req.path = pattern
 			}
-			watch.reset()
-			rec := req.send(method)
+			var rec *httptest.ResponseRecorder
+			watch.during(t, func() { rec = req.send(method) })
 			switch {
 			case e.category == auditRetiredRoute:
 				if rec.Code != http.StatusGone {
@@ -447,8 +229,11 @@ func TestRecoveringACertificateWritesNothing(t *testing.T) {
 	}
 	watch := watchEffects(t)
 	watch.watchStore(t, rig.st)
-	if rec := send("/api/v1/cluster/enrollment/certificate/recover", "", dto.ClusterCertificateRecoveryRequest{ClusterID: cluster,
-		Protocol: store.ClusterProtocolVersion, CSRPEM: string(csr)}); rec.Code != http.StatusOK {
+	watch.during(t, func() {
+		rec = send("/api/v1/cluster/enrollment/certificate/recover", "", dto.ClusterCertificateRecoveryRequest{ClusterID: cluster,
+			Protocol: store.ClusterProtocolVersion, CSRPEM: string(csr)})
+	})
+	if rec.Code != http.StatusOK {
 		t.Fatalf("recover = %d %s", rec.Code, rec.Body)
 	}
 	// It reads in transactions, whose COMMIT is counted too; no statement in
@@ -479,28 +264,40 @@ func TestAuditExemptionProofFailsAnEffect(t *testing.T) {
 		}
 	}
 	compute := auditExemption{category: auditReadOnlyCompute}
+	// later runs do after the handler has answered.
+	later := func(do func(*http.Request)) func(*http.Request) {
+		return func(r *http.Request) {
+			r = r.WithContext(context.WithoutCancel(r.Context()))
+			go func() { time.Sleep(50 * time.Millisecond); do(r) }()
+		}
+	}
+	callNode := func(r *http.Request) { _, _ = rig.deps.CallNode(r.Context(), "node", proto.RPCImageInspect, nil) }
 	for name, c := range map[string]struct {
 		exemption auditExemption
 		handler   func(*http.Request)
 		want      string
 	}{
-		"a read-only node call": {compute, func(r *http.Request) {
-			_, _ = rig.deps.CallNode(r.Context(), "node", proto.RPCImageInspect, nil)
-		}, "it called a node: CallNode"},
-		"a node sync":       {compute, func(*http.Request) { rig.deps.NodeSync.RequestSync("node") }, "it called a node: NodeSync"},
-		"an outbound GET":   {compute, get(&http.Client{Transport: rpccontext.MarkingTransport{Next: &http.Transport{}}}), "it sent a request: GET "},
-		"a plain GET":       {compute, get(&http.Client{}), "it sent a request: dial "},
-		"a changing call":   {compute, func(r *http.Request) { rpccontext.Sending(r.Context(), rpccontext.CallSend) }, "it sent a request"},
-		"a name looked up":  {compute, func(r *http.Request) { _, _ = net.DefaultResolver.LookupHost(r.Context(), "sweep.invalid") }, "it asked DNS"},
-		"a row written":     {compute, func(*http.Request) { _ = rig.st.SetSetting(store.SettingMCPEnabled, "true") }, "it wrote settings"},
-		"raw SQL":           {compute, func(*http.Request) { rig.st.DB().Exec("DELETE FROM settings WHERE key = 'none'") }, "it wrote DELETE FROM settings"},
-		"another table":     {auditExemption{category: auditAgentTelemetry, writes: []string{"slurm_gpu_nodes"}}, func(*http.Request) { _ = rig.st.SetSetting(store.SettingMCPEnabled, "false") }, "it wrote settings"},
-		"telemetry sending": {auditExemption{category: auditAgentTelemetry}, get(&http.Client{}), "it sent a request"},
+		"a read-only node call":          {compute, callNode, "it called a node: CallNode"},
+		"a node call by a probe":         {auditExemption{category: auditProbeOrHealth}, callNode, "it called a node: CallNode"},
+		"telemetry reaching a node":      {auditExemption{category: auditAgentTelemetry}, callNode, "it called a node: CallNode"},
+		"a row written after the answer": {compute, later(func(*http.Request) { _ = rig.st.SetSetting(store.SettingMCPEnabled, "true") }), "it wrote settings"},
+		"a node called after the answer": {compute, later(callNode), "it called a node: CallNode"},
+		"a GET sent after the answer":    {compute, later(get(&http.Client{})), "it sent a request: dial "},
+		"a node sync":                    {compute, func(*http.Request) { rig.deps.NodeSync.RequestSync("node") }, "it called a node: NodeSync"},
+		"an outbound GET":                {compute, get(&http.Client{Transport: rpccontext.MarkingTransport{Next: &http.Transport{}}}), "it sent a request: GET "},
+		"a plain GET":                    {compute, get(&http.Client{}), "it sent a request: dial "},
+		"a changing call":                {compute, func(r *http.Request) { rpccontext.Sending(r.Context(), rpccontext.CallSend) }, "it sent a request"},
+		"a name looked up":               {compute, func(r *http.Request) { _, _ = net.DefaultResolver.LookupHost(r.Context(), "sweep.invalid") }, "it asked DNS"},
+		"a row written":                  {compute, func(*http.Request) { _ = rig.st.SetSetting(store.SettingMCPEnabled, "true") }, "it wrote settings"},
+		"raw SQL":                        {compute, func(*http.Request) { rig.st.DB().Exec("DELETE FROM settings WHERE key = 'none'") }, "it wrote DELETE FROM settings"},
+		"another table":                  {auditExemption{category: auditAgentTelemetry, writes: []string{"slurm_gpu_nodes"}}, func(*http.Request) { _ = rig.st.SetSetting(store.SettingMCPEnabled, "false") }, "it wrote settings"},
+		"telemetry sending":              {auditExemption{category: auditAgentTelemetry}, get(&http.Client{}), "it sent a request"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			watch.reset()
-			openLedger(http.MethodPost, "/fixture", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { c.handler(r) })).
-				ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/fixture", nil))
+			watch.during(t, func() {
+				openLedger(http.MethodPost, "/fixture", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { c.handler(r) })).
+					ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/fixture", nil))
+			})
 			expectProblem(t, watch.problems(c.exemption), c.want)
 		})
 	}
@@ -511,18 +308,41 @@ func TestAuditExemptionProofFailsAnEffect(t *testing.T) {
 	if problems := watch.problems(compute); len(problems) != 0 {
 		t.Errorf("a handler that only reads has problems: %q", problems)
 	}
+
+	for name, c := range map[string]struct {
+		exemption auditExemption
+		want      string
+	}{
+		"a computation that may write": {auditExemption{category: auditReadOnlyCompute, reason: "why", writes: []string{"nodes"}}, "writes nothing"},
+		"a computation that may fetch": {auditExemption{category: auditReadOnlyCompute, reason: "why", fetches: true}, "reads nothing outside"},
+		"a skip that may write":        {auditExemption{category: auditNarrowSkip, reason: "why", writes: []string{"nodes"}}, "writes nothing"},
+		"another category":             {auditExemption{category: "called often", reason: "why"}, "closed set"},
+		"no reason":                    {auditExemption{category: auditReadOnlyCompute, reason: " "}, "no reason"},
+	} {
+		t.Run(name, func(t *testing.T) { expectProblem(t, auditExemptionProblems(c.exemption), c.want) })
+	}
 }
 
 // An exempt route that succeeds is no gap: it raises no counter and logs
-// nothing, for the exact route and for a mount of every method.
+// nothing, for the exact route and for a mount of every method. Without its
+// exemption it would be one.
 func TestAnExemptRouteIsNotCountedAsUnreported(t *testing.T) {
 	st, memory := auditedStore(t)
 	log := captureLog(t)
-	rig := newTokenRigOn(t, st, withEveryCoreMount)
-	for _, path := range []string{"/api/v1/auth/activity", "/v1/chat/completions"} {
+	// Both pass through the mark; the gateway's own mounts never reach it.
+	paths := map[string]string{
+		"POST /api/v1/auth/activity": "/api/v1/auth/activity",
+		"* /api/v1/playground/v1/*":  "/api/v1/playground/v1/chat/completions",
+	}
+	send := func(rig *tokenRig, path string) {
+		t.Helper()
 		if rec := rig.do(rig.session, http.MethodPost, path, ""); rec.Code != http.StatusNoContent {
 			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body)
 		}
+	}
+	rig := newTokenRigOn(t, st, withEveryCoreMount)
+	for _, path := range paths {
+		send(rig, path)
 	}
 	if n := unreported(st); n != 0 || strings.Contains(log.String(), "audit") {
 		t.Errorf("unreported = %d, log = %s", n, log)
@@ -532,5 +352,17 @@ func TestAnExemptRouteIsNotCountedAsUnreported(t *testing.T) {
 	}
 	if !auditExempts("*", "/v1/*") || !auditExempts(http.MethodPost, "/v1/*") || auditExempts(http.MethodPost, "/api/v1/auth/logout") {
 		t.Error("auditExempts does not follow auditExemptRoutes")
+	}
+
+	for route, path := range paths {
+		entry := auditExemptRoutes[route]
+		delete(auditExemptRoutes, route)
+		without := Router(rig.deps)
+		auditExemptRoutes[route] = entry
+		before := unreported(st)
+		rec := exemptRequest{h: without, bearer: rig.session, path: path}.send(http.MethodPost)
+		if n := unreported(st) - before; rec.Code != http.StatusNoContent || n != 1 {
+			t.Errorf("%s without its exemption = %d, counted %d times, want 1", route, rec.Code, n)
+		}
 	}
 }

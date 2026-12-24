@@ -30,9 +30,11 @@ const (
 type auditExemption struct {
 	category auditExemptCategory
 	reason   string
-	// writes are the tables the handler may write all the same, resolves says
-	// that it may ask DNS, and fetches that it may read the release channel.
-	// TestAuditExemptRoutesChangeNothing allows nothing else.
+	// writes are the tables the handler, or the work it starts, may write all
+	// the same, resolves says that it may ask DNS, and fetches that it may
+	// read the release channel. TestAuditExemptRoutesChangeNothing allows
+	// nothing else, and scripts/auditroutes asks for a record in
+	// scripts/arch-constraints.md when any of them changes.
 	writes   []string
 	resolves bool
 	fetches  bool
@@ -47,8 +49,10 @@ type auditExemption struct {
 // event. The budget audit_exempt_routes counts the entries, and a new one needs
 // its reason in scripts/arch-constraints.md.
 var auditExemptRoutes = map[string]auditExemption{
-	"POST /api/v1/updates/prefetch": {category: auditProbeOrHealth, fetches: true,
-		reason: "the sign-in page starts the server's own cached check for updates and notices; nobody is signed in"},
+	// A temporary exception to the rule above, until the server checks in the
+	// background by itself (ADR 0104, 2026-12-20 revision, item 5).
+	"POST /api/v1/updates/prefetch": {category: auditProbeOrHealth, fetches: true, writes: []string{"notice_reads"},
+		reason: "the sign-in page starts the server's own cached check for updates and notices, which prunes the read marks of notices no longer published; nobody is signed in"},
 
 	"POST /api/v1/agent-upgrades/preview": {category: auditReadOnlyCompute,
 		reason: "judges from the server's facts which nodes an upgrade would take; starts nothing"},

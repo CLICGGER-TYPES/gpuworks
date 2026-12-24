@@ -58,6 +58,7 @@ func settingCase(key, where string, save saveSetting, body string) auditCase {
 	c := auditCase{storage: key + " in " + where, request: func(*testing.T, *tokenRig) (string, string, auditCaseObject) {
 		return "/api/v1/settings/" + key, body, auditCaseObject{kind: "setting", id: key, name: key}
 	}}
+	c.afterEffect = where == "server.yaml"
 	if save != nil {
 		c.deps = func(d *Deps) {
 			d.Server = policyServer{ServerSettings: StaticServerSettings{}, st: d.Store, save: save}
@@ -68,7 +69,10 @@ func settingCase(key, where string, save saveSetting, body string) auditCase {
 
 // auditSettingProblems names the keys the settings route stores apart
 // (authSessionSettingSaves) for which cases lacks one of the two places, and
-// the ordinary row when that is missing.
+// the ordinary row when that is missing. The server.yaml cases use a stand-in
+// that appends the event itself, so they prove only what the handler hands on:
+// a key added here needs its real save in the app package's
+// TestSettingsInServerYAMLAreRecorded as well.
 func auditSettingProblems(cases []auditCase) []string {
 	has := map[string]bool{}
 	for _, c := range cases {
