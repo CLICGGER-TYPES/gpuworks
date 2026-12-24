@@ -121,6 +121,23 @@ func launchedOptionValue(launched []launchedDockerArg, index int) (value string,
 	return "", false
 }
 
+// missingOptionValue answers whether launched[index] is the last argument and
+// an option that takes its value from the next one, and names that option.
+// Behind an option not known here it is judged as an option: one that really
+// is the value of that option can be written with "=". An option not known
+// here may be a flag, so nothing is known to be missing after it.
+func missingOptionValue(launched []launchedDockerArg, index int) (option string, missing bool) {
+	if index != len(launched)-1 || launched[index].value {
+		return "", false
+	}
+	token := strings.TrimSpace(launched[index].text)
+	if takes, known := takesNextArgument(token); !takes || !known {
+		return "", false
+	}
+	option, _, _ = dockerArgOption(token)
+	return option, true
+}
+
 // flagDockerOptions take no value from the next argument, and
 // valueDockerOptions do, in docker run and in nerdctl run alike. An option in
 // neither is one launchedDockerArgs reads both ways.

@@ -387,6 +387,19 @@ items:
     registry_sources: [quay.io/gpuworks/gpuworks-runner:hggc13.0-vllm0.34.0-r1]
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:7101f82edb338dbb5657d8368b3e9e6b2fc517c2bd5ec278c62531c97bb94c5f
     platforms: [linux/amd64]
+  # Upstream lmsysorg/sglang-ppu:glm-5.4 (HGGC 13.3, PPU SDK 2.2.2, SGLang 1.0.0,
+  # linux/amd64) mirrored to SWR for mainland pull acceleration. GLM-5.4 PPU
+  # templates reference it via explicit public image_sources, so it stays out of
+  # the system image catalog.
+  - id: hggc13.3-sglang1.0.0
+    revision: r1
+    backend: hggc
+    builder: prebuilt
+    catalog: false
+    registry_sources: []
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:b89e391e2d533c4cc9f2fcc2c3f0857d492f25c590163af81b4641ccd42fad13
+    platforms: [linux/amd64]
+    manual_only: true
   - id: xre5.37.1.0-sglang0.5.18
     revision: r2
     backend: xre

@@ -194,20 +194,22 @@ func TestCommunityCatalogErrors(t *testing.T) {
 // Docker args no import may state are a wrong request with their own code, not
 // a failure of the marketplace, wherever a market template is written.
 func TestCommunityWritesNameARefusedDockerArg(t *testing.T) {
-	refusal := inferencecatalog.ValidateWrittenDockerArgs(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{{
-		ModelID: "acme/x", Specs: []inferencecatalog.InferenceSpec{{Name: "a", DockerArgs: []string{"--init tool"}}},
-	}}})
 	request := httptest.NewRequest(http.MethodPost, "/", nil)
-	for name, write := range map[string]func(http.ResponseWriter){
-		"import": func(w http.ResponseWriter) { communityError(w, refusal) },
-		"clone":  func(w http.ResponseWriter) { (&apiHandlers{}).writeCopyError(w, request, refusal) },
-		"save":   func(w http.ResponseWriter) { writeCatalogTemplateError(w, refusal) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			write(rec)
-			checkCommunityStatus(t, rec, http.StatusBadRequest, deploy.ErrorDockerArgNotAnOption)
-		})
+	for args, code := range map[string]string{"--init tool": deploy.ErrorDockerArgNotAnOption, "--hostname": deploy.ErrorDockerArgValueMissing} {
+		refusal := inferencecatalog.ValidateWrittenDockerArgs(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{{
+			ModelID: "acme/x", Specs: []inferencecatalog.InferenceSpec{{Name: "a", DockerArgs: []string{args}}},
+		}}})
+		for name, write := range map[string]func(http.ResponseWriter){
+			"import": func(w http.ResponseWriter) { communityError(w, refusal) },
+			"clone":  func(w http.ResponseWriter) { (&apiHandlers{}).writeCopyError(w, request, refusal) },
+			"save":   func(w http.ResponseWriter) { writeCatalogTemplateError(w, refusal) },
+		} {
+			t.Run(name+" "+code, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				write(rec)
+				checkCommunityStatus(t, rec, http.StatusBadRequest, code)
+			})
+		}
 	}
 }
 

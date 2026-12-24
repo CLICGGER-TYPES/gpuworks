@@ -96,7 +96,14 @@ func TestConfirmationRechecksTrustBeforePublishing(t *testing.T) {
 // A release is read as a stored template, but adding one is an import: docker
 // args no import may state are refused with their own code, also when the
 // signature is right. The same release installed earlier stays usable.
-func TestImportRefusesAReleaseWithADockerArgThatIsNoOption(t *testing.T) {
+func TestImportRefusesAReleaseWithAnUnusableDockerArg(t *testing.T) {
+	for args, code := range map[string]string{"--init tool": deploy.ErrorDockerArgNotAnOption, "--hostname": deploy.ErrorDockerArgValueMissing} {
+		t.Run(code, func(t *testing.T) { importWithDockerArg(t, args, code) })
+	}
+}
+
+func importWithDockerArg(t *testing.T, args, code string) {
+	t.Helper()
 	ctx := t.Context()
 	db := testDB(t, ":memory:")
 	a := newAuthority(t)
@@ -115,7 +122,7 @@ func TestImportRefusesAReleaseWithADockerArgThatIsNoOption(t *testing.T) {
 	check(t, json.Unmarshal(payload, &declared))
 	doc, err := ic.DecodeYAML(original.body)
 	check(t, err)
-	doc.Models[0].Specs[0].DockerArgs = []string{"--init tool"}
+	doc.Models[0].Specs[0].DockerArgs = []string{args}
 	body, err := yaml.Marshal(doc)
 	check(t, err)
 	parsed, err := ic.ParseYAML(body)
@@ -132,8 +139,8 @@ func TestImportRefusesAReleaseWithADockerArgThatIsNoOption(t *testing.T) {
 	refused := func(err error) {
 		t.Helper()
 		var refusal *messages.ProductError
-		if !errors.As(err, &refusal) || refusal.Code() != deploy.ErrorDockerArgNotAnOption || ic.KindOf(err) != ic.KindInvalid {
-			t.Fatalf("err = %v, want %s", err, deploy.ErrorDockerArgNotAnOption)
+		if !errors.As(err, &refusal) || refusal.Code() != code || ic.KindOf(err) != ic.KindInvalid {
+			t.Fatalf("err = %v, want %s", err, code)
 		}
 	}
 	_, _, err = p.PreviewFile(ctx, 7, 1, false, data)

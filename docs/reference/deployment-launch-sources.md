@@ -341,11 +341,14 @@ flowchart LR
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | entrypoint 覆盖 |
 | `--cpus`、`--cpu-quota`、`--cpu-period`、`-m`/`--memory`、`--memory-swap`、`--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | CPU 与内存上限字段（绑核 `--cpuset-cpus` 不受限） |
 | 既不是选项、也不是选项的值的参数，如多出来的一个词或 `--` | `DOCKER_ARG_NOT_AN_OPTION` | 去掉；是某个选项的值时，用 `=` 写在该选项后面 |
+| 取值的选项写在本层最后、后面没有值，如 `["--hostname"]` | `DOCKER_ARG_VALUE_MISSING` | 写上它的值，或去掉 |
 | `--ipc=host` 且同一层自己的 `shm_bytes` 非零 | `SHM_SIZE_WITH_HOST_IPC` | 清空该层 `shm_bytes`，或去掉 `--ipc=host` |
 
 判断的是启动时实际执行的参数：以选项开头的一行在第一个空格处拆成两个参数，所以 `--init --network=host` 里的 `--network` 同样拒绝；拆出来的后一半确定是选项的值时不算（`--ulimit memlock=-1:-1`），但 `--gpus`、`--runtime`、`--device` 写成值也算，因为 agent 按文本找它们。错误里的 `arg` 是原文那一行。已有部署存着这类项的，编辑时要去掉，否则拒绝，克隆也拒绝；写在行中、以前没有被发现的，重启、唤醒、扩缩照旧执行。行中的 `--ipc=host` 与 `shm_bytes` 同时存着的同样处理，启动时不写共享内存大小。
 
 既不是选项、也不是选项的值的参数，docker 不会读成选项，所以拒绝（`arg` 是原文那一行，`argument` 是那个参数）。平台认识的选项按 docker 的读法：`--init x` 里的 `x` 拒绝，`--label x` 里的 `x` 是值。平台不认识的选项可能取值，所以紧跟着的一个词按值接受，再后面的词拒绝；紧跟着的 `--` 仍然拒绝。已有部署存着这类参数的照旧启动，编辑时要去掉，克隆拒绝。
+
+平台认识的取值选项写在一层的最后、又没有值时，会把后一层或平台追加的下一个参数当成自己的值，所以拒绝（`arg` 是原文那一行，`option` 是那个选项）。每一层单独判断：模板层最后的 `--hostname` 不会用部署层的第一个参数作值。平台不认识的选项写在最后时，分不清是开关还是缺了值，照常接受。已有部署与已存下的模板按上一段同样处理。
 
 评估接口一次给出全部不合规的项，挂在部署表单的 docker 参数或共享内存控件旁；创建接口返回 400。udocker 运行时只解析其中的 `--device`。
 模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。以前导入、不合规的项写在行中的模板仍然可以读取，集群成员之间照常复制。
