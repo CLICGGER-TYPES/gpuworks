@@ -306,7 +306,7 @@ export default function NodeSection({
                   {gpuModelSummary(selectedNode)}
                 </span>
                 <i />
-                <GPUGrid node={selectedNode} resourceContext={{ nodeUUID: selectedNode.uuid, candidates: result?.gpu_candidates, pending: loading, t }} />
+                <GPUGrid node={selectedNode} automatic={result?.plan?.plan?.gpus} resourceContext={{ nodeUUID: selectedNode.uuid, candidates: result?.gpu_candidates, pending: loading, t }} />
               </div>
             )}
           </div>

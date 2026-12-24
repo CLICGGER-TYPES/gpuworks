@@ -419,7 +419,7 @@
       "ARCH_ID_INVALID": "仅支持字母、数字、_、-、."
     }
   },
-  "filters": { "clear": "清空筛选", "title": "筛选", "modelType": "模型类型", "all": "全部", "operationAria": "按任务类型筛选" },
+  "filters": { "clear": "清空筛选", "title": "筛选", "modelType": "模型类型", "all": "全部", "other": "其他", "operationAria": "按任务类型筛选" },
   "columns": { "model": "模型", "inputModalities": "输入模态", "weightVariants": "权重制品", "vendor": "GPU 厂商", "engine": "引擎" },
   "masterState": { "present": "模型文件已就位", "absent": "模型已登记，文件未就位" },
   "scenario": { "general": "通用" },
@@ -472,7 +472,8 @@
       "async": "异步任务",
       "realtime": "实时连接"
     },
-    "example": "调用示例"
+    "example": "调用示例",
+    "routeBodyNote": "请求体格式因模型而异，请参考模型说明。"
   },
   "facts": {
     "parameters": "参数规模",

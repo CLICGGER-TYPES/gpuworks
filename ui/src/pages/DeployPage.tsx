@@ -462,6 +462,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
         <DeployNoOperationsNotice
           model={selectedModel}
           templateOperations={selectedTemplateSpec?.spec.api?.operations}
+          templateRoutes={selectedTemplateSpec?.spec.api?.routes}
         />
         <fieldset className="deploy-structured-fields">
           <section className="deploy-generic-entry">

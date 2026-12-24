@@ -28,10 +28,10 @@ const candidates = (available: boolean, uuid = node.uuid): GPUCandidates => ({ n
   { index: 1, available: true },
 ] });
 let form: ReturnType<typeof Form.useForm>[0];
-function Grid({ value, pending = false, uuid = node.uuid, selected = [], cards = gpus }: { value?: GPUCandidates; pending?: boolean; uuid?: string; selected?: number[]; cards?: GPU[] }) {
+function Grid({ value, pending = false, uuid = node.uuid, selected = [], cards = gpus, automatic }: { value?: GPUCandidates; pending?: boolean; uuid?: string; selected?: number[]; cards?: GPU[]; automatic?: number[] }) {
   [form] = Form.useForm();
   return <I18nextProvider i18n={i18n}><Form form={form} initialValues={{ node_selection_mode: "manual", gpu_indexes: selected }}>
-    <GPUGrid node={{ ...node, uuid, gpus: cards }} resourceContext={{ nodeUUID: uuid, candidates: value, pending, t }} />
+    <GPUGrid node={{ ...node, uuid, gpus: cards }} automatic={automatic} resourceContext={{ nodeUUID: uuid, candidates: value, pending, t }} />
   </Form></I18nextProvider>;
 }
 
@@ -185,4 +185,22 @@ test("multi-node selection keeps its inventory behavior without manual single-no
   fireEvent.mouseDown(screen.getByRole("combobox", { name: t("resource.gpuSelection") }));
   const free = await screen.findByText("GPU 0 · Test GPU");
   assert.ok(!free.closest(".ant-select-item-option")?.classList.contains("ant-select-item-option-disabled"));
+});
+
+test("manual node previews scheduler-chosen GPUs when none are pinned and switches cleanly on click", async () => {
+  render(<Grid value={candidates(true)} automatic={[1]} />);
+  const gpu0 = screen.getByRole("button", { name: "0" }) as HTMLButtonElement;
+  const gpu1 = screen.getByRole("button", { name: "1" }) as HTMLButtonElement;
+  assert.ok(!gpu0.classList.contains("is-auto-preview") && !gpu0.classList.contains("is-picked"));
+  assert.ok(gpu1.classList.contains("is-auto-preview") && !gpu1.classList.contains("is-picked"));
+  assert.match(gpu1.title, /Selected automatically by the scheduler/);
+
+  const user = userEvent.setup({ document: dom.window.document });
+  await user.click(gpu1);
+  assert.deepEqual(form.getFieldValue("gpu_indexes"), [1]);
+  assert.ok(gpu1.classList.contains("is-picked") && !gpu1.classList.contains("is-auto-preview"));
+
+  await user.click(gpu1);
+  assert.deepEqual(form.getFieldValue("gpu_indexes"), []);
+  assert.ok(gpu1.classList.contains("is-auto-preview") && !gpu1.classList.contains("is-picked"));
 });

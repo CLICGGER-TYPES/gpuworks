@@ -384,6 +384,7 @@
   color: #fff;
   font-weight: 700;
 }
+.deploy-gpu-grid button.is-auto-preview { border-color: #69b1ff; background: #e6f4ff; color: #1677ff; font-weight: 600; }
 
 .deploy-gpu-grid button.is-unavailable {
   border-style: dashed;

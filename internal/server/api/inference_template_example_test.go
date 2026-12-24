@@ -59,3 +59,30 @@ func TestPlaygroundOperationPublishesUserTurnKwargs(t *testing.T) {
 		t.Fatalf("operation missing per-turn kwargs declaration: %s, %v", wire, err)
 	}
 }
+
+func TestTemplateUsageExampleEnrichesCustomRoutes(t *testing.T) {
+	raw := `{"health_endpoint":"/health","health_probe":"responds","operations":[],"routes":[` +
+		`{"name":"detect","path":"/detect","methods":["POST"]},` +
+		`{"name":"detect_v1","path":"/v1/detect","upstream":"/detect","methods":["POST"]},` +
+		`{"name":"classes","path":"/classes","methods":["GET"]}]}`
+	var contract *dto.APIContract
+	if err := json.Unmarshal([]byte(raw), &contract); err != nil {
+		t.Fatal(err)
+	}
+	enrichTemplateAPIContract(contract, json.RawMessage(raw))
+	if contract.HealthProbe != "responds" {
+		t.Fatalf("health_probe = %q, want responds", contract.HealthProbe)
+	}
+	if len(contract.Routes) != 3 {
+		t.Fatalf("routes len = %d, want 3", len(contract.Routes))
+	}
+	if contract.Routes[0].Example == nil || !strings.Contains(contract.Routes[0].Example.Curl, "/serve/%3Cserved-model%3E/detect") {
+		t.Fatalf("detect route example missing or unexpected: %+v", contract.Routes[0].Example)
+	}
+	if contract.Routes[1].Upstream != "/detect" || contract.Routes[1].Example == nil || !strings.Contains(contract.Routes[1].Example.Curl, "/serve/%3Cserved-model%3E/v1/detect") {
+		t.Fatalf("detect_v1 route example unexpected: %+v", contract.Routes[1])
+	}
+	if contract.Routes[2].Example == nil || contract.Routes[2].Example.Request.Method != "GET" {
+		t.Fatalf("classes route example unexpected: %+v", contract.Routes[2].Example)
+	}
+}

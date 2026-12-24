@@ -253,6 +253,7 @@
     "pinned_gpus_unavailable": "本部署钉住的 {{node}} 上的 GPU {{gpus}} 正被 {{holders}} 占用，副本会一直等待；可以释放这张卡、改钉其他卡，或把部署的放置方式改为自动，平台就会改用空闲的卡。",
     "topology_nvlink": "这 {{gpus}} 张 GPU 全部高速互联。",
     "topology_numa": "这 {{gpus}} 张 GPU 在同一 NUMA 节点内。",
+    "topology_same_cpu": "这 {{gpus}} 张 GPU 位于同一颗 CPU 下。",
     "topology_cross": "这 {{gpus}} 张 GPU 跨 NUMA 节点且仅经 PCIe 互联，性能可能较低。",
     "topology_single": "使用单张 GPU。",
     "packing": "装箱策略优先使用较少的 GPU。",

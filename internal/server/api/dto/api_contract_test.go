@@ -41,3 +41,30 @@ func TestAPIContractRequestStatsWire(t *testing.T) {
 		t.Fatalf("a contract without request stats = %s", empty)
 	}
 }
+
+func TestAPIContractRoutesAndHealthProbeWire(t *testing.T) {
+	contract := APIContract{
+		HealthEndpoint: "/health",
+		HealthProbe:    "responds",
+		Operations:     []APIOperation{},
+		Routes: []APIRoute{
+			{Name: "detect", Path: "/detect", Methods: []string{"POST"}},
+			{Name: "detect_v1", Path: "/v1/detect", Upstream: "/detect", Methods: []string{"POST"}},
+		},
+	}
+	wire, err := json.Marshal(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"health_endpoint":"/health","health_probe":"responds","operations":[],"routes":[{"name":"detect","path":"/detect","methods":["POST"]},{"name":"detect_v1","path":"/v1/detect","upstream":"/detect","methods":["POST"]}]}`
+	if string(wire) != want {
+		t.Fatalf("wire =\n%s\nwant\n%s", wire, want)
+	}
+	var back APIContract
+	if err := json.Unmarshal(wire, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.HealthProbe != "responds" || len(back.Routes) != 2 || back.Routes[1].Upstream != "/detect" {
+		t.Fatalf("round trip = %+v", back)
+	}
+}

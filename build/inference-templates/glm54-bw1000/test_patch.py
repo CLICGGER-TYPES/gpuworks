@@ -134,6 +134,12 @@ def _seed_fake_sglang(root: Path) -> None:
             "            return output, topk_indices\n"
         ),
         "srt/models/glm5_next.py": (
+            "@torch.compile\n"
+            "def swiglu_clamped(y: torch.Tensor, limit: float):\n"
+            "    gate, up = torch.chunk(y, 2, dim=-1)\n"
+            "    gate = torch.clamp(gate, max=limit)\n"
+            "    up = torch.clamp(up, min=-limit, max=limit)\n"
+            "    return F.silu(gate) * up\n"
             "                is_nextn=is_nextn,\n"
             "                skip_rope=True,\n"
             "            )\n"
@@ -234,6 +240,11 @@ def _seed_fake_sglang(root: Path) -> None:
             "        )\n"
             "        if num_tokens == 0:\n"
             "            return StandardCombineInput(hidden_states=torch.zeros_like(x))\n"
+            "        else:\n"
+            "            expected_m = int(masked_m.max().item())\n"
+            "            if expected_m == 0:\n"
+            "                return StandardCombineInput(hidden_states=torch.zeros_like(x))\n"
+            "            padded_m = ((expected_m + 63) // 64) * 64\n"
             "        masked_output = self._run_deep_gemm_masked(\n"
             "            layer, masked_x, masked_m, expected_m, guard_activation_scales=True\n"
             "        )\n"
@@ -248,6 +259,29 @@ def _seed_fake_sglang(root: Path) -> None:
             "        -1,\n"
             "        local_expert_mapping[topk_ids.clamp(0, local_expert_mapping.numel() - 1)],\n"
             "    )\n"
+        ),
+        "srt/mem_cache/pool_host/dsa.py": (
+            "        self._live_target_layers = [\n"
+            "            layer\n"
+            "            for layer in range(owned_start, owned_end)\n"
+            "            if declared is None or layer in declared\n"
+            "        ]\n"
+            "        self.packed_device_index_buffers = [\n"
+            "            self._get_device_index_k_cache_for_transfer(self.device_pool)[layer]\n"
+            "            for layer in self._live_target_layers\n"
+            "        ]\n"
+            "        host_layer_id = (\n"
+            "            self._draft_host_layer(layer_id)\n"
+            "            if is_draft\n"
+            "            else self._host_layer_index(layer_id)\n"
+            "        )\n"
+            "        device_layer_id = 0 if is_draft else layer_id\n"
+            "        host_layer_id = (\n"
+            "            self._draft_host_layer(layer_id)\n"
+            "            if is_draft\n"
+            "            else self._host_layer_index(layer_id)\n"
+            "        )\n"
+            "        device_layer_id = 0 if is_draft else layer_id\n"
         ),
     }
     for rel, content in fixtures.items():
@@ -293,9 +327,13 @@ class Glm54Bw1000PatchTest(unittest.TestCase):
             }
             self.assertEqual(first_pass, second_pass)
             self.assertIn("GPUWORKS_HCU_W4A8_HIPC", first_pass[Path("srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py")])
+            self.assertIn("_HCU_PREFILL_MAX_EXPERT_M", first_pass[Path("srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py")])
             self.assertIn("_fast_map_local_experts_kernel", first_pass[Path("srt/layers/moe/token_dispatcher/standard.py")])
             self.assertIn("sliding_window_non_causal", first_pass[Path("srt/models/dflash.py")])
             self.assertIn("w.shape[0] >= 8192", first_pass[Path("kernels/ops/gemm/hcu_lmhead.py")])
+            self.assertIn("if limit is not None:", first_pass[Path("srt/models/glm5_next.py")])
+            self.assertNotIn("@torch.compile", first_pass[Path("srt/models/glm5_next.py")])
+            self.assertIn("indexer_layer_id_to_index", first_pass[Path("srt/mem_cache/pool_host/dsa.py")])
 
 
 if __name__ == "__main__":
