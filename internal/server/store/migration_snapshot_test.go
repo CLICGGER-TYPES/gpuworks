@@ -115,8 +115,8 @@ func compareEmptyStoreWithRealMigration(
 	if err != nil {
 		return err
 	}
-	if len(want) < len(migrations) {
-		return fmt.Errorf("real dump has %d statements, want at least one marker per migration (%d)", len(want), len(migrations))
+	if len(want) < len(plainMigrations) {
+		return fmt.Errorf("real dump has %d statements, want at least one marker per migration (%d)", len(want), len(plainMigrations))
 	}
 	// Open seeds rows after migrating (terminal settings, deployment policy);
 	// those come on top of the migrated state and are not part of the record.
@@ -138,7 +138,7 @@ func compareEmptyStoreWithRealMigration(
 
 func migrationsWithMeteringAt(t *testing.T, now time.Time) []migration {
 	t.Helper()
-	list := append([]migration(nil), migrations...)
+	list := append([]migration(nil), plainMigrations...)
 	found := false
 	for i := range list {
 		if list[i].Name == "metering_facts" {
@@ -171,7 +171,7 @@ func openRawMemory(t *testing.T, name string) *gorm.DB {
 func TestAnEmptyInMemoryStoreMatchesTheRealMigrationChain(t *testing.T) {
 	beforeReal := time.Now().UTC()
 	real := openRawMemory(t, "snapshot_real_chain")
-	if err := migrateDB(real, migrations); err != nil {
+	if err := migrateDB(real, plainMigrations); err != nil {
 		t.Fatalf("real migration chain: %v", err)
 	}
 	afterReal := time.Now().UTC()
@@ -184,8 +184,8 @@ func TestAnEmptyInMemoryStoreMatchesTheRealMigrationChain(t *testing.T) {
 	if err := compareEmptyStoreWithRealMigration(real, beforeReal, afterReal, s.db, beforeReplay, afterReplay); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.CurrentMigration(); err != nil || v != migrations[len(migrations)-1].Version {
-		t.Fatalf("CurrentMigration = %d, %v; want %d", v, err, migrations[len(migrations)-1].Version)
+	if v, err := s.CurrentMigration(); err != nil || v != plainMigrations[len(plainMigrations)-1].Version {
+		t.Fatalf("CurrentMigration = %d, %v; want %d", v, err, plainMigrations[len(plainMigrations)-1].Version)
 	}
 }
 
@@ -269,7 +269,7 @@ func TestAnEmptyInMemoryStoreMatchesTheRealMigrationChainAcrossAnHourBoundary(t 
 func TestAReplayAfterAnHourBoundaryAnchorsMeteringAtTheNextHour(t *testing.T) {
 	recorded := time.Date(2026, 12, 16, 7, 59, 59, 0, time.UTC)
 	stale := openRawMemory(t, "snapshot_anchor_record")
-	if err := migrateDB(stale, migrations); err != nil {
+	if err := migrateDB(stale, plainMigrations); err != nil {
 		t.Fatal(err)
 	}
 	if err := stale.Exec(`UPDATE metering_periods SET hour_ms = ?`, meteringAnchorMS(recorded)).Error; err != nil {
@@ -315,12 +315,12 @@ func TestReplayedSchemaKeepsAutoincrementAndUniqueness(t *testing.T) {
 func TestAnInMemoryStoreThatAlreadyHasTablesRunsTheRealChain(t *testing.T) {
 	// Make sure the process-wide record exists before this database is
 	// opened, so markers stamped later can only come from a real run.
-	if _, err := migratedSchemaStatements(); err != nil {
+	if _, err := migratedSchemas.statements(false); err != nil {
 		t.Fatal(err)
 	}
 	keep := openRawMemory(t, "snapshot_nonempty")
 	// A database left at an early version: only the first migration applied.
-	if err := migrateDB(keep, migrations[:1]); err != nil {
+	if err := migrateDB(keep, plainMigrations[:1]); err != nil {
 		t.Fatal(err)
 	}
 	before := time.Now().UTC()
@@ -333,8 +333,8 @@ func TestAnInMemoryStoreThatAlreadyHasTablesRunsTheRealChain(t *testing.T) {
 	if err := s.db.Order("version").Find(&markers).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(markers) != len(migrations) {
-		t.Fatalf("markers = %d, want %d", len(markers), len(migrations))
+	if len(markers) != len(plainMigrations) {
+		t.Fatalf("markers = %d, want %d", len(markers), len(plainMigrations))
 	}
 	for _, m := range markers[1:] {
 		if m.AppliedAt.Before(before) {

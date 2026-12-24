@@ -709,6 +709,12 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `apikey_scope.go` `dropDeploymentGrants`（c）：删除部署的事务里删掉点名它的范围，并读出受影响 key 的前缀。
 - `auth.go` `ListAPIKeysAcrossTenants`（a）：监控按 id 取 key 的名字、启动提示看有没有可用的 key、用量分析的整台安装视图（`GET /api/v1/analytics/usage`）给 key 取名字；各 key 的用量（`GET /api/v1/analytics/key-usage`）只列调用方租户的 key（`TenantStore.ListAPIKeys`）。
 - `auth.go` `apiKeyByPrefix`（b）：网关按请求出示的前缀找没有吊销的 key，那时还不知道它的租户；找到之后按 key 的租户读属主（决策 4）。
+- `audit_chain.go` `readAuditHead`（c）：审计事件整台安装一条哈希链，插入前在同一事务里读链头，不分租户；行经各自租户的句柄插入（ADR 0104 决策 9）。
+- `audit_query.go` `auditRowsAcrossTenants`（a）：审计事件的跨租户视图，只用于明确写了所有租户的查询（ADR 0104 决策 7、11）。
+- `audit_prune.go` `chooseAuditCut`（c）：修剪审计事件时从整条链最早的一端选出要删的行（ADR 0104 决策 6）。
+- `audit_prune.go` `cutAuditRows`（c）：同上，在写事务里重算这一批、追加锚点（经默认租户的句柄）并删除。
+- `audit_prune.go` `expiredAuditRowAfter`（c）：同上，读这一批后面第一条时间没有超前的行。
+- `audit_verify.go` `readAuditPage`（c）：校验哈希链按 id 读所有租户的行（ADR 0104 决策 10）。
 - `batch_file_digests.go` `BatchFilesWithoutDigest`（c）：持有字节的成员按本机磁盘上的文件 id 找出还没记摘要的存量文件行（ADR 0120 决策 1 的存量接管）。
 - `batch_file_digests.go` `TakeOverBatchFileDigest`（c）：同上，按 id 记下摘要，只有第一个成员写入。
 - `batches.go` `AppendBatchResultSegment`（c）：执行器按 id 为运行中的批处理追加已复制的部分结果段（ADR 0120 决策 1.4）；行经批处理所在租户的句柄写。

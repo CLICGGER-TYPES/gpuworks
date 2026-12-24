@@ -28,7 +28,7 @@ const DefaultTenantSlug = "default"
 var tenantOwnedTables = []string{"users", "user_identities", "deployments", "deleted_deployments", "instances", "api_keys", "batches", "batch_files", "benchmark_runs", "usage_hourly", "usage_daily",
 	"management_sessions", "platform_tokens", "sign_in_tickets", "mfa_factors", "mfa_totp_factors", "mfa_challenges", "card_time_hourly", "card_time_daily",
 	"quality_hourly", "quality_daily", "sched_deployment_hourly", "sched_deployment_daily",
-	"private_origins", "deployment_origins", "community_operations"}
+	"private_origins", "deployment_origins", "community_operations", "audit_events"}
 
 // tenantChildTable is a tenant child table (ADR 0099 decision 2): its rows
 // store no tenant_id and belong to the tenant of the parent rows their

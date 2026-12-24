@@ -517,7 +517,7 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 		return nil, errors.New("business generation requires a closed member")
 	}
 	member := closed.member
-	if err := checkStoredPluginState(a.store); err != nil {
+	if err := checkStoredPluginState(member.cfg, a.store); err != nil {
 		return nil, err
 	}
 	if err := requireNormalizedLaunchConfigs(a.store); err != nil {

@@ -69,8 +69,8 @@ func accountLockDB(t *testing.T) *gorm.DB {
 func TestAccountLockMigrationAddsTheLockAndItsMarker(t *testing.T) {
 	db := accountLockDB(t)
 	m := migrationByName(t, "account_lock")
-	if m.Version != 261 || LatestMigration() < m.Version {
-		t.Fatalf("account_lock is migration %d, want 261 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 261 || LatestMigration(false) < m.Version {
+		t.Fatalf("account_lock is migration %d, want 261 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	before := accountRows(t, db)
 	if err := migrateDB(db, []migration{m}); err != nil {
@@ -186,11 +186,11 @@ func TestTheAccountStatesMarkerIsOneThisBuildReads(t *testing.T) {
 		t.Fatalf("compat reads %s at %d (listed %v), the store writes %d", AccountStatesMarker, got, ok, AccountStatesMarkerVersion)
 	}
 	stored := []extapi.Marker{{Name: AccountStatesMarker, Version: AccountStatesMarkerVersion, WrittenBy: "v26.12.1"}}
-	if err := compat.CheckStartup(stored); err != nil {
+	if err := compat.CheckStartup(stored, false); err != nil {
 		t.Fatalf("this build refuses its own account_states marker: %v", err)
 	}
 	newer := []extapi.Marker{{Name: AccountStatesMarker, Version: AccountStatesMarkerVersion + 1, WrittenBy: "v27.6.0"}}
-	if err := compat.CheckStartup(newer); extapi.CodeOf(err) != extapi.ErrorStateTooNew {
+	if err := compat.CheckStartup(newer, false); extapi.CodeOf(err) != extapi.ErrorStateTooNew {
 		t.Fatalf("account_states marker at the next version = %v, want %s", err, extapi.ErrorStateTooNew)
 	}
 	known := compat.CoreMarkers()

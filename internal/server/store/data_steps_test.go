@@ -210,7 +210,7 @@ func TestThePriorityStepRollsBackWholeAndIsRedone(t *testing.T) {
 func TestDataStepsMigrationFollowsADatabaseAlreadyAt255(t *testing.T) {
 	var shipped []migration
 	after := 0
-	for _, m := range migrations {
+	for _, m := range plainMigrations {
 		if m.Version <= 255 {
 			shipped = append(shipped, m)
 		} else {
@@ -230,13 +230,13 @@ func TestDataStepsMigrationFollowsADatabaseAlreadyAt255(t *testing.T) {
 	if err := migrateDB(db, shipped); err != nil {
 		t.Fatalf("migrate to 255: %v", err)
 	}
-	if pending, err := pendingMigrationsOf(db, migrations); err != nil || pending != after {
+	if pending, err := pendingMigrationsOf(db, plainMigrations); err != nil || pending != after {
 		t.Fatalf("a database at 255 = %d pending (%v), want the %d after it, data_steps first", pending, err, after)
 	}
-	if err := migrateDB(db, migrations); err != nil {
+	if err := migrateDB(db, plainMigrations); err != nil {
 		t.Fatalf("migrate from 255: %v", err)
 	}
-	if pending, err := pendingMigrationsOf(db, migrations); err != nil || pending != 0 {
+	if pending, err := pendingMigrationsOf(db, plainMigrations); err != nil || pending != 0 {
 		t.Fatalf("after the start = %d pending (%v), want none", pending, err)
 	}
 	if !db.Migrator().HasTable(&DataStep{}) {

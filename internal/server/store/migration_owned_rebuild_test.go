@@ -150,8 +150,8 @@ func testRebuild(t *testing.T, o ownedRebuild) {
 
 func testRebuildResult(t *testing.T, o ownedRebuild) {
 	m := migrationByName(t, o.name)
-	if m.Version != o.version || LatestMigration() < m.Version {
-		t.Fatalf("%s is migration %d, want %d at or before the head (%d)", o.name, m.Version, o.version, LatestMigration())
+	if m.Version != o.version || LatestMigration(false) < m.Version {
+		t.Fatalf("%s is migration %d, want %d at or before the head (%d)", o.name, m.Version, o.version, LatestMigration(false))
 	}
 	_, db := databaseThrough(t, m.Version-1)
 	o.seed(t, db)

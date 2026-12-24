@@ -97,6 +97,31 @@ func NewLayout(dir, dataDir, logsDir string) Layout {
 	}
 }
 
+// LayoutOfRunning is the installation that owns executable, the server binary
+// running with the configuration file configPath, or why there is none:
+// not_installed without a configuration file, not_installed_binary for a
+// binary beside it that is not the installation's. A standalone configuration
+// file does not authorize scanning its neighbours.
+func LayoutOfRunning(configPath, dataDir, executable string) (Layout, string) {
+	if configPath == "" {
+		return Layout{}, "not_installed"
+	}
+	layout := NewLayout(DirOfConfig(configPath), dataDir, "")
+	if !sameExistingFile(executable, layout.Binary()) {
+		return Layout{}, "not_installed_binary"
+	}
+	return layout, ""
+}
+
+func sameExistingFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	resolvedA, errA := filepath.EvalSymlinks(a)
+	resolvedB, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && resolvedA == resolvedB
+}
+
 // DirOf is the installation directory the commands that act on an existing
 // installation (upgrade, restart) use when --dir is not given: the directory
 // of exe when exe is the binary installed there (it holds server.yaml, or the

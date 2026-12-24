@@ -58,8 +58,8 @@ func displayNames(t *testing.T, db *gorm.DB) string {
 func TestUserDisplayNameMigrationAddsTheColumn(t *testing.T) {
 	db, _ := displayNameDB(t)
 	m := migrationByName(t, "user_display_name")
-	if m.Version != 295 || LatestMigration() < m.Version {
-		t.Fatalf("user_display_name is migration %d, want 295 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 295 || LatestMigration(false) < m.Version {
+		t.Fatalf("user_display_name is migration %d, want 295 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	rows := accountRows(t, db)
 	if err := migrateDB(db, []migration{m}); err != nil {

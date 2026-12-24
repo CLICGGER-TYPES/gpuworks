@@ -193,6 +193,14 @@ func TestInspectRuntimeSQLiteRefusesWhatWouldFailTheConversion(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("audit events", func(t *testing.T) {
+		dataDir, _ := sqliteInstallation(t, "the-original-master-key")
+		path := filepath.Join(dataDir, "gpuworks.db")
+		openAuditStore(t, path)
+		if _, err := InspectRuntimeSQLite(dataDir); refusalCode(err) != "AUDIT_REQUIRED" {
+			t.Fatalf("err = %v, want AUDIT_REQUIRED", err)
+		}
+	})
 	t.Run("newer schema", func(t *testing.T) {
 		dataDir, _ := sqliteInstallation(t, "the-original-master-key")
 		ctx := dqliteTestContext(t)
@@ -200,7 +208,7 @@ func TestInspectRuntimeSQLiteRefusesWhatWouldFailTheConversion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		latest := latestMigrationVersion()
+		latest := LatestMigration(false)
 		if err := st.db.Exec("INSERT INTO schema_migrations (version) VALUES (?)", latest+1).Error; err != nil {
 			t.Fatal(err)
 		}

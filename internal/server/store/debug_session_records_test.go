@@ -19,7 +19,7 @@ func TestDebugSessionRecordsMigrationCreatesTheTableOnceAndRollsBackWhole(t *tes
 	s := newTestStore(t)
 	t.Cleanup(func() { _ = s.Close() })
 	m := migrationByName(t, "debug_session_records")
-	if m.Version <= migrationByName(t, "instance_replaces").Version || m.Version > LatestMigration() {
+	if m.Version <= migrationByName(t, "instance_replaces").Version || m.Version > LatestMigration(false) {
 		t.Fatalf("version %d is not after instance_replaces, or past the head", m.Version)
 	}
 	if err := s.db.Migrator().DropTable(&DebugSessionRecord{}); err != nil {

@@ -188,12 +188,13 @@ Database migrations run automatically when the server starts; no separate comman
 | `account_states` (v2) | Once tenants can be disabled (migration 318) | Releases that know only v1 refuse to start with `PLUGIN_STATE_TOO_NEW`, preventing disabled tenants' accounts from signing in or starting new work | Written on every database, whether or not a tenant was ever disabled |
 | `mfa` (v1) | Once accounts can enroll a second factor (migration 319, [ADR 0143](../adr/0143-multi-factor-sign-in.md)) | Releases that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 read no marker and let enrolled accounts sign in with password alone | Written on every database regardless of enrollment, and never removed |
 | `metering` (v1) | Once metering facts are recorded ([ADR 0103](../adr/0103-metering-facts.md) decision 7) | Releases from v26.12.0 on that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 read no marker and add tokens to metering hours already closed | Written on every database, and never removed |
+| `audit` (v1) | Once a build with a compiled module that keeps audit events has opened the database (migration 340, [ADR 0104](../adr/0104-audit-events.md) decision 1) | Builds that know it but record no audit events refuse to start with `AUDIT_REQUIRED` (params `marker`, `stored_version`); releases from v26.12.0 on that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 are refused before stopping the service with `SERVER_RELEASE_TOO_OLD_FOR_DATA`, however many tenants there are | Prevents writes that go unrecorded; a build without such a module never writes it, and once written it is never removed |
 {.full-width}
 
 Diagnostics and auxiliary database compatibility rules:
 
 - **Identifying the refusal cause**: The refused release writes a `msg="server exited"` line to the server log with the code and parameters (`code=PLUGIN_STATE_TOO_NEW params.marker=tenancy params.needs=<release to run>`). On v26.12.0 and earlier that line has only the English text; run the read-only `gpuworks plugin compat` on that release to list the markers and parameters (see the [CLI Reference](../reference/cli.md)).
-- **Offline maintenance commands perform the same check**: `gpuworks migrate`, `reset-password`, `plugin` subcommands, and support bundles run the same core version marker check when opening the database; an unknown marker is refused with `PLUGIN_STATE_TOO_NEW` without making changes (except the read-only `gpuworks plugin compat`).
+- **Offline maintenance commands perform the same check**: `gpuworks migrate`, `reset-password`, `plugin` subcommands, and support bundles run the same core version marker check when opening the database; an unknown marker is refused with `PLUGIN_STATE_TOO_NEW`, and a database that keeps audit events with `AUDIT_REQUIRED` when the build records none, without making changes (except the read-only `gpuworks plugin compat`).
 - **Observability (`ux.db`) and statistics (`stats.db`) databases**: Neither is included in upgrade backups; handle them separately during [Rollback](#回滚) if incompatible with the older release.
   - Each records the main database's `tenancy` marker version it was written under. If the main database is restored to a snapshot from before that version, the server refuses to start with `DATA_FILE_AHEAD_OF_DATABASE` (parameters `file`, `version`, and `database_version`) so the restored database cannot reuse IDs belonging to another tenant.
   - Restoring a snapshot from after the second tenant was created keeps both sides on the same version and starts normally. On every startup, before recording requests or issuing IDs, the server reads the highest deployment, API key, and account IDs used in those two stores and raises the main database's next IDs above them automatically.
@@ -279,7 +280,7 @@ For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuwo
 
 <!-- translation-source-sha256: d50c098e8bd86b2f810ce3af5bb83c9ae3544718dab1e2e892996bc37ce51aa8 ## What Happens When Versions Differ -->
 
-<!-- translation-source-sha256: c323d982960214f2f1ca16eb0bc34ab2119885e1b6cc064338822c3f1c4fcaa5 ### Database Migrations and Core Version Markers -->
+<!-- translation-source-sha256: 81f80ac4778abf55d19074c8e60be3da264cd30f02b758ff07e7dfeb74949a49 ### Database Migrations and Core Version Markers -->
 
 <!-- translation-source-sha256: 570412a6e5299ba41f2cb3d2e18c0acfc3e666baa9aeb579b840a82bf7f397d7 ## If Problems Occur -->
 

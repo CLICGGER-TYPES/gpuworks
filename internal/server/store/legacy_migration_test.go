@@ -35,7 +35,7 @@ func TestRemainingMigrationsPreserveLegacyNodeGPUAndTopologyFields(t *testing.T)
 	// The point of this assertion is that a legacy database migrates all the way
 	// to head, so head comes from the registry rather than a literal that has to
 	// be bumped by every new migration.
-	head := migrations[len(migrations)-1].Version
+	head := plainMigrations[len(plainMigrations)-1].Version
 	version, err := st.CurrentMigration()
 	if err != nil || version != head {
 		t.Fatalf("current migration = %d, err=%v, want %d", version, err, head)
@@ -91,7 +91,7 @@ func TestBenchmarkCleanupReconcilesOccupiedMigrationVersions(t *testing.T) {
 		t.Fatal("removed benchmark_baselines table was recreated")
 	}
 	version, err := st.CurrentMigration()
-	head := migrations[len(migrations)-1].Version
+	head := plainMigrations[len(plainMigrations)-1].Version
 	if err != nil || version != head {
 		t.Fatalf("current migration = %d, err=%v, want %d", version, err, head)
 	}

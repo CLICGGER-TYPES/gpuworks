@@ -93,6 +93,7 @@ Complete documentation for the GPUWorks control plane, compute nodes, model depl
 - [Configuration and Environment Variables](reference/configuration.md)
 - [Control Plane Installation Layout](reference/install-layout.md) (including agent configuration files on nodes)
 - [Security Defaults Checklist](reference/security.md)
+- [Audit Event Storage and Hash Chain](reference/audit-events.md)
 - [GPU, Detection, Deployment, and dGPU Support Matrix](reference/support-matrix.md)
 - [Ascend CANN Combination Matrix](reference/ascend-support-matrix.md)
 - [Image Catalog and Inference Image Families](reference/image-families.md)
@@ -162,7 +163,7 @@ Complete documentation for the GPUWorks control plane, compute nodes, model depl
 
 <!-- translation-source-sha256: 8d3c224c2ec4f00a7edbbdad803facd684252fecf0567782d348880c2844fe4c ## Lookup Documentation -->
 
-<!-- translation-source-sha256: 042609becde74e1edc76f6ecc68a2341967a1d60cbf705111cfb5a5ed3c61fa6 ### Reference -->
+<!-- translation-source-sha256: 9d35fa6ea98dca198d8ff2b1defa93cdfb00f1ce5b9629d41dcaa3a45c838bdb ### Reference -->
 
 <!-- translation-source-sha256: 3a69a84db877553f8a4a38022a8e1bcebf220058f496509a9f52ae0715e31224 ## Why It Is Designed This Way -->
 

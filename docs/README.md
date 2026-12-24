@@ -93,6 +93,7 @@
 - [配置与环境变量](reference/configuration.md)
 - [控制面安装布局](reference/install-layout.md)（含节点上的 agent 配置文件）
 - [安全默认值清单](reference/security.md)
+- [审计事件的存储与哈希链](reference/audit-events.md)
 - [GPU、探测、部署与 dGPU 支持矩阵](reference/support-matrix.md)
 - [昇腾 CANN 组合矩阵](reference/ascend-support-matrix.md)
 - [镜像目录与推理镜像家族](reference/image-families.md)

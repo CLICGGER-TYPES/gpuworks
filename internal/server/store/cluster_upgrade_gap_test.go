@@ -32,15 +32,15 @@ func newGapFixture(t *testing.T) gapFixture {
 	t.Helper()
 	st := newTestStore(t)
 	keys := admitUpgradeMembers(t, st)
-	head := migrations[len(migrations)-1].Version
+	head := plainMigrations[len(plainMigrations)-1].Version
 	below := migration{Version: head + 1, Name: "gap_fixture_below", Apply: func(tx *gorm.DB) error {
 		return tx.Exec(`CREATE TABLE gap_fixture_below (id INTEGER PRIMARY KEY)`).Error
 	}}
 	above := migration{Version: head + 2, Name: "gap_fixture_above", Apply: func(tx *gorm.DB) error {
 		return tx.Exec(`CREATE TABLE gap_fixture_above (id INTEGER PRIMARY KEY)`).Error
 	}}
-	earlier := append(append([]migration{}, migrations...), above)
-	next := append(append([]migration{}, migrations...), below, above)
+	earlier := append(append([]migration{}, plainMigrations...), above)
+	next := append(append([]migration{}, plainMigrations...), below, above)
 	if err := migrateDB(st.db, earlier); err != nil {
 		t.Fatal(err)
 	}
@@ -103,10 +103,10 @@ func TestTheUpgradeWindowAppliesAMigrationBelowTheHighestApplied(t *testing.T) {
 // the same count and the same highest migration but differ below it report
 // different positions, and a step does not run for the pair.
 func TestBuildsDifferingBelowTheirHighestMigrationReportDifferentPositions(t *testing.T) {
-	head := migrations[len(migrations)-1].Version
+	head := plainMigrations[len(plainMigrations)-1].Version
 	step := func(version int, name string) migration { return migration{Version: version, Name: name} }
-	a := append(append([]migration{}, migrations...), step(head+1, "only_in_a"), step(head+3, "shared_top"))
-	b := append(append([]migration{}, migrations...), step(head+2, "only_in_b"), step(head+3, "shared_top"))
+	a := append(append([]migration{}, plainMigrations...), step(head+1, "only_in_a"), step(head+3, "shared_top"))
+	b := append(append([]migration{}, plainMigrations...), step(head+2, "only_in_b"), step(head+3, "shared_top"))
 	pa, pb := positionOf(a, nil), positionOf(b, nil)
 	if pa.Markers != pb.Markers || pa.Last != pb.Last {
 		t.Fatalf("fixture: %+v and %+v should share count and highest", pa, pb)
@@ -178,7 +178,7 @@ func TestAJoinedMemberWaitsForAMigrationBelowTheHighestApplied(t *testing.T) {
 	}
 	// As a database opened by a build that had the highest migration and
 	// not the one below it.
-	below := migrations[len(migrations)-2]
+	below := plainMigrations[len(plainMigrations)-2]
 	if err := st.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, below.Version).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestAJoinedMemberWaitsForAMigrationBelowTheHighestApplied(t *testing.T) {
 		t.Fatalf("owner of the schema: legacy %v, %v; want ErrSchemaUpgradePending", legacy, err)
 	}
 	// A marker under another name is still not this executable's schema.
-	if err := st.db.Exec(`UPDATE schema_migrations SET name = 'from_another_branch' WHERE version = ?`, migrations[len(migrations)-1].Version).Error; err != nil {
+	if err := st.db.Exec(`UPDATE schema_migrations SET name = 'from_another_branch' WHERE version = ?`, plainMigrations[len(plainMigrations)-1].Version).Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := classifyJoinedSchemaClass(ctx, st.db, expected); !errors.Is(err, ErrSchemaIncompatible) {
@@ -229,11 +229,11 @@ func TestMissingMarkers(t *testing.T) {
 
 func TestSchemaInventoryListsEveryVersionWithTheDigest(t *testing.T) {
 	set := MigrationSet{Namespace: "fixture", TablePrefix: "ee_fixture_", Migrations: []Migration{{Version: 1, Name: "one"}, {Version: 3, Name: "three"}}}
-	inventory := SchemaInventoryOf([]MigrationSet{set, {Namespace: "empty", TablePrefix: "ee_empty_"}})
-	if got, want := len(inventory.Core.Versions), len(migrations); got != want {
+	inventory := SchemaInventoryOf([]MigrationSet{set, {Namespace: "empty", TablePrefix: "ee_empty_"}}, false)
+	if got, want := len(inventory.Core.Versions), len(plainMigrations); got != want {
 		t.Fatalf("core versions = %d, want %d", got, want)
 	}
-	if inventory.Core.Digest != positionOf(migrations, nil).Digest || len(inventory.Core.Digest) != 32 {
+	if inventory.Core.Digest != positionOf(plainMigrations, nil).Digest || len(inventory.Core.Digest) != 32 {
 		t.Fatalf("core digest = %q, want the reported position's", inventory.Core.Digest)
 	}
 	ext, ok := inventory.Extensions["fixture"]

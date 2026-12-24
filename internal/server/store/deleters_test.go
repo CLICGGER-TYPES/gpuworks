@@ -22,6 +22,7 @@ import (
 // from, and why: migration bookkeeping, and rows only their writer
 // replaces.
 var tablesNoDeletionOwns = map[string]string{
+	"audit_events":              "the record of who did what (ADR 0104): it outlives the accounts, deployments and nodes it names, and only its retention deletes rows",
 	"schema_migrations":         "migration bookkeeping, never deleted",
 	"data_steps":                "migration bookkeeping, never deleted",
 	"debug_session_records":     "a debug session as every member reads it: it names no node, deployment or instance, and only its writer drops rows (OpenDebugSession keeps the last debugSessionRecordsKept)",
@@ -131,10 +132,12 @@ var deleteRegistryPending = []string{
 //
 //	go test -tags tenantguard -count=1 -run '^TestDeleteRegistryCoversEveryTable$' ./internal/server/store/
 func TestDeleteRegistryCoversEveryTable(t *testing.T) {
-	s := newTestStore(t)
-	var tables []string
-	if err := s.DB().Raw("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").Scan(&tables).Error; err != nil {
-		t.Fatal(err)
+	// A build that keeps audit events has every table; one that does not
+	// lacks that single table, so the registry covers it too.
+	s := newAuditStore(t)
+	tables := tableNames(t, s.DB())
+	if got, want := tableNames(t, newTestStore(t).DB()), slices.DeleteFunc(slices.Clone(tables), func(table string) bool { return table == "audit_events" }); !slices.Equal(got, want) || len(got) != len(tables)-1 {
+		t.Errorf("tables without audit events = %v, want %v", got, want)
 	}
 	exists := map[string]bool{}
 	for _, table := range tables {

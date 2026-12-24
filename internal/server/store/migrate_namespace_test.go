@@ -94,7 +94,7 @@ func TestNamespaceMigrationsCreateTheSchemaAndRecordEachStep(t *testing.T) {
 	if err := s.db.Model(&SchemaMigration{}).Where("name IN ?", []string{"items", "items key index"}).Count(&coreMarkers).Error; err != nil || coreMarkers != 0 {
 		t.Fatalf("extension steps reached schema_migrations: %d, %v", coreMarkers, err)
 	}
-	if core, err := s.CurrentMigration(); err != nil || core != migrations[len(migrations)-1].Version {
+	if core, err := s.CurrentMigration(); err != nil || core != plainMigrations[len(plainMigrations)-1].Version {
 		t.Fatalf("CurrentMigration = %d, %v", core, err)
 	}
 }
@@ -328,7 +328,7 @@ func TestInMemorySnapshotStaysCoreOnly(t *testing.T) {
 	if !s.db.Migrator().HasTable("ee_quota_items") || !s.db.Migrator().HasTable(&NamespaceMigration{}) {
 		t.Fatal("the extension did not run on the in-memory database")
 	}
-	stmts, err := migratedSchemaStatements()
+	stmts, err := migratedSchemas.statements(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestNoCoreSchemaObjectUsesTheReservedExtensionPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(objects) < len(migrations)/4 {
+	if len(objects) < len(plainMigrations)/4 {
 		t.Fatalf("read only %d schema objects", len(objects))
 	}
 	for key, o := range objects {

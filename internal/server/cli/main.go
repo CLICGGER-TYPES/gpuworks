@@ -91,7 +91,7 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		// The highest version only, as earlier releases print it; it does
 		// not change when a build adds a migration numbered below one it
 		// already had. database-migrations tells the schemas apart.
-		fmt.Println(store.LatestMigration())
+		fmt.Println(store.LatestMigration(app.AuditEnabled(opt.Extensions)))
 	case databaseMigrationsCommand:
 		if err := printSchemaInventory(os.Stdout, opt.Extensions); err != nil {
 			fmt.Fprintln(stderr, err)

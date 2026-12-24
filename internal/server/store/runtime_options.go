@@ -22,7 +22,7 @@ var ErrExtensionSchemaNotApplied = errors.New("extension schema is not applied t
 // guard the directory that holds the runtime database, and the extension
 // schemas run after the core migrations.
 func OpenRuntimeWith(ctx context.Context, path string, b *bus.Bus, o OpenOptions) (*Store, error) {
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := o.ValidateRuntime(); err != nil {
 		return nil, err
 	}
 	return openRuntimeWith(ctx, path, b, false, func(ctx context.Context, path string, b *bus.Bus, _ bool) (*Store, error) {
@@ -34,7 +34,7 @@ func OpenRuntimeWith(ctx context.Context, path string, b *bus.Bus, o OpenOptions
 // extensions. It applies nothing: the extension schemas must already be in
 // the replicated database, or the open is refused.
 func OpenExpandedRuntimeWith(ctx context.Context, path string, b *bus.Bus, o OpenOptions) (*Store, error) {
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := o.ValidateRuntime(); err != nil {
 		return nil, err
 	}
 	if err := checkRuntimeDirectoryPolicy(path, o.Policies...); err != nil {

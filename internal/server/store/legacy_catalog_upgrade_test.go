@@ -100,7 +100,7 @@ func TestLegacyCatalogV68UpgradeToHeadPreservesOwnership(t *testing.T) {
 		t.Run(sourceColumn, func(t *testing.T) {
 			db := historicalSchemaDB(t)
 			var prior []migration
-			for _, m := range migrations {
+			for _, m := range plainMigrations {
 				if m.Version <= 68 {
 					prior = append(prior, m)
 				}
@@ -118,7 +118,7 @@ func TestLegacyCatalogV68UpgradeToHeadPreservesOwnership(t *testing.T) {
 				}
 				assertLegacyCatalogOwnership(t, db)
 				version, err := st.CurrentMigration()
-				if err != nil || version != migrations[len(migrations)-1].Version {
+				if err != nil || version != plainMigrations[len(plainMigrations)-1].Version {
 					t.Fatalf("final version=%d err=%v", version, err)
 				}
 			}

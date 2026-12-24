@@ -99,8 +99,8 @@ func TestFreshDatabaseHasTheCatalogGCBarrier(t *testing.T) {
 	if err := st.DB().Where("version = ?", 245).First(&marker).Error; err != nil || marker.Name != "catalog_gc_barrier" {
 		t.Fatalf("marker = %+v err = %v, want version 245 catalog_gc_barrier", marker, err)
 	}
-	if LatestMigration() < 245 {
-		t.Fatalf("LatestMigration() = %d, want at least 245", LatestMigration())
+	if LatestMigration(false) < 245 {
+		t.Fatalf("LatestMigration(false) = %d, want at least 245", LatestMigration(false))
 	}
 }
 

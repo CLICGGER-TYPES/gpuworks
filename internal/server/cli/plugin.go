@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/expose"
 	"gpuworks.ai/gpuworks/internal/server/extpkg"
 	"gpuworks.ai/gpuworks/internal/server/extpkg/catalog"
@@ -301,7 +302,7 @@ func (o Options) pluginCompat(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	r := compat.Check(markers, compat.CoreMarkers(), extpkg.Capabilities(), pkgs)
+	r := compat.Check(markers, compat.CoreMarkers(), extpkg.Capabilities(), pkgs, app.AuditEnabled(o.Extensions))
 	if r.OK() {
 		fmt.Fprintf(stdout, "compatible: this build can start on %s and run its %d installed plugins\n", p.data, len(pkgs))
 		return nil

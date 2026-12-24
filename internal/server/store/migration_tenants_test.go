@@ -115,8 +115,8 @@ func indexUnique(t *testing.T, db *gorm.DB, table, name string) bool {
 func TestTenantsMigrationPutsAccountsAndIdentitiesInTheDefaultTenant(t *testing.T) {
 	db := tenantsDB(t)
 	m := migrationByName(t, "tenants")
-	if m.Version != 257 || LatestMigration() < m.Version {
-		t.Fatalf("tenants is migration %d, want 257 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 257 || LatestMigration(false) < m.Version {
+		t.Fatalf("tenants is migration %d, want 257 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	before := accountRows(t, db)
 	if err := migrateDB(db, []migration{m}); err != nil {
@@ -240,11 +240,11 @@ func TestTheTenancyMarkerIsOneThisBuildReads(t *testing.T) {
 		t.Fatalf("compat reads %s at %d (listed %v), the store writes %d", TenancyMarker, got, ok, TenancyMarkerVersion)
 	}
 	stored := []extapi.Marker{{Name: TenancyMarker, Version: TenancyMarkerVersion, WrittenBy: "v26.12.1"}}
-	if err := compat.CheckStartup(stored); err != nil {
+	if err := compat.CheckStartup(stored, false); err != nil {
 		t.Fatalf("this build refuses its own tenancy marker: %v", err)
 	}
 	newer := []extapi.Marker{{Name: TenancyMarker, Version: TenancyMarkerVersion + 1, WrittenBy: "v27.6.0"}}
-	if err := compat.CheckStartup(newer); extapi.CodeOf(err) != extapi.ErrorStateTooNew {
+	if err := compat.CheckStartup(newer, false); extapi.CodeOf(err) != extapi.ErrorStateTooNew {
 		t.Fatalf("tenancy marker at the next version = %v, want %s", err, extapi.ErrorStateTooNew)
 	}
 	known := compat.CoreMarkers()

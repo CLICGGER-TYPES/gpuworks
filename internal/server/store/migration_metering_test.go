@@ -27,8 +27,8 @@ var meteringTables = []string{"card_time_hourly", "card_time_daily", "metering_p
 func meteringMigration(t *testing.T, now time.Time) migration {
 	t.Helper()
 	m := migrationByName(t, "metering_facts")
-	if m.Version != 324 || LatestMigration() < m.Version {
-		t.Fatalf("metering_facts is migration %d, want 324 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 324 || LatestMigration(false) < m.Version {
+		t.Fatalf("metering_facts is migration %d, want 324 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	m.Apply = func(tx *gorm.DB) error { return addMeteringFactsAt(tx, now) }
 	return m
@@ -300,11 +300,11 @@ func TestTheMeteringMarkerIsOneThisBuildReads(t *testing.T) {
 		t.Fatalf("compat reads %s at %d (listed %v), the store writes %d", MeteringMarker, got, ok, MeteringMarkerVersion)
 	}
 	stored := []extapi.Marker{{Name: MeteringMarker, Version: MeteringMarkerVersion, WrittenBy: "v26.12.1"}}
-	if err := compat.CheckStartup(stored); err != nil {
+	if err := compat.CheckStartup(stored, false); err != nil {
 		t.Fatalf("this build refuses its own metering marker: %v", err)
 	}
 	newer := []extapi.Marker{{Name: MeteringMarker, Version: MeteringMarkerVersion + 1, WrittenBy: "v27.6.0"}}
-	if err := compat.CheckStartup(newer); err == nil {
+	if err := compat.CheckStartup(newer, false); err == nil {
 		t.Fatal("a newer metering marker did not refuse the start")
 	}
 }
