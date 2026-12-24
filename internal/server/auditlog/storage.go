@@ -145,6 +145,13 @@ type Capabilities struct {
 // it counts as written by a clock that was wrong.
 const FutureMargin = time.Hour
 
+// Reader is the part of a Storage that a reader of events gets: it can neither
+// add an event nor remove one. The two methods keep what Storage says of them.
+type Reader interface {
+	Capabilities() Capabilities
+	Query(ctx context.Context, q Query) (Page, error)
+}
+
 // Storage keeps the audit events. A failed or unreachable database is always
 // an error, never an empty page. An operation whose context ends returns an
 // error soon after, also while it waits for the database: a caller that limits

@@ -62,6 +62,25 @@ func (s *Store) auditStorage() (auditlog.Storage, error) {
 	return mainAuditStorage{s}, nil
 }
 
+// AuditReader reads s's audit events, wherever they are kept. Its value has no
+// other method, so no reader reaches the storage's Append or Prune. A store
+// that keeps no audit events answers messages.ErrorAuditNotEnabled.
+func (s *Store) AuditReader() (auditlog.Reader, error) {
+	storage, err := s.auditStorage()
+	if err != nil {
+		return nil, err
+	}
+	return auditReader{storage}, nil
+}
+
+type auditReader struct{ storage auditlog.Storage }
+
+func (r auditReader) Capabilities() auditlog.Capabilities { return r.storage.Capabilities() }
+
+func (r auditReader) Query(ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+	return r.storage.Query(ctx, q)
+}
+
 var errAuditBound = errors.New("a store inside another one's transaction does not use the audit storage; the store that made it records the events")
 
 // transactionalAudit is what a storage that declares Transactional must also
