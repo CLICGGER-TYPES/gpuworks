@@ -253,6 +253,7 @@
     "pinned_gpus_unavailable": "GPU {{gpus}} on {{node}}, which this deployment is pinned to, is held by {{holders}}. The replica waits for it; free the GPU, pin other GPUs, or switch the deployment to automatic placement to let the platform use free GPUs instead.",
     "topology_nvlink": "These {{gpus}} GPUs are all high-speed interconnected.",
     "topology_numa": "These {{gpus}} GPUs are within the same NUMA node.",
+    "topology_same_cpu": "These {{gpus}} GPUs are on the same CPU socket.",
     "topology_cross": "These {{gpus}} GPUs span NUMA nodes with PCIe-only interconnects, which may reduce performance.",
     "topology_single": "The deployment uses a single GPU.",
     "packing": "The packing strategy prefers fewer GPUs.",

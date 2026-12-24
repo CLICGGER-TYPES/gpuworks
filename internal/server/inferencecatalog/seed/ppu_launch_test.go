@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
@@ -565,6 +566,12 @@ func TestPPUCardCountPinsExpressTopologyNotEvidence(t *testing.T) {
 			}
 			match := ppuPinnedCardCount.FindStringSubmatch(spec.Placement.Resolver)
 			if match == nil {
+				continue
+			}
+			// Single-device callable servers cannot shard across multiple GPUs
+			// like vLLM/SGLang TP/PP engines, so pinning 1 card reflects a
+			// runtime constraint rather than an untested-count claim.
+			if spec.Engine == engines.Callable && match[1] == "1" {
 				continue
 			}
 			pins++

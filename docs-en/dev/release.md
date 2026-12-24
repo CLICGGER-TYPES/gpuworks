@@ -163,6 +163,9 @@ Credentials and the signing private key are protected, masked CI variables: `GPU
 objects in `gpuworks-dl` (Alibaba Cloud RAM user and Huawei Cloud IAM user `gpuworks-dist-ci`, with policy `gpuworks-dist-publish`,
 and R2 account token `gpuworks-dist-ci`). These identities cannot create buckets, so both publishing scripts set `no_check_bucket` for rclone.
 
+Before uploading, the script checks runner image digests against the image registries, including Docker Hub. When the CI network cannot reach Docker Hub directly, set the CI variable `GPUWORKS_DIST_REGISTRY_PROXY`
+to an HTTP proxy. Only this check uses it; quay.io, Huawei Cloud SWR, and the uploads to the three sources still connect directly.
+
 To publish manually from a local machine, use `make dist-publish CHANNEL=nightly`,
 with credentials in `secrets/dist-publish.env`. To publish a release, run `make release-packages CHANNEL=release GPUWORKS_RELEASE_ID=v26.11.0`, then
 `make dist-publish CHANNEL=release`.
@@ -291,7 +294,7 @@ The tool checks the index against the embedded public keys, verifies the version
 
 <!-- translation-source-sha256: fc2dff203b35d4781733d06702a4eea5c1e4ac20d039d4796bb3f544a0ee9715 ## Version Numbers -->
 
-<!-- translation-source-sha256: acec0d13452c32b361304ddd19a888aa9b4c8c5c5f964cdc08487509d43c6a4f ## Distribution Channel -->
+<!-- translation-source-sha256: b9081fc916bd5bcca8e9941bd834a9f10ad5e984f257ef333f449ac22e74d94f ## Distribution Channel -->
 
 <!-- translation-source-sha256: a2bb79fc83b34947f15daf5e4ab69f3fcbbee29e61de817826cedb8f961a7ef9 ### GitHub Actions Releases -->
 

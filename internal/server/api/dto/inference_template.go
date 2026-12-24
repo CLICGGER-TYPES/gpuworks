@@ -178,11 +178,22 @@ type Placement struct {
 type APIContract struct {
 	ChatContinuousUsageStats *bool          `json:"chat_continuous_usage_stats,omitempty"`
 	HealthEndpoint           string         `json:"health_endpoint,omitempty"`
+	HealthProbe              string         `json:"health_probe,omitempty"`
 	Operations               []APIOperation `json:"operations"`
+	Routes                   []APIRoute     `json:"routes,omitempty"`
 	Metrics                  *APIMetrics    `json:"metrics,omitempty"`
 	// RequestStats is api.request_stats: reply field path to request stat
 	// name, or {"to": name, "scale": factor} when it scales.
 	RequestStats inferenceapi.MetricMap `json:"request_stats,omitempty"`
+}
+
+// APIRoute is one custom HTTP route declared by a callable spec (ADR 0139).
+type APIRoute struct {
+	Name     string                `json:"name"`
+	Path     string                `json:"path"`
+	Upstream string                `json:"upstream,omitempty"`
+	Methods  []string              `json:"methods"`
+	Example  *inferenceapi.Example `json:"example,omitempty"`
 }
 
 // APIMetrics is a spec's api.metrics: the engine's Prometheus endpoint and how

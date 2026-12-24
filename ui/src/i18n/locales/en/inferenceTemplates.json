@@ -419,7 +419,7 @@
       "ARCH_ID_INVALID": "Use letters, digits, _, -, or ."
     }
   },
-  "filters": { "clear": "Clear filters", "title": "Filters", "modelType": "Model type", "all": "All", "operationAria": "Filter by task type" },
+  "filters": { "clear": "Clear filters", "title": "Filters", "modelType": "Model type", "all": "All", "other": "Other", "operationAria": "Filter by task type" },
   "columns": { "model": "Model", "inputModalities": "Input modalities", "weightVariants": "Weight artifacts", "vendor": "GPU vendor", "engine": "Engine" },
   "masterState": { "present": "Model files in place", "absent": "Model registered, files not in place" },
   "scenario": { "general": "General" },
@@ -472,7 +472,8 @@
       "async": "Asynchronous",
       "realtime": "Realtime"
     },
-    "example": "Example request"
+    "example": "Example request",
+    "routeBodyNote": "Request body depends on the model; see the model guide."
   },
   "facts": {
     "parameters": "Parameters",

@@ -35,8 +35,7 @@ import { DropdownContent, DropdownMenu, DropdownTrigger } from "../components/ui
 import { MenuItem } from "../components/ui/menu-item";
 import { TemplateChipPicker } from "./inferenceTemplates/TemplateChipPicker";
 import { chipDisplayLabel, chipKey, normalizeCatalogChip, resolveChipURLParam } from "./inferenceTemplateFlat.ts";
-import { operationLabelKey, operationTypes } from "../modelInference";
-import type { OperationType } from "../inferenceApi";
+import { specMatchesTemplateModelType, templateModelTypeLabelKey, templateModelTypes, type TemplateModelType } from "../modelInference";
 import { modelOrganizationKey, modelOrganizationName } from "./inferenceTemplatePresentation.ts";
 import { OrganizationAvatar } from "./inferenceTemplates/TemplateName";
 
@@ -187,9 +186,9 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
   const [filtersOpen, setFiltersOpen] = useState(() => urlSearch.get("filters") !== "closed");
   const [query, setQuery] = useState(() => urlSearch.get("query") || "");
   const [engine, setEngine] = useState(() => urlSearch.get("engine") || "");
-  const [operation, setOperation] = useState<OperationType | "">(() => {
-    const value = urlSearch.get("operation") as OperationType | null;
-    return value && operationTypes.includes(value) ? value : "";
+  const [operation, setOperation] = useState<TemplateModelType | "">(() => {
+    const value = urlSearch.get("operation") as TemplateModelType | null;
+    return value && templateModelTypes.includes(value) ? value : "";
   });
   const [activeOrganization, setActiveOrganization] = useState(() => urlSearch.get("organization") || "");
   const [loading, setLoading] = useState(true);
@@ -294,10 +293,10 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
     const inSearch = !needle || `${model.model_id} ${model.original?.spec_name ?? ""} ${model.original?.publisher_id ?? ""} ${model.display_title || ""} ${model.specs.flatMap((spec) => spec.weight_sources.map((source) => source.repo_id)).join(" ")}`.toLowerCase().includes(needle);
     return inSearch && model.specs.some((spec) => !engine || spec.engine === engine);
   }), [catalogModels, query, engine]);
-  const operationCounts = useMemo(() => Object.fromEntries(operationTypes.map((item) => [item, operationFacetModels.filter((model) => model.specs.some((spec) => (!engine || spec.engine === engine)
-    && (spec.api?.operations || []).some((candidate) => candidate.type === item))).length])) as Record<OperationType, number>, [engine, operationFacetModels]);
+  const operationCounts = useMemo(() => Object.fromEntries(templateModelTypes.map((item) => [item, operationFacetModels.filter((model) => model.specs.some((spec) => (!engine || spec.engine === engine)
+    && specMatchesTemplateModelType(spec.api, item))).length])) as Record<TemplateModelType, number>, [engine, operationFacetModels]);
   const visible = useMemo(() => operation ? operationFacetModels.filter((model) => model.specs.some((spec) => (!engine || spec.engine === engine)
-    && (spec.api?.operations || []).some((candidate) => candidate.type === operation))) : operationFacetModels, [engine, operation, operationFacetModels]);
+    && specMatchesTemplateModelType(spec.api, operation))) : operationFacetModels, [engine, operation, operationFacetModels]);
   const groups = useMemo<OrganizationGroup[]>(() => {
     const grouped = new Map<string, InferenceTemplate[]>();
     for (const model of visible) {
@@ -367,7 +366,7 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
     {sharedChipMissing && <Alert status="info" className="mb-3"><AlertTitle>{t("chips.sharedChipMissing")}</AlertTitle><AlertAction><Button variant="ghost" size="sm" onClick={() => setSharedChipMissing(false)}>{t("actions.close", { ns: "common" })}</Button></AlertAction></Alert>}
 
     <TemplateFilterPanel open={filtersOpen} onOpenChange={setFiltersOpen}
-      summary={[activeChip ? chipDisplayLabel(activeChip) : "", operation && t(operationLabelKey[operation])]}
+      summary={[activeChip ? chipDisplayLabel(activeChip) : "", operation && t(templateModelTypeLabelKey[operation])]}
       onClear={() => { setSelectedChip(""); setOperation(""); setEngine(""); }}
       engines={availableEngines} engine={engine} onEngineChange={setEngine}>
       <TemplateHardwareFilters chips={filterChips} detectedKeys={detectedKeys} value={selectedChip}
@@ -375,7 +374,7 @@ function TemplateCatalog({ view, addingChip, setAddingChip }: {
       <div className="template-filter-row template-task-filter">
         <span className="template-filter-label">{t("filters.modelType")}</span>
         <FilterChips label={t("filters.operationAria")} value={operation} onChange={(value) => setOperation((current) => current === value ? "" : value)}
-          items={operationTypes.map((value) => ({ value, label: t(operationLabelKey[value]), count: operationCounts[value] }))} />
+          items={templateModelTypes.map((value) => ({ value, label: t(templateModelTypeLabelKey[value]), count: operationCounts[value] }))} />
       </div>
     </TemplateFilterPanel>
 

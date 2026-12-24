@@ -35,7 +35,7 @@ import { useVendorDictionary } from "../hooks/useVendorDictionary";
 import { compareVendors } from "../vendors";
 import { predicateLabel, editErrorOf, specChoiceLabel, specDisplayName, yamlModelID } from "./inferenceTemplateFlat.ts";
 import { engineDisplayName } from "../engineLabels";
-import { inputModalityLabelKey, inputModalitiesOf, operationLabelKey, operationTypesOf } from "../modelInference";
+import { inputModalityLabelKey, inputModalitiesOf, specMatchesTemplateModelType, templateModelTypeLabelKey, templateModelTypes } from "../modelInference";
 
 // CodeMirror needs requestAnimationFrame; environments without it (test
 // runners, restricted embedders) keep the plain textarea implementation.
@@ -280,7 +280,7 @@ function CatalogDetail() {
   if (!spec && explicit) {
     return <Result title={t("related.missing")} actions={<Button variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</Button>} />;
   }
-  const operations = operationTypesOf(spec?.api?.operations ?? []);
+  const modelTypes = templateModelTypes.filter(type => specMatchesTemplateModelType(spec?.api, type));
   const modalities = inputModalitiesOf(model.input_modalities);
   const key = (item: InferenceSpec) => item.source + ":" + item.name;
   const readme = (i18n.language.startsWith("zh") ? model.readme_zh_cn_content : model.readme_en_content)
@@ -327,7 +327,7 @@ function CatalogDetail() {
       </>}
       properties={<Properties basic={[
         [t("detail.source"), t(editable ? "flat.userSource" : spec ? "flat.builtInSource" : "market.readOnly")],
-        [t("detail.operations"), operations.length ? operations.map(value => t(operationLabelKey[value])).join(" / ") : "—"],
+        [t("detail.operations"), modelTypes.length ? modelTypes.map(value => t(templateModelTypeLabelKey[value])).join(" / ") : "—"],
         [t("detail.inputModalities"), modalities.length ? modalities.map(value => t(inputModalityLabelKey[value])).join(" / ") : "—"],
         [t("flat.context"), model.context_length?.toLocaleString(i18n.language) || "—"],
         [t("facts.parameters"), model.parameter_count || "—"],

@@ -1,0 +1,194 @@
+model_id: megvii/yolox-s
+source: upstream
+display_title: YOLOX-S
+parameter_count: 9M
+architecture: CSPDarknet / YOLOPAFPN / YOLOXHead
+input_modalities: [image]
+model_config: {kv_cache: false}
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
+release_date: '2021-07-18'
+specs:
+- name: fp32-callable-nvidia-ampere
+  display_name_zh_cn: NVIDIA Ampere 及以上 · FP32
+  display_name_en: NVIDIA Ampere+ · FP32
+  scenario: latency
+  engine: callable
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp32
+    sources:
+    - modelscope:
+        repo_id: iic/cv_cspnet_image-object-detection_yolox
+        revision: 9ac26b7952a6c1bcc661fb9711735cb22af57cff
+    - huggingface:
+        repo_id: RomDev2/yolox-small
+        revision: 8c2aaa30466c7e7f0321f5ddae999a25b6f0d6bc
+  weight_bytes: 146800000
+  runtime_weight_bytes: 36000000
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --device
+  - cuda
+  - --max-concurrency
+  - '8'
+  env:
+    PYTHONPATH: /opt/gpuworks/runtime
+    PYTHONDONTWRITEBYTECODE: '1'
+  assets:
+  - file: assets/gpuworks-yolo-runtime.tar.gz
+    sha256: 6b0b94f695ee6c6421fbe1f1a46a73332eaa1bae0d918ba63994a1c39892a641
+    unpack_to: /opt/gpuworks/runtime
+  entrypoint:
+  - python3
+  - /opt/gpuworks/runtime/yolo_serve.py
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.count != 1 or gpu.nnodes != 1:\n        return reject(\"runs on one GPU on one node\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
+  api:
+    health_endpoint: /health
+    routes:
+    - name: detect
+      path: /detect
+      methods: [POST]
+    - name: detect_v1
+      path: /v1/detect
+      upstream: /detect
+      methods: [POST]
+    - name: classes
+      path: /classes
+      methods: [GET]
+    - name: classes_v1
+      path: /v1/classes
+      upstream: /classes
+      methods: [GET]
+- name: fp32-callable-ppu
+  display_name_zh_cn: PPU · FP32
+  display_name_en: PPU · FP32
+  scenario: latency
+  engine: callable
+  image: gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2
+  weights:
+    quantization: fp32
+    sources:
+    - modelscope:
+        repo_id: iic/cv_cspnet_image-object-detection_yolox
+        revision: 9ac26b7952a6c1bcc661fb9711735cb22af57cff
+    - huggingface:
+        repo_id: RomDev2/yolox-small
+        revision: 8c2aaa30466c7e7f0321f5ddae999a25b6f0d6bc
+  weight_bytes: 146800000
+  runtime_weight_bytes: 36000000
+  gpus:
+    vendor: ppu
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --device
+  - cuda
+  - --max-concurrency
+  - '8'
+  env:
+    PYTHONPATH: /opt/gpuworks/runtime
+    PYTHONDONTWRITEBYTECODE: '1'
+  assets:
+  - file: assets/gpuworks-yolo-runtime.tar.gz
+    sha256: 6b0b94f695ee6c6421fbe1f1a46a73332eaa1bae0d918ba63994a1c39892a641
+    unpack_to: /opt/gpuworks/runtime
+  entrypoint:
+  - python3
+  - /opt/gpuworks/runtime/yolo_serve.py
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.count != 1 or gpu.nnodes != 1:\n        return reject(\"runs on one GPU on one node\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
+  api:
+    health_endpoint: /health
+    routes:
+    - name: detect
+      path: /detect
+      methods: [POST]
+    - name: detect_v1
+      path: /v1/detect
+      upstream: /detect
+      methods: [POST]
+    - name: classes
+      path: /classes
+      methods: [GET]
+    - name: classes_v1
+      path: /v1/classes
+      upstream: /classes
+      methods: [GET]
+- name: fp32-callable-ascend-910b
+  display_name_zh_cn: 昇腾 910B · FP32
+  display_name_en: Ascend 910B · FP32
+  scenario: latency
+  engine: callable
+  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0rc2-r1
+  weights:
+    quantization: fp32
+    sources:
+    - modelscope:
+        repo_id: iic/cv_cspnet_image-object-detection_yolox
+        revision: 9ac26b7952a6c1bcc661fb9711735cb22af57cff
+    - huggingface:
+        repo_id: RomDev2/yolox-small
+        revision: 8c2aaa30466c7e7f0321f5ddae999a25b6f0d6bc
+  weight_bytes: 146800000
+  runtime_weight_bytes: 36000000
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --device
+  - npu
+  - --max-concurrency
+  - '8'
+  env:
+    PYTHONPATH: /opt/gpuworks/runtime
+    PYTHONDONTWRITEBYTECODE: '1'
+  assets:
+  - file: assets/gpuworks-yolo-runtime.tar.gz
+    sha256: 6b0b94f695ee6c6421fbe1f1a46a73332eaa1bae0d918ba63994a1c39892a641
+    unpack_to: /opt/gpuworks/runtime
+  entrypoint:
+  - python3
+  - /opt/gpuworks/runtime/yolo_serve.py
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.count != 1 or gpu.nnodes != 1:\n        return reject(\"runs on one GPU on one node\")\n    if gpu.min_memory_gib < 2:\n        return reject(\"needs a GPU with at least 2 GiB\")\n    return accept(gpu_memory_mib_per_device=2048)\n"
+  api:
+    health_endpoint: /health
+    routes:
+    - name: detect
+      path: /detect
+      methods: [POST]
+    - name: detect_v1
+      path: /v1/detect
+      upstream: /detect
+      methods: [POST]
+    - name: classes
+      path: /classes
+      methods: [GET]
+    - name: classes_v1
+      path: /v1/classes
+      upstream: /classes
+      methods: [GET]
