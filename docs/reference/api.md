@@ -1454,7 +1454,7 @@ const importBody = {
 `PUT /api/v1/deployments/{id}` 请求体：
 
 ```json
-{"deployment": {...}, "base_revision": "...", "apply": "rolling", "start": false, "wake": false}
+{"deployment": {...}, "base_revision": "...", "expected_generated_task_args": "--runner pooling", "apply": "rolling", "start": false, "wake": false}
 ```
 
 `deployment` 是改过的 draft。`locked` 字段写了就必须与 draft 一致（不写则保持），否则 400 `DEPLOYMENT_FIELD_NOT_EDITABLE`（`params.field`）。其余字段按创建的规则校验（参数字典、节点条件、健康检查、「永远放不下」检查 `DEPLOYMENT_NEVER_FITS` 等）。新建的多机部署只能有一个副本（`DISTRIBUTED_REPLICA_COUNT`），之后用[普通部署的副本调整](#普通部署的副本调整)增加；编辑这类部署时沿用它现有的副本数，不因副本数大于 1 被拒，编辑预览（`POST /evaluate` 带 `deployment_id`）同样如此。单机部署编辑后的副本数超过钉住的整卡同时放得下的数量时 400 `PINNED_GPUS_TOO_FEW`；卡、并行度、节点和 dGPU 配额都没改、副本数也没有增加的编辑（例如只减少副本数）不受这条限制。出让策略不是 `never` 时不能关掉 `sleepable`（出让就是休眠），400 `YIELD_POLICY_NEEDS_SLEEP`（`params.policy`）；先用 `PUT /deployments/{id}/yield-policy` 改回 `never`。可休眠的编辑按创建同样检查宿主内存，检查编辑后部署所在的每个节点（单机部署为钉住或运行的节点，以及各副本实例所在的节点），海光节点放不下休眠显存池时 409 `SLEEP_HOST_BACKING_INSUFFICIENT`。已开启可休眠的部署留在原节点、每张卡的份额（`gpu_memory_utilization`、`vram_limit_gib`、可用的卡）不变大时不再检查，因为它自己的引擎已占着这部分内存；换节点或份额变大照常检查。已停止的部署没有引擎占着内存，带 `start` 的编辑按 `POST /deployments/{id}/start` 同样检查。
@@ -1472,7 +1472,7 @@ const importBody = {
 | 字段 | 说明 |
 |---|---|
 | `changes[]` | 逐字段的变化 `{field, layer, from, to}`，字段名同请求（启动参数为 `quick_params.<key>`，容器参数为 `container_overrides.<key>`）。环境变量逐个列出为 `container_overrides.env.<NAME>`，只带 `masked: true`，不带取值 |
-| `changes[].layer` | `live`：立即生效（部署名称、副本数、路由、健康检查、分词、启动超时、节点条件与放置策略）；`restart`：实例启动时读取（启动参数、额外参数、镜像、容器参数、并行度、休眠能力、dGPU 配额），运行中的实例在被替换前保持旧值 |
+| `changes[].layer` | `live`：立即生效（部署名称、副本数、路由、健康检查、分词、启动超时、节点条件与放置策略）；`restart`：实例启动时读取（启动参数、额外参数、镜像、容器参数、并行度、休眠能力、dGPU 配额），运行中的实例在被替换前保持旧值。若只在手填与平台生成之间切换，启动参数的值不变，则 `extra_args` 属于 `live` 层 |
 | `restart` | 是否有 `restart` 层的变化 |
 | `outdated_instances` | 编辑之前仍在运行更早配置的实例数（同部署详情的同名字段），0 时省略 |
 | `apply_options`、`default_apply` | 当前状态下可选的生效方式与默认值，见下表 |
@@ -1480,6 +1480,7 @@ const importBody = {
 | `can_wake` | 部署处于睡眠命令下，可随 `apply: "all"` 一并撤销（`wake: true`），替换出的实例醒着启动 |
 | `apply_note` | 生效方式比部署状态本身允许的更少时给出原因；`partition_change` 见下 |
 | `revision` | 计划所依据的配置 |
+| `generated_task_args` | 平台为本次编辑生成的任务参数。没有生成时为空字符串。保存时把这个值（包括空字符串）原样传入 `expected_generated_task_args`。如果模型接口或镜像信息的变化导致生成结果不同，服务端返回 409 `DEPLOYMENT_CHANGED`，不写入，需重新预览。直接编辑时可省略该字段。 |
 
 | 部署状态 | `apply_options` | 默认 |
 |---|---|---|
@@ -1501,7 +1502,7 @@ const importBody = {
 
 冲突与限制：
 
-- `base_revision` 缺省 400 `FIELD_INVALID`；与当前配置不符（部署在读出 draft 后被改过），或写入时配置、节点条件、期望状态已变化，409 `DEPLOYMENT_CHANGED`。滚动重启进度、睡眠级别等控制器自己推进的状态不算冲突。
+- 缺少 `base_revision` 时返回 400 `FIELD_INVALID`。若 `base_revision` 与当前配置不符、写入时配置、节点条件或期望状态已变化，或提交的 `expected_generated_task_args` 与重新生成的任务参数不同，则返回 409 `DEPLOYMENT_CHANGED`。滚动重启进度、睡眠级别等控制器自己推进的状态不算冲突。
 - 需要重启时与重启接口同样检查共享存储，存储不可达 409。
 - 部署删除中 409 `DEPLOYMENT_DELETING`，不存在 404。
 
@@ -2445,9 +2446,9 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 
 | Method | Path | 说明 | 鉴权 |
 |---|---|---|---|
-| GET | `/api/v1/networks` | 网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`） | JWT |
+| GET | `/api/v1/networks` | 网络列表（含加载关系、解析节点数、有提示的节点数）与角色/类型字典（`types`：`host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`；`type_roles`：每种类型可承担的角色）；第一项是管理网（`id` 0、`builtin: true`），其 `carried_roles` 列出至少一个节点由管理网承担的角色，没有时为 `[]` | JWT |
 | POST | `/api/v1/networks` | 新建网络（名称、角色、类型、CIDR、网卡名通配）。加速器 RDMA、HCCS 和 UB 只能承担参数角色，否则返回 `NETWORK_TYPE_ROLE_INVALID` | JWT(admin) |
-| GET | `/api/v1/networks/{id}` | 网络详情：加载关系、解析到的节点（网卡/IP/HCA/提示，以及节点的用户标签 `labels`）、最近一次内部测试；`id` 0 是管理网，节点带 `roles_off`；不能修改、删除、加载（返回 404），可以发起内部测试 | JWT |
+| GET | `/api/v1/networks/{id}` | 网络详情：加载关系、解析到的节点（网卡/IP/HCA/提示，以及节点的用户标签 `labels`）、最近一次内部测试；`id` 0 是管理网，`carried_roles` 与列表一致，节点带 `roles_off`；不能修改、删除、加载（返回 404），可以发起内部测试 | JWT |
 | GET | `/api/v1/networks/{id}/search` | 搜索当前网络解析到的节点（`kind=nodes`）或配置的加载对象（`kind=attachments`）。可选的 `q` 按子串匹配，忽略大小写。查询节点时，可重复传入 `role` 和 `source`。同类条件匹配任一值，角色、来源和关键词同时生效。返回 `{"ids":[...]}`，元素分别为节点 UUID 或字符串形式的加载项 ID。未设置关键词和筛选条件时返回所选范围内全部 ID。 | JWT |
 | PATCH | `/api/v1/nodes/management-roles` | 批量修改管理网角色：`{"node_uuids":[...],"allow":[...],"deny":[...]}`，只改列出的角色，所有节点同一事务，返回 `{"updated":N}`（实际有变化的节点数）；节点不存在返回 404 `MANAGEMENT_ROLES_NODE_NOT_FOUND` | JWT(admin) |
 | PUT | `/api/v1/nodes/{uuid}/management-roles` | 设置该节点管理网不承担的角色（`{"roles_off":[...]}`），返回该节点的网络视图；只对新实例生效 | JWT(admin) |
@@ -2479,7 +2480,7 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 | POST | `/api/v1/diagnostics/debug-session` | 开始调试采集 `{duration_seconds?, max_bytes?, deployment_ids?, node_uuids?}`（省略取默认值 600 秒、10 GiB），返回 201 与状态。时长不在 60–3600 秒或大小不在 1 MiB–50 GiB 时 400 `DEBUG_SESSION_INVALID`（`params.field`、`params.max`），部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有采集 409 `DEBUG_SESSION_OPEN`，服务端未启用诊断 404 `DIAGNOSTICS_UNAVAILABLE` | JWT(admin) |
 | DELETE | `/api/v1/diagnostics/debug-session` | 停止调试采集，返回状态；没有进行中的采集时返回上一次的状态 | JWT(admin) |
 | GET | `/api/v1/diagnostics/bundles` | 保留中的诊断信息收集 `{bundles, limits}`，新的在前；每项为 `{id, requested_by, created_at, finished_at?, from, to, deployment_ids, instance_uuids, node_uuids, doctor, state, code?, error?, size_bytes, items: [{id, path, status, code?, params?, message?, evidence?, bytes}]}`，`state` 为 `running`、`ready` 或 `failed`。失败的收集在已知原因时带 `code`，`error` 是它的英文原文：`DIAGNOSTICS_COLLECTION_TERM_ENDED`（收集所在的领导任期结束了，换主或服务器停止，收集被停下，需重新发起），`DIAGNOSTICS_COLLECTION_INTERRUPTED`（运行它的服务器进程在完成前停止了）；没有 `code` 的失败只有 `error` 原文。每个 item 是一项检查：`path` 是它在压缩包里的位置，`id` 是内容类别（`server_log`、`server_host_identity`、`node_agent_log`、`node`、`records`，控制面集群上还有 `member`、`member_file`、`member_index`、`members`，以及成员表读不出来时放在 `server/` 下的 `server_member`、`server_role_events`、`server_leader_changes`、`server_cluster_status` 等）；`status` 为 `pass`（完整收集）、`warn`（达到大小上限只保留部分，`DIAGNOSTICS_ITEM_TRUNCATED`）、`skip`（未读取：节点离线 `DIAGNOSTICS_NODE_OFFLINE`，或 agent 版本不支持 `DIAGNOSTICS_AGENT_UNSUPPORTED`）或 `fail`（`DIAGNOSTICS_ITEM_READ_FAILED`、`DIAGNOSTICS_ITEM_STAGE_FAILED`，读取的错误原文在 `evidence`；控制面集群的某个成员没交出它的部分为 `DIAGNOSTICS_MEMBER_UNAVAILABLE`，`path` 是 `members/<成员>`，`evidence` 以 `unreachable`、`timeout`、`refused`、`unsupported`、`busy` 或 `failed` 开头，收集本身仍为 `ready`：有这样一项的收集缺了那个成员的部分；`path` 为 `members` 的 `DIAGNOSTICS_ITEM_READ_FAILED` 表示本成员的集群成员表读不出来，其他成员都没有被询问）；旧版 server 写下的收集照常列出。控制面集群上每个成员保存自己发起的收集，不复制给其他成员（ADR 0120 决策 3）：列表经成员通道询问每个成员后合并，每项多一个 `member`（保存它的成员，以数据库地址命名）；没有应答的成员列在 `unavailable_members` 并带 `partial: true`，它上面的收集不在列表里（每个成员都应答时、以及单机上没有这两个字段）；成员的应答放不下全部内容清单时，最早的收集带 `items_omitted: true`、`items` 为空，压缩包里内容齐全 | JWT(admin) |
-| POST | `/api/v1/diagnostics/bundles` | 开始收集 `{from?, to?, deployment_ids?, instance_uuids?, node_uuids?, doctor?}`（RFC 3339；都省略为最近 1 小时；`doctor` 默认 `true`），返回 202 与 `state: "running"` 的收集。时间范围无效或超过 7 天、节点或实例超过 64 个时 400 `DIAGNOSTICS_BUNDLE_INVALID`，部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有收集在进行 409 `DIAGNOSTICS_BUNDLE_RUNNING`，本服务器此刻不在领导任期内（换主进行中或正在停止）503 `DIAGNOSTICS_COLLECTION_TERM_ENDED`。收集在发起时的领导任期内运行，不随请求结束 | JWT(admin) |
+| POST | `/api/v1/diagnostics/bundles` | 开始收集 `{from?, to?, deployment_ids?, instance_uuids?, node_uuids?, startup?, doctor?}`（RFC 3339；都省略为最近 1 小时；`doctor` 默认 `true`；`startup` 为 `true` 时由 server 选实例和省略的时间范围、节点，覆盖所选部署这次启动以来：从最早一个现有实例（没有实例时为部署）创建前 10 分钟到现在，1 小时到 7 天，含期间已删除的实例（每个部署最近 32 个）和正在准备镜像、模型的节点），返回 202 与 `state: "running"` 的收集。时间范围无效或超过 7 天、节点或实例超过 64 个时 400 `DIAGNOSTICS_BUNDLE_INVALID`，部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有收集在进行 409 `DIAGNOSTICS_BUNDLE_RUNNING`，本服务器此刻不在领导任期内（换主进行中或正在停止）503 `DIAGNOSTICS_COLLECTION_TERM_ENDED`。收集在发起时的领导任期内运行，不随请求结束 | JWT(admin) |
 | GET | `/api/v1/diagnostics/bundles/{id}` | 一次收集的状态（控制面集群上带 `member`，可以是其他成员保存的）；不存在时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；本成员没有、且有成员没有应答时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`（`params.member` 为没有应答的成员，多个时以 `, ` 连接），可以等它恢复后重试 | JWT(admin) |
 | GET | `/api/v1/diagnostics/bundles/{id}/download` | 下载已完成的收集（`application/gzip`，`gpuworks-diagnostics-<id>.tar.gz`）；控制面集群上其他成员保存的收集经成员通道从它那里流式转发；`read` 令牌返回 `403 PLATFORM_TOKEN_READ_ONLY`（见[启动配置里的密钥](#启动配置里的密钥)）；不存在或未完成时 404 `DIAGNOSTICS_BUNDLE_NOT_FOUND`；保存它的成员（或可能保存它的成员）不可达时 503 `DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`，参数同上 | JWT(admin) |
 | GET | `/api/v1/experience` | 功能体验模式状态 `{enabled, ready, port, user, password?, error?}`：体验环境是否在运行、控制台是否已应答、端口（控制台端口 +10）、账号，运行时附密码；自行退出时 `error` 为原因。体验环境是独立进程与数据目录，只含模拟数据；体验环境自身的控制台与无数据目录的服务端 404 `EXPERIENCE_UNAVAILABLE`；控制面集群上本行与下面三个体验接口都回 409 `EXPERIENCE_CLUSTER_MEMBER`（`params.reason` 为 `cluster_member`），集群上不提供体验环境 | JWT(admin) |

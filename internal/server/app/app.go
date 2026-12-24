@@ -311,7 +311,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.obs = obs
 	obs.reachMembers(a)
 	ctrl.Configure(controller.WithInstanceViews(clusterDrainProbe(px, ha), obs))
-	diag := newDiagnostics(cfg, st, a.termStore, h, obs, px, a.memberBundles(), log)
+	diag := newDiagnostics(cfg, st, a.termStore, h, modelPreparation{h, ctrl}, obs, px, a.memberBundles(), log)
 	if m, ok := diag.(*diagnostics.Manager); ok {
 		a.debugSessions = m
 	}

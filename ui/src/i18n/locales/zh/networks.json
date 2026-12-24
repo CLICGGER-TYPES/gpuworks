@@ -450,6 +450,7 @@
     "cardEstimateFailed": "无法发起：{{detail}}"
   },
   "management": {
+    "refreshFailed": "管理网角色刷新失败，请重试以查看最新设置。",
     "name": "管理网",
     "intro": {
       "title": "管理网说明",

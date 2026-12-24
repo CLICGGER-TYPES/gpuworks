@@ -1207,7 +1207,17 @@ For estimation principles, see [Scheduling and GPU Memory Estimation](../explana
 
 2. View live logs in the instance details (`GET /api/v1/instances/{uuid}/logs`, SSE), or search for `CUDA out of memory` or `Error` on the logs page.
    If the container still exists, you can also use `docker logs` or `gpuworks-agent runveil logs` on the node. If the container has been cleaned up, use previously collected historical logs and events.
-3. Resolve the error as described below, then retry and confirm that the instance enters `running`.
+3. If the page does not show the cause, click **Export logs** at the instance's log (administrators) and choose **Since instance startup** to download the [diagnostics archive](#无法登录现场时调试采集与收集诊断信息), and read it by the step the startup reached:
+
+   | Stopped at | Look first at |
+   |---|---|
+   | No node or GPU chosen | The scheduling results in `db/events.json`, and `db/nodes.json` |
+   | Model download or copy | `State` and `Message` in `db/model_files.json`, and the related nodes' `agent.log` |
+   | Image pull, container creation | `db/image_nodes.json`, and the related nodes' `agent.log` and `doctor.json` |
+   | Engine startup, health check | `instances/<uuid>.log`; a multi-node replica has one per rank, removed instances included |
+
+   **Since instance startup** begins 10 minutes before the oldest instance the deployment has now was created and reaches until now (without an instance the choice is **Since deployment creation**, from 10 minutes before the deployment was created), at least 1 hour and at most 7 days. A restart replaces every instance: for a failure before it, choose the last day or week.
+4. Resolve the error as described below, then retry and confirm that the instance enters `running`.
 
 ### Insufficient GPU Memory or an Incorrect Startup Command
 
@@ -1630,7 +1640,7 @@ When you cannot log in to the customer's servers, have an administrator work in 
 | `nodes/<uuid>/agent.log`, `doctor.json` | The chosen nodes' (without a choice, the nodes of the chosen deployments' instances) agent logs and diagnosis reports |
 | `instances/<uuid>.log` | The chosen deployments' instance logs |
 | `debug/<session>/`, `nodes/<uuid>/debug/` | Debug collections that overlap the time range |
-| `db/*.json` | All nodes, the chosen deployments and instances, events in the time range, the chosen nodes' image states, the image catalog, storages, settings, and the chosen deployments' request records |
+| `db/*.json` | All nodes, the chosen deployments and instances, events in the time range (each deployment's latest 5000), the chosen nodes' image states, the model file states of the chosen nodes and of shared storages, the image catalog, storages, settings, and the chosen deployments' request records |
 
 Credentials (tokens, passwords, keys, hashes) keep only their first 8 characters, which match the API key prefixes the console shows; in deployment and instance records a secret among the launch arguments, scripts or environment is written as `<redacted>` whole. Archives are kept for 7 days under `diagnostics/bundles/` in the server's data directory.
 When the server does not start, run [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle) on the server host; it reads the database and log files directly (the nodes' part cannot be collected, and the manifest says so).
@@ -1789,7 +1799,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: b6d85798c7347370b799710bd36ca3bd36fc4830973089961d74d506bc75980b ## Instance Startup Failure, Repeated Restarts, or OOM -->
 
-<!-- translation-source-sha256: 71da95ca5ab9db8518ad2524787a82835f8ca14f9d5ce4d4724e240444103463 ### Find the Cause of This Failure -->
+<!-- translation-source-sha256: e2133f4f3df69dad8231f741dc9ee8db09c30120ea55b1f6a875218bc6bb4ed8 ### Find the Cause of This Failure -->
 
 <!-- translation-source-sha256: e1d5d8802656ff8ba1315b1c00583c96ddad43bc3cc3b74b55dc91d2379525db ### Insufficient GPU Memory or an Incorrect Startup Command -->
 
@@ -1823,7 +1833,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 9666d90fa163370158e0f17f81f95d815c9d6cfc3f8d193d81cd91e32dcdeda0 ## When the Server Hangs or Is Slow Now and Then: Stall Reports and Live Stacks -->
 
-<!-- translation-source-sha256: 78a9355aa76d862894a3e6b19ef59825fd99d679f97dbfe71cf47ea73aca2e74 ## When You Cannot Log In On Site: Debug Collection and Collecting Diagnostics -->
+<!-- translation-source-sha256: 40f60b9646d695076faa5681d68cbd070004bb5671126bcce2c1089dd84147ed ## When You Cannot Log In On Site: Debug Collection and Collecting Diagnostics -->
 
 <!-- translation-source-sha256: 97464b0cc0487dd092db58965cef5481789d52481daa8dd57eadb81ab61e0d42 ### Control-Plane Cluster: the Archive Holds All Three Members' Records -->
 

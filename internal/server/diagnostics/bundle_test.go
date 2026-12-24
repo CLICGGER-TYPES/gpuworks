@@ -28,6 +28,8 @@ type fakeSources struct {
 	logFile   string
 	dirs      []ServerDir
 	requested [][]string
+	startup   map[uint]StartupRecords
+	named     []StartupInstance // the instances every deployment's events name
 }
 
 func (f *fakeSources) OpenNodeFiles(_ context.Context, uuid string, sessions []string) (io.ReadCloser, error) {
@@ -52,6 +54,10 @@ func (f *fakeSources) InstanceLogs(_ context.Context, uuid string, from, to time
 func (f *fakeSources) InstanceNodes(uuids []string) ([]string, error) { return []string{"n-run"}, nil }
 func (f *fakeSources) DeploymentInstances(ids []uint) ([]string, error) {
 	return []string{"inst-1"}, nil
+}
+func (f *fakeSources) DeploymentStartup(id uint) (StartupRecords, error) { return f.startup[id], nil }
+func (f *fakeSources) EventInstances(uint, time.Time, time.Time, int) ([]StartupInstance, error) {
+	return f.named, nil
 }
 
 func (f *fakeSources) Snapshot(_ context.Context, scope SnapshotScope) (map[string]any, error) {

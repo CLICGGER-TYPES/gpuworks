@@ -20,6 +20,8 @@ import (
 func TestRawPoolingDeploymentMaterializesTask(t *testing.T) {
 	for _, tc := range []struct{ operation, version, flag, value string }{
 		{"openai.rerank", "0.23.0", "--runner", "pooling"},
+		{"openai.rerank", "0.28.1.dev29", "--runner", "pooling"},
+		{"openai.embeddings", "0.10.1.1", "--runner", "pooling"},
 		{"openai.embeddings", "0.30.0", "--runner", "pooling"},
 		{"openai.embeddings,openai.rerank", "0.23.0", "--runner", "pooling"},
 		{"openai.rerank", "0.9.0", "--task", "score"},

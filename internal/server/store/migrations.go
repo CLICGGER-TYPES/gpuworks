@@ -1459,6 +1459,13 @@ var migrations = []migration{
 	{Version: 332, Name: "manual_command_port_variable", Apply: migrateManualCommandPortVariable},
 	{Version: 333, Name: "retired_cache_dispositions", Apply: createRetiredCacheDispositions},
 	{Version: 334, Name: "shared_model_removal_target", Apply: addSharedModelRemovalTarget},
+	{Version: 335, Name: "deployment_generated_task_args", Apply: func(db *gorm.DB) error {
+		// Identical flags can also be handwritten. Never infer ownership on upgrade.
+		if !db.Migrator().HasTable(&Deployment{}) || db.Migrator().HasColumn(&Deployment{}, "GeneratedTaskArgs") {
+			return nil
+		}
+		return db.Migrator().AddColumn(&Deployment{}, "GeneratedTaskArgs")
+	}},
 	{Version: 336, Name: communityCatalogMarker, Apply: addCommunityCatalog},
 	{Version: 337, Name: "community_release_bindings", Apply: addCommunityReleaseDigests},
 	{Version: 338, Name: "community_release_pins", Apply: addCommunityReleasePins},

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
 // engineProcess is one fake-engine process of a test, with its output.
@@ -102,14 +103,11 @@ func (p *engineProcess) running() bool {
 	}
 }
 
-func freeTCPPort(t *testing.T) int {
+// The head binds both listeners on all interfaces. Pick distinct ports before
+// it starts: closing a port-0 listener lets the kernel hand it straight back.
+func twoNodePorts(t *testing.T) (api, rendezvous int) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	return testport.Port(t, ""), testport.Port(t, "")
 }
 
 func httpStatus(url string) int {
@@ -142,7 +140,7 @@ func waitStatus(t *testing.T, url string, want int, within time.Duration) {
 // vLLM's API server does when its engine core dies.
 func TestBinaryTwoNodeVLLMGroup(t *testing.T) {
 	binary, model := buildEngine(t), fixtureModel(t)
-	apiPort, masterPort := freeTCPPort(t), freeTCPPort(t)
+	apiPort, masterPort := twoNodePorts(t)
 	common := fmt.Sprintf("--tensor-parallel-size 1 --pipeline-parallel-size 2 --distributed-executor-backend mp --nnodes 2 --master-addr 127.0.0.1 --master-port %d", masterPort)
 	head := startEngine(t, binary, nil, strings.Fields(fmt.Sprintf("serve %s --served-model-name group --host 127.0.0.1 --port %d %s --node-rank 0", model, apiPort, common))...)
 	health := fmt.Sprintf("http://127.0.0.1:%d/health", apiPort)
@@ -185,7 +183,7 @@ var dummyHealthAddr = regexp.MustCompile(`dummy health check server on ([0-9.]+:
 // joined. A leader that dies ends the follower.
 func TestBinaryTwoNodeSGLangGroup(t *testing.T) {
 	binary, model := buildEngine(t), fixtureModel(t)
-	apiPort, distPort := freeTCPPort(t), freeTCPPort(t)
+	apiPort, distPort := twoNodePorts(t)
 	common := fmt.Sprintf("--dialect sglang launch_server --model-path %s --tp-size 2 --nnodes 2 --dist-init-addr 127.0.0.1:%d", model, distPort)
 	env := []string{"FAKE_ENGINE_DIST_LOSS_TIMEOUT=2s"}
 	head := startEngine(t, binary, env, strings.Fields(fmt.Sprintf("%s --host 127.0.0.1 --port %d --served-model-name group --node-rank 0", common, apiPort))...)

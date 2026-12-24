@@ -105,6 +105,10 @@ type Materialized struct {
 	// in the order they were written.
 	TemplateResidual []string
 	UserResidual     []string
+	// GeneratedTaskArgs is the suffix supplied by request preparation for a
+	// raw model. Launch readers always consume the complete UserResidual.
+	GeneratedTaskArgs []string
+	TaskWarnings      []messages.Warning
 	// Moved lists values lifted out of extra_args into fields.
 	Moved []MovedFlag
 	// TemplateParams is what the catalog spec said, whether or not it won.
@@ -334,6 +338,11 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 			// curated artifact the server passes through, and a stored row
 			// predates these rules entirely - failing either here would reject
 			// a deployment for something its deployer did not write.
+			if _, fromForm := explicit[key]; fromForm && (key == "reasoning_parser" || key == "tool_call_parser") {
+				if name, ok := value.(string); ok && name != "" && !containsString(spec.Enum, name) {
+					return Materialized{}, paramErrorf(key, "%s %q is not supported by %s", key, name, engine.Name())
+				}
+			}
 			if err := checkStatedBounds(spec, value); err != nil {
 				return Materialized{}, err
 			}

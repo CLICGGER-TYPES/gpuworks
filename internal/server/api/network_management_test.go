@@ -73,6 +73,53 @@ func TestManagementNetworkIsListedReadOnly(t *testing.T) {
 	n.expectCode(http.MethodPost, "/api/v1/networks/0/attachments", `{"node_uuid":"mgmt-a"}`, http.StatusNotFound, ErrorNetworkNotFound)
 }
 
+func TestManagementNetworkCarriedRoles(t *testing.T) {
+	n := newNetworkAPI(t)
+	const path = "/api/v1/networks"
+	all := []any{"storage_sync", "compute", "serving"}
+	check := func(want []any) {
+		t.Helper()
+		list := n.expect(n.member, http.MethodGet, path, "", http.StatusOK)
+		item := list["items"].([]any)[0].(map[string]any)
+		detail := n.expect(n.member, http.MethodGet, path+"/0", "", http.StatusOK)
+		for _, view := range []map[string]any{item, detail} {
+			if !reflect.DeepEqual(view["roles"], all) || !reflect.DeepEqual(view["carried_roles"], want) {
+				t.Fatalf("roles = %v, carried = %#v, want %v, %#v", view["roles"], view["carried_roles"], all, want)
+			}
+		}
+		if !reflect.DeepEqual(list["roles"], all) || !reflect.DeepEqual(detail["role_options"], all) || detail["test_supported"] != true {
+			t.Fatal("role choices and management network tests must stay available")
+		}
+	}
+	for _, uuid := range []string{"a", "b", "no-address"} {
+		if _, err := n.store.RegisterNode(uuid, store.HashToken(uuid), uuid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check([]any{})
+	for uuid, ip := range map[string]string{"a": "172.25.0.11", "b": "172.25.0.12"} {
+		if err := n.store.UpdateNodeStatus(uuid, proto.NodeStatus{Network: testManagement(ip)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(all)
+	n.expect(n.admin, http.MethodPut, "/api/v1/nodes/a/management-roles", `{"roles_off":["compute"]}`, http.StatusOK)
+	check(all) // b still carries compute.
+	n.expect(n.admin, http.MethodPatch, "/api/v1/nodes/management-roles", `{"node_uuids":["a","b"],"deny":["compute"]}`, http.StatusOK)
+	check([]any{"storage_sync", "serving"})
+	n.expect(n.admin, http.MethodPut, "/api/v1/nodes/b/management-roles", `{"roles_off":[]}`, http.StatusOK)
+	check(all)
+	// A dedicated network takes over even when b's switch stays enabled.
+	user := n.expect(n.admin, http.MethodPost, path, `{"name":"compute","roles":["compute"],"type":"host_ethernet","cidr":"172.25.0.0/24"}`, http.StatusCreated)
+	if _, ok := user["carried_roles"]; ok {
+		t.Fatal("ordinary networks keep their declared roles")
+	}
+	n.expect(n.admin, http.MethodPost, path+"/1/attachments", `{"node_uuid":"b"}`, http.StatusCreated)
+	check([]any{"storage_sync", "serving"})
+	n.expect(n.admin, http.MethodPatch, "/api/v1/nodes/management-roles", `{"node_uuids":["a","b"],"deny":["storage_sync","serving"]}`, http.StatusOK)
+	check([]any{})
+}
+
 func TestManagementNetworkCanBeTested(t *testing.T) {
 	n := newNetworkAPI(t)
 	for _, uuid := range []string{"mgmt-a", "mgmt-b", "old-agent"} {

@@ -450,6 +450,7 @@
     "cardEstimateFailed": "Cannot start: {{detail}}"
   },
   "management": {
+    "refreshFailed": "Could not refresh management network roles. Retry to see the latest settings.",
     "name": "Management network",
     "intro": {
       "title": "About the management network",

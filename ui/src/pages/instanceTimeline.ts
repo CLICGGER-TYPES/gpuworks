@@ -14,6 +14,9 @@ export interface TimelineLogInput {
   // Live SSE lines have none: the raw stdout text carries no structured
   // level, only the agent's later classification of the persisted copy does.
   level?: string;
+  // id numbers a live line, which keeps it once the log is full and earlier
+  // lines leave it. Persisted lines have none.
+  id?: number;
 }
 
 export interface TimelineLogLine {
@@ -21,6 +24,7 @@ export interface TimelineLogLine {
   timeMS: number;
   text: string;
   level?: string;
+  id?: number;
 }
 
 export interface TimelineSystemLine {
@@ -65,7 +69,7 @@ function stableSortByTime<T extends { timeMS: number }>(items: T[]): T[] {
  */
 export function mergeSystemLines(logLines: TimelineLogInput[], events: InstanceEvent[]): TimelineLine[] {
   const merged: TimelineLine[] = [
-    ...logLines.map((line): TimelineLogLine => ({ kind: "log", timeMS: line.timeMS, text: line.text, level: line.level })),
+    ...logLines.map((line): TimelineLogLine => ({ kind: "log", timeMS: line.timeMS, text: line.text, level: line.level, id: line.id })),
     ...events.map((event): TimelineSystemLine => ({ kind: "system", timeMS: eventTimeMS(event), event })),
   ];
   return stableSortByTime(merged);
@@ -128,7 +132,7 @@ export function mergeLiveSystemLines(
   }
 
   const merged: TimelineLine[] = [
-    ...logLines.map((line): TimelineLogLine => ({ kind: "log", timeMS: line.timeMS, text: line.text, level: line.level })),
+    ...logLines.map((line): TimelineLogLine => ({ kind: "log", timeMS: line.timeMS, text: line.text, level: line.level, id: line.id })),
     ...chronological.map((event): TimelineSystemLine => {
       let seenAt = receivedAt.get(event.id);
       if (seenAt === undefined) {

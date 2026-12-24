@@ -131,7 +131,7 @@ When attaching a Host Ethernet network to a node, you can override the default s
 
 ### Management Network
 
-Every node is on the built-in **Management network**. Its address is the local address the node uses to connect to the server (when connecting through 127.0.0.1 or an HTTP proxy, the address of the default-route interface is used instead), reported automatically by the agent. The management network has no corresponding network object and cannot be deleted, modified, or attached; it appears as the first row in the network list. It carries any role without an attached network. On each node, you can separately disable the management network's permission to carry storage sync, compute traffic, or serving. All are enabled by default, and changes apply only to new instances (administrator access required):
+Every node is on the built-in **Management network**. Its address is the local address the node uses to connect to the server (when connecting through 127.0.0.1 or an HTTP proxy, the address of the default-route interface is used instead), reported automatically by the agent. The management network has no corresponding network object and cannot be deleted, modified, or attached; it appears as the first row in the network list. The list and detail header show only the roles the management network carries on at least one node. It carries any role without an attached network. On each node, you can separately disable the management network's permission to carry storage sync, compute traffic, or serving. All are enabled by default, and changes apply only to new instances (administrator access required):
 
 - The node table on the management network details page has a switch column for each role, allowing individual changes. If a role is enabled but already carried by a dedicated network, the switch is marked **Carried by a dedicated network**.
 - On the same page, search by name or address, filter by node label, and select nodes (or **Select filtered**) for a bulk edit. For each role, select **Keep / Allow / Deny**. Only the selected roles are changed, and the update succeeds or fails for all nodes together.
@@ -321,7 +321,7 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: f68edbf2f301185dff62c96d90f43e534330ed9a2d512db6135bc599392ac7b8 ### Attach to Nodes or Labels -->
 
-<!-- translation-source-sha256: f6bfe43f4ce1306cc5cb73d27db28f6000e49479849dd2190e9ad508617bc3dd ### Management Network -->
+<!-- translation-source-sha256: c3136ed3923b073bb6353e84976ce0b3ad560b20d3fae18cea73d0b5e16c6f61 ### Management Network -->
 
 <!-- translation-source-sha256: 0134ce7f926e34f382f2f6a41bb83a087125cf04b38b11b879c313ace7226e82 ### How Each Role Takes Effect -->
 

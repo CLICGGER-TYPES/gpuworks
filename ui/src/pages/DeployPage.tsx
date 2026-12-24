@@ -552,6 +552,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
           loading={evaluating}
         />
         <DeploySubmitBar
+          result={evalResult}
           selectedTemplate={selectedTemplate}
           submit={editMode.editing ? editMode.submit.open : submit}
           submitting={editMode.editing ? editMode.submit.reviewing : submitting}

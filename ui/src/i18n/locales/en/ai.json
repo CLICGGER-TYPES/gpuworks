@@ -21,6 +21,10 @@
       "title": "Container glibc too old",
       "fix": "Use an image with glibc 2.33 or newer, or deploy without a dGPU limit."
     },
+    "HYGON_DRIVER_LIB_MISSING": {
+      "title": "Node Hygon driver too old or missing a required library",
+      "fix": "Upgrade the node Hygon driver and /opt/hyhal to match the image (such as DTK 26.04), or use an image for the current driver. Also check /opt/hyhal is mounted and not overridden by LD_LIBRARY_PATH."
+    },
     "PINNED_HOST_ALLOCATION_FAILED": {
       "title": "Pinned host memory allocation failed",
       "title_allocation": "Failed to allocate {{size}} of pinned host memory ({{native_code}})",

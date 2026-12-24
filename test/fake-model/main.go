@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gpuworks.ai/gpuworks/pkg/safetensors"
 )
 
 const declaredTotal = int64(8 << 30)
@@ -46,12 +48,18 @@ func generate(src, out string) error {
 		if err != nil {
 			return fmt.Errorf("read source index: %w", err)
 		}
-		if err := json.Unmarshal(b, &doc); err != nil {
+		source := safetensors.Index{WeightMap: doc.WeightMap}
+		if err := json.Unmarshal(b, &source); err != nil {
+			return fmt.Errorf("decode source index: %w", err)
+		}
+		doc.Metadata.TotalSize, err = source.TotalBytes()
+		if err != nil {
 			return fmt.Errorf("decode source index: %w", err)
 		}
 		if doc.Metadata.TotalSize == 0 {
 			return fmt.Errorf("source index has no metadata.total_size")
 		}
+		doc.WeightMap = source.WeightMap
 		if err := copySmallFiles(src, out); err != nil {
 			return err
 		}

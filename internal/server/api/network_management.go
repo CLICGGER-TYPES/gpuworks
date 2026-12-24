@@ -35,9 +35,20 @@ func (st networkState) managementNetworkDTO() dto.Network {
 			resolvedNodes[node.ID] = true
 		}
 	}
+	carried := map[string]bool{}
 	for _, r := range st.Resolved {
-		if r.IsManagement() && len(r.Warnings) > 0 {
+		if !r.IsManagement() {
+			continue
+		}
+		carried[r.Role] = true
+		if len(r.Warnings) > 0 {
 			warned[r.NodeID] = true
+		}
+	}
+	out.CarriedRoles = []string{}
+	for _, role := range n.Roles {
+		if carried[role] {
+			out.CarriedRoles = append(out.CarriedRoles, role)
 		}
 	}
 	out.ResolvedNodeCount, out.WarningNodeCount = len(resolvedNodes), len(warned)

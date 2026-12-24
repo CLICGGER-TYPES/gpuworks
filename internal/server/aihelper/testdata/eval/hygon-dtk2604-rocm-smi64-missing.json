@@ -1,0 +1,43 @@
+{
+  "id": "hygon-dtk2604-rocm-smi64-missing",
+  "source": "GWKS-1257 (community report on Hygon K100, 2025-08-13 /opt/hyhal/lib shipping only librocm_smi64.so.1.0)",
+  "note": "Deploying qwen/qwen3.6-35b-a3b Hygon INT8 W8A8 template (gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2) on a K100 host whose /opt/hyhal/lib only provides librocm_smi64.so.1.0. Pre-start hook vllm-hcu-apply-patches imports torch and exits with code 1 on the missing librocm_smi64.so.2. The ImportError line, image tag, and pre_start_argv are from GWKS-1257 and model.yaml; intermediate traceback frames are illustrative.",
+  "message": "container exited (code 1): ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory",
+  "command": [
+    "vllm-hcu-apply-patches"
+  ],
+  "gpus": [
+    {
+      "name": "K100_AI",
+      "memory_gib": 64
+    }
+  ],
+  "logs": [
+    "Traceback (most recent call last):",
+    "  File \"/usr/local/bin/vllm-hcu-apply-patches\", line 8, in <module>",
+    "    import torch",
+    "  File \"/usr/local/lib/python3.10/dist-packages/torch/__init__.py\", line 290, in <module>",
+    "    from torch._C import *  # noqa: F403",
+    "ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory"
+  ],
+  "expect_signature": "HYGON_DRIVER_LIB_MISSING",
+  "expect_keywords": [
+    [
+      "/opt/hyhal",
+      "librocm_smi64.so.2",
+      "librocm_smi64.so.1"
+    ],
+    [
+      "upgrade",
+      "升级",
+      "DTK 26.04",
+      "matching driver",
+      "匹配驱动"
+    ],
+    [
+      "LD_LIBRARY_PATH",
+      "mount",
+      "挂载"
+    ]
+  ]
+}

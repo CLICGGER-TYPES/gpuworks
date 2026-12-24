@@ -1209,7 +1209,17 @@ runveil（udocker）节点拉取镜像时，agent 日志（`<state>/agent.log`�
 
 2. 在实例详情查看实时日志（`GET /api/v1/instances/{uuid}/logs`，SSE），或在日志页检索 `CUDA out of memory`、`Error`。
    容器还存在时，也可在节点用 `docker logs` 或 `gpuworks-agent runveil logs`；容器已清理时使用此前采集的历史日志和事件。
-3. 按下方错误处理，再重试并确认实例进入 `running`。
+3. 页面上看不出原因时，在实例日志处点**导出日志**（管理员），选「从实例启动开始」，下载[诊断信息压缩包](#无法登录现场时调试采集与收集诊断信息)，按启动进行到的阶段看：
+
+   | 停在哪一步 | 先看包里的 |
+   |---|---|
+   | 没有选到节点或 GPU | `db/events.json` 的调度结果、`db/nodes.json` |
+   | 模型下载或复制 | `db/model_files.json` 的 `State`、`Message`，相关节点的 `agent.log` |
+   | 镜像拉取、创建容器 | `db/image_nodes.json`、相关节点的 `agent.log` 与 `doctor.json` |
+   | 引擎启动、健康检查 | `instances/<uuid>.log`；多机时每个 rank 各一份，含已删除的实例 |
+
+   「从实例启动开始」是从最早一个现有实例创建前 10 分钟到现在（没有实例时这一项是「从部署创建开始」，从部署创建前 10 分钟算起），最短 1 小时，最长 7 天。重启会换掉全部实例，要看重启前的失败，选最近 1 天或 1 周。
+4. 按下方错误处理，再重试并确认实例进入 `running`。
 
 ### 显存不足或启动命令错误
 
@@ -1632,7 +1642,7 @@ curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutines.txt
 | `nodes/<uuid>/agent.log`、`doctor.json` | 所选节点（不选时为所选部署的实例所在节点）的 agent 日志与诊断报告 |
 | `instances/<uuid>.log` | 所选部署的实例日志 |
 | `debug/<会话>/`、`nodes/<uuid>/debug/` | 时间重叠的调试采集 |
-| `db/*.json` | 全部节点、所选部署与实例、时间范围内的事件、所选节点的镜像状态、镜像目录、存储、设置、所选部署的请求记录 |
+| `db/*.json` | 全部节点、所选部署与实例、时间范围内的事件（每个部署最新的 5000 条）、所选节点的镜像状态、所选节点与共享存储的模型文件状态、镜像目录、存储、设置、所选部署的请求记录 |
 
 凭据（token、密码、密钥、哈希）只保留前 8 个字符，和界面上的 API key 前缀对得上；部署与实例记录里，启动参数、脚本与环境变量中的密钥整个写成 `<redacted>`。压缩包在 server 数据目录的 `diagnostics/bundles/` 下保留 7 天。
 server 起不来时，在 server 主机上执行 [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle)，直接读数据库和日志文件（节点那部分收不到，manifest 会注明）。

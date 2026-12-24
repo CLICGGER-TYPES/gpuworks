@@ -275,12 +275,7 @@ func metadataFromConfig(config ModelConfig) L1Metadata {
 }
 
 func (i Inspector) inspectIndexAndHeaders(ctx context.Context, fetcher RangeFetcher, input L1Input, body []byte, report *L1Report) {
-	var index struct {
-		Metadata struct {
-			TotalSize json.Number `json:"total_size"`
-		} `json:"metadata"`
-		WeightMap map[string]string `json:"weight_map"`
-	}
+	var index safetensors.Index
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(&index); err != nil {
@@ -288,7 +283,7 @@ func (i Inspector) inspectIndexAndHeaders(ctx context.Context, fetcher RangeFetc
 		report.Findings = append(report.Findings, inconclusiveEvidence(FindingSafetensorsIndexInvalid, "model.safetensors.index.json is not valid", err))
 		return
 	}
-	if value, err := index.Metadata.TotalSize.Int64(); err == nil && value > 0 {
+	if value, err := index.TotalBytes(); err == nil && value > 0 {
 		report.Metadata.WeightBytes = value
 	}
 	shards := make(map[string]struct{})
