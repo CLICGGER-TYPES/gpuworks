@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,22 @@ func TestGLM54HopperKeepsTheMeasuredRecipes(t *testing.T) {
 			{"--speculative-draft-model-path", "/tmp/glm-5.4-dflash2"},
 			// 32768 runs out of memory at 16 concurrent 1K prompts.
 			{"--chunked-prefill-size", "8192"},
+		}},
+		{name: "fp8-sglang-nvidia-h200-tp8-dflash2-c96", args: [][2]string{
+			{"--speculative-algorithm", "DFLASH"},
+			{"--speculative-draft-model-path", "/tmp/glm-5.4-dflash2"},
+			{"--chunked-prefill-size", "8192"},
+			// 96 requests start only with the smaller static share.
+			{"--max-running-requests", "96"}, {"--mem-fraction-static", "0.83"},
+		}},
+		{name: "fp8-sglang-nvidia-h200-tp8-cp8-dflash2", args: [][2]string{
+			{"--speculative-algorithm", "DFLASH"},
+			{"--speculative-draft-model-path", "/tmp/glm-5.4-dflash2"},
+			// 32768 runs out of memory on one 32K prompt.
+			{"--chunked-prefill-size", "8192"},
+			{"--cp-strategy", "interleave"}, {"--attn-cp-size", "8"},
+			// Without this, decode would run every attention head on every card.
+			{"--cp-decode-attn-mode", "tp"},
 		}},
 		{name: "fp8-sglang-nvidia-h200-dp8-ep8", args: [][2]string{
 			{"--attn-dp-size", "8"}, {"--ep-size", "8"}, {"--moe-a2a-backend", "deepep"},
@@ -71,11 +88,28 @@ func TestGLM54HopperKeepsTheMeasuredRecipes(t *testing.T) {
 		})
 	}
 
-	_, spec := catalogSpec(t, model, "fp8-sglang-nvidia-h200-tp8-dflash2")
-	if spec.Env["SGLANG_FORCE_CUSTOM_ALL_REDUCE_V2_PUSH_SIZE_KB"] != "128" {
-		t.Errorf("env %v leaves the 96 KB verify step on the two-shot all-reduce", spec.Env)
+	for _, name := range []string{"fp8-sglang-nvidia-h200-tp8-dflash2", "fp8-sglang-nvidia-h200-tp8-dflash2-c96", "fp8-sglang-nvidia-h200-tp8-cp8-dflash2"} {
+		_, spec := catalogSpec(t, model, name)
+		if spec.Env["SGLANG_FORCE_CUSTOM_ALL_REDUCE_V2_PUSH_SIZE_KB"] != "128" {
+			t.Errorf("env %v leaves the 96 KB verify step on the two-shot all-reduce", spec.Env)
+		}
+		for _, want := range []string{"/draft/", `"DFlash2DraftModel"`, `"num_key_value_heads": 24`, "repeat_interleave(2, 0)", "capture=capture_final"} {
+			if !strings.Contains(spec.PreStartScript, want) {
+				t.Errorf("pre_start_script lacks %s", want)
+			}
+		}
 	}
-	for _, want := range []string{"/draft/", `"DFlash2DraftModel"`, `"num_key_value_heads": 24`, "repeat_interleave(2, 0)", "capture=capture_final"} {
+
+	// SGLang shards decode attention under context parallelism only for listed
+	// architectures, and picks the small-batch kernel from the unsharded shape.
+	_, spec := catalogSpec(t, model, "fp8-sglang-nvidia-h200-tp8-cp8-dflash2")
+	if !slices.Contains(spec.Args, "--enable-prefill-cp") {
+		t.Errorf("args %v lack --enable-prefill-cp", spec.Args)
+	}
+	if spec.Env["TMPDIR"] != "/dev/shm" {
+		t.Errorf("env %v: ranks cannot share GPU memory on nodes without Docker", spec.Env)
+	}
+	for _, want := range []string{"GlmLoopForConditionalGeneration", "maybe_use_decode_attn_tp", "packed_fp8_workspace_entries", `"small_m_w8a16"`, `suffix=".sh", dir="/tmp"`} {
 		if !strings.Contains(spec.PreStartScript, want) {
 			t.Errorf("pre_start_script lacks %s", want)
 		}
