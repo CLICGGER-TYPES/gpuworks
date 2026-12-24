@@ -6,6 +6,7 @@ import React from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
+import type { Network, NetworkList, NetworkRole } from "../src/networkTypes";
 
 const closeChannels = trackMessageChannels();
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
@@ -33,7 +34,7 @@ await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-const { cleanup, render, screen, waitFor, within, fireEvent } = await import("@testing-library/react");
+const { act, cleanup, render, screen, waitFor, within, fireEvent } = await import("@testing-library/react");
 const userEventModule = await import("@testing-library/user-event");
 const userEvent = userEventModule.default ?? userEventModule;
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
@@ -54,7 +55,7 @@ const NodeNetworksCard = (await import("../src/components/NodeNetworksCard.tsx")
 const NetworkTestResult = (await import("../src/pages/networks/NetworkTestResult.tsx")).default;
 
 const detailFixture = JSON.parse(fs.readFileSync(new URL("./fixtures/network-detail.json", import.meta.url), "utf8"));
-const typeRoles = {
+const typeRoles: NetworkList["type_roles"] = {
   host_ethernet: ["storage_sync", "compute", "serving"],
   host_rdma: ["storage_sync", "compute", "serving"],
   accelerator_rdma: ["compute"],
@@ -85,7 +86,7 @@ function wrap(element: React.ReactElement, path = "/", pattern = "/") {
 }
 
 // The management network exactly as GET /api/v1/networks lists it.
-const managementItem = {
+const managementItem: Network = {
   id: 0, name: "management", description: "", roles: ["storage_sync", "compute", "serving"], type: "host_ethernet",
   cidr: "", interface: "", builtin: true, attachments: [], resolved_node_count: 2, warning_node_count: 0,
   created_at: "0001-01-01T00:00:00Z", updated_at: "0001-01-01T00:00:00Z",
@@ -284,6 +285,179 @@ test("network pair dialogs restore their trigger after Escape and Close without 
     await waitFor(() => assert.ok(document.activeElement === trigger, "focus returns to the exact pair trigger"));
     assert.ok(!screen.queryByText(pair.target), "closed pair content is destroyed");
   }
+});
+
+test("management badges in the list and drawer follow successful changes, including no carried roles", async () => {
+  // TestManagementNetworkCarriedRoles covers these two list/detail states on the server.
+  let carries = true;
+  const item = () => ({ ...managementItem, resolved_node_count: 1, carried_roles: carries ? ["compute"] : [] });
+  stub("me", async () => ({ role: "admin" }) as never);
+  stub("networks", async () => ({ items: [item()], roles: managementItem.roles, types: ["host_ethernet"], type_roles: typeRoles }) as never);
+  stub("network", async () => ({
+    ...item(), role_options: managementItem.roles, type_options: ["host_ethernet"], test_supported: true, latest_test: null,
+    nodes: [{ ...mgmtNodes[0], roles: item().carried_roles, roles_off: carries ? ["storage_sync", "serving"] : managementItem.roles }],
+  }) as never);
+  stub("updateManagementRoles", async (_nodes, allow) => {
+    carries = allow.includes("compute");
+    return { updated: 1 };
+  });
+  wrap(<NetworksPage />, "/networks?network=0", "/networks");
+  await screen.findByRole("link", { name: "gpu-a" });
+  const badges = (label: string) => screen.queryAllByText(label, { selector: '[data-slot="badge-label"]' }).length;
+  await waitFor(() => assert.equal(badges(n.role.compute), 2));
+  assert.equal(badges(n.role.serving), 0);
+  for (const enabled of [false, true]) {
+    await waitFor(() => assert.equal(roleSwitch("gpu-a", "compute").hasAttribute("disabled"), false));
+    await userEvent.click(roleSwitch("gpu-a", "compute"));
+    await waitFor(() => assert.equal(badges(n.role.compute), enabled ? 2 : 0));
+    assert.equal(roleSwitch("gpu-a", "compute").getAttribute("aria-checked"), String(enabled));
+  }
+});
+
+for (const mode of ["single", "bulk"]) {
+  test(`a saved ${mode} change with a failed detail refresh can be retried without another write`, async () => {
+    // PATCH /nodes/management-roles returns a count. GET /networks/0 alone fails
+    // after the last compute role is disabled; GET /networks already sees the change.
+    const writes: unknown[][] = [];
+    let reads = 0;
+    const item = (): Network => ({ ...managementItem, carried_roles: writes.length ? [] : ["compute"] });
+    stub("me", async () => ({ id: 1, username: "admin", role: "admin" }));
+    stub("networks", async () => ({ items: [item()], roles: managementItem.roles, types: detailFixture.type_options, type_roles: typeRoles }));
+    stub("network", async () => {
+      if (++reads === 2) throw new Error("Detail temporarily unavailable");
+      const off: NetworkRole[] = writes.length ? managementItem.roles : ["storage_sync", "serving"];
+      return {
+        ...detailFixture, ...item(), latest_test: null,
+        nodes: [{ ...mgmtNodes[0], roles: item().carried_roles, roles_off: off }, mgmtNodes[1]],
+      };
+    });
+    stub("updateManagementRoles", async (ids, allow, deny) => {
+      writes.push([ids, allow, deny]);
+      return { updated: ids.length };
+    });
+    wrap(<NetworksPage />, "/networks?network=0", "/networks");
+    const badges = () => screen.queryAllByText(n.role.compute, { selector: '[data-slot="badge-label"]' }).length;
+    await waitFor(() => assert.equal(badges(), 2));
+    await waitFor(() => assert.equal(roleSwitch("gpu-a", "compute").hasAttribute("disabled"), false));
+    if (mode === "single") {
+      await userEvent.click(roleSwitch("gpu-a", "compute"));
+    } else {
+      await userEvent.click(screen.getByRole("button", { name: "Select filtered (2)" }));
+      await userEvent.click(screen.getByRole("combobox", { name: `${n.management.bulk.title} ${n.role.compute}` }));
+      await userEvent.click(await screen.findByRole("option", { name: n.management.bulk.deny }));
+      const apply = { name: n.management.bulk.apply };
+      await userEvent.click(screen.getByRole("button", apply));
+      await waitFor(() => assert.equal(screen.getAllByRole("button", apply).length, 2));
+      await userEvent.click(screen.getAllByRole("button", apply)[1]);
+    }
+    const retry = await screen.findByRole("button", { name: n.detail.retry });
+    assert.equal(screen.queryAllByText(n.management.refreshFailed).length, 1);
+    assert.equal(badges(), 0, "do not present stale role labels as current");
+    assert.equal(screen.queryAllByRole("switch").length, 0, "stale switches are unavailable");
+    await userEvent.click(retry);
+    await waitFor(() => assert.equal(roleSwitch("gpu-a", "compute").getAttribute("aria-checked"), "false"));
+    assert.equal(badges(), 0);
+    assert.equal(screen.queryAllByRole("button", { name: n.detail.retry }).length, 0);
+    assert.equal(reads, 3);
+    assert.deepEqual(writes, [[mode === "single" ? ["a"] : ["a", "b"], [], ["compute"]]]);
+  });
+}
+
+// NetworksPage advances managementRevision for each relevant node/network
+// event. Drive that input without remounting the drawer or its node table.
+function openManagementDrawer() {
+  const drawer = (revision: number) => (
+    <I18nextProvider i18n={i18n}><MemoryRouter>
+      <NetworkDetailDrawer id={0} managementRevision={revision} onTab={() => {}} onClose={() => {}} onChanged={() => {}} />
+    </MemoryRouter></I18nextProvider>
+  );
+  const view = render(drawer(0));
+  let revision = 0;
+  return () => view.rerender(drawer(++revision));
+}
+
+test("management detail displays each completed read while events keep arriving", async () => {
+  // GET /networks/0 snapshots before and after the last compute switch flips.
+  const reads: ((enabled: boolean) => void)[] = [];
+  stub("me", async () => ({ id: 2, username: "reader", role: "member" }));
+  stub("network", async () => {
+    const enabled = await new Promise<boolean>(resolve => reads.push(resolve));
+    const roles: NetworkRole[] = enabled ? ["compute"] : [];
+    return {
+      ...detailFixture, ...managementItem, resolved_node_count: 1, carried_roles: roles, latest_test: null,
+      nodes: [{ ...mgmtNodes[0], roles, roles_off: enabled ? ["storage_sync", "serving"] : managementItem.roles }],
+    };
+  });
+  const notify = openManagementDrawer();
+  for (const [i, enabled] of [true, false, true, false].entries()) {
+    const more = i < 3;
+    if (more) {
+      notify();
+      notify();
+    }
+    assert.equal(reads.length, i + 1, "one active read");
+    await act(async () => reads[i](enabled));
+    assert.equal(reads.length, i + (more ? 2 : 1), "at most one follow-up per burst");
+    assert.equal(screen.queryAllByRole("switch").length, 3, "detail is visible before events stop");
+    assert.equal(roleSwitch("gpu-a", "compute").getAttribute("aria-checked"), String(enabled));
+    assert.equal(screen.queryAllByText(n.role.compute, { selector: '[data-slot="badge-label"]' }).length, Number(enabled));
+  }
+});
+
+test("management refresh failure preserves filters and a bulk draft but closes the confirmation", async () => {
+  // A background GET fails while the user is confirming. The retry succeeds
+  // with another event queued, so the error must clear before the next GET ends.
+  const writes: unknown[][] = [];
+  let reads = 0;
+  const release: (() => void)[] = [];
+  stub("me", async () => ({ id: 1, username: "admin", role: "admin" }));
+  stub("network", async () => {
+    if (++reads === 2) throw new Error("refresh failed");
+    if (reads === 3 || reads === 4) await new Promise<void>(resolve => release.push(resolve));
+    return { ...detailFixture, ...managementItem, nodes: mgmtNodes.slice(0, 2), latest_test: null };
+  });
+  stub("searchNetworkTargets", async () => ({ ids: ["a", "b"] }));
+  stub("updateManagementRoles", async (ids, allow, deny) => {
+    writes.push([ids, allow, deny]);
+    return { updated: ids.length };
+  });
+  const notify = openManagementDrawer();
+  const search = () => screen.getByRole("searchbox", { name: n.management.search }) as HTMLInputElement;
+  const apply = () => screen.queryAllByRole("button", { name: n.management.bulk.apply });
+  const serving = () => screen.getByRole("combobox", { name: `${n.management.bulk.title} ${n.role.serving}` });
+  await screen.findByRole("link", { name: "gpu-a" });
+  await userEvent.type(search(), "site=lab");
+  await screen.findByText("Showing 2 of 2 nodes");
+  await userEvent.click(screen.getByRole("combobox", { name: n.management.labelFilter }));
+  await userEvent.click(await screen.findByRole("option", { name: "pool=cpu" }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(await screen.findByRole("button", { name: "Select filtered (1)" }));
+  await userEvent.click(serving());
+  const options = await screen.findAllByRole("option", { name: n.management.bulk.allow });
+  await userEvent.click(options[options.length - 1]);
+  await userEvent.click(apply()[0]);
+  await waitFor(() => assert.equal(apply().length, 2));
+  notify();
+  const retry = await screen.findByRole("button", { name: n.detail.retry });
+  assert.equal(screen.queryAllByRole("switch").length, 0);
+  assert.equal(apply().length, 0, "neither the trigger nor its open confirmation can submit");
+  assert.equal(screen.queryAllByRole("searchbox", { name: n.management.search }).length, 1, "table stays mounted");
+  await userEvent.click(retry);
+  notify();
+  await act(async () => release[0]());
+  assert.equal(release.length, 2, "another read is pending");
+  assert.equal(screen.queryAllByRole("button", { name: n.detail.retry }).length, 0);
+  assert.equal(search().value, "site=lab");
+  assert.equal(screen.queryAllByRole("button", { name: "pool=cpu ×" }).length, 1);
+  assert.equal(screen.queryAllByText("1 nodes selected").length, 1);
+  assert.equal(serving().textContent, n.management.bulk.allow);
+  assert.equal(apply().length, 1, "retry does not reopen the confirmation");
+  await act(async () => release[1]());
+  assert.equal(writes.length, 0, "no automatic write on failure or recovery");
+  await userEvent.click(apply()[0]);
+  await waitFor(() => assert.equal(apply().length, 2));
+  await userEvent.click(apply()[1]);
+  assert.deepEqual(writes, [[["b"], ["serving"], []]]);
 });
 
 test("an administrator flips one node's role in place", async () => {

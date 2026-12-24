@@ -43,6 +43,9 @@ type Network struct {
 	WarningNodeCount  int                 `json:"warning_node_count"`
 	CreatedAt         time.Time           `json:"created_at"`
 	UpdatedAt         time.Time           `json:"updated_at"`
+	// CarriedRoles lists the management roles resolved on at least one node.
+	// Empty when none are carried, omitted for ordinary networks.
+	CarriedRoles []string `json:"carried_roles,omitzero"`
 }
 
 // NetworkList is the network page payload. Roles and Types are the server

@@ -2319,9 +2319,9 @@ See [Configure Node Networks](../how-to/configure-networks.md).
 
 | Method | Path | Description | Authentication |
 |---|---|---|---|
-| GET | `/api/v1/networks` | Network list (including attachments, resolved node count, and count of nodes with notices) and role/type dictionaries (`types`: `host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`; `type_roles`: roles each type can serve). The first entry is the management network (`id` 0, `builtin: true`) | JWT |
+| GET | `/api/v1/networks` | Network list (including attachments, resolved node count, and count of nodes with notices) and role/type dictionaries (`types`: `host_ethernet` / `host_rdma` / `accelerator_rdma` / `accelerator_hccs` / `accelerator_ub`; `type_roles`: roles each type can serve). The first entry is the management network (`id` 0, `builtin: true`). Its `carried_roles` lists the roles it carries on at least one node, or `[]` if none | JWT |
 | POST | `/api/v1/networks` | Create a network (name, role, type, CIDR, and interface name wildcard). Accelerator RDMA, HCCS and UB can serve only the compute role; otherwise, returns `NETWORK_TYPE_ROLE_INVALID` | JWT(admin) |
-| GET | `/api/v1/networks/{id}` | Network details: attachments, resolved nodes (interfaces/IPs/HCAs/hints and the nodes' user-defined `labels`), and the latest internal test. `id` 0 is the management network, whose nodes include `roles_off`; it cannot be modified, deleted, or attached (returns 404), but internal tests can be started | JWT |
+| GET | `/api/v1/networks/{id}` | Network details: attachments, resolved nodes (interfaces/IPs/HCAs/hints and the nodes' user-defined `labels`), and the latest internal test. `id` 0 is the management network. Its `carried_roles` matches the list entry and each node can include `roles_off`; it cannot be modified, deleted, or attached (returns 404), but internal tests can be started | JWT |
 | GET | `/api/v1/networks/{id}/search` | Search a network's resolved nodes (`kind=nodes`) or configured attachment targets (`kind=attachments`). Optional `q` matches a case-insensitive substring. For node searches, repeat `role` or `source` to match any selected value within each field. Role, source and keyword conditions apply together. Returns `{"ids":[...]}` with node UUIDs or attachment IDs as strings. With no keyword or filters, all IDs in the selected set are returned. | JWT |
 | PATCH | `/api/v1/nodes/management-roles` | Batch-update management network roles: `{"node_uuids":[...],"allow":[...],"deny":[...]}`. Changes only the listed roles, with all nodes in one transaction; returns `{"updated":N}` (the number of nodes actually changed). Returns 404 `MANAGEMENT_ROLES_NODE_NOT_FOUND` if a node does not exist | JWT(admin) |
 | PUT | `/api/v1/nodes/{uuid}/management-roles` | Set the roles that this node's management network does not serve (`{"roles_off":[...]}`); returns the node's network view. Applies only to new instances | JWT(admin) |
@@ -3579,7 +3579,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: 9a8b7e5e822f67106dfab9d6f9199a0c911262027157eeeca57f3ea446b82c87 ## Web Terminal -->
 
-<!-- translation-source-sha256: 72dc64ba8bc7d6aa69965ed79f9ff204db1b3135f8d1fd288294f83602e31a49 ## Networks -->
+<!-- translation-source-sha256: 67bb8828ee5d3466a3d7573708eb16610d32c69ad9a4aa5e777aaa2e29e989f5 ## Networks -->
 
 <!-- translation-source-sha256: 408cddced64314aa746aaaf5ea6a5d133b52fd6a72c1f0aa71cf6267b343be5c ## Settings / Network Presets -->
 
