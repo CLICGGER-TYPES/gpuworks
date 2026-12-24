@@ -122,3 +122,5 @@ delete_routes_pending	33	max
 delete_tables_pending	69	max
 read_routes_excluded_for_a_missing_fixture	73	max
 cluster_refusal_writers	24	max
+audit_routes_pending	275	max
+audit_exempt_routes	54	max

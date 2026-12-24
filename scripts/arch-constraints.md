@@ -2159,6 +2159,42 @@ awk '/^var deleteRoutesPending = \[\]string\{/ {inside=1; next}
 初值 33：40 个删除路由里，节点与部署的删除路由在登记表上，5 个不删资源（控制台兜底路由、推理网关、playground 网关、
 停止调试会话、撤回等待中的唤醒）。看不到的：路由清单本身由 `TestRouterInventoryMatchesCompleteContract` 守住，所以新路由不会漏数。
 
+### audit_routes_pending（初值 275，2026-12-24）
+
+意图：每条写入路由在成功时留下一条审计事件，或者在写明原因的封闭清单上（[ADR 0104](../docs/adr/0104-audit-events.md) 决策 4）。
+还没接上的路由列在 `internal/server/api/audit_routes_pending_test.go` 的 `auditRoutesPending` 与
+`internal/server/app/member_route_audit_pending_test.go` 的 `memberRoutesPending` 里；`TestEveryWriteRouteAppendsAuditEvent` 与
+`TestMemberRouteSourcesAreClassified` 要求每条路由恰好在一份清单上、清单不点名不存在的路由。计数对象是两份清单的条目，单位是**路由**；全部接上时为 0。
+
+```sh
+go run ./scripts/auditroutes -count pending
+```
+
+只看条数，接上一条就能放进一条新的，所以 `scripts/auditroutes -baseline <基线提交>` 另外逐名比较：基线的清单里没有的路由一律 FAIL，没有放行的写法，
+新路由要在同一改动里写事件并加用例。清单文件在基线里不存在时跳过比较并打印 NOTE；基线里有而现在没有（移走、改名）则 FAIL。
+
+初值 275：API 与集群入网 267 条，成员之间与本机套接字 8 条。看不到的：按构建标签隐藏的 API 路由；路由清单本身由 `TestRouterInventoryMatchesCompleteContract` 守住。
+
+### audit_exempt_routes（初值 54，2026-12-24）
+
+意图：不留审计事件的写入路由是一份封闭清单，每条有类别与理由（ADR 0104 决策 4 与 2026-12-20 修订第 5 条）。计数对象是
+`internal/server/api/audit_exempt.go` 的 `auditExemptRoutes` 与 `internal/server/app/member_route_audit_test.go` 的
+`memberProtocolRoutes` 的条目，单位是**路由**。写库、动用凭据或访问节点的路由不进这份清单；`TestAuditExemptRoutesChangeNothing` 逐条验证。
+
+```sh
+go run ./scripts/auditroutes -count exempt
+```
+
+基线的清单里没有的路由，必须在本节的「调整记录」里有一行（独占一行、从行首写起），否则 FAIL：
+
+```
+- 豁免 `<路由，与清单里的键相同>`（GWKS-<单号>）：<原因>
+```
+
+条数超过限额时，另按文首规则写 `- 放宽` 行。从待办清单移到这里的路由也算新增，同样要记录。
+
+初值 54：API 23 条，成员之间 31 条。看不到的：理由是否成立靠评审；推理网关与控制台文件的挂载在测试里是替身。
+
 ### delete_tables_pending（初值 69，2026-12-08）
 
 意图：每张迁移建出的表在删除登记表（`internal/server/store/deleters.go`）里有去向：属于某种资源（删、置空、保留或拒绝），
