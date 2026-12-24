@@ -23,6 +23,13 @@ const (
 	AuditResultFailed  = auditlog.ResultFailed
 )
 
+// The agents the API serves requests for, the values of Audit.OnBehalfOf it
+// sets.
+const (
+	AuditByAssistant = "assistant"
+	AuditByMCP       = "mcp"
+)
+
 // The sources the platform acts from by itself, a closed set: the actor names
 // of SystemAudit (ADR 0104 decision 4).
 const (
@@ -60,8 +67,8 @@ type Audit struct {
 	ActorKind   string
 	ActorUserID uint
 	ActorName   string
-	// OnBehalfOf is the agent that sent the request for the user; empty when
-	// the user sent it.
+	// OnBehalfOf is the agent that sent the request for the user (the AuditBy
+	// values); empty when the user sent it.
 	OnBehalfOf string
 	Action     string
 

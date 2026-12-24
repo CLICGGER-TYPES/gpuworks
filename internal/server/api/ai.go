@@ -156,7 +156,7 @@ func (a *apiHandlers) aiAsk(w http.ResponseWriter, r *http.Request) {
 		Task: body.Task, Question: strings.TrimSpace(body.Question), Locale: body.Locale,
 		Target: aihelper.Target{InstanceUUID: strings.TrimSpace(body.InstanceUUID), ModelID: body.ModelID, DeploymentID: body.DeploymentID, NodeUUID: strings.TrimSpace(body.NodeUUID)},
 		// The tools read the platform API as this user, with their permissions.
-		API:    a.apiReaderFor(r),
+		API:    a.apiReaderFor(r, store.AuditByAssistant),
 		Tenant: uint(requestTenant(r)),
 	}
 	for _, m := range body.History {

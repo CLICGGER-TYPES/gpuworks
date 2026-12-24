@@ -47,7 +47,7 @@ func TestAIConnectionToolPreservesCallerPermissions(t *testing.T) {
 			if tc.token != "" {
 				ask.Header.Set("Authorization", "Bearer "+tc.token)
 			}
-			_, err := connectionToolResult(t, a.apiReaderFor(ask), `{"node_uuid":"`+node.UUID+`"}`)
+			_, err := connectionToolResult(t, a.apiReaderFor(ask, store.AuditByAssistant), `{"node_uuid":"`+node.UUID+`"}`)
 			if err == nil || !strings.Contains(err.Error(), tc.status) {
 				t.Fatalf("diagnostic did not preserve HTTP %s: %v", tc.status, err)
 			}
@@ -73,7 +73,7 @@ func TestAIConnectionToolPreservesPlatformTokenScope(t *testing.T) {
 			direct := rig.do(token, http.MethodPost, path, "")
 			ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 			ask.Header.Set("Authorization", "Bearer "+token)
-			result, err := connectionToolResult(t, a.apiReaderFor(ask), `{"node_uuid":"`+node.UUID+`"}`)
+			result, err := connectionToolResult(t, a.apiReaderFor(ask, store.AuditByAssistant), `{"node_uuid":"`+node.UUID+`"}`)
 			// The diagnostic only checks (ADR 0133: a read), so a read token
 			// runs it as a write token does, directly and through the tool.
 			if direct.Code != http.StatusOK || err != nil || !strings.Contains(result, `"outcome":"credentials_unavailable"`) {
@@ -94,7 +94,7 @@ func TestAIConnectionToolRejectsTargetsAndExtraArguments(t *testing.T) {
 	a := &apiHandlers{mux: router.(*chi.Mux)}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+token)
-	reader := a.apiReaderFor(ask)
+	reader := a.apiReaderFor(ask, store.AuditByAssistant)
 	for _, args := range []string{
 		`null`, `[]`, `{}`, `{"node_uuid":""}`, `{"node_uuid":"` + node.UUID + `/../../recovery/probe"}`,
 		`{"node_uuid":"` + node.UUID + `?url=https://arbitrary.example"}`,
@@ -147,7 +147,7 @@ func TestAIConnectionToolForwardsCookieAndLogsTheFixedOperation(t *testing.T) {
 	if !ok {
 		t.Fatal("connection tool missing")
 	}
-	if _, err := tool.Call(ask.Context(), connectionToolEnv{a.apiReaderFor(ask)}, json.RawMessage(`{"node_uuid":"`+node.UUID+`"}`)); err != nil {
+	if _, err := tool.Call(ask.Context(), connectionToolEnv{a.apiReaderFor(ask, store.AuditByAssistant)}, json.RawMessage(`{"node_uuid":"`+node.UUID+`"}`)); err != nil {
 		t.Fatal(err)
 	}
 	var record map[string]any
@@ -191,7 +191,7 @@ func TestAIConnectionToolRetainsSafeRuntimeEvidenceAndReadOnlyState(t *testing.T
 	a := &apiHandlers{mux: router.(*chi.Mux)}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+token)
-	result, err := connectionToolResult(t, a.apiReaderFor(ask), `{"node_uuid":"`+node.UUID+`"}`)
+	result, err := connectionToolResult(t, a.apiReaderFor(ask, store.AuditByAssistant), `{"node_uuid":"`+node.UUID+`"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestAIConnectionToolCancellationReachesTheExistingProbe(t *testing.T) {
 	var result string
 	var callErr error
 	go func() {
-		result, callErr = tool.Call(ctx, connectionToolEnv{a.apiReaderFor(ask)}, json.RawMessage(`{"node_uuid":"`+node.UUID+`"}`))
+		result, callErr = tool.Call(ctx, connectionToolEnv{a.apiReaderFor(ask, store.AuditByAssistant)}, json.RawMessage(`{"node_uuid":"`+node.UUID+`"}`))
 		close(finished)
 	}()
 	select {
@@ -291,7 +291,7 @@ func TestAIConnectionToolReadsExistingPartialReportAsAdministrator(t *testing.T)
 	a := &apiHandlers{mux: router.(*chi.Mux)}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+token)
-	result, err := connectionToolResult(t, a.apiReaderFor(ask), `{"node_uuid":"`+node.UUID+`"}`)
+	result, err := connectionToolResult(t, a.apiReaderFor(ask, store.AuditByAssistant), `{"node_uuid":"`+node.UUID+`"}`)
 	if err != nil {
 		t.Fatal(err)
 	}

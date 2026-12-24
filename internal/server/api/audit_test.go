@@ -6,21 +6,29 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auditlog"
 	"gpuworks.ai/gpuworks/internal/server/auditlog/auditlogtest"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
-// Each priority class route leaves one event that says who asked, by which
-// kind of credential, for which action and in which request. A refused request
-// leaves none.
-func TestPriorityClassRoutesRecordWhoAsked(t *testing.T) {
+// auditedStore is a store whose audit events are in the returned Memory.
+func auditedStore(t *testing.T) (*store.Store, *auditlogtest.Memory) {
+	t.Helper()
 	memory := &auditlogtest.Memory{}
 	st, err := store.OpenWith(memdb.DSN(t, ""), bus.New(), store.OpenOptions{Audit: true, AuditStorage: memory})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	return st, memory
+}
+
+// Each priority class route leaves one event that says who asked, by which
+// kind of credential, for which action and in which request. A refused request
+// leaves none.
+func TestPriorityClassRoutesRecordWhoAsked(t *testing.T) {
+	st, memory := auditedStore(t)
 	rig := newTokenRigOn(t, st)
 	claims, err := rig.signer.Verify(rig.session)
 	if err != nil {
@@ -63,8 +71,13 @@ func TestPriorityClassRoutesRecordWhoAsked(t *testing.T) {
 		}
 		requests[got.RequestID] = true
 		got.At, got.RequestID = 0, ""
+		ref := auth.SessionRef(claims.SessionID)
+		if c.kind == store.AuditActorPlatformToken {
+			ref = tokenPrefix(t, st)
+		}
 		if want := (auditlog.Event{TenantID: 1, ActorKind: c.kind, ActorUserID: claims.UserID, ActorName: "admin", Action: "priority_classes.manage",
-			ObjectKind: "priority_class", ObjectID: c.object, ObjectName: c.object, Result: auditlog.ResultOK}); got != want {
+			ObjectKind: "priority_class", ObjectID: c.object, ObjectName: c.object, Result: auditlog.ResultOK,
+			ClientAddr: "192.0.2.1", CredentialRef: ref}); got != want {
 			t.Errorf("%s %s left %+v, want %+v", c.method, c.path, got, want)
 		}
 	}

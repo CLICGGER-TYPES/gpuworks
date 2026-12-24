@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // fakeExtension mounts the routes it is given; each answers who called it.
@@ -283,7 +284,7 @@ func TestAssistantReadsOnlyMarkedExtensionRoutes(t *testing.T) {
 	})
 	a := &apiHandlers{d: deps, mux: rigMux(t, rig)}
 	ask := httptestRequest(http.MethodPost, "/api/v1/ai/ask", rig.session)
-	reader := a.apiReaderFor(ask)
+	reader := a.apiReaderFor(ask, store.AuditByAssistant)
 	if status, body, err := reader.Get(ask.Context(), "/api/v1/x/fake/public", nil); err != nil || status != 200 || !strings.Contains(string(body), `"user":"admin"`) {
 		t.Fatalf("readable route: %d %s %v", status, body, err)
 	}
