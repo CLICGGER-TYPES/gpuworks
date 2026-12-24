@@ -149,9 +149,8 @@ func (r *ReplicaChange) Apply(ctx context.Context, want ReplicasWanted, limit *m
 
 // shrinks reports whether want asks a single-node deployment for fewer
 // replicas than it wants now. A multi-node deployment's replicas are written
-// as a list of units without comparing the stored count, so whether a
-// request lowers them is not decided at the write: it never counts as a
-// shrink here.
+// as a list of units, which may also move them, so a request never counts as
+// a shrink here.
 func (want ReplicasWanted) shrinks(dep *store.Deployment) bool {
 	return dep.NNodes <= 1 && want.Replicas != nil && len(want.Units) == 0 && len(want.PlaceOn) == 0 &&
 		*want.Replicas >= 1 && *want.Replicas < max(dep.Replicas, 1)
@@ -182,6 +181,9 @@ func (r *ReplicaChange) writeUnits(units []planning.PDUnit, actor string) (*stor
 		return nil, err
 	}
 	if err := r.c.d.Scaling.ApplyReplicaUnits(r.dep, units); err != nil {
+		if errors.Is(err, store.ErrStateChanged) {
+			return nil, replicasChangedMeanwhile()
+		}
 		return nil, scalingRefused(err)
 	}
 	updated, err := r.c.d.Read.Deployment(r.dep.ID)

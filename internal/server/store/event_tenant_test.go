@@ -123,8 +123,8 @@ func TestEventsNameTheTenantOfADeploymentsRows(t *testing.T) {
 		{"health check", func() error { return st.SetDeploymentHealthCheck(id, true, 30) }, []string{"deployment/health_check"}},
 		{"tokenize", func() error { return st.SetDeploymentTokenize(id, false) }, []string{"deployment/tokenize"}},
 		{"placement", func() error { return st.SetDeploymentPlacement(id, placement(), `{"p":1}`, "[]", 0) }, []string{"deployment/placement"}},
-		{"scheduled placement", func() error { return st.ScheduleDeploymentPlacement(ctx, id, `{"p":2}`, "[]", 0) }, []string{"deployment/placement"}},
-		{"units auto", func() error { return st.SetDeploymentUnitsAuto(id, true, "") }, []string{"deployment/placement"}},
+		{"scheduled placement", func() error { return st.ScheduleDeploymentPlacement(ctx, id, placement(), `{"p":2}`, "[]", 0) }, []string{"deployment/placement"}},
+		{"units auto", func() error { return st.SetDeploymentUnitsAuto(id, true, "", "") }, []string{"deployment/placement"}},
 		{"desired state", func() error {
 			in, err := st.InstanceByUUID("a")
 			if err != nil {
@@ -145,8 +145,12 @@ func TestEventsNameTheTenantOfADeploymentsRows(t *testing.T) {
 		}, []string{"deployment/" + DeploymentChangeRequirements}},
 		{"replicas", func() error { return st.ScaleDeploymentReplicas(id, 2, 3, nil) }, []string{"deployment/replicas"}},
 		{"scheduled replicas", func() error { return st.ScheduleDeploymentReplicas(ctx, id, 3, 2) }, []string{"deployment/replicas"}},
-		{"replica units", func() error { return st.SetDeploymentReplicaUnits(id, ReplicaUnitsPatch{Replicas: 2}) }, []string{"deployment/replicas"}},
-		{"scheduled replica units", func() error { return st.ScheduleDeploymentReplicaUnits(ctx, id, ReplicaUnitsPatch{Replicas: 2}) }, []string{"deployment/replicas"}},
+		{"replica units", func() error {
+			return st.SetDeploymentReplicaUnits(id, ReplicaUnitsPatch{From: placement(), Replicas: 2})
+		}, []string{"deployment/replicas"}},
+		{"scheduled replica units", func() error {
+			return st.ScheduleDeploymentReplicaUnits(ctx, id, ReplicaUnitsPatch{From: placement(), Replicas: 2})
+		}, []string{"deployment/replicas"}},
 		{"schedule created", func() error { return st.CreateLifecycleSchedule(&order) }, []string{"deployment/schedule"}},
 		{"schedule changed", func() error { return st.UpdateLifecycleSchedule(2, &order) }, []string{"deployment/schedule"}},
 		{"schedule deleted", func() error { return st.DeleteLifecycleSchedule(2, id, order.ID) }, []string{"deployment/schedule"}},

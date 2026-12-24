@@ -104,7 +104,7 @@ func TestSetDeploymentReplicaUnitsWritesTheListAndCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetDeploymentReplicaUnits(dep.ID, ReplicaUnitsPatch{Placement: `{"tp":4,"units":[{"node_uuid":"n1"}]}`, NodeIDs: "[1,2,3,4]", NodeID: 1, Replicas: 2}); err != nil {
+	if err := st.SetDeploymentReplicaUnits(dep.ID, ReplicaUnitsPatch{From: dep.Placement, Placement: `{"tp":4,"units":[{"node_uuid":"n1"}]}`, NodeIDs: "[1,2,3,4]", NodeID: 1, Replicas: 2}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := st.GetDeployment(dep.ID)
@@ -116,7 +116,7 @@ func TestSetDeploymentReplicaUnitsWritesTheListAndCount(t *testing.T) {
 	}
 	// The first replica is now led from node 3: the address stored for node 1
 	// is no rendezvous for it.
-	if err := st.SetDeploymentReplicaUnits(dep.ID, ReplicaUnitsPatch{Placement: `{"tp":4,"units":[{"node_uuid":"n3"}]}`, NodeIDs: "[3,4]", NodeID: 3, Replicas: 1}); err != nil {
+	if err := st.SetDeploymentReplicaUnits(dep.ID, ReplicaUnitsPatch{From: got.Placement, Placement: `{"tp":4,"units":[{"node_uuid":"n3"}]}`, NodeIDs: "[3,4]", NodeID: 3, Replicas: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.GetDeployment(dep.ID); got.NodeID != 3 || got.MasterAddr != "" {

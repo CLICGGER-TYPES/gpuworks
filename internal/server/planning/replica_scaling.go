@@ -101,13 +101,13 @@ func pdUnitsAdded(current, next *PDPlacement) bool {
 }
 
 // writePlacement writes a PD deployment's placement, fenced as
-// writeReplicaUnits is. An operator's write happens only while the stored
-// placement is still from, the one its request was judged against
-// (store.ErrStateChanged otherwise, ADR 0131 decision 3); the scheduling
-// controller's is fenced by its scheduling generation.
+// writeReplicaUnits is. Either write happens only while the stored placement
+// is still from, the one it was judged against (store.ErrStateChanged
+// otherwise, ADR 0131 decision 3); the scheduling controller's is fenced by
+// its scheduling generation as well.
 func (s Scaling) writePlacement(id uint, from, placement, nodeIDs string, nodeID uint) error {
 	if s.Scheduling {
-		return s.Store.ScheduleDeploymentPlacement(context.Background(), id, placement, nodeIDs, nodeID)
+		return s.Store.ScheduleDeploymentPlacement(context.Background(), id, from, placement, nodeIDs, nodeID)
 	}
 	return s.Store.SetDeploymentPlacement(id, from, placement, nodeIDs, nodeID)
 }
@@ -192,6 +192,11 @@ func PDPlacementNone(mode pdmode.Mode, vendor string, counts UnitSuggestCounts) 
 // placement for a new replica, a role below its minimum. The count of a
 // non-PD deployment is clamped to ReplicaBounds; a PD role's is refused
 // outside them.
+//
+// A deployment another write changed between the read here and the write is
+// store.ErrStateChanged, with nothing written. It is not tried again here:
+// the caller judges the order again first, since a count that was a shrink
+// may have become a growth (ADR 0131 decision 4).
 func (s Scaling) ScaleScheduled(deploymentID uint, role string, replicas int) error {
 	dep, err := s.Store.GetDeployment(deploymentID)
 	if err != nil {

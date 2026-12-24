@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"errors"
 	"slices"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
@@ -33,7 +34,8 @@ func UnitsPlacementMode(dep *store.Deployment) string {
 // placement and the operator's own. Nothing restarts: the units keep their
 // nodes, and the mode decides what happens when one next starts. Switching
 // to automatic drops the PD units' pinned cards, which the platform then
-// picks. It answers the deployment as stored.
+// picks; a placement changed since it was read is KindConflict and nothing is
+// written. It answers the deployment as stored.
 func (s *Settings) SetPlacementMode(req dto.PlacementModeRequest) (*store.Deployment, error) {
 	if req.Mode != placementModeAuto && req.Mode != placementModeManual {
 		return nil, invalid(productError(messages.ErrorFieldInvalid, "mode is auto or manual", map[string]any{"field": "mode"}))
@@ -50,7 +52,10 @@ func (s *Settings) SetPlacementMode(req dto.PlacementModeRequest) (*store.Deploy
 		}
 		placement = encoded
 	}
-	if err := s.c.store.SetDeploymentUnitsAuto(s.dep.ID, auto, placement); err != nil {
+	if err := s.c.store.SetDeploymentUnitsAuto(s.dep.ID, auto, s.dep.Placement, placement); err != nil {
+		if errors.Is(err, store.ErrStateChanged) {
+			return nil, replicasChangedMeanwhile()
+		}
 		return nil, internal(err)
 	}
 	updated, err := s.c.read.Deployment(s.dep.ID)

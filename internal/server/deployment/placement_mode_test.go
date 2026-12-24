@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -84,5 +85,28 @@ func TestSetPlacementMode(t *testing.T) {
 				t.Fatalf("placement = %s, want %s", f.dep.Placement, tc.want)
 			}
 		})
+	}
+}
+
+// Handing a PD deployment to the platform rewrites its placement, so a
+// placement changed since it was read is a conflict that keeps the change.
+// A switch that keeps the placement has nothing to overwrite and is served.
+func TestSetPlacementModeKeepsAConcurrentChange(t *testing.T) {
+	const others = `{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"units":[{"node_uuid":"n9"}]},"decode":{"units":[{"node_uuid":"n2"}]}}}}`
+	change := func(auto bool) (*settingsFake, *Settings) {
+		f := newSettingsFake()
+		f.dep.Placement, f.dep.UnitsAuto = placementModePinned, auto
+		f.beforeUnitsAuto = func() { f.dep.Placement = others }
+		return f, f.settings(t)
+	}
+	f, settings := change(false)
+	_, err := settings.SetPlacementMode(dto.PlacementModeRequest{Mode: "auto"})
+	restartRefusal{kind: KindConflict, code: messages.ErrorReplicasChanged, text: "the replicas changed since the request was read; read them again"}.check(t, err)
+	if f.dep.UnitsAuto || f.dep.Placement != others {
+		t.Fatalf("stored auto %v placement %s, want the other write kept", f.dep.UnitsAuto, f.dep.Placement)
+	}
+	f, settings = change(true)
+	if _, err := settings.SetPlacementMode(dto.PlacementModeRequest{Mode: "manual"}); err != nil || f.dep.UnitsAuto || f.dep.Placement != others {
+		t.Fatalf("to manual: err %v auto %v placement %s, want it switched and the placement kept", err, f.dep.UnitsAuto, f.dep.Placement)
 	}
 }

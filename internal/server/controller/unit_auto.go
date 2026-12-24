@@ -31,8 +31,9 @@ const autoRepickRetry = time.Minute
 
 // autoPlaceUnit re-picks the nodes of a unit about to start, for a deployment
 // the platform places, when the nodes it names cannot take it. It reports
-// whether it rewrote the deployment's units; the pass then ends and the next
-// one launches on the new nodes.
+// whether the units were rewritten, by it or by another write meanwhile
+// (placementMoved); the pass then ends and the next one launches on the new
+// nodes.
 func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployment, model *store.Model, slot planning.UnitSlot, rec *replicaRecovery) (bool, error) {
 	dep := deployment.dep
 	if !dep.UnitsAuto || slot.Unit.Pool() {
@@ -100,6 +101,9 @@ func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployme
 	}
 	current[role][index] = moved
 	if err := c.writeUnits(ctx, dep, deployment, current); err != nil {
+		if c.placementMoved(dep, err) {
+			return true, nil
+		}
 		if staleTerm(err) {
 			return false, err
 		}

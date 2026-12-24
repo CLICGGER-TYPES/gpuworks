@@ -102,6 +102,9 @@ func TestReplicaUnitsNotWritten(t *testing.T) {
 			try(t, func(f *replicaFake) { f.applyErr = tc.err }, tc.is, "read", pick, "counts 3 to 4", "list 4")
 		})
 	}
+	t.Run("changed meanwhile", func(t *testing.T) {
+		try(t, func(f *replicaFake) { f.applyErr = fmt.Errorf("write units: %w", store.ErrStateChanged) }, restartRefusal{kind: KindConflict, code: messages.ErrorReplicasChanged, text: "the replicas changed since the request was read; read them again"}, "read", pick, "counts 3 to 4", "list 4")
+	})
 	// Outside a kind of its own a missing row is the server's failure.
 	t.Run("a missing node", func(t *testing.T) {
 		try(t, func(f *replicaFake) { f.autoErr = store.ErrNotFound }, restartRefusal{kind: KindInternal, is: store.ErrNotFound}, "read", pick)
