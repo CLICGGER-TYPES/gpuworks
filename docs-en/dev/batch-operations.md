@@ -46,8 +46,9 @@ Two existing implementations can be read side by side. Both predate these rules 
 ## Permissions and Audit
 
 - A batch endpoint requires the same permission as its single-item endpoint (an administrator for a single delete, so an administrator for the batch) through the same middleware, never a looser one.
-- Synchronous batch: each request writes one record to the server log with the actor, the scope (`ids`, or the filter and `expected_total`), and each item's `id`, `status` and `code`. The access log keeps only the request body and the overall status, not the per-item results, which is why this line is needed. A synchronous batch adds no persistence for audit.
-- Asynchronous batch: the batch and its items are the audit record, including who started it, when, who stopped it, and each item's phase, reason and times. They are stored and kept up to a retention limit (`agentupgrade/retention.go`).
+- Synchronous batch: each request writes one record to the server log with the actor, the scope (`ids`, or the filter and `expected_total`), and each item's `id`, `status` and `code`. The access log keeps only the request body and the overall status, not the per-item results, which is why this line is needed.
+- A synchronous batch appends its audit events item by item ([ADR 0104](../adr/0104-audit-events.md) decision 3): one `ok` for each item changed, one `refused` with the code and the object for each item that failed, and none for `not_found`. They are appended together in the batch's own transaction once every item's result is known, never in a transaction per item. Only a build that keeps audit events writes them. The batch routes that do not record yet are in `auditRoutesPending` (`internal/server/api/audit_routes_pending_test.go`).
+- Asynchronous batch: the batch and its items record how it ran, including who started it, when, who stopped it, and each item's phase, reason and times. They are stored and kept up to a retention limit (`agentupgrade/retention.go`).
 
 ## Scale
 
@@ -102,7 +103,7 @@ Batch start, stop, restart and delete on the deployment list do not use the serv
 
 <!-- translation-source-sha256: 07e4606744827c7c46d3621025cd6477a2a3b491cf980929eb5b84831ab1abdf ## Idempotency and Concurrency -->
 
-<!-- translation-source-sha256: 776985423c156c2273348aa353af8e672b741fb2addd38a6b961faaed69ea5fe ## Permissions and Audit -->
+<!-- translation-source-sha256: 71cd1544a468c3513c763a5117d7fd05c411cecf553542f1dda4be40cbcc18f9 ## Permissions and Audit -->
 
 <!-- translation-source-sha256: b8e5029594630522f49705984420472e0895f336ebdb9425812ebc2f8d384a06 ## Scale -->
 

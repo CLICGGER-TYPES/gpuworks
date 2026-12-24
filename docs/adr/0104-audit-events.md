@@ -1,6 +1,6 @@
 # ADR 0104: 审计事件在核心写入的同一事务里追加并连成哈希链：谁、在哪个租户、对什么、做了什么、结果
 
-日期：2026-12-02 · 状态：已接受（产品负责人 2026-12-23），未实施；2026-12-20 修订（改为由编译模块按需启用的 T1 核心审计底座，见文末修订章节），2026-12-22 按评审订正并写入产品负责人同日的决定（直接改在各条原文里），2026-12-23 修订（同样改在原文里）：审计存储可更换（决策 11）、编译模块可指明事件的租户（决策 5）、补记登录拒绝（决策 4）、审计迁移可能缺在中间（修订第 2 条）、`catalog-template` 归类（修订第 5 条）（依赖 [ADR 0094](0094-tenant-as-ownership-scope.md) 的租户句柄与租户数据规则、[ADR 0101](0101-action-authorization.md) 的动作名；补充 [ADR 0071](0071-installable-extensions.md) 决策 10、11、12 里「审计」的落处，落实 ADR 0071 决策 19 的哈希链，并修订其中保留期的分工（决策 6、9）；决策 5 修订 ADR 0094 决策 9.4 里编译模块写审计事件的范围；与 [ADR 0103](0103-metering-facts.md) 的计量事实分工；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）
+日期：2026-12-02 · 状态：已接受（产品负责人 2026-12-23），部分实施（步骤 1；步骤 2 的请求值、记号与设置；步骤 3 的覆盖检查与五条路由）；2026-12-20 修订（改为由编译模块按需启用的 T1 核心审计底座，见文末修订章节），2026-12-22 按评审订正并写入产品负责人同日的决定（直接改在各条原文里），2026-12-23 修订（同样改在原文里）：审计存储可更换（决策 11）、编译模块可指明事件的租户（决策 5）、补记登录拒绝（决策 4）、审计迁移可能缺在中间（修订第 2 条）、`catalog-template` 归类（修订第 5 条）（依赖 [ADR 0094](0094-tenant-as-ownership-scope.md) 的租户句柄与租户数据规则、[ADR 0101](0101-action-authorization.md) 的动作名；补充 [ADR 0071](0071-installable-extensions.md) 决策 10、11、12 里「审计」的落处，落实 ADR 0071 决策 19 的哈希链，并修订其中保留期的分工（决策 6、9）；决策 5 修订 ADR 0094 决策 9.4 里编译模块写审计事件的范围；与 [ADR 0103](0103-metering-facts.md) 的计量事实分工；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）
 
 ## 背景
 
@@ -184,7 +184,14 @@ ADR 0071 已经承诺了审计：限制覆盖「持久化、审计」（决策 1
 
 ## 实施状态
 
-未实施。本 ADR 不新增表种类，所以不等 ADR 0084 的第 1、2 步；它依赖 ADR 0094 第 1 步的租户句柄（已实施），以及 ADR 0101 为每条核心路由定下的动作。顺序：
+部分实施（2026-12-24）。已有：步骤 1 的存储接口、表、链与校验；步骤 2 的 `store.Audit`、请求记号与设置的写入；步骤 3 的覆盖检查。写事件的只有请求优先级类的四条路由与 `PUT /api/v1/settings/{key}`，其余写入路由逐条列在 `auditRoutesPending` 与 `memberRoutesPending` 里，由预算 `audit_routes_pending` 守护，不收新路由。
+
+覆盖检查落地时与下文步骤 3 的写法有两处不同：
+
+- 豁免只有一份清单 `auditExemptRoutes`（`internal/server/api/audit_exempt.go`），每条带类别与理由，下文的 `auditNoEffect` 与 `auditRetiredRoutes` 都并在里面；请求记号也读它，豁免的路由不计入 `gpuworks_audit_unreported_total`。成员之间的路由在 `memberProtocolRoutes`，由不带构建标签、只读源码的 `TestMemberRouteSourcesAreClassified` 核对。
+- 除条数预算外，`scripts/auditroutes` 与基线逐名比较：新路由不能进待办清单，新豁免要在 `scripts/arch-constraints.md` 留记录。
+
+本 ADR 不新增表种类，所以不等 ADR 0084 的第 1、2 步；它依赖 ADR 0094 第 1 步的租户句柄（已实施），以及 ADR 0101 为每条核心路由定下的动作。顺序：
 
 1. 存储接口、能力声明、主库实现与测试实现，以及两者共用的契约测试（决策 11）；表与迁移：`audit_events` 与九个索引（其中两个是只含拒绝与失败的部分索引），含来源与凭证的三列、保留天数新旧值的两列和哈希链的四列，同一事务写核心标记 `audit`（版本 1）并加进 `compat.CoreMarkers`；链：规范编码第 1 版（黄金文件钉住一行固定数据的编码字节与哈希）、唯一的带链插入函数、store 里的校验函数；契约测试证明改动、删除与调换中间的一行都在那一行被发现（`AUDIT_CHAIN_BROKEN` 的 `id` 正确），回滚的事务不在链上留下任何东西，拒绝记录的批量写入接在同一条链上；迁移测试覆盖结果 schema、重复打开幂等、中途注入失败时步骤与标记一起回滚，另测不认识标记的构建拒绝启动；实体加进 ADR 0094 决策 9 的清单与 `store_entities_without_ownership` 的代码清单；每种列表查询与修剪的 `EXPLAIN QUERY PLAN` 测试。
 2. `store.Audit`、`recordAudit` 与请求内的记号；api 从 `identity`、路由动作、请求 id、客户端地址与凭证引用构造它的辅助函数；地址取自 `auth.ProxyTrust.ClientAddr` 与 `auth.PeerAddr`，凭证引用取自 `identity.credentialRef`，与访问日志相同（终端会话的 `ClientIP` 仍记 socket 对端，hub 的 `agentRemote` 不变）；测试：经 `TrustedProxies` 里列出的代理的请求记下转发来的客户端地址并在 `peer_addr` 记代理，经没有列出的代理的请求记 socket 对端、忽略它送来的转发头，直连的请求 `peer_addr` 为空，租户范围的读取不带 `peer_addr`；一次写入的 `credential_ref` 等于它的会话的登录事件的，平台令牌与 API key 的引用是各自的前缀，事件的 `client_addr`、`peer_addr` 与 `credential_ref` 等于同一请求的访问日志行的 `client_addr`、`peer_addr` 与 `credential`，任何一列都不出现令牌或令牌哈希；审计中间件的写入器经 `productErrorNoter` 拿到产品码，访问日志照样在请求行上记下它；请求 id 跨重启唯一（两次启动的 id 不重复）；`on_behalf_of` 的取值，其中助手与 MCP 各经 `change_api` 发出一个写入，各记一条 `ok`，`on_behalf_of` 分别为 `assistant` 与 `mcp`，`client_addr`、`peer_addr` 与外层请求相同，客户端自带的请求头改不了它。
