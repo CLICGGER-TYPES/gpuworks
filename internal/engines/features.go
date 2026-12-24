@@ -102,6 +102,12 @@ func serverArguments(engine string, argv []string) ([]string, bool) {
 // feature values remain unknown. valueFlags comes from the caller's parameter
 // dictionary so a flag-looking model name or other value cannot become an option here.
 func CommandFeatures(engine string, argv []string, valueFlags ...string) ([]Feature, bool) {
+	if engine == Callable {
+		// Callable adapters do not speak the vLLM/SGLang CLI dialect; any
+		// platform-managed features (multi-node, sleep, PD, PP, DP) are
+		// already captured from launch Params rather than inferred from argv.
+		return nil, len(argv) > 0
+	}
 	args, known := serverArguments(engine, argv)
 	if !known {
 		return nil, false

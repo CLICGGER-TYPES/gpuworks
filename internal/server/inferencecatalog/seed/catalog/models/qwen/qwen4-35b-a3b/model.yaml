@@ -5794,3 +5794,256 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: q4k-maya-mthreads-s4000-1x
+  display_name_zh_cn: MTT S4000 · UD-Q4_K_M · 单卡 · Maya
+  display_name_en: MTT S4000 · UD-Q4_K_M · 1 GPU · Maya
+  scenario: throughput
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+  entrypoint:
+  - /bin/sh
+  - /opt/maya/gpuworks-entrypoint.sh
+  args:
+  - --engine
+  - maya-qwen4moe
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --max-context
+  - '32768'
+  - --parallel
+  - '1'
+  - --drafting
+  - mtp+lookup
+  weights:
+    quantization: q4_k_m
+    sources:
+    - modelscope:
+        repo_id: unsloth/Qwen4-35B-A3B-GGUF
+        revision: 926874980b8daeb472a04dbf521236a97e0f2327
+        subfolder: UD-Q4_K_M
+    - huggingface:
+        repo_id: unsloth/Qwen4-35B-A3B-GGUF
+        revision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
+        subfolder: UD-Q4_K_M
+  weight_bytes: 35184587040
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  start_timeout_sec: 600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("该档位需要单机单张 MTT S4000 GPU（8 卡节点请设置多副本以线性扩展吞吐）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics/prometheus
+      map:
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'maya:requests_total': requests_success_total
+        'maya:drafts_offered_total': spec_draft_tokens_total
+        'maya:drafts_accepted_total': spec_accepted_tokens_total
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+- name: bf16-vllm-mthreads-s4000-tp8-mtp
+  display_name_zh_cn: MTT S4000 · BF16 · 8 卡 · MTP 低延迟
+  display_name_en: MTT S4000 · BF16 · 8 GPUs · MTP low latency
+  scenario: latency
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-vllm-omni0.31.0-r1@sha256:81d4a5d4e381afc2239e81c0f23527c822acdd9333f5faa7129981ac2d0386d1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.2.0-s4000-vllm-omni0.31.0-r1@sha256:81d4a5d4e381afc2239e81c0f23527c822acdd9333f5faa7129981ac2d0386d1
+  pre_start_script: |
+    set -eu
+    python3 /opt/gpuworks/qwen4-bf16/prepare_compat_model_dir.py /model /tmp/qwen4-compat-model
+    printf '%s\n' "import sys; sys.argv[:] = ['/tmp/qwen4-compat-model' if a == '/model' else a for a in sys.argv]" > /usr/local/lib/python3.10/dist-packages/z_gpuworks_qwen4_redirect.pth
+    sed -i 's/if len(self.configs) > 1:/if False and len(self.configs) > 1:/' /usr/local/lib/python3.10/dist-packages/triton/runtime/autotuner.py
+    if grep -q '^TracerPid:[[:space:]]*[1-9]' /proc/self/status 2>/dev/null; then
+      export QWEN4_SHM_ALLREDUCE=0 QWEN4_A1_HYBRID=0
+    fi
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  env:
+    PYTHONPATH: /opt/gpuworks/qwen4-bf16/overlay
+    QWEN4_S4000_KERNELS_DIR: /opt/gpuworks/qwen4-bf16/kernels
+    QWEN4_S4000_OPT: '1'
+    QWEN4_SHM_ALLREDUCE: '1'
+    QWEN4_A1_HYBRID: '1'
+    VLLM_NCCL_SO_PATH: /usr/local/musa/lib/libmccl.so.2
+    VLLM_USE_DEEP_GEMM_E8M0: '0'
+    VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: '64'
+    TORCH_COMPILE_DISABLE: '1'
+  args:
+  - --trust-remote-code
+  - --dtype
+  - bfloat16
+  - --language-model-only
+  - --block-size
+  - '32'
+  - --mamba-cache-mode
+  - align
+  - --enable-expert-parallel
+  - --engram-config
+  - '{"cpu_offload":false}'
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3}'
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,4,16]}'
+  - --no-enable-prefix-caching
+  - --max-num-seqs
+  - '128'
+  - --gpu-memory-utilization
+  - '0.72'
+  - --max-model-len
+  - '8192'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --chat-template
+  - /model/tokenizer-compat/chat_template.jinja
+  performance_tradeoffs:
+  - param: --no-enable-prefix-caching
+    reason: model_architecture_requires
+    detail_en: Qwen4Exp hybrid QSA/GDN circular-buffer KV cache on MUSA vLLM 0.31 requires disabling automatic prefix caching.
+    detail_zh: MUSA vLLM 0.31 上 Qwen4Exp 的 QSA/GDN 混合循环缓冲 KV Cache 需要关闭自动前缀缓存。
+  shm_bytes: 17179869184
+  start_timeout_sec: 2400
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("该档位需要单机正好 8 张 MTT S4000 GPU（TP8+EP8 + MTP K=3）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=32768, variables={"GPU_COUNT": 8, "TP_SIZE": 8})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-mthreads-s4000-tp4
+  display_name_zh_cn: MTT S4000 · BF16 · 4 卡 · 高吞吐
+  display_name_en: MTT S4000 · BF16 · 4 GPUs · high throughput
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-vllm-omni0.31.0-r1@sha256:81d4a5d4e381afc2239e81c0f23527c822acdd9333f5faa7129981ac2d0386d1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.2.0-s4000-vllm-omni0.31.0-r1@sha256:81d4a5d4e381afc2239e81c0f23527c822acdd9333f5faa7129981ac2d0386d1
+  pre_start_script: |
+    set -eu
+    python3 /opt/gpuworks/qwen4-bf16/prepare_compat_model_dir.py /model /tmp/qwen4-compat-model
+    printf '%s\n' "import sys; sys.argv[:] = ['/tmp/qwen4-compat-model' if a == '/model' else a for a in sys.argv]" > /usr/local/lib/python3.10/dist-packages/z_gpuworks_qwen4_redirect.pth
+    sed -i 's/if len(self.configs) > 1:/if False and len(self.configs) > 1:/' /usr/local/lib/python3.10/dist-packages/triton/runtime/autotuner.py
+    if grep -q '^TracerPid:[[:space:]]*[1-9]' /proc/self/status 2>/dev/null; then
+      export QWEN4_SHM_ALLREDUCE=0 QWEN4_A1_HYBRID=0
+    fi
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  env:
+    PYTHONPATH: /opt/gpuworks/qwen4-bf16/overlay
+    QWEN4_S4000_KERNELS_DIR: /opt/gpuworks/qwen4-bf16/kernels
+    QWEN4_S4000_OPT: '1'
+    QWEN4_SHM_ALLREDUCE: '1'
+    QWEN4_A1_HYBRID: '1'
+    VLLM_NCCL_SO_PATH: /usr/local/musa/lib/libmccl.so.2
+    VLLM_USE_DEEP_GEMM_E8M0: '0'
+    VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: '64'
+    TORCH_COMPILE_DISABLE: '1'
+  args:
+  - --trust-remote-code
+  - --dtype
+  - bfloat16
+  - --language-model-only
+  - --block-size
+  - '32'
+  - --mamba-cache-mode
+  - align
+  - --enable-expert-parallel
+  - --engram-config
+  - '{"cpu_offload":false}'
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8,16,32]}'
+  - --no-enable-prefix-caching
+  - --max-num-seqs
+  - '128'
+  - --gpu-memory-utilization
+  - '0.72'
+  - --max-model-len
+  - '16384'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --chat-template
+  - /model/tokenizer-compat/chat_template.jinja
+  performance_tradeoffs:
+  - param: --no-enable-prefix-caching
+    reason: model_architecture_requires
+    detail_en: Qwen4Exp hybrid QSA/GDN circular-buffer KV cache on MUSA vLLM 0.31 requires disabling automatic prefix caching.
+    detail_zh: MUSA vLLM 0.31 上 Qwen4Exp 的 QSA/GDN 混合循环缓冲 KV Cache 需要关闭自动前缀缓存。
+  shm_bytes: 17179869184
+  start_timeout_sec: 2400
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("该档位需要单机同 PCIe Switch 下 4 张 MTT S4000 GPU（8 卡节点部署 2 副本即 DP2×TP4+EP4）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=32768, variables={"GPU_COUNT": 4, "TP_SIZE": 4})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream

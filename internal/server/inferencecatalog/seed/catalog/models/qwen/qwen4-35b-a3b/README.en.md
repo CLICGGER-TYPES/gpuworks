@@ -429,3 +429,11 @@ Measured on 2026-12-21 through GPUWorks on 4 × Tesla V100-SXM2-32GB (full NVLin
 | 4 | 302–831 | 1,771 | 16,636 / 15,854 | 99/100 | `nvfp4-onecat-v100-dflash2`; 1M context, INT8 KV pool of about 2.99M tokens |
 | 4 | 305–645 | 1,722 | 17,138 / 17,700 | 96/100 | `fp8-onecat-v100-dflash2`; FP8 decoded in software on Volta |
 | 2 | 245–416 | 1,341 | 6,596 / 6,280 | 99/100 | `nvfp4-onecat-v100`; native MTP-4, no draft repository |
+
+## Moore Threads MTT S4000 (`mp_22`, 48 GB)
+
+Measured on 2026-12-23 on 8 × MTT S4000 48 GiB (4+4 PCIe switch topology, host driver `5.2.0-server`, MUSA 5.2.0) across two real-weight stacks with three built-in profiles:
+
+- **`q4k-maya-mthreads-s4000-1x`** (`musa5.2.0-s4000-maya1.2.35-r2`, 1 GPU): serves `unsloth/Qwen4-35B-A3B-GGUF` `UD-Q4_K_M` (35.2 GB, all 10,240 experts resident in 22.7 GiB VRAM on one card) using `mp_22` hardware `DOT8`, mixed-quant `uint4` FP16 dequant + Split-K `mublasGemmEx` Tensor Core, and single-card continuous batching (`B=1..64`). Single card achieves **45.9–50.4 tok/s** with built-in `MTP+lookup` (28.7 tok/s base, Prefill `N=2048` **361.9 tok/s**) and **157.2–162.1 tok/s** at `B=64`; 8 replicas (`DP8`) measure **397.5 tok/s** at `c=8`, **1,031.3 tok/s** at `c=256`, and **1,255.1–1,297.1 tok/s** at `c=512` (99.6% linear scaling).
+- **`bf16-vllm-mthreads-s4000-tp8-mtp`** (`musa5.2.0-s4000-vllm-omni0.31.0-r1`, 8 GPUs low latency): serves official `Qwen/Qwen4-35B-A3B` BF16 weights (113.68 GB) with native `TORCH_LIBRARY` `mp_22` fused operators (`uint4` BF16 MoE, fused HC, 1-kernel `GemmaRMSNorm`, fused `shared_expert`) and a zero-MCCL three-tier collective stack (`SHM-v3` + `A1` two-island hybrid P2P/SHM). `TP8+EP8 + MTP K=3` measures **55.3 tok/s** single-stream on code (**59.0 tok/s** with `QSA-2K`) and **48.1–52.3 tok/s** on math (3.06× over stock baseline).
+- **`bf16-vllm-mthreads-s4000-tp4`** (`musa5.2.0-s4000-vllm-omni0.31.0-r1`, 4 GPUs high throughput): runs `TP4+EP4` on four same-switch GPUs with pure 4-GPU one-shot push P2P AllReduce (`34.1 µs`). Deploying 2 replicas (`DP2 × TP4+EP4`) on an 8-GPU host measures **440.3 tok/s** e2e (`506 tok/s` pure decode) at `c=64`, **606 tok/s** peak pure decode (TTFT `3.47 s`) at `c=128`, and **474.6 tok/s** e2e at `c=256` (`ISL=128 / OSL=128`).

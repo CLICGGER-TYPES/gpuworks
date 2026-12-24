@@ -449,4 +449,11 @@ RTX 4090 48G, 2 × RTX 3090 24G and RTX 5090 (32G stock card and 96G modded card
 | RTX 5090 32G × 1 (1 conversation, 128K) | about 19–26 tok/s | 2K / 8K / 32K / 127K: 1,161 / 2,760 / 3,648 / 4,172 tok/s |
 | RTX 5090 96G × 1 (CPU quota 24) | 142–151 tok/s | 2K / 32K / 125K / 241K: 1,510 / 3,907 / 4,646 / 4,506 tok/s |
 
+## Moore Threads MTT S4000 (Project Maya, 4 GPUs / 8 GPUs)
+
+Measured on 2026-12-23 on 8 × MTT S4000 48 GiB (4+4 PCIe switch topology, host driver `5.2.0-server`, MUSA 5.2.0) with `musa5.2.0-s4000-maya1.2.35-r2` and the full 282.4 GB real `Maya-XS` weights (including DSpark and the vision tower). The image ships 1-barrier `ar_ag8`, two-island Q8 AllReduce, intra-switch 4-GPU P2P, hoisted `DOT8` byte-sums, and MUSA `attn_w_cache`:
+
+- **`maya-xs-mthreads-s4000-tp4` (4 GPUs, high throughput)**: keeps all 15,744 routed experts 100% resident across 4 cards (31–35 GiB/card), measuring **26.12 tok/s** single-stream with DSpark on (91.4% acceptance); deploying 2 replicas (`DP2`) on an 8-GPU host reaches **50.90 tok/s** e2e (**53.84 tok/s** pure decode) at `c=2` and **59.14 tok/s** aggregate at `parallel=8`.
+- **`maya-xs-mthreads-s4000-tp8` (8 GPUs, low latency)**: measures **16.30 tok/s** base decode, **31.17 tok/s** single-stream with DSpark on (**34.14 tok/s** aggregate at `parallel=4`), and **441.6 / 730.2 tok/s** Prefill at `N=512 / 2048` (+62.4% over the initial port).
+
 Accuracy (thinking off, greedy): GSM8K first 200 97.5–98.5%, HumanEval 164 97.0–98.2% (4090, 3090 pair and 96G 5090). Compared item by item with the official API (unquantized), easy sets show no loss and hard sets lose 3.5–5 points: GPQA Diamond (thinking high, 198 items) 86.9% vs 91.9%, MMLU-Pro (980 items, thinking off) 81.1% vs 85.9%, mostly because the quantized model reasons longer (GPQA mean 7,280 vs 4,029 tokens); give hard questions a larger `max_tokens`. The prefix cache works with images: a picture is reused when the next request continues the same conversation or repeats it, so append-only multi-turn chats do not re-read the picture; changing the text after the picture in the same turn re-reads the picture and the text after it.
