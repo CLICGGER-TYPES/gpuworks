@@ -18,6 +18,7 @@ import (
 // path (model_mount).
 var builtinLocalRisks = []string{
 	"bundled_files",
+	"code_loading_env LD_LIBRARY_PATH", // the vendor libraries of the GLM-5.4 image for PPU
 	"code_loading_env NCCL_NET_PLUGIN",
 	"code_loading_env PYTHONPATH",
 	"code_loading_env VLLM_PLUGINS",
