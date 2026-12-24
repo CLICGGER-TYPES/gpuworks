@@ -2,8 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -36,48 +36,60 @@ func (m mainAuditStorage) Append(ctx context.Context, events []auditlog.Event) e
 	})
 }
 
-// auditLockStep is how long one attempt at the write lock waits before
-// auditWriteTx looks at its context again.
-const auditLockStep = 50 * time.Millisecond
+const (
+	// auditWriteLimit is the longest an audit write takes in all, the wait for
+	// the store's one writer connection included.
+	auditWriteLimit = time.Minute
+	// auditLockStep is how long one attempt at the write lock waits before
+	// takeWriteLock looks at the caller's context again.
+	auditLockStep = 50 * time.Millisecond
+)
 
 // auditWriteTx runs fn in a transaction that has the write lock before fn
 // reads. SQLite lets a transaction that has already read wait for no lock: when
 // another process holds it, or has committed since the read, the write fails
 // at once instead of waiting out busy_timeout.
 //
-// It ends with ctx, and after writerBusyTimeout like every write. SQLite does
-// not see ctx end while it waits for another process, so the wait is made of
-// short ones, on a connection held until its own timeout is back. The
-// statements do not carry ctx: database/sql closes the connection of a
+// It ends with ctx, whatever it waits for. The transaction itself does not
+// carry ctx once it has begun: database/sql closes the connection of a
 // transaction whose context ends, and the one it opens instead lacks the
 // settings OpenWith gave the writer.
 func (s *Store) auditWriteTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	return watchedConnection(s.db.WithContext(ctx), func(conn *gorm.DB) error {
-		conn = conn.WithContext(context.WithoutCancel(ctx))
-		if err := conn.Exec(busyTimeout(auditLockStep)).Error; err != nil {
-			return fmt.Errorf("shorten the wait for the write lock: %w", err)
-		}
-		defer func() {
-			if err := conn.Exec(busyTimeout(writerBusyTimeout)).Error; err != nil {
-				slog.Error("the writer's wait for the write lock was not set back", "error", err)
-			}
-		}()
-		return conn.Transaction(func(tx *gorm.DB) error {
-			if err := takeWriteLock(ctx, tx); err != nil {
-				return fmt.Errorf("take the write lock: %w", err)
-			}
-			if err := fn(tx); err != nil {
-				return err
-			}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	own, end := context.WithTimeout(context.WithoutCancel(ctx), auditWriteLimit)
+	defer end()
+	letGo := context.AfterFunc(ctx, end)
+	defer letGo()
+	err := s.db.WithContext(own).Transaction(func(tx *gorm.DB) error {
+		if !letGo() {
 			return ctx.Err()
-		})
+		}
+		if err := takeWriteLock(ctx, tx); err != nil {
+			return fmt.Errorf("take the write lock: %w", err)
+		}
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return ctx.Err()
 	})
+	if ended := ctx.Err(); ended != nil && errors.Is(err, context.Canceled) {
+		return ended // ctx ended own while the transaction waited to begin
+	}
+	return err
 }
 
 // takeWriteLock makes tx the writer, or fails when ctx ends or
-// writerBusyTimeout is over before the lock is free.
-func takeWriteLock(ctx context.Context, tx *gorm.DB) error {
-	for began := time.Now(); ; {
+// writerBusyTimeout is over before the lock is free. SQLite does not see ctx
+// end while it waits for another process, so the wait is made of short ones.
+// The connection has its own timeout back before the transaction ends.
+func takeWriteLock(ctx context.Context, tx *gorm.DB) (err error) {
+	if err := tx.Exec(busyTimeout(auditLockStep)).Error; err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, tx.Exec(busyTimeout(writerBusyTimeout)).Error) }()
+	for began := elapsedClock(); ; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
