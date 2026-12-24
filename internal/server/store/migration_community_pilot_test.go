@@ -71,15 +71,12 @@ func TestCommunityPilotUpgrade(t *testing.T) {
 							t.Fatalf("marker %d: %q, %v", m.Version, marker.Name, err)
 						}
 					}
-					var left int64
-					if err := db.Model(&SchemaMigration{}).Where("version = ?", 335).Count(&left).Error; err != nil || left != 0 {
-						t.Fatalf("marker 335 left behind: %d, %v", left, err)
-					}
 					m := db.Migrator()
 					if !m.HasColumn("cluster_admissions", "member_id") || !m.HasColumn("cluster_invitations", "replaces_key_fingerprint") ||
 						!m.HasIndex("cluster_admissions", "idx_cluster_admission_member_id") || !m.HasIndex("cluster_invitations", "idx_cluster_invitation_replaces") ||
 						!m.HasTable(&BatchResultSegment{}) || !m.HasColumn(&Image{}, "PDIPC") ||
 						!m.HasTable(&RetiredCacheDisposition{}) || !m.HasColumn(&ModelFile{}, "RemovalNodeID") ||
+						!m.HasColumn(&Deployment{}, "GeneratedTaskArgs") ||
 						!m.HasColumn(&ModelFile{}, "RemovalMount") || !m.HasIndex(&InferenceModel{}, "CloneModelKey") ||
 						!m.HasIndex("deployment_origins", "idx_deployment_origin_release") {
 						t.Fatal("missing upstream schema")
@@ -196,17 +193,17 @@ func TestCommunityRelocationFrom333Rollback(t *testing.T) {
 }
 
 // 335 belongs to another migration. A database that has it is left alone; one
-// whose 335 an earlier build of the marketplace took gives it back, with this
-// build's list or with one that has the owner.
+// whose 335 an earlier build of the marketplace took gives it back, and the
+// owner is applied once.
 func TestCommunityRelocationLeaves335ToItsOwner(t *testing.T) {
 	const owner = "deployment_generated_task_args"
-	list := slices.Clone(migrations)
-	catalog := slices.IndexFunc(list, func(m migration) bool { return m.Name == communityCatalogMarker })
-	if catalog < 1 || list[catalog-1].Version >= 335 {
-		t.Fatalf("community catalog at %d", catalog)
+	counted := slices.Clone(migrations)
+	at335 := slices.IndexFunc(counted, func(m migration) bool { return m.Version == 335 })
+	if at335 < 0 || counted[at335].Name != owner {
+		t.Fatalf("no migration %s at 335", owner)
 	}
-	applied := 0
-	withOwner := slices.Insert(list, catalog, migration{Version: 335, Name: owner, Apply: func(*gorm.DB) error { applied++; return nil }})
+	applied, apply := 0, counted[at335].Apply
+	counted[at335].Apply = func(db *gorm.DB) error { applied++; return apply(db) }
 	marker := func(t *testing.T, db *gorm.DB, version int) SchemaMigration {
 		t.Helper()
 		var row SchemaMigration
@@ -230,8 +227,8 @@ func TestCommunityRelocationLeaves335ToItsOwner(t *testing.T) {
 		if err := db.Create(&SchemaMigration{Version: 335, Name: owner, AppliedAt: at}).Error; err != nil {
 			t.Fatal(err)
 		}
-		for _, steps := range [][]migration{migrations, withOwner} {
-			if err := migrateDB(db, steps); err != nil {
+		for range 2 {
+			if err := migrateDB(db, counted); err != nil {
 				t.Fatal(err)
 			}
 			if row := marker(t, db, 335); row.Name != owner || !row.AppliedAt.Equal(at) {
@@ -249,7 +246,7 @@ func TestCommunityRelocationLeaves335ToItsOwner(t *testing.T) {
 			db := communityPilot(t, 335, version)
 			before := marker(t, db, version)
 			for range 2 {
-				if err := migrateDB(db, withOwner); err != nil {
+				if err := migrateDB(db, counted); err != nil {
 					t.Fatal(err)
 				}
 				if row := marker(t, db, 335); row.Name != owner || applied != 1 {
