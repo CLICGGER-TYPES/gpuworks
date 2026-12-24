@@ -1,0 +1,76 @@
+model_id: qwen/qwen-image-2.1-turbo
+source: upstream
+display_title: Qwen-Image-2.1-Turbo
+parameter_count: 7B DiT
+architecture: QwenImage21Pipeline
+input_modalities: [text, image]
+model_config: {kv_cache: false}
+specs:
+- name: bf16-vllm-omni-ascend-910b-32g-tp4
+  display_name_zh_cn: 910B 32 GiB · 4 卡 TP4 · BF16 · Turbo 8 步
+  display_name_en: 910B 32 GiB · 4 NPUs TP4 · BF16 · Turbo 8 steps
+  scenario: balanced
+  engine: vllm
+  image: quay.io/ascend/vllm-omni:v0.32.0@sha256:4187ff38fd08b8a5370a49b6ce63842d836dae838e8ea18d38cc8d735dc38ec8
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen-Image-2.1-Turbo
+        revision: 4954d69c119759f085aa36bd5e66e27647cdee60
+    - huggingface:
+        repo_id: Qwen/Qwen-Image-2.1-Turbo
+        revision: fc13ba1986fcb905854dc8de2f52eee395f49b5b
+  weight_bytes: 32440133648
+  gpus:
+    vendor: ascend
+    name: '(^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)'
+  start_timeout_sec: 1800
+  shm_bytes: 8589934592
+  args:
+  - --omni
+  - --num-gpus
+  - '4'
+  - --tensor-parallel-size
+  - '4'
+  - --dtype
+  - bfloat16
+  - --enforce-eager
+  - --vae-use-tiling
+  - --trust-remote-code
+  performance_tradeoffs:
+  - param: --enforce-eager
+    reason: hardware_plugin_requires
+    detail_en: The Qwen-Image-2.1 DiT uses eager execution on Ascend. Skip the CUDA-only decode graph capture attempt during warmup.
+    detail_zh: Qwen-Image-2.1 的 DiT 在昇腾上使用即时执行，预热时跳过仅支持 CUDA 的解码图捕获尝试。
+  env:
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("requires four Ascend 910B NPUs on one node")
+          if gpu.min_memory_gib < 32:
+              return reject("requires at least 32 GiB per NPU")
+          return accept(gpu_memory_mib_per_device = 28672)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.image.generate
+      endpoint: /v1/images/generations
+      mode: sync
+      request_encoding: json
+      request_defaults: {true_cfg_scale: 1.0}
+      inputs:
+      - {name: size, kind: select, options: [1024x1024, 1280x704, 704x1280], default: 1024x1024}
+      - {name: seed, kind: number}
+    - type: openai.image.edit
+      endpoint: /v1/images/edits
+      mode: sync
+      request_encoding: multipart
+      request_defaults: {output_format: png, true_cfg_scale: 1.0}
+      inputs:
+      - {name: size, kind: select, options: [1024x1024, 1280x704, 704x1280], default: 1024x1024}
+      - {name: seed, kind: number}
