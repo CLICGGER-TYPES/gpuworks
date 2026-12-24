@@ -335,11 +335,14 @@ The platform's own docker arguments (RDMA) are exempt from these restrictions; t
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | Entrypoint override |
 | `--cpus`, `--cpu-quota`, `--cpu-period`, `-m`/`--memory`, `--memory-swap`, `--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | The CPU and memory limit fields (pinning with `--cpuset-cpus` is not restricted) |
 | An argument that is neither an option nor the value of one, such as a stray word or `--` | `DOCKER_ARG_NOT_AN_OPTION` | Remove it; if it is an option's value, write it after that option with `=` |
+| An option that takes a value, written last in its layer with no value after it, such as `["--hostname"]` | `DOCKER_ARG_VALUE_MISSING` | Write its value, or remove it |
 | `--ipc=host` together with this same layer's own non-zero `shm_bytes` | `SHM_SIZE_WITH_HOST_IPC` | Clear that layer's `shm_bytes`, or remove `--ipc=host` |
 
 What is judged is the arguments the launch runs: a row that begins with an option is split into two arguments at its first space, so the `--network` of `--init --network=host` is refused too; a second half that is certainly an option's value does not count (`--ulimit memlock=-1:-1`), except `--gpus`, `--runtime` and `--device`, which the agent looks up by text. `arg` in the error is the row as written. An existing deployment that stores such an item must drop it on an edit, which is refused otherwise, and so is a clone; one written inside a row, which was not found before, still runs on restart, wake and scaling. An `--ipc=host` inside a row stored together with `shm_bytes` is treated the same way, and the launch states no shared memory size.
 
 Docker does not read an argument that is neither an option nor the value of one as an option, so it is refused (`arg` is the row as written, `argument` the argument itself). Options the platform knows are read as docker reads them: the `x` of `--init x` is refused, the `x` of `--label x` is a value. An option the platform does not know may take a value, so the one word right after it is accepted as its value and a word behind that is refused; a `--` right after it is still refused. An existing deployment that stores such an argument launches as before, must drop it on an edit, and cannot be cloned.
+
+An option the platform knows to take a value, written last in its layer without one, would take the next argument that a later layer or the platform appends as its value, so it is refused (`arg` is the row as written, `option` the option). Each layer is judged on its own: a `--hostname` that ends the template layer does not take the first argument of the deployment layer as its value. An option the platform does not know may be a flag or may lack its value when it is written last; the two cannot be told apart, so it is accepted. Existing deployments and stored templates are treated as in the paragraph above.
 
 The evaluation API reports every refused argument at once, beside the docker arguments or shared memory control in the deployment form; the creation API returns 400. The udocker runtime only parses `--device` among these arguments.
 A template spec's `docker_args` that fails this validation is rejected on import, so it is never discovered only at deployment time. A template imported earlier with such an option inside a row stays readable, and cluster members still copy it from each other.
@@ -540,7 +543,7 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: eff371b0fb65c4ff21140a51c92e187284d66a31bf159ce7c23c8b83f580eed6 ### The three-layer order of docker run arguments -->
 
-<!-- translation-source-sha256: 7bf7402980bbb484243db30903f0f2de734a9c5c790a0cb2e8b0a029fbaa1979 ### Disallowed Docker Arguments -->
+<!-- translation-source-sha256: c54ab81f46bd30153e5bdacc350f441143d27e06573700f8ba68e6dcfa8487b2 ### Disallowed Docker Arguments -->
 
 <!-- translation-source-sha256: f059ac172dbdefb310fbc1b52e338f807bef018d573f61a34dab803b6aad085f ### Items That Take Host Access -->
 

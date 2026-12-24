@@ -387,6 +387,19 @@ items:
     registry_sources: [quay.io/gpuworks/gpuworks-runner:hggc13.0-vllm0.34.0-r1]
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:7101f82edb338dbb5657d8368b3e9e6b2fc517c2bd5ec278c62531c97bb94c5f
     platforms: [linux/amd64]
+  # Upstream lmsysorg/sglang-ppu:glm-5.4 (HGGC 13.3, PPU SDK 2.2.2, SGLang 1.0.0,
+  # linux/amd64) mirrored to SWR for mainland pull acceleration. GLM-5.4 PPU
+  # templates reference it via explicit public image_sources, so it stays out of
+  # the system image catalog.
+  - id: hggc13.3-sglang1.0.0
+    revision: r1
+    backend: hggc
+    builder: prebuilt
+    catalog: false
+    registry_sources: []
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:b89e391e2d533c4cc9f2fcc2c3f0857d492f25c590163af81b4641ccd42fad13
+    platforms: [linux/amd64]
+    manual_only: true
   - id: xre5.37.1.0-sglang0.5.18
     revision: r2
     backend: xre
@@ -653,6 +666,51 @@ items:
       + 32kHz stereo AAC in 344s, peak VRAM 25,105 MiB/GPU). Includes MUSAOmniPlatform
       torch_musa detection, vLLM 0.30->0.28.1 shims, Python 3.10 duplex slots fix, CPU
       AudioVAE fallback, and blocking MUSA SequentialOffloadHook D2H.
+
+  # Project Maya (mw00/project-maya v1.2.35, MIT) compiled for MTT S4000
+  # (arch mp_22, MUSA 5.2.0) carrying maya-qwen4moe (Qwen4-35B-A3B UD-Q4_K_M +
+  # continuous batching B=1..64 + mixed-quant TC + DOT8) and maya-ds4
+  # (DeepSeek-V4.1-Flash-1214 Maya-XS + DSpark + vision + A1 two-island Q8 AR),
+  # with the unified GPUWorks callable adapter. Stays out of the system image
+  # catalog: built-in templates reference it by digest-pinned image + image_sources.
+  - id: musa5.2.0-s4000-maya1.2.35
+    revision: r2
+    backend: musa
+    builder: prebuilt
+    catalog: false
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+    platforms: [linux/amd64]
+    manual_only: true
+    note: >-
+      Project Maya 1.2.35 MUSA 5.2.0 runtime for MTT S4000 (arch mp_22, host driver 5.2.0-server),
+      2026-12-23: hardware-validated on 8x MTT S4000 (48 GiB, 4+4 PCIe switch) serving real
+      Qwen4-35B-A3B UD-Q4_K_M (1x GPU 50.4 tok/s MTP / 53.3 tok/s GPU DFlash2, 8x DP8 B=64
+      1,255-1,297 tok/s, Prefill N=2048 361.9 tok/s) and real DeepSeek-V4.1-Flash-1214 Maya-XS
+      (TP4 26.1 tok/s, TP8 31.2 tok/s DSpark, DP2 50.9-59.1 tok/s, Prefill N=2048 730.2 tok/s).
+
+  # Unified MUSA 5.2.0 + vLLM 0.31.0rc1+musa + vLLM-Omni 0.31.0rc1 runtime for
+  # MTT S4000 (arch mp_22, host driver 5.2.0-server), carrying native mp_22
+  # extensions for Qwen4-35B-A3B BF16 (_qwen4_s4000_ext.so, SHM-v3, A1 two-island
+  # hybrid AR, 4-GPU switch P2P) and strictly lossless MiniMax-H3 / FastH3
+  # optimizations (zero-spin TP=2 P2P IPC DMA AR, single-pass mp_22
+  # fused_qk_norm_rope, 4 GiB pinned slab residency, 3.88x FA varlen fix, and
+  # 3-tier Video VAE acceleration with 2-chunk joint tiling + offline LoRA fusion).
+  - id: musa5.2.0-s4000-vllm-omni0.31.0
+    revision: r1
+    backend: musa
+    builder: prebuilt
+    catalog: false
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-vllm-omni0.31.0-r1]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:81d4a5d4e381afc2239e81c0f23527c822acdd9333f5faa7129981ac2d0386d1
+    platforms: [linux/amd64]
+    manual_only: true
+    note: >-
+      vLLM 0.31.0rc1+musa and vLLM-Omni 0.31.0rc1 on MUSA 5.2.0 for MTT S4000 (arch mp_22,
+      host driver 5.2.0-server), 2026-12-23: hardware-validated on 8x MTT S4000 (48 GiB, 4+4 PCIe
+      switch) running official Qwen4-35B-A3B BF16 (TP8+EP8+MTP K=3 55.3-59.0 tok/s single-stream,
+      DP2 x TP4+EP4 606 tok/s pure decode / 474.6 tok/s e2e) and strictly lossless FastH3 4-step
+      1344x768 8s 24fps audio+video generation in 74.57s warm (vs 116.19s stock, 1.56x, 43.28 GiB).
 
   # =======================================================================
   # NVIDIA CUDA
