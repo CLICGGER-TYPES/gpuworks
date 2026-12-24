@@ -178,7 +178,7 @@ func TestAPIKeyRoutesActInTheCallersTenant(t *testing.T) {
 // the control: it lists the key actions and not that one.
 func TestOnlyAPlatformAdministratorBindsAKeysPriority(t *testing.T) {
 	rig := newKeysTenantRig(t)
-	if err := rig.st.CreatePriorityClass(&store.PriorityClass{Name: "acme-high", Value: 90}); err != nil {
+	if err := rig.st.CreatePriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), &store.PriorityClass{Name: "acme-high", Value: 90}); err != nil {
 		t.Fatal(err)
 	}
 	prefix, _ := rig.createKey(t, rig.boss, `{"name":"boss-key"}`)

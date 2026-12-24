@@ -236,7 +236,7 @@ func TestGatewayWritesTheEnginePriority(t *testing.T) {
 // for the snapshot to age.
 func TestGatewayPriorityFollowsClassChanges(t *testing.T) {
 	rig := newPriorityRig(t)
-	if err := rig.st.CreatePriorityClass(&store.PriorityClass{Name: "gold", Value: 30}); err != nil {
+	if err := rig.st.CreatePriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), &store.PriorityClass{Name: "gold", Value: 30}); err != nil {
 		t.Fatal(err)
 	}
 	key := rig.key(t, store.APIKeyPriority{Class: "gold"})
@@ -244,7 +244,7 @@ func TestGatewayPriorityFollowsClassChanges(t *testing.T) {
 		t.Fatalf("gold = %v", seen["priority"])
 	}
 	v := 35
-	if _, err := rig.st.UpdatePriorityClass("gold", store.PriorityClassUpdate{Value: &v}); err != nil {
+	if _, err := rig.st.UpdatePriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), "gold", store.PriorityClassUpdate{Value: &v}); err != nil {
 		t.Fatal(err)
 	}
 	if _, seen, _ := rig.send(t, key, "s", "", ""); seen["priority"] != float64(35) {
@@ -252,7 +252,7 @@ func TestGatewayPriorityFollowsClassChanges(t *testing.T) {
 	}
 	// The default moves for unbound keys too.
 	unbound := rig.key(t, store.APIKeyPriority{})
-	if err := rig.st.SetDefaultPriorityClass(priority.Low); err != nil {
+	if err := rig.st.SetDefaultPriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), priority.Low); err != nil {
 		t.Fatal(err)
 	}
 	if rec, seen, _ := rig.send(t, unbound, "s", "", ""); seen["priority"] != float64(-20) || rec.Header().Get(priorityClassHeader) != "low" {
@@ -299,7 +299,7 @@ func TestPriorityClassSnapshotAges(t *testing.T) {
 	}
 	// A change the generation does not see (another server's) is picked up
 	// once the snapshot ages.
-	if err := rig.st.SetDefaultPriorityClass(priority.High); err != nil {
+	if err := rig.st.SetDefaultPriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), priority.High); err != nil {
 		t.Fatal(err)
 	}
 	// Pretend the change came from another server: this process's

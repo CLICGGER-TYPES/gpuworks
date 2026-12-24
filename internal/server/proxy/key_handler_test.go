@@ -86,7 +86,7 @@ func TestKeyInfoWireShape(t *testing.T) {
 // like a built-in one.
 func TestKeyInfoFollowsTheBinding(t *testing.T) {
 	rig := newKeyRig(t)
-	if err := rig.st.CreatePriorityClass(&store.PriorityClass{Name: "gold", Value: 30}); err != nil {
+	if err := rig.st.CreatePriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), &store.PriorityClass{Name: "gold", Value: 30}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
