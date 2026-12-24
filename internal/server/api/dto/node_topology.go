@@ -23,10 +23,11 @@ func ParseNodeTopology(raw string) *NodeTopology {
 	for _, g := range t.GPUs {
 		out.GPUs = append(out.GPUs, TopologyGPU{Index: g.Index, CPUAffinity: g.CPUAffinity, NUMANode: g.NUMANode})
 	}
-	for _, row := range t.Matrix {
+	cpus := t.CPUGroups()
+	for i, row := range t.Matrix {
 		links := make([]TopologyLink, 0, len(row))
-		for _, l := range row {
-			links = append(links, TopologyLink{Raw: l.Raw, Class: int(l.Class), NVLinkBonds: l.NVLinkBonds, Tier: string(topoparse.TierOf(l.Class))})
+		for j, l := range row {
+			links = append(links, TopologyLink{Raw: l.Raw, Class: int(l.Class), NVLinkBonds: l.NVLinkBonds, Tier: string(cpus.TierOfLink(i, j, l.Class))})
 		}
 		out.Matrix = append(out.Matrix, links)
 	}

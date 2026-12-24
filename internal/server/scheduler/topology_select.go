@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"math/bits"
+	"slices"
 	"sort"
 
 	"gpuworks.ai/gpuworks/pkg/topoparse"
@@ -26,7 +27,7 @@ func selectGroupByTopology(eligible []GPU, tp int, topo *topoparse.Topology) ([]
 		}
 		sc := tv.scorePositions(pos)
 		conn, score := tv.classify(sc)
-		return sc.indexes, conn, score
+		return tv.indexes(sc.pos), conn, score
 	}
 
 	domains := tv.searchDomains(tp)
@@ -41,7 +42,16 @@ func selectGroupByTopology(eligible []GPU, tp int, topo *topoparse.Topology) ([]
 		}
 	}
 	conn, score := tv.classify(bestScore)
-	return bestScore.indexes, conn, score
+	return tv.indexes(bestScore.pos), conn, score
+}
+
+// indexes are the GPU indexes of the cards at pos, ascending as pos is.
+func (tv *topoView) indexes(pos []int) []int {
+	out := make([]int, len(pos))
+	for i, p := range pos {
+		out[i] = tv.cards[p].Index
+	}
+	return out
 }
 
 // searchDomains splits the search into non-cross-CPU connected components when
@@ -93,45 +103,87 @@ func (tv *topoView) searchDomain(dom []int, k int) groupScore {
 	return best
 }
 
+// exactDomain finds the best group of k cards in dom by branch and bound. Of
+// groups that differ only in which interchangeable cards they take, it visits
+// the one with the lowest positions, which is the one betterThan prefers.
 func (tv *topoView) exactDomain(dom []int, k int, seed groupScore) groupScore {
 	m := len(dom)
 	best := seed
 	chosen := make([]int, k)
 
 	localCross := make([]uint16, m)
+	localFast := make([]uint16, m)
 	for a := 0; a < m; a++ {
-		ua := dom[a]
 		for b := 0; b < m; b++ {
-			if tv.crossAdj[ua][dom[b]] {
+			if tv.crossAdj[dom[a]][dom[b]] {
 				localCross[a] |= 1 << b
+			}
+			if tv.fastAdj[dom[a]][dom[b]] {
+				localFast[a] |= 1 << b
 			}
 		}
 	}
+	twinBefore := tv.twinPredecessors(dom)
 
-	var dfs func(start, depth int, mask uint16, curCross int)
-	dfs = func(start, depth int, mask uint16, curCross int) {
-		if curCross > best.crossCPUPairs {
-			return
-		}
+	var dfs func(start, depth int, mask uint16, curCross int, allFast bool)
+	dfs = func(start, depth int, mask uint16, curCross int, allFast bool) {
 		if depth == k {
 			sc := tv.scorePositions(chosen)
 			if sc.betterThan(best) {
+				sc.pos = slices.Clone(chosen)
 				best = sc
 			}
 			return
 		}
 		limit := m - (k - depth)
 		for i := start; i <= limit; i++ {
+			if t := twinBefore[i]; t >= 0 && mask&(1<<t) == 0 {
+				continue
+			}
 			nextCross := curCross + bits.OnesCount16(mask&localCross[i])
-			if nextCross > best.crossCPUPairs {
+			nextFast := allFast && mask&^localFast[i] == 0
+			if nextCross > best.crossCPUPairs || (nextCross == best.crossCPUPairs && best.allFast && !nextFast) {
 				continue
 			}
 			chosen[depth] = dom[i]
-			dfs(i+1, depth+1, mask|(1<<i), nextCross)
+			dfs(i+1, depth+1, mask|(1<<i), nextCross, nextFast)
 		}
 	}
-	dfs(0, 0, 0, 0)
+	dfs(0, 0, 0, 0, true)
 	return best
+}
+
+// twinPredecessors gives, for each card of dom, the nearest earlier card of dom
+// it is interchangeable with, or -1. Both are given as offsets into dom.
+func (tv *topoView) twinPredecessors(dom []int) []int {
+	before := make([]int, len(dom))
+	for i := range dom {
+		before[i] = -1
+		for j := i - 1; j >= 0; j-- {
+			if tv.interchangeable(dom[i], dom[j]) {
+				before[i] = j
+				break
+			}
+		}
+	}
+	return before
+}
+
+// interchangeable is whether swapping cards u and v changes no group's score:
+// they sit in the same place and have the same link to every other card.
+func (tv *topoView) interchangeable(u, v int) bool {
+	if tv.numaOf[u] != tv.numaOf[v] || tv.cpuGroupOf[u] != tv.cpuGroupOf[v] {
+		return false
+	}
+	for w := 0; w < tv.n; w++ {
+		if w == u || w == v {
+			continue
+		}
+		if tv.linkRank[u][w] != tv.linkRank[v][w] || tv.linkBonds[u][w] != tv.linkBonds[v][w] || tv.crossAdj[u][w] != tv.crossAdj[v][w] {
+			return false
+		}
+	}
+	return true
 }
 
 func (tv *topoView) greedyDomain(dom []int, k int) groupScore {
@@ -225,13 +277,13 @@ func (tv *topoView) growOrTrim(dom []int, inDom []bool, seed []int, k int) []int
 }
 
 type addDelta struct {
-	addCross    int
-	addFast     int
-	sameCPU     bool
-	sameNUMA    bool
-	addBonds    int
-	addClassSum int
-	pos         int
+	addCross   int
+	addFast    int
+	sameCPU    bool
+	sameNUMA   bool
+	addBonds   int
+	addRankSum int
+	pos        int
 }
 
 func (a addDelta) betterThan(b addDelta) bool {
@@ -250,8 +302,8 @@ func (a addDelta) betterThan(b addDelta) bool {
 	if a.addBonds != b.addBonds {
 		return a.addBonds > b.addBonds
 	}
-	if a.addClassSum != b.addClassSum {
-		return a.addClassSum > b.addClassSum
+	if a.addRankSum != b.addRankSum {
+		return a.addRankSum > b.addRankSum
 	}
 	return a.pos < b.pos
 }
@@ -268,7 +320,7 @@ func (tv *topoView) evalAdd(cur []int, p int) addDelta {
 			d.addFast++
 			d.addBonds += tv.linkBonds[u][p]
 		}
-		d.addClassSum += int(tv.linkClass[u][p])
+		d.addRankSum += tv.linkRank[u][p]
 		if pCPU >= 0 && tv.cpuGroupOf[u] == pCPU {
 			d.sameCPU = true
 		}
@@ -292,7 +344,7 @@ func (tv *topoView) memberWeakness(cur []int, idx int) int {
 		if tv.fastAdj[p][u] {
 			score -= 100 + tv.linkBonds[p][u]
 		}
-		score -= int(tv.linkClass[p][u])
+		score -= tv.linkRank[p][u]
 	}
 	return score
 }

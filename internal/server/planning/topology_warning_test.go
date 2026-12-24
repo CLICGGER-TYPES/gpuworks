@@ -44,12 +44,19 @@ func TestCrossCPUWarningsStaySilent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// ppu-smi prints SYS for cards of one CPU that have no direct link.
+	sysWithinCPU, err := topoparse.ParseMatrix("\tPPU0\tPPU1\tPPU2\tCPU Affinity\tNUMA Affinity\n" +
+		"PPU0\tX\tSYS\tSYS\t0-47\t0-1\nPPU1\tSYS\tX\tSYS\t0-47\t0-1\nPPU2\tSYS\tSYS\tX\t48-95\t2-3\n")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string]struct {
 		topo     *topoparse.Topology
 		parallel parallelism.Spec
 		result   scheduler.Result
 	}{
 		"cards of one CPU":            {topo, parallelism.Spec{}, planOn(0, 1, 2)},
+		"SYS under one CPU":           {sysWithinCPU, parallelism.Spec{}, planOn(0, 1)},
 		"one card":                    {topo, parallelism.Spec{}, planOn(3)},
 		"replicas that share nothing": {topo, parallelism.Spec{TP: 1, DP: 4}, planOn(0, 1, 2, 3)},
 		"refused plan":                {topo, parallelism.Spec{}, scheduler.Result{OK: false}},

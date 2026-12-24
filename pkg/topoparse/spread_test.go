@@ -88,3 +88,28 @@ func TestTierOf(t *testing.T) {
 		}
 	}
 }
+
+// Two CPUs of two cards each. The tool prints SYS for the pair 0-1 although
+// both sit under one CPU, as ppu-smi does for cards without a direct link.
+const sampleSYSWithinCPU = "\tPPU0\tPPU1\tPPU2\tPPU3\tCPU Affinity\tNUMA Affinity\n" +
+	"PPU0\tX\tSYS\tICN1\tSYS\t0-47\t0-1\n" +
+	"PPU1\tSYS\tX\tSYS\tSYS\t0-47\t0-1\n" +
+	"PPU2\tICN1\tSYS\tX\tICN2\t48-95\t2-3\n" +
+	"PPU3\tSYS\tSYS\tICN2\tX\t48-95\t2-3\n"
+
+func TestSYSBetweenCardsOfOneCPUDoesNotCross(t *testing.T) {
+	topo := mustParse(t, sampleSYSWithinCPU)
+	if got, want := topo.SpreadOf(nil).CrossCPUPairs, [][2]int{{0, 3}, {1, 2}, {1, 3}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pairs = %v, want %v", got, want)
+	}
+	if tier := topo.CPUGroups().TierOfLink(0, 1, LinkSYS); tier != TierHost {
+		t.Fatalf("SYS under one CPU = %s, want host", tier)
+	}
+	// One affinity for every card tells nothing about where they sit.
+	for i := range topo.GPUs {
+		topo.GPUs[i].CPUAffinity = "0-95"
+	}
+	if got := topo.SpreadOf([]int{0, 1}).CrossCPUPairs; !reflect.DeepEqual(got, [][2]int{{0, 1}}) {
+		t.Fatalf("pairs with undistinguished affinity = %v, want [[0 1]]", got)
+	}
+}

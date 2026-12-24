@@ -23,8 +23,12 @@ export function GPUGrid({
     Form.useWatch("node_selection_mode", { form, preserve: true }) || "auto";
   const selected = (Form.useWatch("gpu_indexes", { form, preserve: true }) ||
     []) as number[];
+  // The last answer stays on screen while the next one is computed and may be
+  // about another node, whose card numbers mean nothing here.
+  const answered = Boolean(resourceContext && !resourceContext.pending
+    && resourceContext.candidates?.node_uuid === resourceContext.nodeUUID);
   const autoPreview =
-    nodeMode !== "auto" && selected.length === 0 && Boolean(automatic?.length);
+    nodeMode !== "auto" && selected.length === 0 && answered && Boolean(automatic?.length);
   const picked = nodeMode === "auto" || autoPreview ? automatic || [] : selected;
   if (!node?.gpus?.length)
     return (
