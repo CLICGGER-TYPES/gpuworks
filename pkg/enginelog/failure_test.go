@@ -16,6 +16,7 @@ func TestMatchRecognisesEachSignature(t *testing.T) {
 	}{
 		{CodeGLIBCTooOld, "libc.so.6: version `GLIBC_2.33' not found (required by /opt/libvruntime.so)", "INFO: glibc 2.35 detected"},
 		{CodeDGPUMemoryLimit, "[HAMI-core ERROR (pid:9 thread=1 allocator.c:52)]: Device 1 OOM 9663676416 / 8589934592", "[HAMI-core Info(9:1:allocator.c:50)]: _usage=1 limit=2 new_allocated=1"},
+		{CodeHygonDriverLibMissing, "ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory", "ImportError: librocm_smi64.so.1: cannot open shared object file: No such file or directory"},
 		{CodeKVCacheInsufficient, "ValueError: The model's max seq len (32768) is larger than the maximum number of tokens that can be stored in KV cache (12000).", "INFO: # GPU blocks: 4096, maximum number of tokens that can be stored in KV cache: 65536"},
 		{CodeKVOffloadUnsupported, "    assert isinstance(layer_kv_cache, torch.Tensor)", "    assert isinstance(block, CPUBlockStatus)"},
 		{CodeKVDiskTierUnsupported, "ValueError: Unsupported spec type: TieringOffloadingSpec", "INFO: Creating offloading spec with name: TieringOffloadingSpec"},
@@ -156,5 +157,40 @@ func TestClassifyReadsAStoppedContainersOutput(t *testing.T) {
 	}
 	if got := Classify("RuntimeError: Failed to infer device type\n"); got != nil {
 		t.Fatalf("Classify(unknown) = %+v", got)
+	}
+}
+
+// Hygon DTK 26.04 imports torch during vllm-hcu-apply-patches and fails when
+// the host only ships older HYHAL libraries (librocm_smi64.so.1), omits the
+// /opt/hyhal mount, or overrides LD_LIBRARY_PATH. AMD ROCm sonames must not match.
+func TestClassifyHygonDriverLibMissingTracebackAndSonameBoundaries(t *testing.T) {
+	const errLine = "ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory"
+	traceback := strings.Join([]string{
+		"Traceback (most recent call last):",
+		`  File "/usr/local/bin/vllm-hcu-apply-patches", line 8, in <module>`,
+		"    import torch",
+		`  File "/usr/local/lib/python3.10/dist-packages/torch/__init__.py", line 290, in <module>`,
+		"    from torch._C import *  # noqa: F403",
+		errLine,
+		"",
+	}, "\n")
+	got := Classify(traceback)
+	if len(got) != 1 || got[0].Code != CodeHygonDriverLibMissing {
+		t.Fatalf("Classify(traceback) = %+v, want %s alone", got, CodeHygonDriverLibMissing)
+	}
+	if !reflect.DeepEqual(got[0].Lines(), []string{errLine}) || got[0].Evidence[0].Index != 5 {
+		t.Fatalf("evidence = %+v, want line 5 %q", got[0].Evidence, errLine)
+	}
+	if root := RootCause(traceback); root != errLine {
+		t.Fatalf("RootCause(traceback) = %q, want %q", root, errLine)
+	}
+	for _, other := range []string{
+		"ImportError: librocm_smi64.so.1: cannot open shared object file: No such file or directory",
+		"ImportError: librocm_smi64.so.6: cannot open shared object file: No such file or directory",
+		"INFO: loaded /opt/hyhal/lib/librocm_smi64.so.2",
+	} {
+		if got := Classify(other + "\n"); len(got) != 0 {
+			t.Errorf("Classify(%q) = %+v, want none", other, got)
+		}
 	}
 }
