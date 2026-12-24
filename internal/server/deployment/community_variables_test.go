@@ -169,25 +169,36 @@ func TestAStatedCommandIsShownAsItRuns(t *testing.T) {
 	const script = "N=${GPUWORKS_N}; exec vllm serve /model --seed ${N}"
 	for name, tc := range map[string]struct {
 		body, entrypoint, command string
+		own                       string // the deployment's entrypoint
 		want                      []string
 	}{
-		"script":                           {`return {"N": 2}`, "", script, []string{"manual_command N=2; exec vllm serve /model --seed ${N}"}},
-		"script in place of an entrypoint": {`return {"N": 2}`, `["run","${N}"]`, script, []string{"manual_command N=2; exec vllm serve /model --seed ${N}"}},
-		"arguments behind an entrypoint": {`return {"N": 2}`, `["run","${N}"]`, `["--seed","${GPUWORKS_N}"]`,
+		"script":                           {`return {"N": 2}`, "", script, "", []string{"manual_command N=2; exec vllm serve /model --seed ${N}"}},
+		"script in place of an entrypoint": {`return {"N": 2}`, `["run","${N}"]`, script, "", []string{"manual_command N=2; exec vllm serve /model --seed ${N}"}},
+		"arguments behind an entrypoint": {`return {"N": 2}`, `["run","${N}"]`, `["--seed","${GPUWORKS_N}"]`, "",
 			[]string{"custom_entrypoint run 2", "manual_command run 2 --seed 2"}},
-		"bare name of a text": {`return {"TOK": "qwen/tok"}`, "", "exec vllm serve /model --seed ${TOK} ${GPUWORKS_TOK}",
+		"bare name of a text": {`return {"TOK": "qwen/tok"}`, "", "exec vllm serve /model --seed ${TOK} ${GPUWORKS_TOK}", "",
 			[]string{"manual_command exec vllm serve /model --seed ${TOK} qwen/tok", "unresolved_variable ${GPUWORKS_TOK} -> qwen/tok", "unresolved_variable ${TOK}"}},
 		// The prefix is taken off a second time (placement.Prefixed, placement.Lookup).
-		"name with two prefixes": {`return {"TOK": "qwen/tok"}`, "", "exec vllm serve /model --seed ${GPUWORKS_GPUWORKS_TOK} ${GPUWORKS_GPUWORKS_OTHER}",
+		"name with two prefixes": {`return {"TOK": "qwen/tok"}`, "", "exec vllm serve /model --seed ${GPUWORKS_GPUWORKS_TOK} ${GPUWORKS_GPUWORKS_OTHER}", "",
 			[]string{"manual_command exec vllm serve /model --seed qwen/tok ${GPUWORKS_GPUWORKS_OTHER}", "unresolved_variable ${GPUWORKS_GPUWORKS_TOK} -> qwen/tok"}},
-		"entrypoint in front of an engine command": {`return {"N": 2}`, `["run","${N}"]`, `engine:["--seed","${N}"]`,
+		"entrypoint in front of an engine command": {`return {"N": 2}`, `["run","${N}"]`, `engine:["--seed","${N}"]`, "",
 			[]string{"custom_entrypoint run 2", "manual_command run 2 --seed ${N}"}},
+		"bare number in arguments behind an entrypoint": {`return {"N": 2}`, `["run","${N}"]`, `["--seed","${N}"]`, "",
+			[]string{"custom_entrypoint run 2", "manual_command run 2 --seed ${N}"}},
+		"bare text in arguments behind an entrypoint": {`return {"TOK": "qwen/tok"}`, `["run","${TOK}"]`, `["--seed","${TOK}","${GPUWORKS_TOK}"]`, "",
+			[]string{"custom_entrypoint run qwen/tok", "manual_command run qwen/tok --seed ${TOK} qwen/tok",
+				"unresolved_variable ${GPUWORKS_TOK} -> qwen/tok", "unresolved_variable ${TOK} -> qwen/tok"}},
+		"bare text in arguments behind an own entrypoint": {`return {"TOK": "qwen/tok"}`, `["run","${TOK}"]`, `["--seed","${TOK}"]`, `["own"]`,
+			[]string{"custom_entrypoint own", "manual_command own --seed ${TOK}"}},
+		"arguments with two prefixes": {`return {"TOK": "qwen/tok"}`, "", `["vllm","serve","${GPUWORKS_GPUWORKS_TOK}"]`, "",
+			[]string{"manual_command vllm serve qwen/tok", "unresolved_variable ${GPUWORKS_GPUWORKS_TOK} -> qwen/tok"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			overrides := deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: tc.command}
 			if command, ok := strings.CutPrefix(tc.command, "engine:"); ok {
 				overrides = deploy.ContainerOverrides{CommandMode: "engine", CmdDisplay: command}
 			}
+			overrides.EntrypointDisplay = tc.own
 			shown := evaluated(t, tc.body, store.InferenceSpecRow{Entrypoint: tc.entrypoint}, overrides, func(*deploy.Params) {})
 			if !slices.Equal(shown, tc.want) {
 				t.Errorf("shown %q, want %q", shown, tc.want)
@@ -229,6 +240,8 @@ func TestOwnSettingsKeepTheirReferences(t *testing.T) {
 			want: []string{"custom_entrypoint run ${TOK}"}},
 		"engine command": {body: texts, overrides: deploy.ContainerOverrides{CmdDisplay: `["--served-by","${TOK}"]`},
 			want: []string{"manual_command vllm serve --served-by ${TOK}"}},
+		"manual arguments": {body: texts, overrides: deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: `["vllm","serve","${TOK}"]`},
+			want: []string{"manual_command vllm serve ${TOK}"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var env string

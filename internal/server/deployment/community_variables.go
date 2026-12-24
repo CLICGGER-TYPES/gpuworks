@@ -182,11 +182,17 @@ const asWritten = "as_written_"
 func markWritten(text string) string   { return strings.ReplaceAll(text, "${", "${"+asWritten) }
 func unmarkWritten(text string) string { return strings.ReplaceAll(text, "${"+asWritten, "${") }
 
+// markBare is markWritten for the names without the prefix of the platform.
+func markBare(text string) string {
+	return strings.ReplaceAll(markWritten(text), "${"+asWritten+placement.VariablePrefix, "${"+placement.VariablePrefix)
+}
+
 // keepingOwn is the launch with the references marked that reach the container
 // as written: deploy.ResolveLaunch fills in the template's settings and a manual
 // command, but not the deployment's parameters, arguments, environment and
-// entrypoint, nor its command in another mode. What is left to
-// placement.References is what the launch fills in.
+// entrypoint, nor its command in another mode. A manual command gets the
+// prefixed names only. What is left to placement.References is what the launch
+// fills in, and the bare names of a manual script: its shell may know them.
 func (l judgedLaunch) keepingOwn() (judgedLaunch, error) {
 	quick, err := json.Marshal(l.input.Params.Quick)
 	if err != nil {
@@ -208,6 +214,8 @@ func (l judgedLaunch) keepingOwn() (judgedLaunch, error) {
 	overrides.EntrypointDisplay = markWritten(overrides.EntrypointDisplay)
 	if deploy.CommandMode(overrides.CommandMode) != deploy.CommandManual {
 		overrides.CmdDisplay = markWritten(overrides.CmdDisplay)
+	} else if deploy.ManualScript(*overrides) == "" {
+		overrides.CmdDisplay = markBare(overrides.CmdDisplay)
 	}
 	return l, nil
 }
@@ -230,9 +238,9 @@ func (l judgedLaunch) filledIn(risk officialspec.Exposure, variables map[string]
 // variablesIn are those of variables that the launch fills in in a field. The
 // template's settings get all of them, and the deployment's own have no
 // references left (keepingOwn), except for a manual command. That gets the
-// prefixed names (deploy.ResolveLaunch): a bare name belongs to its shell,
-// unless it comes from the template's entrypoint, which stands in front of a
-// command that is no script.
+// prefixed names (deploy.ResolveLaunch). A bare name belongs to the shell of a
+// script; in front of a command that is no script it is one of the template's
+// entrypoint, because the command has none left.
 func (l judgedLaunch) variablesIn(field string, variables map[string]any) map[string]any {
 	overrides := l.input.ContainerOverrides
 	if field != "spec.args" && field != "spec.manual_command" || strings.TrimSpace(overrides.CmdDisplay) == "" ||
@@ -243,11 +251,7 @@ func (l judgedLaunch) variablesIn(field string, variables map[string]any) map[st
 	if deploy.ManualScript(overrides) != "" {
 		return out
 	}
-	for _, name := range placement.References(l.input.Entrypoint...) {
-		if value, ok := placement.Lookup(variables, name); ok {
-			out[name] = value
-		}
-	}
+	maps.Copy(out, variables)
 	return out
 }
 
