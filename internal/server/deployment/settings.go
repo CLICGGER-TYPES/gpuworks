@@ -38,7 +38,7 @@ type SettingsStore interface {
 	SetDeploymentTokenize(id uint, enabled bool) error
 	SetDeploymentNodeReplaceAfter(id uint, afterSec int) error
 	SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) error
-	SetDeploymentUnitsAuto(id uint, auto bool, placement string) error
+	SetDeploymentUnitsAuto(id uint, auto bool, from, placement string) error
 }
 
 // SettingChanges is the use cases that change one setting of a deployment

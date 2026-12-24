@@ -254,5 +254,5 @@ type ScalingStore interface {
 	SetDeploymentReplicaUnits(id uint, patch store.ReplicaUnitsPatch) error
 	ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, patch store.ReplicaUnitsPatch, events ...store.EventRecord) error
 	SetDeploymentPlacement(id uint, from, placement, nodeIDs string, nodeID uint) error
-	ScheduleDeploymentPlacement(ctx context.Context, id uint, placement, nodeIDs string, nodeID uint, events ...store.EventRecord) error
+	ScheduleDeploymentPlacement(ctx context.Context, id uint, from, placement, nodeIDs string, nodeID uint, events ...store.EventRecord) error
 }
