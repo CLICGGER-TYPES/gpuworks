@@ -161,6 +161,9 @@ CI 的 `release-publish` 在 master 或版本 tag 的四个构建 job 全部成�
 `gpuworks-dl` 里对象的专用身份（阿里云 RAM 用户与华为云 IAM 用户 `gpuworks-dist-ci`、策略 `gpuworks-dist-publish`，
 R2 账户令牌 `gpuworks-dist-ci`），不能建桶，所以两个发布脚本给 rclone 设了 `no_check_bucket`。
 
+上传前，脚本会到镜像仓库核对 runner 镜像摘要，其中包括 Docker Hub。CI 网络不能直连 Docker Hub 时，用 CI 变量 `GPUWORKS_DIST_REGISTRY_PROXY`
+指定一个 HTTP 代理；只有这一步核对使用它，quay.io、华为云 SWR 和三个源的上传仍然直连。
+
 本地手工补发用 `make dist-publish CHANNEL=nightly`，
 凭据放 `secrets/dist-publish.env`。发布 release：`make release-packages CHANNEL=release GPUWORKS_RELEASE_ID=v26.11.0` 后
 `make dist-publish CHANNEL=release`。
