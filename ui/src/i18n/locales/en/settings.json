@@ -294,7 +294,7 @@
     }
   },
   "common": { "save": "Save", "saved": "Saved", "delete": "Delete", "add": "Add", "edit": "Edit", "cancel": "Cancel" },
-  "error": { "save": "Failed to save: {{detail}}", "update": "Failed to update: {{detail}}", "import": "Failed to import: {{detail}}", "delete": "Failed to delete: {{detail}}", "add": "Failed to add: {{detail}}", "releaseTooOldForAudit": "{{release}} is too old for this server's data: it keeps audit events, which {{release}} would not record. Choose {{needs}} or newer." },
+  "error": { "save": "Failed to save: {{detail}}", "update": "Failed to update: {{detail}}", "import": "Failed to import: {{detail}}", "delete": "Failed to delete: {{detail}}", "add": "Failed to add: {{detail}}", "releaseTooOldForAudit": "{{release}} is too old for this server's data: it keeps audit events, which that release would not record. Choose {{needs}} or newer." },
   "repository": {
     "title": "Template market repository",
     "source": "Template market source",
