@@ -1342,7 +1342,7 @@ const importBody = {
 `PUT /api/v1/deployments/{id}` 请求体：
 
 ```json
-{"deployment": {...}, "base_revision": "...", "apply": "rolling", "start": false, "wake": false}
+{"deployment": {...}, "base_revision": "...", "expected_generated_task_args": "--runner pooling", "apply": "rolling", "start": false, "wake": false}
 ```
 
 `deployment` 是改过的 draft。`locked` 字段写了就必须与 draft 一致（不写则保持），否则 400 `DEPLOYMENT_FIELD_NOT_EDITABLE`（`params.field`）。其余字段按创建的规则校验（参数字典、节点条件、健康检查、「永远放不下」检查 `DEPLOYMENT_NEVER_FITS` 等）。新建的多机部署只能有一个副本（`DISTRIBUTED_REPLICA_COUNT`），之后用[普通部署的副本调整](#普通部署的副本调整)增加；编辑这类部署时沿用它现有的副本数，不因副本数大于 1 被拒，编辑预览（`POST /evaluate` 带 `deployment_id`）同样如此。单机部署编辑后的副本数超过钉住的整卡同时放得下的数量时 400 `PINNED_GPUS_TOO_FEW`；卡、并行度、节点和 dGPU 配额都没改、副本数也没有增加的编辑（例如只减少副本数）不受这条限制。出让策略不是 `never` 时不能关掉 `sleepable`（出让就是休眠），400 `YIELD_POLICY_NEEDS_SLEEP`（`params.policy`）；先用 `PUT /deployments/{id}/yield-policy` 改回 `never`。可休眠的编辑按创建同样检查宿主内存，检查编辑后部署所在的每个节点（单机部署为钉住或运行的节点，以及各副本实例所在的节点），海光节点放不下休眠显存池时 409 `SLEEP_HOST_BACKING_INSUFFICIENT`。已开启可休眠的部署留在原节点、每张卡的份额（`gpu_memory_utilization`、`vram_limit_gib`、可用的卡）不变大时不再检查，因为它自己的引擎已占着这部分内存；换节点或份额变大照常检查。已停止的部署没有引擎占着内存，带 `start` 的编辑按 `POST /deployments/{id}/start` 同样检查。
@@ -1360,7 +1360,7 @@ const importBody = {
 | 字段 | 说明 |
 |---|---|
 | `changes[]` | 逐字段的变化 `{field, layer, from, to}`，字段名同请求（启动参数为 `quick_params.<key>`，容器参数为 `container_overrides.<key>`）。环境变量逐个列出为 `container_overrides.env.<NAME>`，只带 `masked: true`，不带取值 |
-| `changes[].layer` | `live`：立即生效（部署名称、副本数、路由、健康检查、分词、启动超时、节点条件与放置策略）；`restart`：实例启动时读取（启动参数、额外参数、镜像、容器参数、并行度、休眠能力、dGPU 配额），运行中的实例在被替换前保持旧值 |
+| `changes[].layer` | `live`：立即生效（部署名称、副本数、路由、健康检查、分词、启动超时、节点条件与放置策略）；`restart`：实例启动时读取（启动参数、额外参数、镜像、容器参数、并行度、休眠能力、dGPU 配额），运行中的实例在被替换前保持旧值。若只在手填与平台生成之间切换，启动参数的值不变，则 `extra_args` 属于 `live` 层 |
 | `restart` | 是否有 `restart` 层的变化 |
 | `outdated_instances` | 编辑之前仍在运行更早配置的实例数（同部署详情的同名字段），0 时省略 |
 | `apply_options`、`default_apply` | 当前状态下可选的生效方式与默认值，见下表 |
@@ -1368,6 +1368,7 @@ const importBody = {
 | `can_wake` | 部署处于睡眠命令下，可随 `apply: "all"` 一并撤销（`wake: true`），替换出的实例醒着启动 |
 | `apply_note` | 生效方式比部署状态本身允许的更少时给出原因；`partition_change` 见下 |
 | `revision` | 计划所依据的配置 |
+| `generated_task_args` | 平台为本次编辑生成的任务参数。没有生成时为空字符串。保存时把这个值（包括空字符串）原样传入 `expected_generated_task_args`。如果模型接口或镜像信息的变化导致生成结果不同，服务端返回 409 `DEPLOYMENT_CHANGED`，不写入，需重新预览。直接编辑时可省略该字段。 |
 
 | 部署状态 | `apply_options` | 默认 |
 |---|---|---|
@@ -1389,7 +1390,7 @@ const importBody = {
 
 冲突与限制：
 
-- `base_revision` 缺省 400 `FIELD_INVALID`；与当前配置不符（部署在读出 draft 后被改过），或写入时配置、节点条件、期望状态已变化，409 `DEPLOYMENT_CHANGED`。滚动重启进度、睡眠级别等控制器自己推进的状态不算冲突。
+- 缺少 `base_revision` 时返回 400 `FIELD_INVALID`。若 `base_revision` 与当前配置不符、写入时配置、节点条件或期望状态已变化，或提交的 `expected_generated_task_args` 与重新生成的任务参数不同，则返回 409 `DEPLOYMENT_CHANGED`。滚动重启进度、睡眠级别等控制器自己推进的状态不算冲突。
 - 需要重启时与重启接口同样检查共享存储，存储不可达 409。
 - 部署删除中 409 `DEPLOYMENT_DELETING`，不存在 404。
 

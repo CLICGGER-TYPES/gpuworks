@@ -47,6 +47,9 @@ type DeploymentDraft struct {
 type DeploymentEditRequest struct {
 	Deployment   DeployRequest `json:"deployment"`
 	BaseRevision string        `json:"base_revision"`
+	// ExpectedGeneratedTaskArgs echoes the dry run, including an empty
+	// selection. Omit it for an edit made without a preview.
+	ExpectedGeneratedTaskArgs *string `json:"expected_generated_task_args,omitempty"`
 	// Apply is rolling, all or none; empty takes the plan's default_apply.
 	// An edit that changes nothing a launch reads applies at once and takes
 	// none.
@@ -111,6 +114,8 @@ type DeploymentEditPlan struct {
 	ApplyNote string `json:"apply_note,omitempty"`
 	// Revision is the configuration the plan was judged against.
 	Revision string `json:"revision"`
+	// GeneratedTaskArgs is the task selected for the edited launch.
+	GeneratedTaskArgs string `json:"generated_task_args"`
 }
 
 // DeploymentEditResult answers an edit that was written (or found nothing to

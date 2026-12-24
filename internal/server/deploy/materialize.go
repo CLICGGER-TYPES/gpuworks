@@ -105,6 +105,10 @@ type Materialized struct {
 	// in the order they were written.
 	TemplateResidual []string
 	UserResidual     []string
+	// GeneratedTaskArgs is the suffix supplied by request preparation for a
+	// raw model. Launch readers always consume the complete UserResidual.
+	GeneratedTaskArgs []string
+	TaskWarnings      []messages.Warning
 	// Moved lists values lifted out of extra_args into fields.
 	Moved []MovedFlag
 	// TemplateParams is what the catalog spec said, whether or not it won.

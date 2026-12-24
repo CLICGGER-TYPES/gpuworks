@@ -71,7 +71,7 @@ func (s *Service) keepsStoredCommand(stored uint, extraArgs string, overrides de
 		return false
 	}
 	was := planning.LaunchSourceFromDeployment(dep).Overrides
-	storedArgs, storedErr := deploy.ParseArgsText(dep.ExtraArgs)
+	storedArgs, storedErr := deploy.ParseArgsText(EditableExtraArgs(dep))
 	args, argsErr := deploy.ParseArgsText(extraArgs)
 	return storedErr == nil && argsErr == nil && slices.Equal(storedArgs, args) &&
 		was.CommandMode == overrides.CommandMode && strings.TrimSpace(was.CmdDisplay) == strings.TrimSpace(overrides.CmdDisplay)

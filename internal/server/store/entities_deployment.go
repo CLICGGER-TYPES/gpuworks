@@ -46,9 +46,12 @@ type Deployment struct {
 	// QuickParams is the deployment's complete launch configuration
 	// (deploy.LaunchConfig) as JSON. The column keeps its original name.
 	QuickParams string `gorm:"type:text"`
-	// ExtraArgs is the user's residual argv: the tokens the parameter dictionary
-	// does not describe. Anything it does describe lives in QuickParams. It is
-	// argument text, not JSON (deploy.FormatArgsText / deploy.ParseArgsText).
+	// GeneratedTaskArgs identifies the platform-owned suffix of ExtraArgs.
+	// An empty marker leaves every argument under the deployer's control.
+	GeneratedTaskArgs string `gorm:"size:64;not null;default:''"`
+
+	// ExtraArgs is the complete residual launch argv, including any generated
+	// task. It is argument text (deploy.FormatArgsText / deploy.ParseArgsText).
 	ExtraArgs          string `gorm:"type:text"`
 	Env                string `gorm:"type:text"` // JSON map[string]string
 	ContainerOverrides string `gorm:"type:text"` // JSON deploy.ContainerOverrides

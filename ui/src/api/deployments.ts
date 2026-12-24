@@ -326,11 +326,13 @@ export interface DeploymentEditPlan {
   // alone allows: "partition_change" (dGPU on/off or another backend).
   apply_note?: "partition_change";
   revision: string;
+  generated_task_args?: string;
 }
 
 export interface DeploymentEditBody {
   deployment: Record<string, unknown>;
   base_revision: string;
+  expected_generated_task_args?: string;
   apply?: DeploymentEditApply;
   start?: boolean;
   wake?: boolean;

@@ -112,6 +112,10 @@
   "startupRank": "{{node}} · Rank {{rank}}",
   "startupUnit": "Replica {{unit}}",
   "warning": {
+    "POOLING_TASK_INCOMPATIBLE": "This {{engine}} release does not support {{flag}}. Edit Custom Arguments or confirm that your image supports this flag to keep it.",
+    "POOLING_TASK_UNVERIFIED": "Support for {{flag}} in this {{engine}} image is unknown. Check your image before passing the flag through unchanged.",
+    "POOLING_TASK_UNSELECTED": "No task flag was added because support is unknown for this {{engine}} image. Check the image and set the flag in Custom Arguments if needed.",
+    "POOLING_TASK_CHANGED": "Task arguments adjusted automatically ({{from}} → {{to}}). You can override them in Custom Arguments.",
     "VLLM_OMNI_MISSING": "The launch command uses --omni, but {{image}} does not include vLLM-Omni. Startup is expected to fail. Select an Omni-capable image.",
     "VLLM_OMNI_UNVERIFIED": "The launch command uses --omni. GPUWorks cannot confirm whether {{image}} includes vLLM-Omni. Check the image contents.",
     "DGPU_STARTUP_MEMORY": "At {{utilization}}, Decode graph capture may run out of memory in the {{quota_gib}} GiB dGPU slice. You can continue, or use {{max_utilization}} or lower to leave more room.",
@@ -372,6 +376,8 @@
     "revisionUnknown": "Revision unknown"
   },
   "action": {
+    "keepTaskFlag": "Keep {{flag}} and continue",
+    "noTaskFlag": "none",
     "autoImage": "Will use {{image}} {{version}} ({{framework}} {{frameworkVersion}}) — node {{nodeFramework}} {{nodeVersion}}",
     "willUseImage": "Will use {{image}}",
     "resolveAfterSelection": "Select a model and node to resolve automatically",
@@ -1207,7 +1213,7 @@
       "apply": "How to apply",
       "noChanges": "Nothing changes.",
       "startAfter": "Start the deployment after saving",
-      "conflict": "The deployment was changed by someone else",
+      "conflict": "The deployment configuration has changed",
       "conflictHelp": "Reload it to see the current configuration. Your own changes are kept.",
       "reload": "Reload",
       "outdated_one": "{{count}} instance still runs the earlier configuration. Rolling update or Restart all replaces every replica.",

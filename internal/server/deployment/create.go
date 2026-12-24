@@ -287,6 +287,7 @@ func (c *createState) persist() error {
 		Image:                    c.req.Image,
 		QuickParams:              LaunchConfigJSON(c.quick),
 		ExtraArgs:                c.userExtraArgs,
+		GeneratedTaskArgs:        deploy.FormatArgsText(c.launch.GeneratedTaskArgs),
 		ContainerOverrides:       jsonStr(c.req.ContainerOverrides),
 		Placement:                jsonStr(StoredPlacement(c.req.Placement, IsAutomaticPlacement(c.req) && c.req.NNodes <= 1 && c.pdReq == nil)),
 		PlacementStrategy:        c.strategy,

@@ -1329,7 +1329,7 @@ The following is not masked:
 `PUT /api/v1/deployments/{id}` request body:
 
 ```json
-{"deployment": {...}, "base_revision": "...", "apply": "rolling", "start": false, "wake": false}
+{"deployment": {...}, "base_revision": "...", "expected_generated_task_args": "--runner pooling", "apply": "rolling", "start": false, "wake": false}
 ```
 
 `deployment` is the modified draft. A `locked` field, when stated, must match the draft (omitted means unchanged); otherwise the response is 400 `DEPLOYMENT_FIELD_NOT_EDITABLE` (`params.field`). Other fields are validated by the create rules (parameter dictionary, node requirements, health checks, the "never fits" check `DEPLOYMENT_NEVER_FITS`, and so on). A new multi-node deployment has exactly one replica (`DISTRIBUTED_REPLICA_COUNT`), and more are added with [Replica Adjustment for Regular Deployments](#普通部署的副本调整); an edit of such a deployment keeps the replica count it has and is not refused for having more than one, and neither is the edit preview (`POST /evaluate` with `deployment_id`). A single-node deployment whose edited replica count exceeds what its pinned whole cards hold at once is refused with 400 `PINNED_GPUS_TOO_FEW`; an edit that changes none of the cards, the parallelism, the node or the dGPU quota and does not raise the replica count (only lowering replicas, for example) is not subject to it. While the yield policy is not `never`, `sleepable` cannot be turned off (yielding is sleeping): 400 `YIELD_POLICY_NEEDS_SLEEP` (`params.policy`); set the policy back to `never` with `PUT /deployments/{id}/yield-policy` first. A sleepable edit is checked for host memory as a create is, on every node the edited deployment runs on (for a single-node deployment, the node it is pinned to or runs on, plus the nodes its replicas run on): on a Hygon node that cannot back the sleep pool it returns 409 `SLEEP_HOST_BACKING_INSUFFICIENT`. A deployment that is already sleep-capable, stays on its nodes and does not grow its share per card (`gpu_memory_utilization`, `vram_limit_gib`, the cards it may take) is not checked again, since its own engine already holds that memory; moving it to another node or growing its share is checked. A stopped deployment has no engine holding that memory, so an edit with `start` is checked as `POST /deployments/{id}/start` is.
@@ -1347,7 +1347,7 @@ Edit preview and save check affected parameter dependencies against the merged l
 | Field | Description |
 |---|---|
 | `changes[]` | Per-field changes `{field, layer, from, to}`, named as in the request (launch parameters are `quick_params.<key>`, container parameters `container_overrides.<key>`). Environment variables are listed one by one as `container_overrides.env.<NAME>` with only `masked: true` and no values |
-| `changes[].layer` | `live`: takes effect at once (deployment name, replica count, routing, health check, tokenize, start timeout, node requirements and placement strategy); `restart`: read when an instance starts (launch parameters, extra arguments, image, container parameters, parallelism, sleep capability, dGPU quota), so running instances keep the old value until they are replaced |
+| `changes[].layer` | `live`: takes effect at once (deployment name, replica count, routing, health check, tokenize, start timeout, node requirements and placement strategy); `restart`: read when an instance starts (launch parameters, extra arguments, image, container parameters, parallelism, sleep capability, dGPU quota), so running instances keep the old value until they are replaced. If only the source changes between manual and generated and the arguments stay the same, `extra_args` is a `live` change |
 | `restart` | Whether any change is in the `restart` layer |
 | `outdated_instances` | How many instances ran an earlier configuration before the edit (the deployment field of the same name), omitted at 0 |
 | `apply_options`, `default_apply` | The apply modes available in the current state and the default; see the table below |
@@ -1355,6 +1355,7 @@ Edit preview and save check affected parameter dependencies against the merged l
 | `can_wake` | The deployment is under a sleep order that `apply: "all"` can withdraw at the same time (`wake: true`), so the replacement instances start awake |
 | `apply_note` | Why the apply modes are fewer than the deployment's state alone allows; `partition_change` is described below |
 | `revision` | The configuration the plan was judged against |
+| `generated_task_args` | Task arguments generated for this edit, or an empty string if none. Send this value, including the empty string, as `expected_generated_task_args` when saving. If changes to model operations or image metadata produce a different selection, the server returns 409 `DEPLOYMENT_CHANGED` without writing. Preview the edit again. Clients editing directly may omit this field. |
 
 | Deployment state | `apply_options` | Default |
 |---|---|---|
@@ -1376,7 +1377,7 @@ Without `dry_run`, the configuration, node requirements, and apply mode are writ
 
 Conflicts and limits:
 
-- A missing `base_revision` returns 400 `FIELD_INVALID`. A `base_revision` that does not match the current configuration (the deployment changed after the draft was read), or a configuration, node requirement, or desired state that changed while writing, returns 409 `DEPLOYMENT_CHANGED`. State the controller advances on its own, such as rolling restart progress or the sleep level, is not a conflict.
+- A missing `base_revision` returns 400 `FIELD_INVALID`. The server returns 409 `DEPLOYMENT_CHANGED` if `base_revision` no longer matches the current configuration, if the configuration, node requirements or desired state change during the write, or if the submitted `expected_generated_task_args` differs from the newly generated task arguments. State the controller advances on its own, such as rolling restart progress or the sleep level, is not a conflict.
 - When a restart is needed, shared storage is checked as by the restart API; unreachable storage returns 409.
 - A deployment being deleted returns 409 `DEPLOYMENT_DELETING`; a missing one returns 404.
 
@@ -3511,7 +3512,7 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: a35d3c97d8b8ef06e68d0d0447f6b97d02f138e5abb5ec64b4c1b6d3bba619d6 ### Secrets in the Launch Configuration -->
 
-<!-- translation-source-sha256: ac83f59c7d0fbd895751b626dbb446e0a56851a39cdaa960e672cfcdd1c0d58a ### Edit a Deployment -->
+<!-- translation-source-sha256: 39f80910d8194a4e172c85caf24716b9be58318c108bfc2a8155295faa711dc0 ### Edit a Deployment -->
 
 <!-- translation-source-sha256: 87fa2929e5a7c7cf0fddcafe8c7b6e1f686f8af22a1f28b88c1241cf9781386f ### Modify Node Requirements -->
 
