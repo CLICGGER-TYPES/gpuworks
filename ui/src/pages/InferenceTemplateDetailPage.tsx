@@ -265,6 +265,7 @@ export default function InferenceTemplateDetailPage() {
   if (!model) return <Result title={t("detail.notFound")} actions={<Button variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</Button>} />;
 
   const operations = operationTypesOf(model.specs.flatMap((spec) => spec.api?.operations ?? []));
+  const hasRouteOnlySpec = model.specs.some((spec) => (spec.api?.operations?.length ?? 0) === 0 && (spec.api?.routes?.length ?? 0) > 0);
   const modalities = inputModalitiesOf(model.input_modalities);
   return <div className="resource-page inference-template-detail-page">
     <PageHeader title={model.display_title || model.model_id} description={compactModelMetadata(model)} parents={[<Link key="list" to={listURL}>{t("breadcrumb.templates")}</Link>]} extra={<div className="flex flex-wrap items-center gap-2">
@@ -292,7 +293,10 @@ export default function InferenceTemplateDetailPage() {
       <Fact label={t("flat.context")}>{model.context_length ? model.context_length.toLocaleString(i18n.language) : "—"}</Fact>
       <Fact label={t("flat.specCount")}>{model.specs.length}</Fact>
       <Fact label={t("detail.operations")} className="sm:col-span-full xl:col-span-4">
-        {operations.length ? operations.map(value => <Badge key={value} size="sm" color="blue">{t(operationLabelKey[value])}</Badge>) : "—"}
+        {operations.length || hasRouteOnlySpec ? <>
+          {operations.map(value => <Badge key={value} size="sm" color="blue">{t(operationLabelKey[value])}</Badge>)}
+          {hasRouteOnlySpec && <Badge size="sm" color="blue">{t("filters.other")}</Badge>}
+        </> : "—"}
       </Fact>
       {model.parameter_count && <Fact label={t("facts.parameters")}>{model.parameter_count}</Fact>}
       {model.architecture && <Fact label={t("facts.architecture")}>{model.architecture}</Fact>}

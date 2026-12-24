@@ -304,4 +304,20 @@ func enrichTemplateAPIContract(contract *dto.APIContract, raw json.RawMessage) {
 			operation.Example = &example
 		}
 	}
+	for index := range contract.Routes {
+		route := &contract.Routes[index]
+		source := inferenceapi.Route{Name: route.Name, Path: route.Path, Upstream: route.Upstream, Methods: route.Methods}
+		for _, candidate := range declared.Routes {
+			if candidate.Name == route.Name {
+				source = candidate
+				break
+			}
+		}
+		if normalized, err := inferenceapi.NormalizeRoutes([]inferenceapi.Route{source}); err == nil && len(normalized) == 1 {
+			route.Methods = normalized[0].Methods
+		}
+		if example, err := inferenceapi.BuildRouteExample(source, "<served-model>", nil); err == nil {
+			route.Example = &example
+		}
+	}
 }
