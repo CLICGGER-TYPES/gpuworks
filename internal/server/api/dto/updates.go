@@ -150,6 +150,8 @@ type ServerUpgradeProgress struct {
 type CatalogUpdate struct {
 	Current         string `json:"current"`
 	Latest          string `json:"latest,omitempty"`
+	CurrentDate     string `json:"current_date,omitempty"`
+	LatestDate      string `json:"latest_date,omitempty"`
 	UpdateAvailable bool   `json:"update_available"`
 	// Uploaded: the catalog in force was uploaded by hand (the image catalog
 	// only). The channel's catalog is then not an update of it.

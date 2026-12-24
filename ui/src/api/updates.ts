@@ -13,6 +13,8 @@ export interface UpdateSourceStatus {
 export interface CatalogUpdate {
   current: string;
   latest?: string;
+  current_date?: string;
+  latest_date?: string;
   update_available: boolean;
   /** The catalog in force was uploaded by hand (image catalog only): the channel's is then not its update. */
   uploaded?: boolean;

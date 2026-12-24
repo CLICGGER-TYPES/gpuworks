@@ -132,6 +132,88 @@ test("shows each item against the channel without naming the sources", async () 
   }
 });
 
+test("system image versions prefer a date and fall back to a compact hash before and after sync", async () => {
+  const version = "schema8.b9868792dc36752bb26f24ca8670b472dfb0a9b5317cdec2effdbe86934ea098";
+  const current = "2026-12-17.19bec879";
+  const latest = "2026-12-24.b9868792-schema8";
+  const before = statusFixture({
+    image_catalog: { current, latest: version, update_available: true, compatible: true },
+  });
+  const after = statusFixture({
+    image_catalog: { current: version, latest: version, update_available: false, compatible: true },
+  });
+  const next = statusFixture({
+    image_catalog: { current: version, latest, update_available: true, compatible: true },
+  });
+  const s = stub([before, after, next]);
+  apiModule.api.syncImages = async () => ({ catalog_version: version, created: 2, updated: 6, deleted: 0, deprecated: 0, skipped: [], series: [] });
+  try {
+    renderCard();
+    await screen.findByText(u.images);
+    const images = () => within(row(u.images));
+    assert.equal(images().queryAllByText(current).length, 1);
+    assert.equal(images().queryAllByText("schema8.b9868792").length, 1);
+    assert.equal(within(row(u.templates)).queryAllByText(before.template_catalog.latest!).length, 1);
+    await userEvent.click(images().getByRole("button", { name: u.apply }));
+    await waitFor(() => assert.equal(images().queryAllByText("schema8.b9868792").length, 2));
+    await screen.findByText(u.imagesApplied.replace("{{version}}", "schema8.b9868792"));
+    assert.equal(images().queryAllByText(u.upToDate).length, 1);
+    assert.equal(before.image_catalog.latest, version);
+    await userEvent.click(screen.getByRole("button", { name: u.check }));
+    await waitFor(() => assert.equal(images().queryAllByText("2026-12-24.b9868792").length, 1));
+    assert.equal(images().queryAllByText(u.available).length, 1);
+  } finally {
+    s.restore();
+  }
+});
+
+test("the image row uses catalog dates, never the server build date, and leaves raw IDs intact", async () => {
+  const version = "schema8.b9868792";
+  const before = statusFixture({
+    image_catalog: { current: "schema8.01234567", current_date: "2026-12-17", latest: version, latest_date: "2026-12-24", update_available: true, compatible: true },
+  });
+  const after = statusFixture({
+    image_catalog: { current: version, latest: version, latest_date: "2026-12-24", update_available: false, compatible: true },
+  });
+  const s = stub([before, after]);
+  apiModule.api.syncImages = async () => ({ catalog_version: version, created: 0, updated: 1, deleted: 0, deprecated: 0, skipped: [], series: [] });
+  try {
+    renderCard();
+    await screen.findByText(u.images);
+    const images = () => within(row(u.images));
+    assert.equal(images().queryAllByText("2026-12-17.01234567").length, 1);
+    assert.equal(images().queryAllByText("2026-12-24.b9868792").length, 1);
+    await userEvent.click(images().getByRole("button", { name: u.apply }));
+    await waitFor(() => assert.equal(images().queryAllByText("2026-12-24.b9868792").length, 2));
+    await screen.findByText(u.imagesApplied.replace("{{version}}", "2026-12-24.b9868792"));
+    assert.equal(images().queryAllByText(u.upToDate).length, 1);
+    assert.equal(before.image_catalog.latest, version);
+  } finally {
+    s.restore();
+  }
+});
+
+for (const [current, latest, displayedCurrent, displayedLatest] of [
+  ["2026-12-21.5136397f-schema8", "schema8.b9868792", "2026-12-21.5136397f", "schema8.b9868792"],
+  ["schema8.b9868792" + "a".repeat(56), "schema8.b9868792", "schema8.b9868792aaaa", "schema8.b9868792"],
+  ["schema9.01234567" + "a".repeat(56), "schema9.01234567" + "b".repeat(56), "schema9.01234567aaaa", "schema9.01234567bbbb"],
+  ["2026-12-21.5136397f", "2026-12-21.5136397f-schema8", "2026-12-21.5136397f", "2026-12-21.5136397f-schema8"],
+  ["custom-schema8", "schema8.local", "custom-schema8", "schema8.local"],
+]) {
+  test(`system image versions show ${displayedCurrent} and ${displayedLatest}`, async () => {
+    const s = stub([statusFixture({ image_catalog: { current, latest, update_available: true, compatible: true } })]);
+    try {
+      renderCard();
+      await screen.findByText(u.images);
+      const images = within(row(u.images));
+      assert.equal(images.queryAllByText(displayedCurrent).length, 1);
+      assert.equal(images.queryAllByText(displayedLatest).length, 1);
+    } finally {
+      s.restore();
+    }
+  });
+}
+
 test("the running build shows when its binary was built even if the channel index was republished later", async () => {
   const value = statusFixture();
   const build = { version: value.server.current, kind: "prerelease" as const, build_channel: value.channel,
