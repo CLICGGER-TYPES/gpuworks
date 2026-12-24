@@ -1,0 +1,607 @@
+--- a/vllm_ascend/models/glm54/config.py
++++ b/vllm_ascend/models/glm54/config.py
+@@ -299,8 +299,8 @@
+     if model.dtype != torch.bfloat16 or not config.q_lora_rank or not config.qk_rope_head_dim:
+         raise ValueError("GLM-5.4 requires BF16 with Q-LoRA and RoPE")
+     spec = vllm_config.speculative_config
+-    if spec is not None and getattr(spec, "method", None) != "mtp":
+-        raise ValueError("GLM-5.4 supports MTP speculative decoding")
++    if spec is not None and getattr(spec, "method", None) not in ("mtp", "dflash"):
++        raise ValueError("GLM-5.4 supports MTP and DFlash speculative decoding")
+     hisparse = getattr(getattr(vllm_config, "attention_config", None), "hisparse_config", None)
+     transfer = vllm_config.kv_transfer_config
+     if hisparse is not None:
+--- a/vllm_ascend/models/glm54/model.py
++++ b/vllm_ascend/models/glm54/model.py
+@@ -135,9 +135,15 @@
+         if any(not isinstance(layer.self_attn.mla_attn.mla_attn.impl, AscendSFAImpl) for layer in sources.values()):
+             raise ValueError("GLM-5.4 requires the Ascend SFA backend")
+ 
+-    def _run_layers(self, positions, hidden_states, residual, start, end):
++    def _run_layers(self, positions, hidden_states, residual, start, end, aux_hidden_states=None):
+         single_token = positions.shape[0] == 1
++        num_tokens = positions.shape[0]
+         for idx in range(start, end):
++            if aux_hidden_states is not None and idx in self.aux_hidden_state_layers:
++                aux = hidden_states.clone() if residual is None else hidden_states + residual
++                if aux.shape[0] != num_tokens:
++                    aux = tensor_model_parallel_all_gather(aux, 0)[:num_tokens]
++                aux_hidden_states.append(aux)
+             layer = self.layers[idx]
+             hidden_states, residual = layer(positions, hidden_states, residual, None)
+             if single_token and layer.use_sequence_parallel_moe:
+@@ -168,20 +174,31 @@
+         num_tokens = positions.shape[0]
+         layout = self.loop_layout
+         start, end = layout.start, layout.first_loop_end
++        aux_hidden_states = [] if self.aux_hidden_state_layers else None
+         try:
+-            hidden_states, residual = self._run_layers(positions, hidden_states, None, 0, start)
++            hidden_states, residual = self._run_layers(positions, hidden_states, None, 0, start, aux_hidden_states)
+             hidden_states = self._finish_region(hidden_states, residual, num_tokens)
+             for pass_idx, gate in enumerate(self.damp_gates):
+                 inputs = hidden_states
+                 offset = pass_idx * layout.loop_layers
+-                candidate, residual = self._run_layers(positions, inputs.clone(), None, start + offset, end + offset)
++                candidate, residual = self._run_layers(
++                    positions, inputs.clone(), None, start + offset, end + offset, aux_hidden_states
++                )
+                 candidate = self._finish_region(candidate, residual, num_tokens)
+                 hidden_states = gate(inputs, candidate)
+             hidden_states, residual = self._run_layers(
+-                positions, hidden_states, None, layout.coda_start, self.end_layer
++                positions, hidden_states, None, layout.coda_start, self.end_layer, aux_hidden_states
+             )
++            if aux_hidden_states is not None and self.end_layer in self.aux_hidden_state_layers:
++                aux = hidden_states.clone() if residual is None else hidden_states + residual
++                if aux.shape[0] != num_tokens:
++                    aux = tensor_model_parallel_all_gather(aux, 0)[:num_tokens]
++                aux_hidden_states.append(aux)
+             hidden_states = self.norm(hidden_states) if residual is None else self.norm(hidden_states, residual)[0]
+-            return self._finish_region(hidden_states, None, num_tokens)
++            out = self._finish_region(hidden_states, None, num_tokens)
++            if aux_hidden_states:
++                return out, aux_hidden_states
++            return out
+         finally:
+             for impl in implementations:
+                 impl.position_rope = None
+--- a/vllm_ascend/models/glm54/multimodal.py
++++ b/vllm_ascend/models/glm54/multimodal.py
+@@ -5,7 +5,7 @@
+ from torch import nn
+ from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
+ from vllm.model_executor.models.glm4_1v import Glm4vDummyInputsBuilder, Glm4vForConditionalGeneration
+-from vllm.model_executor.models.interfaces import MixtureOfExperts
++from vllm.model_executor.models.interfaces import MixtureOfExperts, SupportsEagle3
+ from vllm.model_executor.models.utils import WeightsMapper, init_vllm_registered_model, maybe_prefix
+ from vllm.multimodal import MULTIMODAL_REGISTRY
+ 
+@@ -55,7 +55,7 @@
+ @MULTIMODAL_REGISTRY.register_processor(
+     Glm5NextMultiModalProcessor, info=Glm54ProcessingInfo, dummy_inputs=Glm54DummyInputsBuilder
+ )
+-class Glm54ForConditionalGeneration(Glm4vForConditionalGeneration, MixtureOfExperts):
++class Glm54ForConditionalGeneration(Glm4vForConditionalGeneration, MixtureOfExperts, SupportsEagle3):
+     # Inherit supports_mm_device_do_normalize = True from Glm4vForConditionalGeneration:
+     # Glm5NextProcessor emits uint8 patches when do_rescale=False/do_normalize=False,
+     # matching build_mm_input_norm(self.model_config) on both image and video paths.
+@@ -103,6 +103,15 @@
+         self.make_empty_intermediate_tensors = self.language_model.make_empty_intermediate_tensors
+         self.set_moe_parameters()
+ 
++    def set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
++        self.language_model.set_aux_hidden_state_layers(layers)
++
++    def get_eagle3_aux_hidden_state_layers(self) -> tuple[int, ...]:
++        return self.language_model.get_eagle3_aux_hidden_state_layers()
++
++    def get_eagle3_default_aux_hidden_state_layers(self) -> tuple[int, ...]:
++        return self.language_model.get_eagle3_default_aux_hidden_state_layers()
++
+     def load_weights(self, weights):
+         if get_current_hardware_profile().skip_glm54_target_rot_weight:
+             weights = ((name, tensor) for name, tensor in weights if name != "rot.weight")
+--- a/vllm_ascend/models/glm54/cache_config.py
++++ b/vllm_ascend/models/glm54/cache_config.py
+@@ -10,7 +10,7 @@
+     KVCacheTensor,
+ )
+ 
+-from vllm_ascend.core.kv_cache_compat import KVCacheGroupSpec, UniformTypeKVCacheSpecs, get_group_layer_layouts
++from vllm_ascend.core.kv_cache_compat import KVCacheGroupSpec, SlidingWindowSpec, UniformTypeKVCacheSpecs, get_group_layer_layouts
+ from vllm_ascend.core.kv_cache_interface import (
+     AscendMLAAttentionSpec,
+     AscendSFAIndexerCacheSpec,
+@@ -70,7 +70,15 @@
+     window = sorted(
+         (name for name, spec in specs.items() if isinstance(spec, Glm54WindowCacheSpec)), key=extract_layer_index
+     )
+-    if not main or not window or len(main) + len(indexers) + len(window) != len(specs):
++    draft = sorted(
++        (
++            name
++            for name, spec in specs.items()
++            if isinstance(spec, SlidingWindowSpec) and not isinstance(spec, Glm54WindowCacheSpec)
++        ),
++        key=extract_layer_index,
++    )
++    if not main or not window or len(main) + len(indexers) + len(window) + len(draft) != len(specs):
+         raise ValueError("Unexpected GLM-5.4 cache roles")
+     if len({spec.block_size for spec in specs.values()}) != 1:
+         raise ValueError("GLM-5.4 cache owners must share one logical block size")
+@@ -85,7 +93,14 @@
+         if (extract_layer_index(name) if source_index is None else source_index) not in owners:
+             raise ValueError(f"Loop cache has no physical attention owner: {name}")
+         windows[specs[name].sliding_window].append(name)
+-    names = [main + indexers, *(windows[size] for size in sorted(windows))]
++    draft_windows = defaultdict(list)
++    for name in draft:
++        draft_windows[specs[name].sliding_window].append(name)
++    names = [
++        main + indexers,
++        *(windows[size] for size in sorted(windows)),
++        *(draft_windows[size] for size in sorted(draft_windows)),
++    ]
+     groups = []
+     for group_names in names:
+         uniform = UniformTypeKVCacheSpecs.from_specs({name: specs[name] for name in group_names})
+@@ -100,10 +115,13 @@
+     for group in groups:
+         owner_counts = defaultdict(int)
+         for name, spec in get_group_layer_layouts(group).items():
+-            role = "indexer" if isinstance(spec, AscendSFAIndexerCacheSpec) else "mla"
+-            source_index = getattr(spec, "source_layer_index", None)
+-            owner = extract_layer_index(name) if source_index is None else source_index
+-            key = (role, spec.page_size_bytes, owner)
++            if isinstance(spec, SlidingWindowSpec) and not isinstance(spec, Glm54WindowCacheSpec):
++                key = ("draft", spec.page_size_bytes, name)
++            else:
++                role = "indexer" if isinstance(spec, AscendSFAIndexerCacheSpec) else "mla"
++                source_index = getattr(spec, "source_layer_index", None)
++                owner = extract_layer_index(name) if source_index is None else source_index
++                key = (role, spec.page_size_bytes, owner)
+             # Different cycles in one group use the same block IDs and need
+             # independent storage even when they share a physical layer.
+             ordinal = owner_counts[key]
+@@ -144,7 +162,10 @@
+         slot_bytes = cache_config.num_blocks * tensor.block_stride
+         name = tensor.layers[0]
+         spec = specs[name]
+-        if getattr(spec, "uses_packed_sfa_main_cache", False):
++        if isinstance(spec, SlidingWindowSpec) and not isinstance(spec, Glm54WindowCacheSpec):
++            half = slot_bytes // 2
++            parts = (allocate(half), allocate(slot_bytes - half))
++        elif getattr(spec, "uses_packed_sfa_main_cache", False):
+             parts = allocate(slot_bytes)
+         elif isinstance(spec, AscendSFAIndexerCacheSpec):
+             scale_bytes = (
+--- a/vllm_ascend/worker/v2/model_runner.py
++++ b/vllm_ascend/worker/v2/model_runner.py
+@@ -1498,7 +1498,7 @@
+             spec is not None
+             and self.speculator is not None
+             and spec.method == "dflash"
+-            and self.model_config.hf_text_config.model_type in ("glm_moe_dsa", "glm5_next_text")
++            and self.model_config.hf_text_config.model_type in ("glm_moe_dsa", "glm5_next_text", "glm_loop_text")
+             and spec.draft_model_config is not None
+             and "DFlash2DraftModel" in (spec.draft_model_config.architectures or [])
+         ):
+--- a/vllm_ascend/models/qwen3_dflash2.py
++++ b/vllm_ascend/models/qwen3_dflash2.py
+@@ -41,6 +41,83 @@
+ _MAX_EXACT_FP32_TOKEN_ID = 1 << 24
+ 
+ 
++
++try:
++    import triton as _df_triton
++    import triton.language as _df_tl
++
++    @_df_triton.jit
++    def _grouped_conv_2tap_kernel(
++        x_ptr,
++        delta_ptr,
++        base_ptr,
++        out_ptr,
++        N,
++        num_groups,
++        block_size,
++        stride_xn,
++        stride_xg,
++        stride_dn,
++        stride_dt,
++        stride_dg,
++        stride_bt,
++        stride_bg,
++        GROUP_SIZE: _df_tl.constexpr,
++        BLOCK_G: _df_tl.constexpr,
++    ):
++        g_blk = _df_tl.program_id(0)
++        gs = g_blk * BLOCK_G + _df_tl.arange(0, BLOCK_G)
++        gm = gs < num_groups
++        es = _df_tl.arange(0, GROUP_SIZE)
++        ge_mask = gm[:, None]
++
++        b0 = _df_tl.load(base_ptr + gs[:, None] * stride_bg + es[None, :], mask=ge_mask, other=0.0).to(_df_tl.float32)
++        b1 = _df_tl.load(base_ptr + stride_bt + gs[:, None] * stride_bg + es[None, :], mask=ge_mask, other=0.0).to(_df_tl.float32)
++
++        prev_x = _df_tl.zeros((BLOCK_G, GROUP_SIZE), dtype=_df_tl.float32)
++        for row in range(0, N):
++            x0 = _df_tl.load(x_ptr + row * stride_xn + gs[:, None] * stride_xg + es[None, :], mask=ge_mask, other=0.0).to(_df_tl.float32)
++            d0 = _df_tl.load(delta_ptr + row * stride_dn + gs * stride_dg, mask=gm, other=0.0).to(_df_tl.float32)
++            acc = (b0 + d0[:, None]) * x0
++            if (row % block_size) != 0:
++                d1 = _df_tl.load(delta_ptr + row * stride_dn + stride_dt + gs * stride_dg, mask=gm, other=0.0).to(_df_tl.float32)
++                acc = acc + (b1 + d1[:, None]) * prev_x
++            _df_tl.store(
++                out_ptr + row * stride_xn + gs[:, None] * stride_xg + es[None, :],
++                acc.to(_df_tl.bfloat16),
++                mask=ge_mask,
++            )
++            prev_x = x0
++
++    def _grouped_conv_triton_2tap(
++        hidden_states: torch.Tensor,
++        delta: torch.Tensor,
++        base: torch.Tensor,
++        block_size: int,
++        num_groups: int,
++        group_size: int,
++    ) -> torch.Tensor:
++        N = hidden_states.shape[0]
++        x3 = hidden_states.contiguous().view(N, num_groups, group_size)
++        d3 = delta.contiguous()
++        b3 = base.contiguous().view(2, num_groups, group_size)
++        out = torch.empty_like(x3)
++        BLOCK_G = 8 if num_groups >= 192 else 4
++        grid = (_df_triton.cdiv(num_groups, BLOCK_G),)
++        _grouped_conv_2tap_kernel[grid](
++            x3, d3, b3, out,
++            N, num_groups, block_size,
++            x3.stride(0), x3.stride(1),
++            d3.stride(0), d3.stride(1), d3.stride(2),
++            b3.stride(0), b3.stride(1),
++            GROUP_SIZE=group_size,
++            BLOCK_G=BLOCK_G,
++        )
++        return out.view(hidden_states.shape)
++except Exception:
++    _grouped_conv_triton_2tap = None
++
++
+ def _grouped_conv(
+     hidden_states: torch.Tensor,
+     delta: torch.Tensor,
+@@ -50,6 +127,15 @@
+     group_size: int,
+     taps: int,
+ ) -> torch.Tensor:
++    if (
++        _grouped_conv_triton_2tap is not None
++        and taps == 2
++        and hidden_states.dtype == torch.bfloat16
++        and hidden_states.device.type == "npu"
++        and hidden_states.shape[0] > 0
++        and block_size >= 2
++    ):
++        return _grouped_conv_triton_2tap(hidden_states, delta, base, block_size, num_groups, group_size)
+     blocks = hidden_states.unflatten(-1, (num_groups, group_size))
+     coefficients = base.view(1, taps, num_groups, group_size) + delta.unsqueeze(-1)
+     output = coefficients[:, 0] * blocks
+@@ -113,6 +199,145 @@
+     return num_spec + 1
+ 
+ 
++class _ReplicatedDFlashQwen3Attention(nn.Module):
++    def __init__(
++        self,
++        hidden_size: int,
++        num_heads: int,
++        num_kv_heads: int,
++        max_position: int = 4096 * 32,
++        head_dim: int | None = None,
++        rms_norm_eps: float = 1e-06,
++        attention_bias: bool = False,
++        add_swa_attention_sink_bias: bool = False,
++        v_scale: float | None = None,
++        sliding_window: int | None = None,
++        causal: bool = False,
++        is_neox_style: bool = True,
++        cache_config: CacheConfig | None = None,
++        quant_config: QuantizationConfig | None = None,
++        rope_parameters: dict | None = None,
++        prefix: str = "",
++        attn_type: str = "decoder",
++        query_pre_quantized: bool = False,
++    ) -> None:
++        super().__init__()
++        from vllm.model_executor.models.qwen3_dflash import Attention
++        from vllm.model_executor.layers.layernorm import RMSNorm
++        from vllm.model_executor.layers.linear import QKVParallelLinear, RowParallelLinear
++        from vllm.model_executor.layers.rotary_embedding import get_rope
++        from vllm.model_executor.models.qwen3_dflash import make_attention_sink
++
++        self.layer_name = prefix
++        self.hidden_size = hidden_size
++        self.total_num_heads = num_heads
++        self.num_heads = num_heads
++        self.total_num_kv_heads = num_kv_heads
++        self.num_kv_heads = num_kv_heads
++        self.head_dim = head_dim or hidden_size // self.total_num_heads
++        self.q_size = self.num_heads * self.head_dim
++        self.kv_size = self.num_kv_heads * self.head_dim
++        self.scaling = self.head_dim**-0.5
++        self.v_scale = v_scale
++
++        self.qkv_proj = QKVParallelLinear(
++            hidden_size,
++            self.head_dim,
++            self.total_num_heads,
++            self.total_num_kv_heads,
++            bias=attention_bias,
++            quant_config=quant_config,
++            prefix=f"{prefix}.qkv_proj",
++            disable_tp=True,
++        )
++        self.o_proj = RowParallelLinear(
++            self.total_num_heads * self.head_dim,
++            hidden_size,
++            bias=attention_bias,
++            quant_config=quant_config,
++            prefix=f"{prefix}.o_proj",
++            disable_tp=True,
++        )
++        self.rotary_emb = get_rope(
++            self.head_dim,
++            max_position=max_position,
++            is_neox_style=is_neox_style,
++            rope_parameters=rope_parameters,
++        )
++        self.attention_sink_bias = make_attention_sink(self.num_heads) if add_swa_attention_sink_bias else None
++        self.sliding_window = sliding_window
++        self.attn = Attention(
++            self.num_heads,
++            self.head_dim,
++            self.scaling,
++            num_kv_heads=self.num_kv_heads,
++            cache_config=cache_config,
++            quant_config=quant_config,
++            per_layer_sliding_window=sliding_window,
++            prefix=f"{prefix}.attn",
++            attn_type=attn_type,
++            sinks=self.attention_sink_bias,
++            query_pre_quantized=query_pre_quantized,
++        )
++        self.causal = causal
++        self.q_norm = RMSNorm(self.head_dim, eps=rms_norm_eps)
++        self.k_norm = RMSNorm(self.head_dim, eps=rms_norm_eps)
++
++    def forward(self, positions: torch.Tensor, hidden_states: torch.Tensor) -> torch.Tensor:
++        qkv, _ = self.qkv_proj(hidden_states)
++        q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
++        q_shape, k_shape = q.shape, k.shape
++        q = self.q_norm(q.view(*q_shape[:-1], q_shape[-1] // self.head_dim, self.head_dim)).view(q_shape)
++        k = self.k_norm(k.view(*k_shape[:-1], k_shape[-1] // self.head_dim, self.head_dim)).view(k_shape)
++        q, k = self.rotary_emb(positions, q, k)
++        if self.v_scale is not None:
++            v = v * self.v_scale
++        attn_output = self.attn(q, k, v)
++        output, _ = self.o_proj(attn_output)
++        return output
++
++
++class _ReplicatedQwen3MLP(nn.Module):
++    def __init__(
++        self,
++        hidden_size: int,
++        intermediate_size: int,
++        hidden_act: str,
++        quant_config: QuantizationConfig | None = None,
++        prefix: str = "",
++        disable_tp: bool = True,
++    ) -> None:
++        super().__init__()
++        from vllm.model_executor.layers.activation import SiluAndMul
++        from vllm.model_executor.layers.linear import MergedColumnParallelLinear, RowParallelLinear
++
++        self.gate_up_proj = MergedColumnParallelLinear(
++            hidden_size,
++            [intermediate_size] * 2,
++            bias=False,
++            quant_config=quant_config,
++            prefix=f"{prefix}.gate_up_proj",
++            disable_tp=disable_tp,
++        )
++        self.down_proj = RowParallelLinear(
++            intermediate_size,
++            hidden_size,
++            bias=False,
++            quant_config=quant_config,
++            prefix=f"{prefix}.down_proj",
++            disable_tp=disable_tp,
++        )
++        if hidden_act != "silu":
++            raise ValueError(f"Unsupported activation: {hidden_act}")
++        self.act_fn = SiluAndMul()
++
++    def forward(self, x: torch.Tensor) -> torch.Tensor:
++        gate_up, _ = self.gate_up_proj(x)
++        x = self.act_fn(gate_up)
++        x, _ = self.down_proj(x)
++        return x
++
++
+ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
+     def __init__(
+         self,
+@@ -124,14 +349,65 @@
+         quant_config: QuantizationConfig | None = None,
+         prefix: str = "",
+     ) -> None:
+-        super().__init__(
+-            vllm_config,
+-            config=config,
+-            layer_idx=layer_idx,
+-            cache_config=cache_config,
+-            quant_config=quant_config,
+-            prefix=prefix,
++        spec = vllm_config.speculative_config
++        use_replicated_draft = (
++            spec is not None
++            and getattr(spec, "draft_tensor_parallel_size", None) == 1
++            and get_tensor_model_parallel_world_size() > 1
+         )
++        if use_replicated_draft:
++            from vllm.model_executor.models.qwen3_dflash import AttentionType
++            from vllm.model_executor.layers.layernorm import RMSNorm
++            from vllm.model_executor.models.qwen3_dflash import _resolve_layer_attention, set_default_rope_theta
++
++            nn.Module.__init__(self)
++            self.hidden_size = config.hidden_size
++            set_default_rope_theta(config, default_theta=1000000)
++            dflash_config = getattr(config, "dflash_config", None) or {}
++            add_swa_attention_sink_bias = dflash_config.get(
++                "attention_sink_bias",
++                getattr(config, "add_swa_attention_sink_bias", False),
++            )
++            sliding_window, causal = _resolve_layer_attention(config, layer_idx)
++            is_neox_style = getattr(config, "is_neox_style", True)
++            self.self_attn = _ReplicatedDFlashQwen3Attention(
++                hidden_size=self.hidden_size,
++                num_heads=config.num_attention_heads,
++                max_position=config.max_position_embeddings,
++                num_kv_heads=config.num_key_value_heads,
++                rms_norm_eps=config.rms_norm_eps,
++                attention_bias=getattr(config, "attention_bias", False),
++                add_swa_attention_sink_bias=add_swa_attention_sink_bias,
++                v_scale=dflash_config.get("attention_value_scale"),
++                sliding_window=sliding_window,
++                causal=causal,
++                is_neox_style=is_neox_style,
++                head_dim=getattr(config, "head_dim", None),
++                cache_config=cache_config,
++                quant_config=quant_config,
++                rope_parameters=config.rope_parameters,
++                prefix=f"{prefix}.self_attn",
++                attn_type=AttentionType.DECODER,
++            )
++            self.mlp = _ReplicatedQwen3MLP(
++                hidden_size=self.hidden_size,
++                intermediate_size=config.intermediate_size,
++                hidden_act=config.hidden_act,
++                quant_config=quant_config,
++                prefix=f"{prefix}.mlp",
++                disable_tp=(config.intermediate_size % get_tensor_model_parallel_world_size() != 0),
++            )
++            self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
++            self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
++        else:
++            super().__init__(
++                vllm_config,
++                config=config,
++                layer_idx=layer_idx,
++                cache_config=cache_config,
++                quant_config=quant_config,
++                prefix=prefix,
++            )
+         self._init_convs(vllm_config, config, quant_config, prefix)
+ 
+     def _init_convs(
+--- a/vllm_ascend/ops/fused_moe/token_dispatcher.py
++++ b/vllm_ascend/ops/fused_moe/token_dispatcher.py
+@@ -366,6 +366,49 @@
+         return combined_output
+ 
+ 
++
++try:
++    import triton as _td_triton
++    import triton.language as _td_tl
++
++    @_td_triton.jit
++    def _mask_local_topk_bf16_kernel(
++        ids_ptr,
++        w_ptr,
++        out_ptr,
++        first_expert,
++        last_expert,
++        n_elements,
++        BLOCK_SIZE: _td_tl.constexpr,
++    ):
++        pid = _td_tl.program_id(0)
++        offs = pid * BLOCK_SIZE + _td_tl.arange(0, BLOCK_SIZE)
++        m = offs < n_elements
++        ids = _td_tl.load(ids_ptr + offs, mask=m, other=-1)
++        w = _td_tl.load(w_ptr + offs, mask=m, other=0.0)
++        keep = (ids >= first_expert) & (ids < last_expert)
++        res = _td_tl.where(keep, w, 0.0).to(_td_tl.bfloat16)
++        _td_tl.store(out_ptr + offs, res, mask=m)
++
++    def _mask_local_topk_bf16(topk_ids: torch.Tensor, topk_weights: torch.Tensor, first_expert: int, last_expert: int) -> torch.Tensor:
++        out = torch.empty(topk_weights.shape, dtype=torch.bfloat16, device=topk_weights.device)
++        n = topk_ids.numel()
++        bs = 256 if n <= 256 else 1024
++        grid = (_td_triton.cdiv(n, bs),)
++        _mask_local_topk_bf16_kernel[grid](
++            topk_ids.contiguous(),
++            topk_weights.contiguous(),
++            out,
++            first_expert,
++            last_expert,
++            n,
++            BLOCK_SIZE=bs,
++        )
++        return out
++except Exception:
++    _mask_local_topk_bf16 = None
++
++
+ class TokenDispatcherWithAllGather(MoETokenDispatcher[MoEAllGatherCombineMetadata]):
+     def __init__(self, **kwargs):
+         super().__init__(**kwargs)
+@@ -434,10 +477,17 @@
+ 
+         if expert_map is not None:
+             global_num_experts = len(expert_map) + global_redundant_expert_num
+-            mask = expert_map[topk_ids] != -1
+-            topk_weights = topk_weights * mask
+             first_expert_idx = get_ep_group().rank_in_group * self.num_experts_local
+             last_expert_idx = first_expert_idx + self.num_experts_local
++            if (
++                _mask_local_topk_bf16 is not None
++                and global_redundant_expert_num == 0
++                and hidden_states.dtype == torch.bfloat16
++            ):
++                topk_weights = _mask_local_topk_bf16(topk_ids, topk_weights, first_expert_idx, last_expert_idx)
++            else:
++                mask = expert_map[topk_ids] != -1
++                topk_weights = topk_weights * mask
+         else:
+             first_expert_idx = 0
+             last_expert_idx = self.num_experts_local
+@@ -473,7 +523,7 @@
+         final_hidden_states = DeviceOperator.npu_moe_token_unpermute(
+             permuted_tokens=hidden_states,
+             sorted_indices=combine_metadata.expanded_row_idx,
+-            probs=combine_metadata.topk_weights.to(hidden_states.dtype),
++            probs=combine_metadata.topk_weights if combine_metadata.topk_weights.dtype == hidden_states.dtype else combine_metadata.topk_weights.to(hidden_states.dtype),
+         )
+         if len(combine_metadata.restore_shape) == 3:
+             final_hidden_states = final_hidden_states.view(combine_metadata.restore_shape)
+--- a/vllm_ascend/worker/v2/spec_decode/dflash/speculator.py
++++ b/vllm_ascend/worker/v2/spec_decode/dflash/speculator.py
+@@ -201,8 +201,11 @@
+         return [attn_metadata]
+ 
+     def _build_uniform_attn_metadata(self, batch_desc: BatchExecutionDescriptor, *args, **kwargs):
+-        # The FULL graph manager refreshes the captured A3 schedule exactly once.
+-        if self.use_a3_mla_sink and batch_desc.cg_mode == CUDAGraphMode.FULL:
++        # In FULL graph mode, DFlashAclGraphManager.run_fullgraph either runs
++        # device-side tiling in-graph (AscendFlashAttentionBackend) or builds
++        # draft metadata via build_draft_attn_metadatas(); the upstream
++        # pre-replay return value is discarded.
++        if batch_desc.cg_mode == CUDAGraphMode.FULL:
+             return None
+         return super()._build_uniform_attn_metadata(batch_desc, *args, **kwargs)
+ 
