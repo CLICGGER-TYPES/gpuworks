@@ -23,6 +23,7 @@ DIFF_ENTRIES = (
     ("models/qwen3_dflash2.py", "06_qwen3_dflash2.diff"),
     ("ops/fused_moe/token_dispatcher.py", "07_token_dispatcher.diff"),
     ("worker/v2/spec_decode/dflash/speculator.py", "08_dflash_speculator.diff"),
+    ("distributed/kv_transfer/kv_pool/kv_offload/native/offloading_connector.py", "09_offloading_connector.diff"),
 )
 
 

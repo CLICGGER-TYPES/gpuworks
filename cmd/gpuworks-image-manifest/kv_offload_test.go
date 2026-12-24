@@ -24,10 +24,11 @@ func TestGenerateCarriesKVOffloadDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]manifest.KVOffload{
-		"dtk26.04-vllm0.21.0-r4":     {MemoryTier: "unsupported", DiskTier: "unsupported"},
-		"dtk26.04-vllm0.18.1-r2":     {MemoryTier: "supported", DiskTier: "unsupported", NeedsHMAOff: true},
-		"hggc13.0-vllm0.23.0-r2":     {DiskMinKernel: "5.14"},
-		"xre5.0.21.46-vllm0.25.1-r1": {MemoryTier: "unsupported", DiskTier: "unsupported"},
+		"cann9.3-910b-vllm0.35.0.dev1-r1": {MemoryTier: "supported"},
+		"dtk26.04-vllm0.21.0-r4":          {MemoryTier: "unsupported", DiskTier: "unsupported"},
+		"dtk26.04-vllm0.18.1-r2":          {MemoryTier: "supported", DiskTier: "unsupported", NeedsHMAOff: true},
+		"hggc13.0-vllm0.23.0-r2":          {DiskMinKernel: "5.14"},
+		"xre5.0.21.46-vllm0.25.1-r1":      {MemoryTier: "unsupported", DiskTier: "unsupported"},
 	}
 	for _, series := range m.Series {
 		for _, version := range series.Versions {

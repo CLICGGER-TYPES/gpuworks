@@ -82,7 +82,7 @@ func TestAnAutomaticPDRepickSkipsANodeThatHangsUCX(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newUCXSpares(t, "ucx-repick-"+map[bool]string{true: "hang", false: "ok"}[tc.hang], tc.hang)
-			if err := s.f.st.SetDeploymentUnitsAuto(s.f.dep.ID, true, ""); err != nil {
+			if err := s.f.st.SetDeploymentUnitsAuto(s.f.dep.ID, true, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			s.takeDecodeCard(t)
@@ -99,7 +99,7 @@ func TestAnAutomaticPDRepickSkipsANodeThatHangsUCX(t *testing.T) {
 		spare := addPDSpare(t, f, "ucx-repick-none-n3")
 		f.hub.ucxHang = map[string]*proto.UCXNetlinkHang{spare.UUID: {Kernel: "5.15.0-203-generic"}}
 		s := ucxSpares{f: f, first: spare}
-		if err := f.st.SetDeploymentUnitsAuto(f.dep.ID, true, ""); err != nil {
+		if err := f.st.SetDeploymentUnitsAuto(f.dep.ID, true, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		s.takeDecodeCard(t)

@@ -173,7 +173,7 @@ func TestEmbeddedCatalogMatchesReportedHygonNames(t *testing.T) {
 			// The gfx928 recipe targets K100 AI only. The BW recipe stays independent.
 			supported = append(bwNames, "K100AI", "K100_AI", "K100-AI", "DCU K100_AI (64GB)")
 			unsupported = append(unsupported, "K100", "K100_AI-X", "K1000AI")
-		case "qwen/qwen4-35b-a3b", "zai-org/glm-5.3-flash", "zai-org/glm-5.4", "deepseek-ai/deepseek-v4.1-flash-1017":
+		case "qwen/qwen4-35b-a3b", "zai-org/glm-5.3-flash", "zai-org/glm-5.4", "deepseek-ai/deepseek-v4.1-flash-1017", "tencent/hy4-flash", "tencent/hy4.1-flash":
 			// Measured on BW (gfx936, 64 GiB) only; K100_AI is untested.
 			unsupported = append(unsupported, supported...)
 			supported = bwNames

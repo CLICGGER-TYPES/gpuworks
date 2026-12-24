@@ -6,8 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Every built-in Ascend vLLM template must launch with sleep enabled: the
@@ -16,6 +21,14 @@ import (
 func TestBuiltinAscendVLLMTemplatesLaunchSleepable(t *testing.T) {
 	catalog, err := Catalog()
 	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(memdb.DSN(t, "seed_ascend_sleep"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	engine, err := deploy.SelectEngine(deploy.EngineVLLM)
@@ -41,6 +54,7 @@ func TestBuiltinAscendVLLMTemplatesLaunchSleepable(t *testing.T) {
 				Params: deploy.Params{
 					ModelPath: "/model", APIPort: 31417, NNodes: 1, RuntimeDriver: "docker",
 					AssignedGPUs: tp * pp * dp, TensorParallel: tp, PipelineParallel: pp, Sleepable: true, Vendor: "ascend",
+					ImageKV:      planning.ImageKVOffloadOf(st, spec.Image),
 					TemplateArgs: spec.Args, TemplateEnv: spec.Env,
 				},
 			})

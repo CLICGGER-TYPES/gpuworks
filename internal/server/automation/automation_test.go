@@ -20,6 +20,7 @@ type fakeWorld struct {
 	wakeResult WakeResult
 	wakeErr    error
 	scaleErr   error
+	scaleErrs  []error           // the answers of the next replica orders, before scaleErr
 	fits       map[uint][]string // WakeWaiting answers these as woken
 	readErr    error
 	pendingErr error
@@ -202,6 +203,11 @@ func (w *fakeWorld) ScaleReplicas(id uint, role string, n int) error {
 		w.orders = append(w.orders, fmt.Sprintf("replicas %d %s=%d", id, role, n))
 	} else {
 		w.orders = append(w.orders, fmt.Sprintf("replicas %d=%d", id, n))
+	}
+	if len(w.scaleErrs) > 0 {
+		err := w.scaleErrs[0]
+		w.scaleErrs = w.scaleErrs[1:]
+		return err
 	}
 	return w.scaleErr
 }

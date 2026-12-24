@@ -58,7 +58,10 @@ func placementCommitError(err error, written bool) error {
 // current (commitSchedulingDecision, ADR 0109 decision 2). A term another
 // member's term has superseded gets ErrStaleSchedulingGeneration and writes
 // nothing; the member that leads now decides where the replicas go
-// (commitPlacement). Optional events (such as NODE_REPLACED or
+// (commitPlacement). As for an operator's write, a placement changed since
+// patch.From was read is ErrStateChanged and stays as it is: the scheduling
+// generation tells terms apart, not a write of the API in the current one.
+// Optional events (such as NODE_REPLACED or
 // NODE_REPLACE_REVERTED) are written in the same fenced transaction.
 func (s *Store) ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, patch ReplicaUnitsPatch, events ...EventRecord) error {
 	prepared := s.prepareDeploymentEvents(events)
@@ -78,15 +81,16 @@ func (s *Store) ScheduleDeploymentReplicaUnits(ctx context.Context, id uint, pat
 }
 
 // ScheduleDeploymentPlacement is SetDeploymentPlacement for the scheduling
-// controller (a PD deployment's units moved to other nodes), fenced as
-// ScheduleDeploymentReplicaUnits is, writing any optional events in the same
-// fenced transaction.
-func (s *Store) ScheduleDeploymentPlacement(ctx context.Context, id uint, placement, nodeIDs string, nodeID uint, events ...EventRecord) error {
+// controller (a PD deployment's units moved to other nodes, or a role's
+// scheduled count), fenced as ScheduleDeploymentReplicaUnits is and, like it,
+// only while the stored placement is still from. Any optional events are
+// written in the same fenced transaction.
+func (s *Store) ScheduleDeploymentPlacement(ctx context.Context, id uint, from, placement, nodeIDs string, nodeID uint, events ...EventRecord) error {
 	prepared := s.prepareDeploymentEvents(events)
 	var tenant TenantID
 	err := s.commitPlacement(ctx, func(tx *gorm.DB) error {
 		var err error
-		if tenant, err = setDeploymentPlacement(tx, id, placement, nodeIDs, nodeID); err != nil {
+		if tenant, err = setDeploymentPlacement(tx, id, from, placement, nodeIDs, nodeID); err != nil {
 			return err
 		}
 		return writePreparedEvents(tx, tenant, id, prepared)
@@ -98,10 +102,31 @@ func (s *Store) ScheduleDeploymentPlacement(ctx context.Context, id uint, placem
 	return err
 }
 
-// setDeploymentPlacement writes the placement in tx and answers the
-// deployment's tenant.
-func setDeploymentPlacement(tx *gorm.DB, id uint, placement, nodeIDs string, nodeID uint) (TenantID, error) {
-	tenant, result := updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id),
+// setDeploymentPlacement writes the placement in tx while the stored one is
+// still from, and answers the deployment's tenant (placementUnwritten says
+// why nothing was written).
+func setDeploymentPlacement(tx *gorm.DB, id uint, from, placement, nodeIDs string, nodeID uint) (TenantID, error) {
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND placement = ?", id, from),
 		map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID})
-	return tenant, result.Error
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return 0, placementUnwritten(tx, id)
+	}
+	return tenant, nil
+}
+
+// placementUnwritten is why a write conditional on a deployment's placement
+// matched no row: ErrNotFound when the deployment is gone, ErrStateChanged
+// when its placement is no longer the one read.
+func placementUnwritten(tx *gorm.DB, id uint) error {
+	var n int64
+	if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Count(&n).Error; err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return ErrStateChanged
 }

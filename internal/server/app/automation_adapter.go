@@ -365,11 +365,15 @@ func (a *automationAdapter) EndWaiting(deploymentID uint, uuids []string) error 
 //
 // The nodes it picks are written in the term's scheduling transaction
 // (planning.Scaling.Scheduling): a term another member's has superseded is
-// refused, and the refusal is the order cut short (automation.ErrOrderCut).
+// refused: the order cut short (automation.ErrOrderCut). A deployment changed
+// by another write meanwhile is automation.ErrOrderOvertaken.
 func (a *automationAdapter) ScaleReplicas(deploymentID uint, role string, replicas int) error {
 	err := a.scale(deploymentID, role, replicas)
 	if errors.Is(err, store.ErrStaleSchedulingGeneration) {
 		return fmt.Errorf("%w: %w", automation.ErrOrderCut, err)
+	}
+	if errors.Is(err, store.ErrStateChanged) {
+		return fmt.Errorf("%w: %w", automation.ErrOrderOvertaken, err)
 	}
 	return err
 }
