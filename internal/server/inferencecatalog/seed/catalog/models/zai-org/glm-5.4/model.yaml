@@ -30,6 +30,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -223,6 +226,9 @@ specs:
     weights:
       quantization: fp8
       sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4-FP8
+          revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
       - huggingface:
           repo_id: hf-dwarez/GLM-5.4-FP8
           revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -234,6 +240,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -269,6 +278,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -468,6 +480,9 @@ specs:
     weights:
       quantization: fp8
       sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4-FP8
+          revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
       - huggingface:
           repo_id: hf-dwarez/GLM-5.4-FP8
           revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -479,6 +494,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -514,6 +532,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -741,6 +762,9 @@ specs:
     weights:
       quantization: fp8
       sources:
+      - modelscope:
+          repo_id: ZhipuAI/GLM-5.4-FP8
+          revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
       - huggingface:
           repo_id: hf-dwarez/GLM-5.4-FP8
           revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -752,6 +776,9 @@ specs:
     weights:
       quantization: bf16
       sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
       - huggingface:
           repo_id: Inferact/GLM-5.4-DFlash2
           revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
@@ -778,6 +805,356 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: mxfp4-sglang-nvidia-h200-tp8-cp8-dflash2
+  display_name_zh_cn: H200 · MXFP4 · 8 卡 · 超长上下文
+  display_name_en: H200 · MXFP4 · 8 GPUs · Very long context
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
+  weights:
+    quantization: mxfp4
+    sources:
+    - modelscope:
+        repo_id: RadixArk/GLM-5.4-MXFP4-FP8
+        revision: b5a2a5bea4502ca1aa880a2632f4187a9df71203
+    - huggingface:
+        repo_id: RadixArk/GLM-5.4-MXFP4-FP8
+        revision: 80eececd1e19a4531c499fe89a60e971853b3ecb
+  weight_bytes: 412547909911
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20|H20-3e)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /tmp/glm-5.4-dflash2
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  # Prefill splits a prompt's tokens across the eight cards; decode still splits
+  # attention heads. Every card then holds the whole attention weights; 4-bit
+  # experts free the memory for a KV cache of about 900K tokens. With the FP8
+  # checkpoint this layout leaves about 290K.
+  - --enable-prefill-cp
+  - --cp-strategy
+  - interleave
+  - --attn-cp-size
+  - '8'
+  - --cp-decode-attn-mode
+  - tp
+  # The prefill graphs stop at 8192 tokens. A larger chunk runs outside them
+  # and needs memory this fit does not leave: 16 concurrent 1K prompts exit with OOM.
+  - --chunked-prefill-size
+  - '8192'
+  - --cuda-graph-max-bs-prefill
+  - '8192'
+  # 0.85 leaves too little for one very long prompt: 800K tokens run out of memory.
+  - --mem-fraction-static
+  - '0.82'
+  - --max-running-requests
+  - '96'
+  - --cuda-graph-max-bs-decode
+  - '96'
+  # FlashInfer's MXFP4 kernels on Hopper make long answers of this model repeat
+  # themselves; Marlin's do not. The checkpoint keeps the shared experts in FP8,
+  # so they cannot join the 4-bit experts.
+  - --moe-runner-backend
+  - marlin
+  - --disable-shared-experts-fusion
+  # KV that no longer fits on the GPUs moves to host memory, up to twice the GPU
+  # pool or 80% of the free host memory, and comes back when a prompt repeats.
+  - --enable-hierarchical-cache
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  env:
+    SGLANG_CACHE_DIR: '/root/.cache/sglang/srt'
+    # Compile DeepGEMM's kernels in parallel: first start 500 s -> about 230 s.
+    SGLANG_JIT_DEEPGEMM_FAST_WARMUP: '1'
+    # An 8-token verify step reduces 96 KB; keep it on the one-shot kernel.
+    SGLANG_FORCE_CUSTOM_ALL_REDUCE_V2_PUSH_SIZE_KB: '128'
+    # PyTorch passes shared GPU memory between ranks over sockets in TMPDIR.
+    # On nodes without Docker the container reaches them only on a path it
+    # shares with the host.
+    TMPDIR: '/dev/shm'
+  pre_start_script: |
+    set -e
+    python3 - <<'GPUWORKS_HOPPER_KERNELS'
+    """Serve GLM-5.4's TP8 self-attention projections with SGLang's small-batch FP8 kernel on Hopper.
+
+    SGLang gates dsv3_fused_a_gemm_fp8 to SM10x. The kernel uses mma.sync, clusters and distributed
+    shared memory only, all present on SM90; on H200 it takes 7.6 / 2.8 / 4.9 us against 12.1 / 5.7 / 8.0 us
+    for quantize + DeepGEMM on the three shapes below at 4 tokens, and does not quantize activations.
+    Also split the sparse decode attention 32 ways instead of 16 and match its head block to the 8 heads
+    a TP8 rank holds: 11.5 us against 17.2 us at 4 tokens, 8.8 us against 16.6 us at 1.
+    Idempotent; exits non-zero when the source does not match."""
+    import importlib.util,pathlib,sys
+    root=pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0])
+    def sub(rel,old,new):
+        p=root/rel;s=p.read_text()
+        if new in s: print("already patched",rel);return
+        if s.count(old)!=1: sys.exit(f"{p}: expected exactly one match, found {s.count(old)}")
+        p.write_text(s.replace(old,new));print("patched",rel)
+    sub("kernels/ops/gemm/dsv3_fused_a_gemm.py","    if not current_arch().is_sm(10):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is","    if not (current_arch().is_sm(10) or current_arch().is_sm(9)):\n        raise RuntimeError(\"dsv3_fused_a_gemm_fp8 is")
+    sub("kernels/ops/gemm/fused_a_gemm.py","_DEVICE_SM // 10 != 10 or weight_block_size","_DEVICE_SM // 10 not in (9, 10) or weight_block_size")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","_SM90_PACKED_MAX_SPLITS = 16\n","_SM90_PACKED_MAX_SPLITS = 32\n")
+    sub("kernels/ops/attention/glm_loop_sparse_decode.py","    if num_heads >= 64:\n        return 64, 8, 128\n","    if num_heads <= 8:\n        return 8, 4, 256\n    if num_heads >= 64:\n        return 64, 8, 128\n")
+    GPUWORKS_HOPPER_KERNELS
+    # SGLang reads a DFlash draft in its own layout; the published one is in
+    # Speculators format. Eight GPUs also need a KV head count divisible by 8:
+    # store each of the 12 KV heads twice, which computes the same attention.
+    draft=/tmp/glm-5.4-dflash2
+    mkdir -p "$draft"
+    python3 - "$draft" <<'GPUWORKS_DRAFT_HEADS'
+    import glob, sys, torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    out = {}
+    for path in sorted(glob.glob("/draft/*.safetensors")):
+        with safe_open(path, "pt") as f:
+            for key in f.keys():
+                t = f.get_tensor(key)
+                if key.endswith(("self_attn.k_proj.weight", "self_attn.v_proj.weight")):
+                    t = t.view(12, 64, -1).repeat_interleave(2, 0).reshape(24 * 64, -1).contiguous()
+                out[key] = t
+    save_file(out, sys.argv[1] + "/model.safetensors", metadata={"format": "pt"})
+    GPUWORKS_DRAFT_HEADS
+    cat > "$draft/config.json" <<'GPUWORKS_DRAFT_CONFIG'
+    {
+     "architectures": [
+      "DFlash2DraftModel"
+     ],
+     "attention_bias": false,
+     "attention_dropout": 0.0,
+     "bos_token_id": null,
+     "eos_token_id": null,
+     "head_dim": 64,
+     "hidden_act": "silu",
+     "hidden_size": 6144,
+     "initializer_range": 0.02,
+     "intermediate_size": 12288,
+     "layer_types": [
+      "sliding_attention",
+      "sliding_attention",
+      "sliding_attention",
+      "sliding_attention",
+      "sliding_attention"
+     ],
+     "max_position_embeddings": 1048576,
+     "max_window_layers": 5,
+     "model_type": "qwen3",
+     "num_attention_heads": 96,
+     "num_hidden_layers": 5,
+     "num_key_value_heads": 24,
+     "pad_token_id": null,
+     "rms_norm_eps": 1e-05,
+     "rope_parameters": {
+      "rope_theta": 8000000.0,
+      "rope_type": "default"
+     },
+     "sliding_window": 2048,
+     "tie_word_embeddings": false,
+     "use_cache": true,
+     "use_sliding_window": true,
+     "vocab_size": 154880,
+     "dtype": "bfloat16",
+     "is_causal": false,
+     "num_target_layers": 106,
+     "dflash_config": {
+      "block_size": 8,
+      "conv_group_size": 16,
+      "conv_kernel_size": 2,
+      "mask_token_id": 154856,
+      "selector_rank": 256,
+      "selector_top_k": 16,
+      "target_layer_ids": [
+       81,
+       87,
+       93,
+       99,
+       105
+      ]
+     }
+    }
+    GPUWORKS_DRAFT_CONFIG
+    python3 - <<'GPUWORKS_PATCH'
+    """Let SGLang's GLM-5.x backbone hand DFlash the output of its last layer.
+
+    The forward loop captures "the input of layer i", so a draft trained on the final
+    layer (GLM-5.4-DFlash2 reads slots 82, 88, 94, 100 and 106 of 106) gets four of its
+    five features. Capture the fifth where the final norm completes the residual stream.
+    Idempotent; exits non-zero when the source does not match.
+    """
+    import importlib.util, pathlib, sys
+
+    path = pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0]) / "srt/models/glm5_next.py"
+    src = path.read_text()
+    MARK = "capture_final = "
+    if MARK in src:
+        print("already patched"); sys.exit(0)
+    OLD = """            if forward_batch.forward_mode.is_idle():
+                    hidden_states = residual_batch.complete_output(
+                        hidden_states, forward_batch
+                    )
+                else:
+                    hidden_states = residual_batch.final_norm(
+                        hidden_states,
+                        forward_batch,
+                        self.norm,
+                        finalize_norm=self.finalize_norm,
+                    )
+    """
+    NEW = """            capture_final = (
+                    (lambda h: aux_hidden_states.capture(self._prepare_aux_hidden_state(h)))
+                    if self.end_layer in self.layers_to_capture
+                    else None
+                )
+                if forward_batch.forward_mode.is_idle():
+                    hidden_states = residual_batch.complete_output(
+                        hidden_states, forward_batch
+                    )
+                    if capture_final is not None:
+                        capture_final(hidden_states)
+                else:
+                    hidden_states = residual_batch.final_norm(
+                        hidden_states,
+                        forward_batch,
+                        self.norm,
+                        capture=capture_final,
+                        finalize_norm=self.finalize_norm,
+                    )
+    """
+    if src.count(OLD) != 1:
+        sys.exit(f"{path}: expected exactly one match, found {src.count(OLD)}")
+    path.write_text(src.replace(OLD, NEW)); print("patched", path)
+    GPUWORKS_PATCH
+    python3 - <<'GPUWORKS_PREFILL_CP'
+    """GLM-5.4: prefill with context parallelism, decode with sharded attention (--cp-decode-attn-mode tp).
+    Uses the engine's inline-sum path: allow the architecture, keep the boundary sum undeclared, slice around the layer's attention,
+    and reserve the sparse-decode workspace for both head counts before graphs capture its address. Idempotent."""
+    import importlib.util,pathlib,sys
+    root=pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0])/"srt"
+    def sub(rel,old,new):
+        p=root/rel;s=p.read_text()
+        if new in s: print("already patched",rel);return
+        if s.count(old)!=1: sys.exit(f"{p}: expected exactly one match, found {s.count(old)}")
+        p.write_text(s.replace(old,new));print("patched",rel)
+    sub("layers/cp/cp_decode_attn_tp.py",'    "GlmMoeDsaForCausalLMNextN",\n)','    "GlmMoeDsaForCausalLMNextN",\n    "GlmLoopForConditionalGeneration",\n    "GlmLoopForConditionalGenerationNextN",\n)')
+    sub("layers/cp/cp_decode_attn_tp.py",'    parallel = get_parallel()\n    return (\n        parallel.cp_decode_attn_mode == "tp"','    return False  # GLM-5.4 layers sum inline\n    parallel = get_parallel()\n    return (\n        parallel.cp_decode_attn_mode == "tp"')
+    sub("models/glm5_next.py",'        output = self.self_attn(**kwargs)\n        if isinstance(output, tuple):','        with nullcontext() if self.is_linear_attn else self.self_attn.maybe_use_decode_attn_tp(kwargs["forward_batch"]):\n            output = self.self_attn(**kwargs)\n        if isinstance(output, tuple):')
+    sub("layers/attention/dsa_backend.py",'            packed_entries = dsa_loop.packed_fp8_workspace_entries(self.num_q_heads)\n','            packed_entries = max(dsa_loop.packed_fp8_workspace_entries(h) for h in {self.num_q_heads, max(1, self.num_q_heads // max(1, get_parallel().attn_cp_size))})\n')
+    # the small-batch FP8 kernel is chosen at load from the whole weight's shape; choose it again for the shard
+    sub("layers/cp/cp_decode_attn_tp.py",'                from sglang.srt.layers.linear import RowParallelLinear\n\n                size_attr = (','                if hasattr(linear, "small_m_w8a16"):\n                    small_m = self._slice_cache.get((id(linear), "small_m"))\n                    if small_m is None:\n                        from sglang.kernels.ops.gemm.fused_a_gemm import fp8_small_m_eligible\n\n                        small_m = (fp8_small_m_eligible(linear, [128, 128]),)\n                        self._slice_cache[(id(linear), "small_m")] = small_m\n                    size_overrides.append((linear, "small_m_w8a16", linear.small_m_w8a16))\n                    linear.small_m_w8a16 = small_m[0]\n                from sglang.srt.layers.linear import RowParallelLinear\n\n                size_attr = (')
+    # TMPDIR is /dev/shm for the ranks' memory-sharing sockets; it may be mounted noexec, so keep the NUMA launcher script in /tmp
+    sub("utils/numa_utils.py",'tempfile.mkstemp(prefix="sglang_numactl_", suffix=".sh")','tempfile.mkstemp(prefix="sglang_numactl_", suffix=".sh", dir="/tmp")')
+    GPUWORKS_PREFILL_CP
+    python3 - <<'GPUWORKS_MIXED_MXFP4'
+    """Load GLM-5.4's mixed checkpoint on CUDA: MXFP4 experts, channel-wise FP8 attention and shared experts, BF16 for the rest.
+    The engine reads the per-layer lists only on PPU, and keeps channel-wise FP8 weights transposed. Idempotent; exits non-zero when the source does not match."""
+    import importlib.util,pathlib,sys
+    root=pathlib.Path(importlib.util.find_spec("sglang").submodule_search_locations[0])/"srt"
+    def sub(rel,old,new):
+        p=root/rel;s=p.read_text()
+        if new in s: print("already patched",rel);return
+        if s.count(old)!=1: sys.exit(f"{p}: expected exactly one match, found {s.count(old)}")
+        p.write_text(s.replace(old,new));print("patched",rel)
+    sub("layers/quantization/mxfp4.py","        return cls(is_checkpoint_mxfp4_serialized=is_checkpoint_mxfp4_serialized)\n\n    @classmethod\n    def get_min_capability",
+    """        return cls(
+                ignored_layers=cls.get_from_keys_or(config, ["ignore", "ignored_layers", "modules_to_not_convert"], None),
+                is_checkpoint_mxfp4_serialized=is_checkpoint_mxfp4_serialized,
+                fp8_channelwise_layers=cls.get_from_keys_or(config, ["fp8_channelwise_layers"], None),
+                packed_modules_mapping=cls.get_from_keys_or(config, ["packed_modules_mapping"], None),
+            )
+
+        @classmethod
+        def get_min_capability""")
+    sub("models/glm_loop.py","    if not isinstance(quant_config, ModelOptMixedPrecisionConfig):\n        return quant_config\n    destinations = {}",
+    """    mixed_mxfp4 = getattr(quant_config, "fp8_channelwise_layers", None)
+        if not isinstance(quant_config, ModelOptMixedPrecisionConfig) and not mixed_mxfp4:
+            return quant_config
+        destinations = {}""")
+    sub("models/glm_loop.py","    quant_config = copy.copy(quant_config)\n    quant_config.quantized_layers = dict(",
+    """    quant_config = copy.copy(quant_config)
+        if mixed_mxfp4:
+            for field in ("fp8_channelwise_layers", "ignored_layers"):
+                setattr(quant_config, field, list(dict(expanded((n, None) for n in getattr(quant_config, field) or ()))))
+            return quant_config
+        quant_config.quantized_layers = dict(""")
+    # channel-wise FP8 linears keep the weight transposed and column-major: slice the other axis and keep the layout cutlass needs
+    sub("layers/cp/cp_decode_attn_tp.py",'        attrs = [(linear_instance, "weight", dim)]\n',
+    """        column_major = type(getattr(linear_instance, "quant_method", None)).__name__ == "W8A8Fp8LinearMethod"
+            attrs = [(linear_instance, "weight", 1 - dim if column_major else dim)]
+    """)
+    sub("layers/cp/cp_decode_attn_tp.py","        return sliced if dim == 0 else sliced.contiguous()\n",
+    "        if tensor.ndim == 2 and tensor.stride(0) == 1 and tensor.shape[1] > 1:\n            # column-major: compact the shard, the FP8 kernel takes no leading dimension\n            return sliced.t().contiguous().t()\n        return sliced if dim == 0 else sliced.contiguous()\n")
+    # the KV cache itself is not quantized by this checkpoint
+    sub("layers/quantization/mxfp4.py",'                raise NotImplementedError("Mxfp4 attention layer is not implemented")','                if self.fp8_channelwise_layers: return None\n                raise NotImplementedError("Mxfp4 attention layer is not implemented")')
+    # channel-wise FP8 shared experts have no block size to compare
+    sub("models/deepseek_v2.py","""                    == "compressed-tensors"
+                    ):
+                        # For compressed-tensors ptpc""","""                    == "compressed-tensors"
+                    ) or not hasattr(self.shared_experts.gate_up_proj.quant_method, "quant_config"):
+                        # For compressed-tensors ptpc""")
+    # the vision tower is BF16 in the checkpoint; the engine names its layers differently from the ignore list
+    sub("layers/quantization/mxfp4.py",'                return UnquantizedLinearMethod()\n            else:\n                raise NotImplementedError\n','                return UnquantizedLinearMethod()\n            elif self.fp8_channelwise_layers and "visual" in prefix:\n                return UnquantizedLinearMethod()\n            else:\n                raise NotImplementedError(f"no MXFP4 linear method for {prefix}")\n')
+    # channel-wise FP8 (one scale per output row): restore the indexer and the absorbed KV projection to BF16
+    sub("models/deepseek_common/deepseek_weight_loader.py",'    block_size = getattr(quant_config, "weight_block_size", None)\n    return block_quant_dequant(','    if scale.numel() == weight.shape[0] and getattr(quant_config, "fp8_channelwise_layers", None):\n        return (weight.float() * scale.float().view(-1, 1)).to(torch.bfloat16)\n    block_size = getattr(quant_config, "weight_block_size", None)\n    return block_quant_dequant(')
+    sub("models/deepseek_common/deepseek_weight_loader.py",'            mxfp8_scale = _mxfp8_weight_scale(self_attn.kv_b_proj, w)\n','            if type(self_attn.kv_b_proj.quant_method).__name__ == "W8A8Fp8LinearMethod" and w.dtype == torch.float8_e4m3fn:\n                # after postprocessing the weight is stored transposed\n                row_scale = self_attn.kv_b_proj.weight_scale.float().view(-1, 1)\n                w = ((w if w.shape[0] == row_scale.shape[0] else w.t()).float() * row_scale).to(torch.bfloat16)\n            mxfp8_scale = _mxfp8_weight_scale(self_attn.kv_b_proj, w)\n')
+    GPUWORKS_MIXED_MXFP4
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: mxfp4
+      sources:
+      - modelscope:
+          repo_id: RadixArk/GLM-5.4-MXFP4-FP8
+          revision: b5a2a5bea4502ca1aa880a2632f4187a9df71203
+      - huggingface:
+          repo_id: RadixArk/GLM-5.4-MXFP4-FP8
+          revision: 80eececd1e19a4531c499fe89a60e971853b3ecb
+    weight_bytes: 412547909911
+    mount_path: /model
+  - name: dflash2
+    role: speculative_draft
+    model_id: inferact/glm-5.4-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 1e0ef26ce03790e18900d47e20b60ce86e424bd6
+      - huggingface:
+          repo_id: Inferact/GLM-5.4-DFlash2
+          revision: 0d3d1fac54db32ef609e4f1c57f97fec4a4cf74a
+    weight_bytes: 3842901217
+    mount_path: /draft
+  start_timeout_sec: 5400
+  dirs:
+  # DeepGEMM and SGLang compile kernels on the first start; keep them.
+  - name: jit-cache
+    mount_path: /root/.cache/sglang
+    limit_bytes: 21474836480
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 130:
+              return reject("the recipe was sized for eight cards with 141 GB each")
+          return {"TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp8-sglang-nvidia-h200-tp8-mtp
   display_name_zh_cn: H200 · FP8 · 8 卡 · MTP
   display_name_en: H200 · FP8 · 8 GPUs · MTP
@@ -787,6 +1164,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
@@ -868,6 +1248,9 @@ specs:
   weights:
     quantization: fp8
     sources:
+    - modelscope:
+        repo_id: ZhipuAI/GLM-5.4-FP8
+        revision: a764ca43e50c14d4c4b60c0fd4830dd83493bdc0
     - huggingface:
         repo_id: hf-dwarez/GLM-5.4-FP8
         revision: cbc6e1c477dae0297018b5ff1e2cc070541ffe66
