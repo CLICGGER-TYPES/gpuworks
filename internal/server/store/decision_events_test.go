@@ -168,7 +168,7 @@ func TestScheduleDeploymentPlacementEventsAtomicity(t *testing.T) {
 
 	// ReplicaUnits rollback when NODE_REPLACED fails.
 	dropReplaced := rejectEventCode(t, st, EventNodeReplaced)
-	patch := ReplicaUnitsPatch{Placement: `{"units":[{"node_uuid":"dec-node-2"}]}`, NodeIDs: "[2]", NodeID: node2.ID, Replicas: 1}
+	patch := ReplicaUnitsPatch{From: origPlacement, Placement: `{"units":[{"node_uuid":"dec-node-2"}]}`, NodeIDs: "[2]", NodeID: node2.ID, Replicas: 1}
 	replaceEv := EventRecord{
 		Kind:   EventKindAutomation,
 		Code:   EventNodeReplaced,
@@ -200,7 +200,7 @@ func TestScheduleDeploymentPlacementEventsAtomicity(t *testing.T) {
 		Code:   EventNodeReplaceReverted,
 		Params: map[string]any{"from": node2.UUID, "to": node.UUID, "unit": 1, "rank": 0, EventParamNodeUUIDs: []string{node2.UUID, node.UUID}},
 	}
-	if err := st.ScheduleDeploymentPlacement(context.Background(), dep.ID, `{"pd":{"mode":"vllm-nixl"}}`, "[1]", node.ID, revertEv); err == nil {
+	if err := st.ScheduleDeploymentPlacement(context.Background(), dep.ID, patch.Placement, `{"pd":{"mode":"vllm-nixl"}}`, "[1]", node.ID, revertEv); err == nil {
 		t.Fatal("ScheduleDeploymentPlacement succeeded when NODE_REPLACE_REVERTED insert failed")
 	}
 	if got, _ := st.GetDeployment(dep.ID); got.Placement != patch.Placement || got.NodeID != node2.ID {
@@ -208,7 +208,7 @@ func TestScheduleDeploymentPlacementEventsAtomicity(t *testing.T) {
 	}
 
 	dropReverted()
-	if err := st.ScheduleDeploymentPlacement(context.Background(), dep.ID, `{"pd":{"mode":"vllm-nixl"}}`, "[1]", node.ID, revertEv); err != nil {
+	if err := st.ScheduleDeploymentPlacement(context.Background(), dep.ID, patch.Placement, `{"pd":{"mode":"vllm-nixl"}}`, "[1]", node.ID, revertEv); err != nil {
 		t.Fatalf("ScheduleDeploymentPlacement: %v", err)
 	}
 	got, _ := st.GetDeployment(dep.ID)
