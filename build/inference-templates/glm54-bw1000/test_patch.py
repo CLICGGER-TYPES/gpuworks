@@ -240,6 +240,11 @@ def _seed_fake_sglang(root: Path) -> None:
             "        )\n"
             "        if num_tokens == 0:\n"
             "            return StandardCombineInput(hidden_states=torch.zeros_like(x))\n"
+            "        else:\n"
+            "            expected_m = int(masked_m.max().item())\n"
+            "            if expected_m == 0:\n"
+            "                return StandardCombineInput(hidden_states=torch.zeros_like(x))\n"
+            "            padded_m = ((expected_m + 63) // 64) * 64\n"
             "        masked_output = self._run_deep_gemm_masked(\n"
             "            layer, masked_x, masked_m, expected_m, guard_activation_scales=True\n"
             "        )\n"
@@ -322,6 +327,7 @@ class Glm54Bw1000PatchTest(unittest.TestCase):
             }
             self.assertEqual(first_pass, second_pass)
             self.assertIn("GPUWORKS_HCU_W4A8_HIPC", first_pass[Path("srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py")])
+            self.assertIn("_HCU_PREFILL_MAX_EXPERT_M", first_pass[Path("srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_int8_moe.py")])
             self.assertIn("_fast_map_local_experts_kernel", first_pass[Path("srt/layers/moe/token_dispatcher/standard.py")])
             self.assertIn("sliding_window_non_causal", first_pass[Path("srt/models/dflash.py")])
             self.assertIn("w.shape[0] >= 8192", first_pass[Path("kernels/ops/gemm/hcu_lmhead.py")])

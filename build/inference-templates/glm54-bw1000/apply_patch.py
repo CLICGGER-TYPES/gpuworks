@@ -816,6 +816,42 @@ def apply_sglang_patches(sgl_root: Path) -> None:
     )
     patch_once(
         moe_p,
+        "_HCU_PREFILL_MAX_EXPERT_M",
+        "        else:\n"
+        "            expected_m = int(masked_m.max().item())\n"
+        "            if expected_m == 0:\n"
+        "                return StandardCombineInput(hidden_states=torch.zeros_like(x))\n"
+        "            padded_m = ((expected_m + 63) // 64) * 64",
+        "        else:\n"
+        "            expected_m = int(masked_m.max().item())\n"
+        "            if expected_m == 0:\n"
+        "                return StandardCombineInput(hidden_states=torch.zeros_like(x))\n"
+        "            _HCU_PREFILL_MAX_EXPERT_M = 1024\n"
+        "            if expected_m > _HCU_PREFILL_MAX_EXPERT_M and num_tokens > 512:\n"
+        "                _n_chunks = (\n"
+        "                    expected_m + _HCU_PREFILL_MAX_EXPERT_M - 1\n"
+        "                ) // _HCU_PREFILL_MAX_EXPERT_M\n"
+        "                _step = max(256, (num_tokens + _n_chunks - 1) // _n_chunks)\n"
+        "                _out = torch.empty_like(x)\n"
+        "                from types import SimpleNamespace\n"
+        "                for _s in range(0, num_tokens, _step):\n"
+        "                    _e = min(num_tokens, _s + _step)\n"
+        "                    _sub_topk = SimpleNamespace(\n"
+        "                        topk_ids=topk_ids[_s:_e].contiguous(),\n"
+        "                        topk_weights=topk_weights[_s:_e].contiguous(),\n"
+        "                    )\n"
+        "                    _sub_disp = SimpleNamespace(\n"
+        "                        hidden_states=x[_s:_e].contiguous(),\n"
+        "                        topk_output=_sub_topk,\n"
+        "                    )\n"
+        "                    _out[_s:_e] = self._apply_standard_deep_gemm(\n"
+        "                        layer, _sub_disp\n"
+        "                    ).hidden_states\n"
+        "                return StandardCombineInput(hidden_states=_out)\n"
+        "            padded_m = ((expected_m + 63) // 64) * 64",
+    )
+    patch_once(
+        moe_p,
         "del masked_x",
         "        masked_output = self._run_deep_gemm_masked(\n"
         "            layer, masked_x, masked_m, expected_m, guard_activation_scales=True\n"
