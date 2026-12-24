@@ -95,7 +95,9 @@ func auditListQueries() map[string]auditlog.Query {
 
 // wantAuditListPlans requires that every list, with and without a range and a
 // cursor, is one search of one index in the order of the page: no sort and no
-// walk of the table.
+// walk of the table. A list a tenant can ask for (auditaccess.TenantFilter has
+// no address and no credential) searches by the tenant first, so its time does
+// not depend on the events of other tenants.
 func wantAuditListPlans(t *testing.T, s *Store, start int64) {
 	t.Helper()
 	queries := auditListQueries()
@@ -124,6 +126,9 @@ func wantAuditListPlans(t *testing.T, s *Store, start int64) {
 			ordered := strings.HasPrefix(plan, "SEARCH ") || (strings.HasPrefix(plan, "SCAN ") && index == " USING INDEX idx_audit_events_at")
 			if !ordered || !strings.Contains(plan, index) || strings.Contains(plan, "TEMP B-TREE") || strings.Contains(plan, ";") {
 				t.Errorf("%s, %s:\n plan %s\n want one search%s\n  sql %s", name, bounds, plan, index, st.SQL.String())
+			}
+			if _, one := q.Scope.TenantID(); one && q.ClientAddr == "" && q.CredentialRef == "" && !strings.Contains(plan, index+" (tenant_id=?") {
+				t.Errorf("%s, %s: a tenant's list reads the rows of other tenants:\n plan %s", name, bounds, plan)
 			}
 		}
 	}
@@ -168,6 +173,7 @@ func TestListsOfAMillionAuditEvents(t *testing.T) {
 	}{
 		{"a kind no event has", auditlog.Query{Scope: auditlog.Tenant(1), ObjectKind: "node"}},
 		{"a kind no event has, of successes", auditlog.Query{Scope: auditlog.Tenant(1), ObjectKind: "node", Result: auditlog.ResultOK}},
+		{"an actor without events in the tenant", auditlog.Query{Scope: auditlog.Tenant(1), ActorUserID: 1000}},
 		{"an action on a kind it has not", auditlog.Query{Scope: auditlog.Tenant(1), Action: "deployments.delete", ObjectKind: "model"}},
 	} {
 		queries[rare.name] = rare.q

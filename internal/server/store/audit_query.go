@@ -139,6 +139,12 @@ func selectAuditPage(events *gorm.DB, q auditlog.Query, after *auditCursor, plac
 // actor, one action, then the time alone. What the index does not cover is
 // tested on the rows of its range. An object kind without an id has no index
 // that keeps the order of time.
+//
+// The filters a tenant may use (auditaccess.TenantFilter: all but the address
+// and the credential) choose an index that starts with the tenant. Through any
+// other, the time of the tenant's read would tell how many events of other
+// tenants match. So one actor of a tenant is looked for among the tenant's
+// events, not in the actor's index.
 func auditIndexFor(q auditlog.Query) auditIndex {
 	_, tenant := q.Scope.TenantID()
 	switch {
@@ -152,7 +158,7 @@ func auditIndexFor(q auditlog.Query) auditIndex {
 		return "idx_audit_events_tenant_result_at"
 	case q.Result != "" && q.Result != auditlog.ResultOK:
 		return "idx_audit_events_result_at"
-	case q.ActorUserID != 0:
+	case !tenant && q.ActorUserID != 0:
 		return "idx_audit_events_actor_at"
 	case tenant && q.Action != "":
 		return "idx_audit_events_tenant_action_at"

@@ -186,6 +186,11 @@ ADR 0071 已经承诺了审计：限制覆盖「持久化、审计」（决策 1
 
 部分实施（2026-12-24）。已有：步骤 1 的存储接口、表、链与校验；步骤 2 的 `store.Audit`、请求记号与设置的写入；步骤 3 的覆盖检查；步骤 6 的两个读取（一个租户的与平台的）和它们的加密游标，在 `internal/server/auditaccess`，还没有调用方：宿主接口没有做，权限也不由它检查。写事件的只有请求优先级类的四条路由与 `PUT /api/v1/settings/{key}`，其余写入路由逐条列在 `auditRoutesPending` 与 `memberRoutesPending` 里，由预算 `audit_routes_pending` 守护，不收新路由。
 
+读取落地时与上文决策 8 有一处不同，另有一条限度：
+
+- 查询只限一个租户时，按操作者过滤不走 `(actor_user_id, at)`，而走 `(tenant_id, at)`，同时按动作过滤时走 `(tenant_id, action, at)`。经操作者的索引要走过这个账号在所有租户的行，租户的读取用多少时间就会透露它在别的租户有多少事件。租户能用的每种筛选都走以 `tenant_id` 打头的索引，由测试钉住。
+- 没有专门索引的筛选（只给对象种类，租户里的操作者，以及动作或成功的结果再加这两者）逐行检查时间范围内这个租户的行（按动作过滤时是这个动作的行），匹配的行很少时要走完全部。在主库上量得 90 万行约 1 秒，按此推算，一个租户约 500 万行时会到达 5 秒的期限，读取以 `SERVICE_UNAVAILABLE` 结束，重试没有用，缩短时间范围才有用。所以提供这些筛选的页面或接口要让人同时给出时间范围。换成 `(tenant_id, actor_user_id, at)` 与 `(tenant_id, object_kind, at)` 两个索引可以去掉这条限度，代价是每次写入与库的大小，没有做。
+
 覆盖检查落地时与上文决策 2、修订第 5 条和下文步骤 3 的写法有这些不同：
 
 - 豁免只有一份清单 `auditExemptRoutes`（`internal/server/api/audit_exempt.go`），每条带类别与理由，下文的 `auditNoEffect` 与 `auditRetiredRoutes` 都并在里面；请求记号也读它，豁免的路由不计入 `gpuworks_audit_unreported_total`。成员之间的路由在 `memberProtocolRoutes`，由不带构建标签、只读源码的 `TestMemberRouteSourcesAreClassified` 核对。

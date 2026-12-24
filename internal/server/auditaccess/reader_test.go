@@ -340,15 +340,13 @@ func TestAStorageThatFailsIsNoEmptyPage(t *testing.T) {
 }
 
 // A storage that breaks its contract does not show one tenant the events of
-// another.
+// another, nor whose they are.
 func TestAnEventOutsideTheScopeIsAnError(t *testing.T) {
 	r := readerOn(t, answers{page: auditlog.Page{Events: []auditlog.Event{change(1, "a", 0), change(2, "b", 0)}}})
-	if events, _, err := r.Tenant(t.Context(), 1, TenantFilter{}, "", 0); err == nil || len(events) != 0 {
-		t.Errorf("tenant 1 read %+v, %v", events, err)
-	}
-	if events, _, err := r.Platform(t.Context(), PlatformFilter{TenantID: 1}, "", 0); err == nil || len(events) != 0 {
-		t.Errorf("the platform read %+v of tenant 1, %v", events, err)
-	}
+	events, next, err := r.Tenant(t.Context(), 1, TenantFilter{}, "", 0)
+	wantUnavailable(t, "an event of tenant 2 for tenant 1", len(events), next, err)
+	all, next, err := r.Platform(t.Context(), PlatformFilter{TenantID: 1}, "", 0)
+	wantUnavailable(t, "an event of tenant 2 in the platform's list of tenant 1", len(all), next, err)
 	if events, _, err := r.Platform(t.Context(), PlatformFilter{}, "", 0); err != nil || len(events) != 2 {
 		t.Errorf("the platform read %+v of all tenants, %v", events, err)
 	}

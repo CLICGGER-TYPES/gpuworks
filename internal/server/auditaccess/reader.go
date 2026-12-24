@@ -139,10 +139,10 @@ func (r *Reader) page(ctx context.Context, read string, scope auditlog.Scope, f 
 	}
 	if one {
 		// Every storage keeps to the scope; one that did not would show a
-		// tenant the events of others.
+		// tenant the events of others. Which tenant it was is for the log.
 		for i := range page.Events {
 			if got := page.Events[i].TenantID; got != tenant {
-				return nil, "", fmt.Errorf("the audit storage answered a query of tenant %d with an event of tenant %d", tenant, got)
+				return nil, "", messages.AuditUnavailable(fmt.Errorf("the audit storage answered a query of tenant %d with an event of tenant %d", tenant, got))
 			}
 		}
 	}
