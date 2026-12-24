@@ -16,7 +16,8 @@ var (
 	// tenants, which no index serves.
 	ErrFilterNeedsTenant = errors.New("audit query by action or object needs a tenant")
 	// ErrCursorInvalid: the cursor was not made by this storage, or it was
-	// made for the other order.
+	// made for the other order. A storage may also answer it for a cursor
+	// made in another scope.
 	ErrCursorInvalid = errors.New("audit cursor is not valid for this query")
 	// ErrInvalidQuery: any other query that cannot be asked.
 	ErrInvalidQuery = errors.New("invalid audit query")
@@ -59,7 +60,9 @@ const (
 	MaxLimit     = 200
 )
 
-// Query asks for one page of events. An empty filter does not filter.
+// Query asks for one page of events. An empty filter does not filter; any
+// other matches only the value that is the same byte for byte: case, a space
+// at the end and the Unicode form count, and no character stands for others.
 type Query struct {
 	Scope    Scope
 	From, To int64 // At in [From, To); 0 leaves that end open
@@ -105,7 +108,8 @@ func (q *Query) Validate() error {
 }
 
 // Cursor says where a page ended. Only the implementation that made it can
-// read it, and it holds for one order. It may reveal how many events other
+// read it, and it holds for one order. It gives no access: the scope of the
+// query it is used in still decides whose events are read. It may reveal how many events other
 // tenants have, so it is encrypted before it reaches a tenant.
 type Cursor string
 
@@ -144,17 +148,24 @@ const FutureMargin = time.Hour
 // Storage keeps the audit events. A failed or unreachable database is always
 // an error, never an empty page. An operation whose context ends returns an
 // error soon after, also while it waits for the database: a caller that limits
-// an append relies on it.
+// an append relies on it. All methods may be called from several
+// goroutines at the same time.
 type Storage interface {
 	Capabilities() Capabilities
 
-	// Append stores 1 to MaxBatch events, all of them or none. It keeps what
-	// NormalizeBatch returns for them.
+	// Append stores 1 to MaxBatch events, all of them or none, whatever scope
+	// they are read in. It keeps what NormalizeBatch returns for them. Events
+	// that are equal in every field, in one batch or in two, are separate
+	// events, and each is stored.
 	Append(ctx context.Context, events []Event) error
 
 	// Query returns a page of the events q asks for, ordered by At; events of
 	// one instant are ordered by a key of the implementation's own, so that
-	// the pages together neither lose nor repeat one.
+	// the pages together neither lose nor repeat one. That holds while events
+	// are appended and pruned between two pages: an event that is there from
+	// the first page to the last appears once, also when the event the cursor
+	// was made at is gone. No page holds an event outside q's scope, whatever
+	// cursor q carries.
 	Query(ctx context.Context, q Query) (Page, error)
 
 	// Prune removes at most max expired events, in one bounded step.
@@ -162,11 +173,12 @@ type Storage interface {
 	// milliseconds:
 	//
 	//   - an event with At < before is expired. Repeated calls remove all of
-	//     them, also when an event of the future lies between them; only the
-	//     newest event of all may stay, for a chain that needs its head. A
-	//     storage with the chain capability removes only from its oldest end:
-	//     there an expired event that follows one that is not (a clock went
-	//     back) stays until that one has expired too;
+	//     them, in every scope: also when a tenant has no other event, and
+	//     when an event of the future lies between them. Only the newest
+	//     event of all may stay, for a chain that needs its head. A storage
+	//     with the chain capability removes only from its oldest end: there
+	//     an expired event that follows one that is not (a clock went back)
+	//     stays until that one has expired too;
 	//   - an event with before <= At <= now + FutureMargin is never removed;
 	//   - a later event is removed only when an expired one follows it in the
 	//     implementation's own order. An implementation without such an order

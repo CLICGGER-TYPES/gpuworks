@@ -18,8 +18,8 @@ import (
 
 // mainAuditHarness is the main database's storage under the contract suite.
 // Its failures are the database's own, met by the real statements.
-// An append is blocked by holder, or by a transaction of the store's own when
-// holder is nil.
+// A write is blocked by holder, or by a transaction of the store's own when
+// holder is nil, and a query by transactions on every connection it could use.
 func mainAuditHarness(t testing.TB, s, holder *Store) auditlogtest.Harness {
 	t.Helper()
 	storage, err := s.auditStorage()
@@ -38,7 +38,10 @@ func mainAuditHarness(t testing.TB, s, holder *Store) auditlogtest.Harness {
 		}
 		exec(fmt.Sprintf("CREATE TRIGGER broken BEFORE INSERT ON audit_events WHEN (SELECT count(*) FROM audit_events) >= %d BEGIN SELECT RAISE(ABORT, 'broken'); END", stored+int64(n)))
 		return func() { exec("DROP TRIGGER broken") }
-	}, BlockAppend: func() func() {
+	}, Block: func(op auditlogtest.Op) func() {
+		if op == auditlogtest.OpQuery {
+			return holdReaders(t, s)
+		}
 		held := s.db
 		if holder != nil {
 			held = holder.db
@@ -63,8 +66,30 @@ func mainAuditHarness(t testing.TB, s, holder *Store) auditlogtest.Harness {
 	}}
 }
 
+// holdReaders takes every connection the store reads with.
+func holdReaders(t testing.TB, s *Store) (release func()) {
+	t.Helper()
+	pool, err := s.reader().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []*gorm.DB
+	for range pool.Stats().MaxOpenConnections {
+		tx := s.reader().Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		held = append(held, tx)
+	}
+	return func() {
+		for _, tx := range held {
+			tx.Rollback()
+		}
+	}
+}
+
 // The main database keeps the contract of every audit storage, in memory and
-// on a file, where reads have a pool of their own. In memory a blocked append
+// on a file, where reads have a pool of their own. In memory a blocked write
 // waits for the store's one writer connection; on the file it waits for the
 // write lock, which another opening of the file holds as another process would:
 //

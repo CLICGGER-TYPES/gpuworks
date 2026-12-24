@@ -32,7 +32,7 @@ type Memory struct {
 	fail    map[Op]error
 	full    int // with fullErr, how many events there is room for
 	fullErr error
-	blocked chan struct{} // appends wait until it is closed; nil lets them pass
+	blocked map[Op]chan struct{} // calls of the operation wait until it is closed
 }
 
 type memoryRow struct {
@@ -61,19 +61,22 @@ func (m *Memory) FailAppendAfter(n int, err error) {
 	m.full, m.fullErr = len(m.rows)+n, err
 }
 
-// BlockAppend holds every later append until release is called or the append's
-// context ends. An append whose context ends stores nothing.
-func (m *Memory) BlockAppend() (release func()) {
+// Block holds every later call of op until release is called or the call's
+// context ends. A call whose context ends changes nothing.
+func (m *Memory) Block(op Op) (release func()) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	gate := make(chan struct{})
-	m.blocked = gate
+	if m.blocked == nil {
+		m.blocked = map[Op]chan struct{}{}
+	}
+	m.blocked[op] = gate
 	return sync.OnceFunc(func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		close(gate)
-		if m.blocked == gate {
-			m.blocked = nil
+		if m.blocked[op] == gate {
+			delete(m.blocked, op)
 		}
 	})
 }
@@ -96,15 +99,7 @@ func (m *Memory) Append(ctx context.Context, events []auditlog.Event) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	gate := m.blocked
-	m.mu.Unlock()
-	if gate != nil {
-		select {
-		case <-gate:
-		case <-ctx.Done():
-		}
-	}
+	m.wait(ctx, OpAppend)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ready(ctx, OpAppend); err != nil {
@@ -128,6 +123,7 @@ func (m *Memory) Query(ctx context.Context, q auditlog.Query) (auditlog.Page, er
 	if err != nil {
 		return auditlog.Page{}, err
 	}
+	m.wait(ctx, OpQuery)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ready(ctx, OpQuery); err != nil {
@@ -157,6 +153,7 @@ func (m *Memory) Prune(ctx context.Context, before, now int64, max int) (auditlo
 	if err := auditlog.CheckPrune(before, now, max); err != nil {
 		return auditlog.Pruned{}, err
 	}
+	m.wait(ctx, OpPrune)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ready(ctx, OpPrune); err != nil {
@@ -176,6 +173,20 @@ func (m *Memory) Prune(ctx context.Context, before, now int64, max int) (auditlo
 	}
 	m.rows = slices.DeleteFunc(m.rows, func(r memoryRow) bool { return gone[r.seq] })
 	return pruned, nil
+}
+
+// wait returns when op is not blocked, or when ctx ends.
+func (m *Memory) wait(ctx context.Context, op Op) {
+	m.mu.Lock()
+	gate := m.blocked[op]
+	m.mu.Unlock()
+	if gate == nil {
+		return
+	}
+	select {
+	case <-gate:
+	case <-ctx.Done():
+	}
 }
 
 // ready is the state an operation meets, with mu held.

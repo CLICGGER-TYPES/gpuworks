@@ -1,7 +1,9 @@
 package auditlogtest
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -61,7 +63,7 @@ func checkPrune(t testing.TB, h Harness) {
 		}
 		total, more, waiting = total+pruned.Events, pruned.More, left
 	}
-	left := unanchored(readAll(t, h, all))
+	left := unanchored(stored(t, h))
 	if removed := 9 - len(left); total != removed {
 		t.Errorf("prune reported %d events removed, %d are gone", total, removed)
 	}
@@ -69,6 +71,65 @@ func checkPrune(t testing.TB, h Harness) {
 	left = slices.DeleteFunc(left, func(id string) bool { return id == "future" })
 	if want := []string{"at the cutoff", "present", "at the margin"}; !slices.Equal(left, want) {
 		t.Fatalf("left after prune: %v, want %v", left, want)
+	}
+}
+
+// pruneAll prunes until nothing more is reported and returns how many events
+// that removed.
+func pruneAll(ctx context.Context, h Harness, before, now int64, max int) (int, error) {
+	total := 0
+	for range 10 {
+		pruned, err := h.Storage.Prune(ctx, before, now, max)
+		if err != nil {
+			return total, fmt.Errorf("prune: %w", err)
+		}
+		total += pruned.Events
+		if !pruned.More {
+			return total, nil
+		}
+	}
+	return total, errors.New("prune still reports more after ten calls for a few expired events")
+}
+
+// checkPruneIdleTenant has a tenant that did nothing for longer than the
+// retention: its newest event goes like every other.
+func checkPruneIdleTenant(t testing.TB, h Harness) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	before := now - 1000
+	events := []auditlog.Event{
+		event("idle 1", before-3), event("busy", before-2), event("idle 2", before-1), event("present", now),
+	}
+	events[0].TenantID, events[2].TenantID = 2, 2
+	mustAppend(t, h, events...)
+	total, err := pruneAll(t.Context(), h, before, now, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := unanchored(stored(t, h)); total != 3 || !slices.Equal(left, []string{"present"}) {
+		t.Fatalf("prune reported %d events removed and left %v, want 3 and only the present one", total, left)
+	}
+}
+
+// checkPruneEverything has no event that is not expired. Only a chain has a
+// reason to keep one, the newest of all.
+func checkPruneEverything(t testing.TB, h Harness) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	before := now - 1000
+	events := []auditlog.Event{event("1", before-4), event("2", before-3), event("3", before-2), event("newest", before-1)}
+	events[1].TenantID, events[3].TenantID = 2, 2
+	mustAppend(t, h, events...)
+	total, err := pruneAll(t.Context(), h, before, now, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := unanchored(stored(t, h))
+	if total != len(events)-len(left) {
+		t.Errorf("prune reported %d events removed, %d are gone", total, len(events)-len(left))
+	}
+	if len(left) != 0 && !(h.Storage.Capabilities().Chain && slices.Equal(left, []string{"newest"})) {
+		t.Fatalf("left after prune: %v, want nothing, or in a chain at most the newest event", left)
 	}
 }
 
@@ -81,7 +142,6 @@ func checkPruneOrder(t testing.TB, h Harness) {
 	now := time.Now().UnixMilli()
 	before := now - 1000
 	mustAppend(t, h, event("at the cutoff", before), event("expired", before-4), event("present", now))
-	all := auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}
 	want := []string{"at the cutoff", "present"}
 	if h.Storage.Capabilities().Chain {
 		want = []string{"expired", "at the cutoff", "present"}
@@ -90,17 +150,10 @@ func checkPruneOrder(t testing.TB, h Harness) {
 		before int64
 		want   []string
 	}{{before, want}, {before + 1, []string{"present"}}} {
-		for more, calls := true, 0; more; calls++ {
-			if calls == 10 {
-				t.Fatal("prune still reports more after ten calls for two expired events")
-			}
-			pruned, err := h.Storage.Prune(t.Context(), step.before, now, 10)
-			if err != nil {
-				t.Fatalf("prune: %v", err)
-			}
-			more = pruned.More
+		if _, err := pruneAll(t.Context(), h, step.before, now, 10); err != nil {
+			t.Fatal(err)
 		}
-		if left := unanchored(readAll(t, h, all)); !slices.Equal(left, step.want) {
+		if left := unanchored(stored(t, h)); !slices.Equal(left, step.want) {
 			t.Fatalf("left after a prune before %d: %v, want %v", step.before-before, left, step.want)
 		}
 	}
@@ -120,7 +173,7 @@ func checkPruneFuture(t testing.TB, h Harness) {
 			t.Fatalf("prune: %v", err)
 		}
 	}
-	left := unanchored(readAll(t, h, auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}))
+	left := unanchored(stored(t, h))
 	if want := []string{"present", "future"}; !slices.Equal(left, want) {
 		t.Fatalf("left after prune: %v, want %v", left, want)
 	}
@@ -141,5 +194,5 @@ func checkPruneBounds(t testing.TB, h Harness) {
 			t.Errorf("prune with %s = %+v, %v; want ErrInvalidPrune", name, pruned, err)
 		}
 	}
-	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(1)}, "2", "1")
+	wantStored(t, h, "1", "2")
 }

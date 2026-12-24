@@ -3,6 +3,7 @@ package auditlogtest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func memoryHarness(m *Memory, st auditlog.Storage) Harness {
 	}, BreakAppendAfter: func(n int) func() {
 		m.FailAppendAfter(n, errBroken)
 		return func() { m.FailAppendAfter(0, nil) }
-	}, BlockAppend: m.BlockAppend}
+	}, Block: m.Block}
 }
 
 func TestMemoryKeepsTheContract(t *testing.T) {
@@ -58,18 +59,31 @@ func (f faulty) Prune(ctx context.Context, before, now int64, max int) (auditlog
 	return f.Memory.Prune(ctx, before, now, max)
 }
 
+// fault is a storage that breaks one rule, and the case that must notice.
+type fault struct {
+	fault, breaks string
+	st            faulty
+}
+
 // verdict records whether a contract case failed, in place of the test's own.
 type verdict struct {
 	testing.TB
 	failed bool
+	why    string // the first failure
 }
 
-func (v *verdict) Errorf(string, ...any) { v.failed = true }
-func (v *verdict) Error(...any)          { v.failed = true }
-func (v *verdict) Fatalf(string, ...any) { v.failed = true; panic(v) }
-func (v *verdict) Fatal(...any)          { v.failed = true; panic(v) }
+func (v *verdict) fail(why string) {
+	if !v.failed {
+		v.failed, v.why = true, why
+	}
+}
+func (v *verdict) Errorf(format string, args ...any) { v.fail(fmt.Sprintf(format, args...)) }
+func (v *verdict) Error(args ...any)                 { v.fail(fmt.Sprint(args...)) }
+func (v *verdict) Fatalf(format string, args ...any) { v.Errorf(format, args...); panic(v) }
+func (v *verdict) Fatal(args ...any)                 { v.Error(args...); panic(v) }
 
-func contractCaseFails(t *testing.T, name string, h Harness) bool {
+// contractCaseFails runs one case and says whether it failed, and why.
+func contractCaseFails(t *testing.T, name string, h Harness) (bool, string) {
 	t.Helper()
 	i := slices.IndexFunc(contract, func(c struct {
 		name  string
@@ -89,7 +103,7 @@ func contractCaseFails(t *testing.T, name string, h Harness) bool {
 		}()
 		contract[i].check(v, h)
 	}()
-	return v.failed
+	return v.failed, v.why
 }
 
 // Every case of the suite fails on a storage that breaks its rule. Without
@@ -136,10 +150,7 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 	}
 	const paging = "pages neither lose nor repeat an event"
 	covered := map[string]bool{}
-	for _, c := range []struct {
-		fault, breaks string
-		st            faulty
-	}{
+	faults := []fault{
 		{"it forgets the actor on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.ActorUserID = 0 })}},
 		{"it forgets the action on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) { q.Action = "" })}},
 		{"it forgets the object kind on later pages", paging, faulty{query: laterPages(func(q *auditlog.Query) {
@@ -344,11 +355,14 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 				return m.Append(context.WithoutCancel(ctx), events)
 			},
 		}},
-	} {
+	}
+	for _, c := range slices.Concat(faults, textFaults(), stateFaults(), pruneFaults()) {
 		c.st.Memory = &Memory{}
-		if !contractCaseFails(t, c.breaks, memoryHarness(c.st.Memory, c.st)) {
+		failed, why := contractCaseFails(t, c.breaks, memoryHarness(c.st.Memory, c.st))
+		if !failed {
 			t.Errorf("a storage passes %q although %s", c.breaks, c.fault)
 		}
+		t.Logf("%s: %.200s", c.fault, why)
 		covered[c.breaks] = true
 	}
 	for _, c := range contract {
@@ -361,7 +375,7 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 func TestMemoryHoldsABlockedAppend(t *testing.T) {
 	m := &Memory{}
 	e := event("1", time.Now().UnixMilli())
-	release := m.BlockAppend()
+	release := m.Block(OpAppend)
 	done := make(chan error, 1)
 	go func() { done <- m.Append(t.Context(), []auditlog.Event{e}) }()
 

@@ -85,7 +85,7 @@ func (m mainAuditStorage) verifyAuditChain(ctx context.Context, after *AuditChai
 		rows, breaks := min(auditVerifyPage, limit-int(check.Checked)), auditVerifyMaxBreaks-len(check.Breaks)
 		page, err := m.s.checkAuditPage(ctx, check.Last, rows, breaks)
 		if err == nil && len(page.Breaks) > 0 {
-			// Only what a second read shows as well is reported.
+			// What the second read shows is what is reported.
 			page, err = m.s.checkAuditPage(ctx, check.Last, rows, breaks)
 		}
 		if err != nil {

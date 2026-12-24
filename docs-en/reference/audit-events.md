@@ -6,7 +6,7 @@ Only a build that compiles in a module which enables audit has this table ([Exte
 
 ## What a row holds
 
-A fact that is absent is stored as NULL, never as an empty string. Text is cleaned before it is written: invalid UTF-8 and control characters become U+FFFD, and names, identifiers and addresses over their limit are cut after a whole character. Limits are in bytes. Each column takes only the one SQLite storage class the table gives (integer, text or BLOB, and NULL for a nullable column), which CHECK constraints on the table ensure; `id`, `at`, `tenant_id`, `actor_user_id` and `hash_version` must be above 0.
+A fact that is absent is stored as NULL, never as an empty string; only `actor_name` is not nullable, and is an empty string when no name is known. Text is cleaned before it is written: invalid UTF-8 and control characters become U+FFFD, and names, identifiers and addresses over their limit are cut after a whole character. Limits are in bytes. Each column takes only the one SQLite storage class the table gives (integer, text or BLOB, and NULL for a nullable column), which CHECK constraints on the table ensure; `id`, `at`, `tenant_id`, `actor_user_id` and `hash_version` must be above 0.
 
 | Column | Type and limit | Content |
 |---|---|---|
@@ -15,7 +15,7 @@ A fact that is absent is stored as NULL, never as an empty string. Text is clean
 | `tenant_id` | integer | The tenant of the object; the default tenant for platform data |
 | `actor_kind` | text | One of `session`, `platform_token`, `api_key`, `system`, `extension`, `enrollment_token`, `cluster_member` |
 | `actor_user_id` | integer, nullable | The user id of the actor; only the first three kinds have one |
-| `actor_name` | text, 255 | The username at the time, or the name of the system source, extension or cluster |
+| `actor_name` | text, 255 | The username at the time, or the name of the system source, extension or cluster; an empty string when none is known |
 | `on_behalf_of` | text, 64, nullable | Who sent the request for the user |
 | `action` | text, 128 | The action, such as `deployments.delete` |
 | `object_kind`, `object_id`, `object_name` | text, 128, 128 and 255, nullable | The kind of the object, its stable identifier and its name at the time |
@@ -65,7 +65,7 @@ A row that does not match is a break. One break does not make every row after it
 
 - One call checks at most 100,000 rows and lists the `id` of each break; it stops at 1000 breaks. The next call goes on from the row where the last one stopped.
 - When it goes on, it reads that row again; if the row is gone or its hash has changed, that is a break too.
-- A page that shows a break is read once more, and only what both reads show is reported.
+- A page that shows a break is read once more, and what the second read shows is what is reported.
 - When a prune deletes rows between two reads before they were checked, the check goes on from the new start and gives the number of rows deleted unchecked.
 - The result carries the time of the oldest row, and the time and action of the start anchor with the number of rows that prune left, to compare with the configured retention days.
 
@@ -99,11 +99,11 @@ The first two are found with a chain head kept outside the database (the `id` an
 
 <!-- translation-source-sha256: 22076311ee64baa5a44c87a4433498204c5ae410247b7b3123fefd627c5c083f # Audit Event Storage and Hash Chain -->
 
-<!-- translation-source-sha256: b712f828a15a2c335ebaee895e558af43d17bad411ecfe1f14b2d471caf23a29 ## What a row holds -->
+<!-- translation-source-sha256: 40c183a6b68672ea195667154e62e7d9fa5e9872e3de987e092bc4816ce2c325 ## What a row holds -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 
-<!-- translation-source-sha256: 7408878478fcaf3160fa76cbb972a1e71eab5d436bc8054d4053822b6da8bc3d ## Verification rules -->
+<!-- translation-source-sha256: b3adbd92993437222a873895817a7fd1714002f87684de769ba166105f19221c ## Verification rules -->
 
 <!-- translation-source-sha256: 397a1c57775070a2da33292028741910ff363d9dfdf5bddaf62fd90959d1538d ## Rows with a wrong storage class -->
 
