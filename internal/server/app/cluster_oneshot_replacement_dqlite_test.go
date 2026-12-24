@@ -224,7 +224,7 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 		t.Fatalf("dead-voter replacement observed %+v, want voter in 3-voter fault-tolerant set with materials", observed)
 	}
 	if len(unready) != 0 {
-		t.Errorf("surviving members stopped being ready during dead-voter replacement:\n%s", strings.Join(unready, "\n"))
+		t.Errorf("surviving members stopped being ready during dead-voter replacement: %s", strings.Join(unready, "; "))
 	}
 
 	if err := session.Close(); err != nil {
