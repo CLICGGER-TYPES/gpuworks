@@ -196,9 +196,9 @@ func Sent(ctx context.Context, s Send) {
 
 // MarkRequest is what an outbound client calls right before it sends req: a
 // request that is not a read is marked and counted (Sending). The ledger
-// observer is told of every request (Requested). A read is GET,
-// HEAD or OPTIONS: HTTP says they change nothing, and any other method is
-// taken to change something, whatever the remote API calls it.
+// observer is told of every request (Requested). A read is GET, HEAD or
+// OPTIONS: HTTP says they change nothing, and any other method is taken to
+// change something, whatever the remote API calls it.
 func MarkRequest(req *http.Request) {
 	if req == nil {
 		return
