@@ -142,7 +142,9 @@ type Capabilities struct {
 const FutureMargin = time.Hour
 
 // Storage keeps the audit events. A failed or unreachable database is always
-// an error, never an empty page.
+// an error, never an empty page. An operation whose context ends returns an
+// error soon after, also while it waits for the database: a caller that limits
+// an append relies on it.
 type Storage interface {
 	Capabilities() Capabilities
 

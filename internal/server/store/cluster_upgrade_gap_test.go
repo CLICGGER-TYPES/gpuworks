@@ -229,7 +229,7 @@ func TestMissingMarkers(t *testing.T) {
 
 func TestSchemaInventoryListsEveryVersionWithTheDigest(t *testing.T) {
 	set := MigrationSet{Namespace: "fixture", TablePrefix: "ee_fixture_", Migrations: []Migration{{Version: 1, Name: "one"}, {Version: 3, Name: "three"}}}
-	inventory := SchemaInventoryOf([]MigrationSet{set, {Namespace: "empty", TablePrefix: "ee_empty_"}})
+	inventory := SchemaInventoryOf([]MigrationSet{set, {Namespace: "empty", TablePrefix: "ee_empty_"}}, false)
 	if got, want := len(inventory.Core.Versions), len(plainMigrations); got != want {
 		t.Fatalf("core versions = %d, want %d", got, want)
 	}

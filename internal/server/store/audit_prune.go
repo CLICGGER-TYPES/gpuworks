@@ -51,7 +51,7 @@ func (m mainAuditStorage) Prune(ctx context.Context, before, now int64, max int)
 		return auditlog.Pruned{}, nil
 	}
 	var deleted int
-	err = m.s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = m.s.auditWriteTx(ctx, func(tx *gorm.DB) error {
 		deleted, err = m.s.cutAuditRows(tx, cut, now)
 		return err
 	})

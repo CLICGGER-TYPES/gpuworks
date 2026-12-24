@@ -18,6 +18,13 @@ type Harness struct {
 	// Break makes every later call of op meet a failing database, until
 	// repair is called.
 	Break func(op Op) (repair func())
+	// BreakAppendAfter lets the database store n more events and makes it
+	// fail on the next one, also in the middle of an append, until repair is
+	// called.
+	BreakAppendAfter func(n int) (repair func())
+	// BlockAppend makes every later append wait for the database until
+	// release is called.
+	BlockAppend func() (release func())
 }
 
 // Run holds an implementation to the contract of auditlog.Storage. open
@@ -38,6 +45,7 @@ var contract = []struct {
 	{"an event comes back as it was stored", checkRoundTrip},
 	{"text is cleaned before it is stored", checkCleaning},
 	{"a batch is stored whole or not at all", checkBatch},
+	{"a batch that fails halfway leaves nothing", checkPartialBatch},
 	{"a query reads only its tenant", checkScope},
 	{"each filter narrows a query", checkFilters},
 	{"a query no storage may answer is refused", checkRefusedQueries},
@@ -49,6 +57,7 @@ var contract = []struct {
 	{"prune refuses bounds that reach into the present", checkPruneBounds},
 	{"a failure is an error and changes nothing", checkFailures},
 	{"an ended context is an error and changes nothing", checkEndedContext},
+	{"an append that waits ends with its context", checkBlockedAppend},
 }
 
 func checkRoundTrip(t testing.TB, h Harness) {
@@ -120,6 +129,28 @@ func checkBatch(t testing.TB, h Harness) {
 	}
 }
 
+// checkPartialBatch meets a failure after some events of a valid batch are
+// stored, as a connection lost between two statements leaves it.
+func checkPartialBatch(t testing.TB, h Harness) {
+	t.Helper()
+	at := time.Now().UnixMilli()
+	mustAppend(t, h, event("before", at))
+	events := make([]auditlog.Event, auditlog.MaxBatch)
+	for i := range events {
+		events[i] = event(fmt.Sprint(i), at)
+		events[i].TenantID = uint(i%2 + 1)
+	}
+	for _, n := range []int{1, 120, auditlog.MaxBatch - 1} {
+		repair := h.BreakAppendAfter(n)
+		err := h.Storage.Append(t.Context(), events)
+		repair()
+		if err == nil {
+			t.Errorf("an append that failed after %d of its events returned no error", n)
+		}
+		wantIDs(t, h, auditlog.Query{Scope: auditlog.AllTenants()}, "before")
+	}
+}
+
 func checkScope(t testing.TB, h Harness) {
 	t.Helper()
 	at := time.Now().UnixMilli()
@@ -130,10 +161,13 @@ func checkScope(t testing.TB, h Harness) {
 	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(2)}, "theirs")
 	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(3)})
 	wantIDs(t, h, auditlog.Query{Scope: auditlog.AllTenants()}, "theirs", "mine")
-	// Another tenant's event stays out whatever else the query asks for.
+	// checkFilters and checkPaging do the same for the other filters.
 	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(1), ObjectKind: "deployment", ObjectID: "theirs"})
 }
 
+// checkFilters gives every event a twin of tenant 2 that differs in nothing
+// else, so a query that forgets the tenant beside any of its filters shows an
+// event twice, and one of all tenants must.
 func checkFilters(t testing.TB, h Harness) {
 	t.Helper()
 	at := time.Now().UnixMilli()
@@ -143,7 +177,12 @@ func checkFilters(t testing.TB, h Harness) {
 	second.Result, second.Code = auditlog.ResultRefused, "ACTION_NOT_ALLOWED"
 	third.ObjectKind = "node"
 	third.Result, third.Code = auditlog.ResultFailed, "INTERNAL_ERROR"
+	twins := []auditlog.Event{first, second, third}
+	for i := range twins {
+		twins[i].TenantID = 2
+	}
 	mustAppend(t, h, first, second, third)
+	mustAppend(t, h, twins...)
 	for _, c := range []struct {
 		name string
 		q    auditlog.Query
@@ -167,6 +206,17 @@ func checkFilters(t testing.TB, h Harness) {
 		c.q.Scope = auditlog.Tenant(1)
 		if got := ids(readAll(t, h, c.q)); !slices.Equal(got, c.want) {
 			t.Errorf("filter by %s = %v, want %v", c.name, got, c.want)
+		}
+		if c.q.Action != "" || c.q.ObjectKind != "" {
+			continue // refused across tenants, see checkRefusedQueries
+		}
+		var both []string
+		for _, id := range c.want {
+			both = append(both, id, id)
+		}
+		c.q.Scope = auditlog.AllTenants()
+		if got := ids(readAll(t, h, c.q)); !slices.Equal(got, both) {
+			t.Errorf("filter by %s across tenants = %v, want %v", c.name, got, both)
 		}
 	}
 }
@@ -197,31 +247,65 @@ func checkRefusedQueries(t testing.TB, h Harness) {
 	}
 }
 
+// checkPaging reads the same eight events through every filter that has pages
+// of its own in some storage, each event with a twin of tenant 2 beside it.
 func checkPaging(t testing.TB, h Harness) {
 	t.Helper()
+	const credential = "s:8"
 	at := time.Now().UnixMilli()
 	// Three instants, the middle one longer than a page, appended out of
 	// the order of their time.
 	var events []auditlog.Event
 	for i, offset := range []int64{1, 2, 0, 1, 1, 0, 1, 1} {
-		events = append(events, event(fmt.Sprint(i), at+offset))
+		e := event(fmt.Sprint(i), at+offset)
+		e.Result, e.Code = auditlog.ResultRefused, "ACTION_NOT_ALLOWED"
+		e.ClientAddr, e.CredentialRef = "192.0.2.8", credential
+		twin := e
+		twin.TenantID = 2
+		events = append(events, e, twin)
 	}
-	mustAppend(t, h, events[:5]...)
-	mustAppend(t, h, events[5:]...)
+	mustAppend(t, h, events[:10]...)
+	mustAppend(t, h, events[10:]...)
 
-	newest := pages(t, h, auditlog.Query{Scope: auditlog.Tenant(1), Limit: 2}, 4)
-	oldest := pages(t, h, auditlog.Query{Scope: auditlog.Tenant(1), Limit: 2, Order: auditlog.OldestFirst}, 4)
-	if !slices.IsSortedFunc(oldest, func(a, b auditlog.Event) int { return int(a.At - b.At) }) {
-		t.Fatalf("oldest first is not ordered by time: %s", show(oldest))
-	}
-	seen := ids(oldest)
-	slices.Sort(seen)
-	if want := []string{"0", "1", "2", "3", "4", "5", "6", "7"}; !slices.Equal(seen, want) {
-		t.Fatalf("the pages hold the events %v, want each of %v once", seen, want)
-	}
-	slices.Reverse(oldest)
-	if !slices.Equal(ids(newest), ids(oldest)) {
-		t.Fatalf("newest first = %v, want the reverse of oldest first, %v", ids(newest), ids(oldest))
+	one, all := auditlog.Tenant(1), auditlog.AllTenants()
+	for _, c := range []struct {
+		name string
+		q    auditlog.Query
+	}{
+		{"one tenant", auditlog.Query{Scope: one}},
+		{"one tenant by actor", auditlog.Query{Scope: one, ActorUserID: 1}},
+		{"one tenant by action", auditlog.Query{Scope: one, Action: "deployments.delete"}},
+		{"one tenant by object kind", auditlog.Query{Scope: one, ObjectKind: "deployment"}},
+		{"one tenant by result", auditlog.Query{Scope: one, Result: auditlog.ResultRefused}},
+		{"one tenant by address", auditlog.Query{Scope: one, ClientAddr: "192.0.2.8"}},
+		{"one tenant by credential", auditlog.Query{Scope: one, CredentialRef: credential}},
+		{"all tenants", auditlog.Query{Scope: all}},
+		{"all tenants by actor", auditlog.Query{Scope: all, ActorUserID: 1}},
+		{"all tenants by result", auditlog.Query{Scope: all, Result: auditlog.ResultRefused}},
+		{"all tenants by address", auditlog.Query{Scope: all, ClientAddr: "192.0.2.8"}},
+		{"all tenants by credential", auditlog.Query{Scope: all, CredentialRef: credential}},
+	} {
+		want, count := []string{"0", "1", "2", "3", "4", "5", "6", "7"}, 4
+		if c.q.Scope.All() {
+			want, count = append(want, want...), 8
+			slices.Sort(want)
+		}
+		c.q.Limit = 2
+		newest := pages(t, h, c.q, count)
+		c.q.Order = auditlog.OldestFirst
+		oldest := pages(t, h, c.q, count)
+		if !slices.IsSortedFunc(oldest, func(a, b auditlog.Event) int { return int(a.At - b.At) }) {
+			t.Fatalf("%s: oldest first is not ordered by time: %s", c.name, show(oldest))
+		}
+		seen := ids(oldest)
+		slices.Sort(seen)
+		if !slices.Equal(seen, want) {
+			t.Fatalf("%s: the pages hold the events %v, want %v", c.name, seen, want)
+		}
+		slices.Reverse(oldest)
+		if !reflect.DeepEqual(newest, oldest) {
+			t.Fatalf("%s: newest first = %v, want the reverse of oldest first, %v", c.name, ids(newest), ids(oldest))
+		}
 	}
 }
 
@@ -251,119 +335,6 @@ func checkCursors(t testing.TB, h Harness) {
 			t.Errorf("a cursor no storage made = %v, %v; want ErrCursorInvalid", ids(page.Events), err)
 		}
 	}
-}
-
-func checkPrune(t testing.TB, h Harness) {
-	t.Helper()
-	now := time.Now().UnixMilli()
-	before := now - 1000
-	margin := auditlog.FutureMargin.Milliseconds()
-	mustAppend(t, h,
-		event("expired 1", before-3),
-		event("expired 2", before-1),
-		event("future", now+1000*margin),
-		event("expired 3", before-2),
-		event("expired 4", before-4),
-		event("expired 5", before-1),
-		event("at the cutoff", before),
-		event("at the margin", now+margin),
-		event("present", now),
-	)
-	total, more := 0, true
-	for calls := 0; more; calls++ {
-		if calls == 10 {
-			t.Fatal("prune still reports more after ten calls for five expired events")
-		}
-		pruned, err := h.Storage.Prune(t.Context(), before, now, 2)
-		if err != nil {
-			t.Fatalf("prune: %v", err)
-		}
-		if calls == 0 && (pruned.Events == 0 || !pruned.More) {
-			t.Fatalf("the first call of several = %+v, want some events and more", pruned)
-		}
-		total, more = total+pruned.Events, pruned.More
-	}
-	left := unanchored(readAll(t, h, auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}))
-	if removed := 9 - len(left); total != removed {
-		t.Errorf("prune reported %d events removed, %d are gone", total, removed)
-	}
-	// The future event lies between expired ones, so either answer is right.
-	left = slices.DeleteFunc(left, func(id string) bool { return id == "future" })
-	if want := []string{"at the cutoff", "present", "at the margin"}; !slices.Equal(left, want) {
-		t.Fatalf("left after prune: %v, want %v", left, want)
-	}
-}
-
-// checkPruneOrder appends an expired event after one that is not, as a clock
-// that went back leaves them. A chain can only be cut at its oldest end, so
-// there the expired one waits; no other storage has that excuse, and a chain
-// has it only until the older event expires too.
-func checkPruneOrder(t testing.TB, h Harness) {
-	t.Helper()
-	now := time.Now().UnixMilli()
-	before := now - 1000
-	mustAppend(t, h, event("at the cutoff", before), event("expired", before-4), event("present", now))
-	all := auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}
-	want := []string{"at the cutoff", "present"}
-	if h.Storage.Capabilities().Chain {
-		want = []string{"expired", "at the cutoff", "present"}
-	}
-	for _, step := range []struct {
-		before int64
-		want   []string
-	}{{before, want}, {before + 1, []string{"present"}}} {
-		for more, calls := true, 0; more; calls++ {
-			if calls == 10 {
-				t.Fatal("prune still reports more after ten calls for two expired events")
-			}
-			pruned, err := h.Storage.Prune(t.Context(), step.before, now, 10)
-			if err != nil {
-				t.Fatalf("prune: %v", err)
-			}
-			more = pruned.More
-		}
-		if left := unanchored(readAll(t, h, all)); !slices.Equal(left, step.want) {
-			t.Fatalf("left after a prune before %d: %v, want %v", step.before-before, left, step.want)
-		}
-	}
-}
-
-func checkPruneFuture(t testing.TB, h Harness) {
-	t.Helper()
-	now := time.Now().UnixMilli()
-	before := now - 1000
-	mustAppend(t, h,
-		event("expired", before-1),
-		event("future", now+1000*auditlog.FutureMargin.Milliseconds()),
-		event("present", now),
-	)
-	for range 3 {
-		if _, err := h.Storage.Prune(t.Context(), before, now, 100); err != nil {
-			t.Fatalf("prune: %v", err)
-		}
-	}
-	left := unanchored(readAll(t, h, auditlog.Query{Scope: auditlog.AllTenants(), Order: auditlog.OldestFirst}))
-	if want := []string{"present", "future"}; !slices.Equal(left, want) {
-		t.Fatalf("left after prune: %v, want %v", left, want)
-	}
-}
-
-func checkPruneBounds(t testing.TB, h Harness) {
-	t.Helper()
-	now := time.Now().UnixMilli()
-	mustAppend(t, h, event("1", now-1), event("2", now))
-	for name, call := range map[string]struct {
-		before int64
-		max    int
-	}{
-		"a cutoff after the present": {now + 1, 10},
-		"no events at most":          {now, 0},
-	} {
-		if pruned, err := h.Storage.Prune(t.Context(), call.before, now, call.max); !errors.Is(err, auditlog.ErrInvalidPrune) {
-			t.Errorf("prune with %s = %+v, %v; want ErrInvalidPrune", name, pruned, err)
-		}
-	}
-	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(1)}, "2", "1")
 }
 
 func checkFailures(t testing.TB, h Harness) {
@@ -412,6 +383,35 @@ func checkEndedContext(t testing.TB, h Harness) {
 		t.Error("prune on an ended context returned no error")
 	}
 	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(1)}, "2", "1")
+}
+
+// checkBlockedAppend is the wait an unreachable database causes: a caller that
+// gives an append two seconds must get its answer then.
+func checkBlockedAppend(t testing.TB, h Harness) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	mustAppend(t, h, event("1", now))
+	release := h.BlockAppend()
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- h.Storage.Append(short, []auditlog.Event{event("2", now)}) }()
+	var err error
+	select {
+	case err = <-done:
+		release()
+		if err == nil {
+			t.Error("an append that could not reach the database returned no error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("an append still waits for the database two seconds after its context ended")
+		release()
+		<-done
+	}
+	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(1)}, "1")
+	// The database is only slow, not broken: the next append goes through.
+	mustAppend(t, h, event("3", now+1))
+	wantIDs(t, h, auditlog.Query{Scope: auditlog.Tenant(1)}, "3", "1")
 }
 
 // event is a valid event of tenant 1 that the suite recognizes by its object.

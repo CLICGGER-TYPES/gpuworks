@@ -108,23 +108,25 @@ func releaseCore(release string) ([3]int, bool) {
 
 // CheckRelease refuses switching the server to r when the stored markers
 // need a newer release: SERVER_RELEASE_TOO_OLD_FOR_DATA naming the release,
-// the one needed and the marker.
+// the one needed and the marker. Data with both markers is refused for its
+// audit events: AuditReleaseNeeds is the later release and reads both, while
+// ReleaseFloor would refuse to start on that data.
 func CheckRelease(stored []extapi.Marker, r Release) error {
 	if !BelowReleaseFloor(r) {
 		return nil
-	}
-	for _, m := range stored {
-		if m.Name == TenancyMarker && m.Version >= TenancyReleaseFloorVersion {
-			return messages.NewProductError(messages.ErrorServerReleaseTooOldForData,
-				fmt.Sprintf("this server's data has had more than one tenant (tenancy marker version %d); %s would serve their accounts as one: switch to %s or newer, or restore the snapshot taken before the upgrade", m.Version, r.ID, ReleaseFloor),
-				map[string]any{"release": r.ID, "needs": ReleaseFloor, "marker": m.Name, "version": m.Version})
-		}
 	}
 	for _, m := range stored {
 		if m.Name == AuditMarker && m.Version >= 1 {
 			return messages.NewProductError(messages.ErrorServerReleaseTooOldForData,
 				fmt.Sprintf("this server's data keeps audit events (audit marker version %d); %s would write without recording them: switch to %s or newer, or restore the snapshot taken before the upgrade", m.Version, r.ID, AuditReleaseNeeds),
 				map[string]any{"release": r.ID, "needs": AuditReleaseNeeds, "marker": m.Name, "version": m.Version})
+		}
+	}
+	for _, m := range stored {
+		if m.Name == TenancyMarker && m.Version >= TenancyReleaseFloorVersion {
+			return messages.NewProductError(messages.ErrorServerReleaseTooOldForData,
+				fmt.Sprintf("this server's data has had more than one tenant (tenancy marker version %d); %s would serve their accounts as one: switch to %s or newer, or restore the snapshot taken before the upgrade", m.Version, r.ID, ReleaseFloor),
+				map[string]any{"release": r.ID, "needs": ReleaseFloor, "marker": m.Name, "version": m.Version})
 		}
 	}
 	return nil

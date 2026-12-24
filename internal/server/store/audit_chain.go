@@ -118,7 +118,8 @@ func (l AuditChainLink) follows(row *AuditEvent) bool {
 
 // appendAuditRows appends events to the chain in tx, in their order, and
 // refuses the batches auditlog.NormalizeBatch refuses. A write that records
-// events calls it last: the head is then read under the write lock.
+// events calls it last, and auditWriteTx takes the lock first: the head is then
+// read under the write lock.
 func (s *Store) appendAuditRows(tx *gorm.DB, events []auditlog.Event) error {
 	batch, err := auditlog.NormalizeBatch(events)
 	if err != nil {

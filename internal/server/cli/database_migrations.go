@@ -16,5 +16,5 @@ import (
 const databaseMigrationsCommand = "database-migrations"
 
 func printSchemaInventory(w io.Writer, extensions app.Extensions) error {
-	return json.NewEncoder(w).Encode(store.SchemaInventoryOf(app.MigrationSets(extensions)))
+	return json.NewEncoder(w).Encode(store.SchemaInventoryOf(app.MigrationSets(extensions), app.AuditEnabled(extensions)))
 }

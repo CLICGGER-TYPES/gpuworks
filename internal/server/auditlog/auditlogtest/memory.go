@@ -30,6 +30,8 @@ type Memory struct {
 	rows    []memoryRow
 	lastSeq uint64
 	fail    map[Op]error
+	full    int // with fullErr, how many events there is room for
+	fullErr error
 	blocked chan struct{} // appends wait until it is closed; nil lets them pass
 }
 
@@ -49,6 +51,14 @@ func (m *Memory) Fail(op Op, err error) {
 		m.fail = map[Op]error{}
 	}
 	m.fail[op] = err
+}
+
+// FailAppendAfter lets n more events be stored; an append that needs room for
+// another one returns err and stores nothing. A nil err repairs it.
+func (m *Memory) FailAppendAfter(n int, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.full, m.fullErr = len(m.rows)+n, err
 }
 
 // BlockAppend holds every later append until release is called or the append's
@@ -99,6 +109,9 @@ func (m *Memory) Append(ctx context.Context, events []auditlog.Event) error {
 	defer m.mu.Unlock()
 	if err := m.ready(ctx, OpAppend); err != nil {
 		return err
+	}
+	if m.fullErr != nil && len(m.rows)+len(batch) > m.full {
+		return m.fullErr
 	}
 	for _, e := range batch {
 		m.lastSeq++

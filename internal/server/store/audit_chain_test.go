@@ -399,3 +399,48 @@ func TestTheMainAuditStorageWritesInTheBusinessTransaction(t *testing.T) {
 		t.Errorf("a store without audit events hands out %T", got)
 	}
 }
+
+// Another process may hold the write lock of the file, such as a maintenance
+// command. An append and a prune wait for it like every other write, and
+// follow what that process committed meanwhile. SQLite refuses the lock at once
+// to a transaction that has read before it.
+func TestAuditWritesWaitForAnotherProcess(t *testing.T) {
+	for name, write := range map[string]func(mainAuditStorage) error{
+		"append": func(m mainAuditStorage) error { return m.Append(t.Context(), auditEventsAcross(1, 1)) },
+		"prune": func(m mainAuditStorage) error {
+			pruned, err := m.Prune(t.Context(), auditTestTime+1, auditTestTime+1, 1)
+			if err == nil && pruned.Events != 1 {
+				return fmt.Errorf("pruned %+v, want 1 event", pruned)
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "gpuworks.db")
+			s, other := openAuditStore(t, path), openAuditStore(t, path)
+			appendAudit(t, s, auditEventsAcross(2, 1)...)
+			held := other.db.Begin()
+			if err := errors.Join(held.Error, other.appendAuditRows(held, auditEventsAcross(1, 1))); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- write(mainAuditStorage{s}) }()
+			select {
+			case err := <-done:
+				_ = held.Rollback()
+				t.Fatalf("the write ended with %v while another connection holds the lock", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+			if err := held.Commit().Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("the write after the lock was released = %v", err)
+			}
+			if rows := storedAudit(t, s); rows[len(rows)-1].ID != 4 {
+				t.Errorf("the chain ends at %d, want 4", rows[len(rows)-1].ID)
+			}
+			wantIntact(t, s)
+		})
+	}
+}

@@ -176,7 +176,6 @@ func TestInspectBackupSQLiteSchemaAcceptsAGap(t *testing.T) {
 // the build keeps no audit events, instead of being told. The list only
 // shrinks: a new reader of the schema takes the answer as a parameter.
 var literalAuditCallers = []string{
-	"internal/server/cli/main.go: Run",
 	"internal/server/store/backup_sqlite_schema.go: InspectBackupSQLiteSchema",
 	"internal/server/store/cluster_upgrade.go: ClusterUpgradeFor",
 	"internal/server/store/cluster_upgrade.go: clusterUpgrader",
@@ -184,7 +183,6 @@ var literalAuditCallers = []string{
 	"internal/server/store/import_sqlite_schema.go: validateSQLiteImportMigrations",
 	"internal/server/store/legacy_expanded_compatibility.go: checkLegacyExpandedSchema",
 	"internal/server/store/legacy_expanded_compatibility.go: classifyJoinedSchemaClass",
-	"internal/server/store/migration_markers.go: SchemaInventoryOf",
 	"internal/server/store/restore_image.go: validateRestoreImageMigrations",
 	"internal/server/store/runtime_conversion_dqlite.go: InspectRuntimeSQLite",
 	"internal/server/store/runtime_conversion_dqlite.go: sqliteMissingMigrations",
@@ -390,6 +388,12 @@ func literalAuditCalls(files map[string]*ast.File, positions map[string]int) []s
 // declarationsWith names, as "path: name", the top-level declarations that
 // hold a node found reports.
 func declarationsWith(files map[string]*ast.File, found func(path string, n ast.Node) bool) []string {
+	return slices.Compact(declarationOfEach(files, found))
+}
+
+// declarationOfEach names the declaration of every node found reports, so one
+// that holds two of them is named twice.
+func declarationOfEach(files map[string]*ast.File, found func(path string, n ast.Node) bool) []string {
 	var names []string
 	for path, file := range files {
 		for _, d := range file.Decls {
@@ -409,7 +413,7 @@ func declarationsWith(files map[string]*ast.File, found func(path string, n ast.
 		}
 	}
 	slices.Sort(names)
-	return slices.Compact(names)
+	return names
 }
 
 func declarationName(d ast.Decl, n ast.Node) string {

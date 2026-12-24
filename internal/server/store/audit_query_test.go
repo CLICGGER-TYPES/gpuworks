@@ -29,7 +29,21 @@ func mainAuditHarness(t testing.TB, s *Store) auditlogtest.Harness {
 			t.Fatal(err)
 		}
 	}
-	return auditlogtest.Harness{Storage: storage, Break: func(op auditlogtest.Op) func() {
+	return auditlogtest.Harness{Storage: storage, BreakAppendAfter: func(n int) func() {
+		var stored int64
+		if err := s.DB().Raw("SELECT count(*) FROM audit_events").Scan(&stored).Error; err != nil {
+			t.Fatal(err)
+		}
+		exec(fmt.Sprintf("CREATE TRIGGER broken BEFORE INSERT ON audit_events WHEN (SELECT count(*) FROM audit_events) >= %d BEGIN SELECT RAISE(ABORT, 'broken'); END", stored+int64(n)))
+		return func() { exec("DROP TRIGGER broken") }
+	}, BlockAppend: func() func() {
+		// The database has one writer: an append waits for this transaction.
+		held := s.db.Begin()
+		if held.Error != nil {
+			t.Fatal(held.Error)
+		}
+		return func() { held.Rollback() }
+	}, Break: func(op auditlogtest.Op) func() {
 		switch op {
 		case auditlogtest.OpAppend:
 			exec("CREATE TRIGGER broken BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'broken'); END")

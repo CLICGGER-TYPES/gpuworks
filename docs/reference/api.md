@@ -2456,7 +2456,7 @@ server 只有渠道版本更新时才标记 `update_available`。两份目录还
 - 400 `SERVER_UPGRADE_START_PREFLIGHT_FAILED`：目标版本支持协议 3，但用本服务端的启动参数和配置预检启动时没有走到启动守卫（参数不认识、配置被拒绝、初始化出错等）。`release` 是目标版本，`detail` 是它的退出状态和 stderr 的开头与结尾；什么都没改，服务继续运行。
 - 409 `SERVER_UPGRADE_UNAVAILABLE`：不能自升级，`reason` 为 `no_service_manager`、`not_installed`、`not_installed_binary`、`cluster_member`（控制面集群的成员不在控制台升级）、`shared_root`（装在 agent 的共享根目录 `/opt/gpuworks`，见[安装布局](install-layout.md#控制面装在-agent-共享根目录时)；`GET /api/v1/updates` 同时给出 `install_dir` 与 `upgrade_command`）或 `not_writable`（其他安装目录服务账户写不进）。
 - 409 `SERVER_ALREADY_AT_RELEASE`：已是目标版本；409 `SERVER_NEWER_THAN_RELEASE`：目标构建不比当前版本更新。
-- 409 `SERVER_RELEASE_TOO_OLD_FOR_DATA`：存在过第二个租户（数据库的 `tenancy` 标记 `version` 为 2 及以上）之后，目标早于 `needs`（v26.12.0）：这样的版本不读核心版本标记，会把各租户的账号当成一个租户服务。数据库保留审计事件（`audit` 标记 `version` 为 1 及以上）之后，同样拒绝早于 v26.12.0 的目标，不论有几个租户，此时 `marker` 为 `audit`，`needs` 是第一个认识这个标记的版本。没有版本号的构建按构建时间判断，早于 v26.12.0 打标签的提交（2026-11-26）即为更早。参数 `release`、`needs`、`marker`、`version`；在备份之前拒绝，什么都没改。读不出数据库的标记时也不放行这些版本（500）。
+- 409 `SERVER_RELEASE_TOO_OLD_FOR_DATA`：存在过第二个租户（数据库的 `tenancy` 标记 `version` 为 2 及以上）之后，目标早于 `needs`（v26.12.0）：这样的版本不读核心版本标记，会把各租户的账号当成一个租户服务。数据库保留审计事件（`audit` 标记 `version` 为 1 及以上）之后，同样拒绝早于 v26.12.0 的目标，不论有几个租户，此时 `marker` 为 `audit`，`needs` 是第一个认识这个标记的版本；两个标记都不允许目标版本时也这样回答。没有版本号的构建按构建时间判断，早于 v26.12.0 打标签的提交（2026-11-26）即为更早。参数 `release`、`needs`、`marker`、`version`；在备份之前拒绝，什么都没改。读不出数据库的标记时也不放行这些版本（500）。
 - 404 `UPDATE_NOT_PUBLISHED`：渠道没有本平台的包。
 - 409 `UPDATE_NO_CHANNEL`：版本类型没有在线渠道，改用上传升级包或 `gpuworks upgrade --archive`；`GET /api/v1/updates/server/versions` 同样返回这个错误。
 - 502 `UPDATE_DOWNLOAD_FAILED`：无来源能提供与索引大小、SHA-256 一致的包。`file` 指出文件，`detail` 给出各源原因；不会替换运行中的服务。

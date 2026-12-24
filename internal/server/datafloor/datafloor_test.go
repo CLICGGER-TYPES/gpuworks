@@ -110,7 +110,9 @@ func TestTheFloorFollowsTheStoresTenancyMarker(t *testing.T) {
 // Data that keeps audit events refuses a release below the floor whatever its
 // tenants, naming the first release that reads the audit marker; a release at
 // the floor or above it passes here and refuses the data itself when it
-// starts. A second tenant is named first, as before.
+// starts. With a second tenant too the audit marker is the one named: the
+// release chosen from the refusal must open the data, and the one the tenancy
+// marker needs does not.
 func TestReleaseRefusedForDataWithAuditEvents(t *testing.T) {
 	audit := extapi.Marker{Name: "audit", Version: 1, WrittenBy: "v26.14.0"}
 	tenancy := func(v int) extapi.Marker { return extapi.Marker{Name: TenancyMarker, Version: v} }
@@ -121,7 +123,8 @@ func TestReleaseRefusedForDataWithAuditEvents(t *testing.T) {
 	}{
 		"below the floor":         {[]extapi.Marker{audit, tenancy(1)}, Release{ID: "v26.11.4"}, "map[marker:audit needs:" + AuditReleaseNeeds + " release:v26.11.4 version:1]"},
 		"a local build":           {[]extapi.Marker{audit}, Release{ID: "dev"}, "map[marker:audit needs:" + AuditReleaseNeeds + " release:dev version:1]"},
-		"a second tenant too":     {[]extapi.Marker{audit, tenancy(2)}, Release{ID: "v26.11.4"}, "map[marker:tenancy needs:v26.12.0 release:v26.11.4 version:2]"},
+		"a second tenant too":     {[]extapi.Marker{audit, tenancy(2)}, Release{ID: "v26.11.4"}, "map[marker:audit needs:" + AuditReleaseNeeds + " release:v26.11.4 version:1]"},
+		"in the other order":      {[]extapi.Marker{tenancy(2), audit}, Release{ID: "v26.11.4"}, "map[marker:audit needs:" + AuditReleaseNeeds + " release:v26.11.4 version:1]"},
 		"the floor":               {[]extapi.Marker{audit}, Release{ID: "v26.12.0"}, ""},
 		"newer":                   {[]extapi.Marker{audit}, Release{ID: "v27.1.0"}, ""},
 		"no audit events, tenant": {[]extapi.Marker{tenancy(1)}, Release{ID: "v26.11.4"}, ""},
@@ -137,6 +140,15 @@ func TestReleaseRefusedForDataWithAuditEvents(t *testing.T) {
 		if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorServerReleaseTooOldForData || fmt.Sprint(refusal.Params()) != c.want {
 			t.Errorf("%s: %v, want %s", name, err, c.want)
 		}
+	}
+}
+
+// The release named for both markers is the later of the two.
+func TestTheReleaseNamedForAuditEventsReadsTenancyToo(t *testing.T) {
+	needs, ok := releaseCore(AuditReleaseNeeds)
+	floor, floorOK := releaseCore(ReleaseFloor)
+	if !ok || !floorOK || slices.Compare(needs[:], floor[:]) < 0 {
+		t.Fatalf("AuditReleaseNeeds %s is older than ReleaseFloor %s", AuditReleaseNeeds, ReleaseFloor)
 	}
 }
 

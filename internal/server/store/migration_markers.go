@@ -128,10 +128,10 @@ type MigrationInventory struct {
 	Digest   string `json:"digest"`
 }
 
-// SchemaInventoryOf is this build's SchemaInventory with the extension sets
-// it includes.
-func SchemaInventoryOf(sets []MigrationSet) SchemaInventory {
-	inventory := SchemaInventory{Core: migrationInventory(listMarkers(coreMigrations(false)))}
+// SchemaInventoryOf is the SchemaInventory of a build with the extension sets
+// it includes; audit says whether the build keeps audit events.
+func SchemaInventoryOf(sets []MigrationSet, audit bool) SchemaInventory {
+	inventory := SchemaInventory{Core: migrationInventory(listMarkers(coreMigrations(audit)))}
 	for _, set := range sets {
 		if len(set.Migrations) == 0 {
 			continue

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -28,8 +29,23 @@ func (mainAuditStorage) Capabilities() auditlog.Capabilities {
 // Append stores events in a transaction of their own, for what no business
 // transaction records.
 func (m mainAuditStorage) Append(ctx context.Context, events []auditlog.Event) error {
-	return m.s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return m.s.auditWriteTx(ctx, func(tx *gorm.DB) error {
 		return m.s.appendAuditRows(tx, events)
+	})
+}
+
+// auditWriteTx runs fn in a transaction that has the write lock before fn
+// reads. SQLite lets a transaction that has already read wait for no lock: when
+// another process holds it, or has committed since the read, the write fails
+// at once instead of waiting out busy_timeout. While it waits for another
+// process, SQLite does not see ctx end; busy_timeout is then the limit, as
+// for every write.
+func (s *Store) auditWriteTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("UPDATE cluster_identities SET id = id WHERE 0").Error; err != nil {
+			return fmt.Errorf("take the write lock: %w", err)
+		}
+		return fn(tx)
 	})
 }
 

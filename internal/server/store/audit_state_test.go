@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -142,78 +144,160 @@ func TestAuditIsRefusedOnTheReplicatedDatabase(t *testing.T) {
 }
 
 // storesWithoutAudit are the functions that make a store state without saying
-// what its audit state is, so it is off, and why that hides no event. A store
-// that changes business rows takes s.audit.bound() instead.
-var storesWithoutAudit = map[string]string{
-	"benchmark_term.go: BenchmarkExecutionWrites":                        "stands in for the state a store built by hand lacks; a real store's state is shared",
-	"business_maintenance_phase.go: readBusinessServingMaintenancePhase": "reads the maintenance phase",
-	"business_readiness.go: CheckBusinessReads":                          "reads the readiness tables",
-	"cache_deletion.go: BeginCacheDeletion":                              "reads the file to evict",
-	"cluster_compatibility.go: CheckClusterCompatibility":                "reads the cluster identity",
-	"cluster_serving_write.go: requireUnchangedServingClusterPhase":      "reads the maintenance phase",
-	"cluster_serving_write.go: servingClusterWriteTransaction":           "reads the maintenance phase",
-	"cluster_upgrade_status.go: readClusterUpgradeStatus":                "reads the maintenance phase",
-	"legacy_expanded_compatibility.go: classifyJoinedSchemaClass":        "reads the phase and the cluster identity",
-	"remote_cluster_materials.go: readClosedClusterMaterials":            "reads the maintenance phase",
-	"remote_material_progress.go: readClosedClusterMaterialProgress":     "reads the maintenance phase",
-	"replicated.go: OpenReplicated":                                      "opens the replicated database, which keeps no audit events",
-	"runtime_sqlite.go: openForMigration":                                "applies schema migrations only",
-	"zz_ha_dqlite_only.go: checkLegacyExpandedCompatibility":             "reads the cluster identity",
-	"zz_ha_dqlite_only.go: readClosedClusterFactsDB":                     "reads the maintenance phase",
+// what its audit state is, so it is off: how many each makes, and why that
+// hides no event. A store that changes business rows takes s.audit.bound()
+// instead.
+var storesWithoutAudit = map[string]struct {
+	states int
+	why    string
+}{
+	"benchmark_term.go: BenchmarkExecutionWrites":                        {1, "stands in for the state a store built by hand lacks; a real store's state is shared"},
+	"business_maintenance_phase.go: readBusinessServingMaintenancePhase": {1, "reads the maintenance phase"},
+	"business_readiness.go: CheckBusinessReads":                          {1, "reads the readiness tables"},
+	"cache_deletion.go: BeginCacheDeletion":                              {1, "reads the file to evict"},
+	"cluster_compatibility.go: CheckClusterCompatibility":                {1, "reads the cluster identity"},
+	"cluster_serving_write.go: requireUnchangedServingClusterPhase":      {1, "reads the maintenance phase"},
+	"cluster_serving_write.go: servingClusterWriteTransaction":           {1, "reads the maintenance phase"},
+	"cluster_upgrade_status.go: readClusterUpgradeStatus":                {1, "reads the maintenance phase"},
+	"legacy_expanded_compatibility.go: classifyJoinedSchemaClass":        {2, "reads the phase and the cluster identity"},
+	"remote_cluster_materials.go: readClosedClusterMaterials":            {1, "reads the maintenance phase"},
+	"remote_material_progress.go: readClosedClusterMaterialProgress":     {1, "reads the maintenance phase"},
+	"replicated.go: OpenReplicated":                                      {1, "opens the replicated database, which keeps no audit events"},
+	"runtime_sqlite.go: openForMigration":                                {1, "applies schema migrations only"},
+	"zz_ha_dqlite_only.go: checkLegacyExpandedCompatibility":             {1, "reads the cluster identity"},
+	"zz_ha_dqlite_only.go: readClosedClusterFactsDB":                     {1, "reads the maintenance phase"},
 }
 
 // A store made beside another one cannot drop its events unnoticed: each
-// place that makes a state names its audit state, or is listed with a reason.
+// store is made with a state, and each place that makes a state names its
+// audit state, or is listed with a reason.
 func TestEveryStoreStateNamesItsAuditState(t *testing.T) {
-	states := func(files map[string]*ast.File, named bool) []string {
-		return declarationsWith(files, func(_ string, n ast.Node) bool {
-			lit, ok := n.(*ast.CompositeLit)
-			if !ok {
-				return false
-			}
-			name, ok := lit.Type.(*ast.Ident)
-			return ok && name.Name == "storeState" && namesAuditState(lit) == named
-		})
-	}
 	files := parseProduction(t, ".")
-	got := states(files, false)
-	for _, place := range got {
-		if storesWithoutAudit[place] == "" {
-			t.Errorf("%s makes a store state without its audit state; pass s.audit.bound(), or list it with the reason no event is lost", place)
+	for _, place := range storesWithoutState(files) {
+		t.Errorf("%s makes a Store without storeState, which keeps no audit events; give it a state", place)
+	}
+	got := map[string]int{}
+	for _, place := range storeStates(files, false) {
+		got[place]++
+	}
+	for place, n := range got {
+		if n != storesWithoutAudit[place].states {
+			t.Errorf("%s makes %d store states without their audit state, %d are listed; pass s.audit.bound(), or list it with the reason no event is lost", place, n, storesWithoutAudit[place].states)
 		}
 	}
 	for place := range storesWithoutAudit {
-		if !slices.Contains(got, place) {
+		if got[place] == 0 {
 			t.Errorf("%s makes no store state without audit; drop it from the list", place)
 		}
 	}
 	want := []string{"database_open.go: OpenWith", "maintenance_migrate.go: migrateSchemaOffline", "replicated.go: InitializeSchema", "scheduling.go: WithSchedulingTx"}
-	if got := states(files, true); !slices.Equal(got, want) {
+	if got := storeStates(files, true); !slices.Equal(got, want) {
 		t.Errorf("states with an audit state are made by %v, want %v", got, want)
 	}
+}
+
+// The scan above finds every way to make a store or a state, and only those.
+func TestTheStoreStateScanSeesEachWay(t *testing.T) {
+	const source = `package store
+
+var global Store
+func bare() { _ = &Store{db: tx} }
+func empty() { _ = Store{} }
+func byNew() { _ = new(Store) }
+func declared() { var s Store; use(&s) }
+func shared(s *Store) { _ = &Store{db: tx, storeState: s.storeState} }
+func off() { _ = (&Store{storeState: &storeState{}}).Read() }
+func twice() { use(&Store{storeState: &storeState{}}, &Store{storeState: &storeState{backend: b}}) }
+func newState() { _ = &Store{storeState: new(storeState)} }
+func declaredState() { var state storeState; use(&state) }
+func otherAudit(a *auditState) { _ = storeState{audit: a} }
+func bound(s *Store) { _ = &Store{storeState: &storeState{audit: s.audit.bound()}} }
+func opened(o OpenOptions) { _ = &storeState{audit: newAuditState(o)} }
+func others(s *Store, state *storeState) { var p *Store; _ = &TenantStore{s: s}; _ = new(TenantStore); use(p) }
+`
+	file, err := parser.ParseFile(token.NewFileSet(), "sample.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]*ast.File{"sample.go": file}
+	for name, c := range map[string]struct{ got, want []string }{
+		"stores without a state": {storesWithoutState(files), []string{"bare", "byNew", "declared", "empty", "global"}},
+		"states without audit":   {storeStates(files, false), []string{"declaredState", "newState", "off", "otherAudit", "twice", "twice"}},
+		"states with audit":      {storeStates(files, true), []string{"bound", "opened"}},
+	} {
+		for i := range c.want {
+			c.want[i] = "sample.go: " + c.want[i]
+		}
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s = %v, want %v", name, c.got, c.want)
+		}
+	}
+}
+
+// storesWithoutState names the declaration of each Store made without its
+// storeState.
+func storesWithoutState(files map[string]*ast.File) []string {
+	return declarationOfEach(files, func(_ string, n ast.Node) bool {
+		lit, made := madeValue(n, "Store")
+		return made && fieldValue(lit, "storeState") == nil
+	})
+}
+
+// storeStates names the declaration of each storeState made, those that name
+// their audit state or those that do not.
+func storeStates(files map[string]*ast.File, named bool) []string {
+	return declarationOfEach(files, func(_ string, n ast.Node) bool {
+		lit, made := madeValue(n, "storeState")
+		return made && namesAuditState(lit) == named
+	})
+}
+
+// madeValue reports whether n makes a value of the package's type name: a
+// literal, which it returns, new(name), or a variable declared without a value.
+func madeValue(n ast.Node, name string) (*ast.CompositeLit, bool) {
+	is := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == name
+	}
+	switch n := n.(type) {
+	case *ast.CompositeLit:
+		return n, is(n.Type)
+	case *ast.CallExpr:
+		fun, ok := n.Fun.(*ast.Ident)
+		return nil, ok && fun.Name == "new" && len(n.Args) == 1 && is(n.Args[0])
+	case *ast.ValueSpec:
+		return nil, is(n.Type) && len(n.Values) == 0
+	}
+	return nil, false
+}
+
+// fieldValue is what the literal sets the field to; nil when it does not.
+func fieldValue(lit *ast.CompositeLit, name string) ast.Expr {
+	if lit == nil {
+		return nil
+	}
+	for _, e := range lit.Elts {
+		if field, ok := e.(*ast.KeyValueExpr); ok {
+			if key, ok := field.Key.(*ast.Ident); ok && key.Name == name {
+				return field.Value
+			}
+		}
+	}
+	return nil
 }
 
 // namesAuditState reports whether the literal sets audit to the state of the
 // open options or to another store's bound state.
 func namesAuditState(lit *ast.CompositeLit) bool {
-	for _, e := range lit.Elts {
-		field, ok := e.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		if key, ok := field.Key.(*ast.Ident); !ok || key.Name != "audit" {
-			continue
-		}
-		call, ok := field.Value.(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		switch fun := call.Fun.(type) {
-		case *ast.Ident:
-			return fun.Name == "newAuditState"
-		case *ast.SelectorExpr:
-			return fun.Sel.Name == "bound"
-		}
+	call, ok := fieldValue(lit, "audit").(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		return fun.Name == "newAuditState"
+	case *ast.SelectorExpr:
+		return fun.Sel.Name == "bound"
 	}
 	return false
 }

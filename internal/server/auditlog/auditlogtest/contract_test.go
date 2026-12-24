@@ -16,7 +16,10 @@ func memoryHarness(m *Memory, st auditlog.Storage) Harness {
 	return Harness{Storage: st, Break: func(op Op) func() {
 		m.Fail(op, errBroken)
 		return func() { m.Fail(op, nil) }
-	}}
+	}, BreakAppendAfter: func(n int) func() {
+		m.FailAppendAfter(n, errBroken)
+		return func() { m.FailAppendAfter(0, nil) }
+	}, BlockAppend: m.BlockAppend}
 }
 
 func TestMemoryKeepsTheContract(t *testing.T) {
@@ -101,6 +104,27 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 			return page, err
 		}
 	}
+	eachAlone := func(m *Memory, ctx context.Context, events []auditlog.Event) error {
+		for _, e := range events {
+			if err := m.Append(ctx, []auditlog.Event{e}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// leaks adds tenant 2's events to a query of tenant 1 that forgets picks.
+	leaks := func(forgets func(auditlog.Query) bool) func(*Memory, context.Context, auditlog.Query) (auditlog.Page, error) {
+		return func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+			page, err := m.Query(ctx, q)
+			if tenant, one := q.Scope.TenantID(); err != nil || !one || tenant != 1 || !forgets(q) {
+				return page, err
+			}
+			q.Scope = auditlog.Tenant(2)
+			theirs, err := m.Query(ctx, q)
+			page.Events = append(page.Events, theirs.Events...)
+			return page, err
+		}
+	}
 	covered := map[string]bool{}
 	for _, c := range []struct {
 		fault, breaks string
@@ -116,14 +140,42 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 			query: eachEvent(func(e *auditlog.Event) { e.ObjectName = "a\nb\xffc" }),
 		}},
 		{"it stores the events before a bad one", "a batch is stored whole or not at all", faulty{
+			append: eachAlone,
+		}},
+		{"it checks the batch and then stores event by event", "a batch that fails halfway leaves nothing", faulty{
 			append: func(m *Memory, ctx context.Context, events []auditlog.Event) error {
-				for _, e := range events {
-					if err := m.Append(ctx, []auditlog.Event{e}); err != nil {
-						return err
-					}
+				batch, err := auditlog.NormalizeBatch(events)
+				if err != nil {
+					return err
 				}
-				return nil
+				return eachAlone(m, ctx, batch)
 			},
+		}},
+		{"it forgets the tenant beside the actor", "each filter narrows a query", faulty{
+			query: leaks(func(q auditlog.Query) bool { return q.ActorUserID != 0 }),
+		}},
+		{"it forgets the tenant beside the action", "each filter narrows a query", faulty{
+			query: leaks(func(q auditlog.Query) bool { return q.Action != "" }),
+		}},
+		{"it forgets the tenant beside the result", "each filter narrows a query", faulty{
+			query: leaks(func(q auditlog.Query) bool { return q.Result != "" }),
+		}},
+		{"it forgets the tenant beside the address", "each filter narrows a query", faulty{
+			query: leaks(func(q auditlog.Query) bool { return q.ClientAddr != "" }),
+		}},
+		{"it forgets the tenant beside the credential", "each filter narrows a query", faulty{
+			query: leaks(func(q auditlog.Query) bool { return q.CredentialRef != "" }),
+		}},
+		{"it ignores the result across tenants", "each filter narrows a query", faulty{
+			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
+				if q.Scope.All() {
+					q.Result = ""
+				}
+				return m.Query(ctx, q)
+			},
+		}},
+		{"it forgets the tenant on the pages after the first", "pages neither lose nor repeat an event", faulty{
+			query: leaks(func(q auditlog.Query) bool { return q.Result != "" && q.After != "" }),
 		}},
 		{"it reads every tenant", "a query reads only its tenant", faulty{
 			query: func(m *Memory, ctx context.Context, q auditlog.Query) (auditlog.Page, error) {
@@ -181,6 +233,13 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 				return m.Prune(ctx, before+1, now, max)
 			},
 		}},
+		{"it removes every expired event at once", "prune removes every expired event and no other", faulty{
+			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
+				pruned, err := m.Prune(ctx, before, now, len(m.rows)+max)
+				pruned.More = pruned.Events > 0
+				return pruned, err
+			},
+		}},
 		{"it says it is done after one step", "prune removes every expired event and no other", faulty{
 			prune: func(m *Memory, ctx context.Context, before, now int64, max int) (auditlog.Pruned, error) {
 				pruned, err := m.Prune(ctx, before, now, max)
@@ -228,6 +287,14 @@ func TestTheContractCatchesAFaultyStorage(t *testing.T) {
 		}},
 		{"it does not heed the context", "an ended context is an error and changes nothing", faulty{
 			append: func(m *Memory, ctx context.Context, events []auditlog.Event) error {
+				return m.Append(context.WithoutCancel(ctx), events)
+			},
+		}},
+		{"it looks at the context only before it waits", "an append that waits ends with its context", faulty{
+			append: func(m *Memory, ctx context.Context, events []auditlog.Event) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				return m.Append(context.WithoutCancel(ctx), events)
 			},
 		}},
