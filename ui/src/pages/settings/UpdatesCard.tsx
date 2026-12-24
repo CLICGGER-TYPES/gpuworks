@@ -48,18 +48,21 @@ function imageCatalogLabel(version: string, date?: string, digits = 8) {
   return (date || projection[1]) + "." + projection[2].slice(0, digits);
 }
 
-function imageCatalogRow(row: Row, dates: CatalogUpdate): Row {
+function imageCatalogRow(row: Row, catalog: CatalogUpdate): Row {
   const { current, latest } = row;
-  if (!latest) return { ...row, current: imageCatalogLabel(current, dates.current_date) };
+  // An uploaded catalog can have any name, even one that looks like a projection.
+  const currentDate = catalog.current_date || (current === latest ? catalog.latest_date : undefined);
+  const currentLabel = (digits?: number) => catalog.uploaded ? current : imageCatalogLabel(current, currentDate, digits);
+  if (!latest) return { ...row, current: currentLabel() };
   if (current === latest) {
-    const label = imageCatalogLabel(current, dates.current_date || dates.latest_date);
+    const label = currentLabel();
     return { ...row, current: label, latest: label };
   }
   // Distinct IDs can share a date and a short hash. Never show identical
   // labels for different versions, especially in the replacement dialog.
   for (const digits of [8, 12]) {
-    const left = imageCatalogLabel(current, dates.current_date, digits);
-    const right = imageCatalogLabel(latest, dates.latest_date, digits);
+    const left = currentLabel(digits);
+    const right = imageCatalogLabel(latest, catalog.latest_date, digits);
     if (left !== right) return { ...row, current: left, latest: right };
   }
   return row;
@@ -181,7 +184,7 @@ export default function UpdatesCard() {
   });
   const uploadImages = (file: File) => apply("imagesUpload", async () => {
     const result = await api.importImageCatalogFile(file);
-    return t("updates.imagesApplied", { version: imageCatalogLabel(result.catalog_version) });
+    return t("updates.imagesApplied", { version: result.catalog_version });
   });
   // What the last template update left out for a newer server stays on the
   // page: a toast would be gone before it is read.
@@ -353,11 +356,15 @@ export default function UpdatesCard() {
     );
   };
 
+  // An uploaded name can also appear in the channel column when the IDs match.
+  const versionCell = (row: Row) => ({
+    className: row.key === "images" && status?.image_catalog.uploaded ? "[overflow-wrap:anywhere]" : "gw-nowrap",
+  });
   const columns: ColumnsType<Row> = [
     { title: t("updates.updateItem"), dataIndex: "name", key: "name", className: "gw-nowrap", render: (_, row) => <span className="gw-item-name">{row.name}</span> },
-    { title: t("updates.current"), key: "current", className: "gw-nowrap", render: (_, row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.current")}</span>{row.current || "—"}</> },
+    { title: t("updates.current"), key: "current", onCell: versionCell, render: (_, row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.current")}</span>{row.current || "—"}</> },
     ...(hasChannel ? [
-      { title: t("updates.channelLatest"), key: "latest", className: "gw-nowrap", render: (_: unknown, row: Row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.channelLatest")}</span>{row.latest ? <Text>{row.latest}</Text> : <Text type="secondary">—</Text>}</> },
+      { title: t("updates.channelLatest"), key: "latest", onCell: versionCell, render: (_: unknown, row: Row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.channelLatest")}</span>{row.latest ? <Text>{row.latest}</Text> : <Text type="secondary">—</Text>}</> },
       { title: t("updates.state"), key: "state", className: "gw-nowrap", render: (_: unknown, row: Row) => stateOf(row) },
     ] : []),
     { title: t("updates.actions"), key: "actions", className: "gw-actions-col", render: (_, row) => actionsOf(row) },

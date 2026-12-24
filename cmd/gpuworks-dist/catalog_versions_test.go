@@ -66,6 +66,18 @@ func TestPublishedCatalogDatesFollowVisibleChanges(t *testing.T) {
 	if changed.ImageCatalogV8.CatalogDate != "2026-12-22" || changed.ImageCatalogV8.Version == ipc.ImageCatalogV8.Version || changed.ImageCatalogV9.Version == ipc.ImageCatalogV9.Version {
 		t.Fatal("a visible edit must update the version, even on the same day")
 	}
+	// A source without a date can still reproduce a previously dated projection.
+	repeated := publish("local-build", 102, true, "two")
+	again := projections(repeated)
+	next := projections(publish("2026-12-24.55555555", 103, true, "two"))
+	for i, prior := range projections(changed) {
+		if *again[i] != *prior || *next[i] != *prior {
+			t.Fatalf("schema %d lost its date across an undated rebuild", i+3)
+		}
+	}
+	if repeated.ImageCatalogV10.CatalogDate != "" {
+		t.Fatal("a different full catalog inherited the previous date")
+	}
 	undated := publish("local-build", 101, true, "three")
 	if undated.ImageCatalogV8.CatalogDate != "" || undated.ImageCatalogV10.CatalogDate != "" {
 		t.Fatal("do not infer a catalog date from the release or publication time")

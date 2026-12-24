@@ -318,15 +318,16 @@ func assemble(in assembleInput) (distribution.Index, error) {
 func setImageCatalogDates(index, previous distribution.Index, sourceVersion string) {
 	date, _, ok := strings.Cut(sourceVersion, ".")
 	if _, err := time.Parse(time.DateOnly, date); !ok || err != nil {
-		return
+		date = ""
 	}
 	stamp := func(file, prior *distribution.CatalogFile) {
 		if file == nil {
 			return
 		}
-		file.CatalogDate = date
 		if prior != nil && prior.SHA256 == file.SHA256 && prior.CatalogDate != "" {
 			file.CatalogDate = prior.CatalogDate
+		} else {
+			file.CatalogDate = date
 		}
 	}
 	stamp(index.ImageCatalogV10, previous.ImageCatalogV10)

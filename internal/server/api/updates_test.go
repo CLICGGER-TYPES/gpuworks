@@ -476,6 +476,21 @@ func TestUpdateStatusWire(t *testing.T) {
 	}
 }
 
+func TestUpdateStatusImageDatesWire(t *testing.T) {
+	// The settings page reads these exact keys independently of the Go DTO.
+	const wire = `{"current":"i1","latest":"i2","current_date":"2026-12-17","latest_date":"2026-12-24","update_available":true,"compatible":true}`
+	var catalog dto.CatalogUpdate
+	if err := json.Unmarshal([]byte(wire), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if catalog.CurrentDate != "2026-12-17" || catalog.LatestDate != "2026-12-24" {
+		t.Fatalf("decoded image dates: %+v", catalog)
+	}
+	if got, err := json.Marshal(catalog); err != nil || string(got) != wire {
+		t.Fatalf("image catalog wire = %s, error = %v", got, err)
+	}
+}
+
 // An unavailable channel names its reason on the wire; an available one
 // leaves the key out.
 func TestUpdateStatusUnavailableWire(t *testing.T) {
