@@ -17,9 +17,13 @@
 | `w4a8-sglang-hygon-k100ai-tp4-dfly21` | **4 × 海光 K100_AI（64 GiB）** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **538K** · DFly2.1（`draft=6`） | **4 卡海光 K100_AI 极速单路与高精度**：单路 JSON **101.8 tok/s**、数学 **99.9 tok/s**（`draft=8` 数学 **110.7** / JSON **107.9**），32 路 **410.0 tok/s**，GSM8K-100 **96%** |
 | `w4a8-sglang-hygon-k100ai-tp4-dfly21-fp8kv` | **4 × 海光 K100_AI（64 GiB）** | W4A8 INT8-MFMA + CPU FP8 Engram · **847K FP8 LUT KV** · DFly2.1（`draft=6`） | **4 卡海光 K100_AI 超长上下文**：256 项 L1 LUT 加速 FP8 Online Flash Sparse MLA，KV 池扩容 +57% 至 **846,912 tokens**，GSM8K-100 **94%** |
 | `w4a8-sglang-hygon-k100ai-tp4-throughput` | **4 × 海光 K100_AI（64 GiB）** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **465K** · 无投机（`max_bs=64`） | **4 卡海光 K100_AI 批量高并发吞吐**：64 路并发端到端 **682.2 tok/s**，稳态解码峰值 **834.1 tok/s**（单卡 **208.5 tok/s**），KV 仅占 4% |
+| `w4a8-vllm-ascend-910b-tp8-dfly21` | **8 × 昇腾 910B（64 GiB）** | W4A8 + HBM INT8 Engram · BF16 KV **1.47M** · DFly2.1（`K=5`） | **8 卡昇腾 910B 极速单路 + 1.40× 原生 1M KV**：单路 JSON **112.5 tok/s**（3.10×）、数学 **90.8**、GSM8K 峰值 **125.7**（`K=7` 达 **140.9**），GSM8K-12 **12/12**、NIAH 4K–128K **5/5** |
+| `w4a8-vllm-ascend-910b-tp4-dfly21` | **4 × 昇腾 910B（64 GiB）** | W4A8 + CPU INT8 Engram · BF16 KV **1.42M** · DFly2.1（`K=5`） | **4 卡昇腾 910B 半机部署 + 1.35× 原生 1M KV**：单路 JSON **91.7**、数学 **76.7**、GSM8K-12 **12/12**、32 路 **289.6 tok/s**；8 卡机可设 `副本数=2` |
+| `w4a8-vllm-ascend-910b-tp8-throughput` | **8 × 昇腾 910B（64 GiB）** | W4A8 + HBM INT8 Engram · BF16 KV **1.46M** · 无投机 | **8 卡昇腾 910B 高并发吞吐**：32 路稳态 **481.0 tok/s**，64 路稳态 **684.8 tok/s**，128 路稳态总输出 **1,173.3 tok/s** |
 
 ## 模板替你做的事
 
+- **昇腾 910B MSE-W4A8 + Group-16 INT8 Engram + 910B 专属融合 Triton 算子**：昇腾 910B 档位拉取 [`gpuworks/Hy4.1-flash-w4a8-Ascend`](https://www.modelscope.cn/models/gpuworks/Hy4.1-flash-w4a8-Ascend)（156.67 GiB，较原版 BF16 压缩 2.81×），基于 `cann9.3-910b-vllm0.35.0.dev2-r2` 镜像（华为云 SWR / quay.io 双公网源）并自动应用 23 KiB 运行期补丁（`hy41-flash-ascend-910b.tar.gz`）：修复上游 CANN 9.3 带 `swiglu_limit=10.0` 的路由/共享专家正确性缺陷，融合 Clamped SwiGLU+Quant（2.24×–3.84×）、HBM INT8 Engram 查表、零重编译 Engram Hash、iHC 前后融合、MLA Softmax-Sink、分页 KV 读写、UB 安全 int32 稀疏展开、多请求 `TND` 变长 `npu_fusion_attention` 及 DFly 2.1 批量 `lm_head`，4 卡与 8 卡均原生预留 **1.42M–1.47M** 纯 HBM BF16 KV 池。
 - **海光 K100_AI（`gfx928`）分组 INT8-MFMA W4A8 MoE + 零工作区在线 Flash Sparse MLA**：针对 `gfx928` 缺少 `gfx936` 专用 DeepGEMM HIP-C/ASM 与 `flash_mla_cuda` 二进制的架构差异，K100_AI 档位复用同一份 150.28 GB W4A8 权重与 `dtk26.04-sglang0.5.23-r5` 镜像，自动应用 `hy41-flash-k100.tar.gz`（116 KiB）：解锁 `gfx928` 132 B/tok 缩放 INT8 Index-K 缓存，以自研分组 INT8-MFMA W4A8 MoE 核（无锁单启动分桶、连续合并访存、寄存器内 INT4 解包直驱硬件 INT8 MFMA）和零工作区在线 Flash Sparse MLA Prefill / Split-K 核（原生支持 BF16 与 256 项 L1 LUT FP8 KV、原生 `attn_sink` 与 `topk_length` 早停）打满 4 卡 PCIe 拓扑算力。
 - **海光 BW W4A8 + Per-Row FP8 Engram + 256 项 L1 LUT Split-K Sparse MLA**：海光 BW 档位统一拉取 [`gpuworks/Hy4.1-flash-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/Hy4.1-flash-Channel-INT4-w4a8)（150.28 GB，路由专家 Per-Channel W4A8 INT8、63.5B Engram 离线 Per-Row FP8 E4M3、ViT 与 DFly2.1 保留高精度），复用公网 `dtk26.04-sglang0.5.23-r5` 镜像并自动应用 111 KiB 运行期补丁（HIP-C W4A8 打包核、Split-K Sparse MLA + L1 LUT FP8 反量化、EP 本地专家预过滤、`HY4_ENGRAM_CPU_OFFLOAD=1`、`--scheduler-recv-interval 10` 与 `GLOO_SOCKET_IFNAME=lo`）。
 
@@ -111,3 +115,26 @@
 | 思考 / 工具 / 代码 / 视觉 / NIAH 4K–64K | **全通过（2/2·3/3·3/3·4/4·5/5）** | **全通过（2/2·3/3·3/3·4/4·5/5）** | — |
 
 - 在 4 × K100_AI 上，DFly2.1 投机解码将单路速度由无投机基线 `31.4 tok/s` 最高拉升至 `110.7 tok/s`（`draft=8`，**3.53×**），默认档位采用 `draft=6` 以兼顾单路百 tok/s 体验与 32 路高并发；若场景以 32–64 路批量吞吐为主，建议选用 `w4a8-sglang-hygon-k100ai-tp4-throughput`（64 路稳态解码峰值 **834.1 tok/s**）。
+
+## 实测：华为昇腾 910B2（2026-12-25）
+
+单机 **昇腾 Ascend 910B2**（每卡 64 GiB HBM2e，HCCS 全互联，aarch64，CANN 9.3.0，vLLM-Ascend `cann9.3-910b-vllm0.35.0.dev2-r2` + `hy41-flash-ascend-910b.tar.gz`，权重 `gpuworks/Hy4.1-flash-w4a8-Ascend`，确定性采样 `temperature=0.0`）。
+
+| 负载 / 指标 | 8 卡 DFly2.1（`K=5`，HBM Engram） | 4 卡 DFly2.1（`K=5`，CPU Engram） | 8 卡高并发（无投机，HBM Engram） |
+| --- | ---: | ---: | ---: |
+| 单卡权重显存 | **22.62 GiB** | **23.56 GiB** | **21.70 GiB** |
+| 原生 BF16 KV 池 | **1,469,779（1.40× 1M）** | **1,415,679（1.35× 1M）** | **1,461,982（1.39× 1M）** |
+| 单路 JSON（`no_think`, 512t） | **112.5**（3.10×，`acc=4.73`） | **91.7**（`acc=4.74`） | 36.3 |
+| 单路数学（`think`, 512t） | **90.8**（`acc=3.79`） | **76.7**（`acc=3.72`） | 36.5 |
+| 单路代码（`no_think`, 512t） | **85.3**（`acc=3.56`） | **65.3**（`acc=3.54`） | 36.6 |
+| 单路对话（`no_think`, 512t） | **54.0**（`acc=2.24`） | **50.4**（`acc=2.37`） | 36.6 |
+| GSM8K 单题峰值 | **125.7**（`K=7` 达 **140.9**） | **110.6** | — |
+| 4 路 / 8 路并发稳态（256t/路） | **145.2 / 209.3 tok/s** | **119.3 / 177.7 tok/s** | — |
+| 16 路 / 32 路并发稳态（256t/路） | **281.0 / 345.1 tok/s** | **225.0 / 289.6 tok/s** | **326.3 / 481.0 tok/s** |
+| 64 路 / 128 路并发稳态（256t/路） | — | — | **684.8 / 1,173.3 tok/s** |
+| 128K 热前缀缓存命中 | **1.49 s（80,132 tok/s）** | — | — |
+| GSM8K-12（`no_think`, `temp=0`） | **12 / 12（100.0%）** | **12 / 12（100.0%）** | — |
+| NIAH 4K–128K 与思考 / 工具 / 视觉 | **5/5 NIAH · 3/3 全通过** | — | — |
+
+- 8 卡 DFly2.1 档位默认 `num_speculative_tokens=5` 兼顾数学/代码、多并发与图显存（3.07 GiB）；追求极限 JSON/数学单路峰值时可改为 `7`（实测 JSON **117.0 tok/s**、GSM8K 单题峰值 **140.9 tok/s**，GSM8K-12 保持 **12/12**）。
+- 8 卡昇腾 910B 若希望在开启 DFly2.1 的同时提升并发吞吐，可部署 2 套 4 卡 `w4a8-vllm-ascend-910b-tp4-dfly21`（双副本合计约 **579 tok/s** 稳态 + 2 × 1.41M 原生 BF16 KV 池）。

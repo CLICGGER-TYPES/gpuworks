@@ -17,9 +17,13 @@ All T-Head PPU-ZW810E specs consume the official [`Tencent-Hunyuan/Hy4.1-flash-I
 | `w4a8-sglang-hygon-k100ai-tp4-dfly21` | **4 × Hygon K100_AI (64 GiB)** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **538K** · DFly2.1 (`draft=6`) | **4-card Hygon K100_AI low latency & top accuracy**: **101.8 tok/s** JSON, **99.9 tok/s** math (**110.7** math / **107.9** JSON at `draft=8`), **410.0 tok/s** at C=32, **96%** GSM8K-100 |
 | `w4a8-sglang-hygon-k100ai-tp4-dfly21-fp8kv` | **4 × Hygon K100_AI (64 GiB)** | W4A8 INT8-MFMA + CPU FP8 Engram · **847K FP8 LUT KV** · DFly2.1 (`draft=6`) | **4-card Hygon K100_AI extended context**: 256-entry L1-LUT FP8 Online Flash Sparse MLA expanding native HBM KV pool by +57% to **846,912 tokens**, **94%** GSM8K-100 |
 | `w4a8-sglang-hygon-k100ai-tp4-throughput` | **4 × Hygon K100_AI (64 GiB)** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **465K** · No-DFly (`max_bs=64`) | **4-card Hygon K100_AI peak batch throughput**: **682.2 tok/s** E2E at C=64 (**834.1 tok/s** steady decode peak = **208.5 tok/s/card**, 4% KV usage) |
+| `w4a8-vllm-ascend-910b-tp8-dfly21` | **8 × Ascend 910B (64 GiB)** | W4A8 + HBM INT8 Engram · BF16 KV **1.47M** · DFly2.1 (`K=5`) | **8-card Ascend 910B low latency + 1.40× 1M native BF16 KV**: **112.5 tok/s** JSON (`3.10×`), **90.8 tok/s** math, **125.7 tok/s** GSM8K peak (**140.9** at `K=7`), **12/12** GSM8K-12, **5/5** NIAH 4K–128K |
+| `w4a8-vllm-ascend-910b-tp4-dfly21` | **4 × Ascend 910B (64 GiB)** | W4A8 + CPU INT8 Engram · BF16 KV **1.42M** · DFly2.1 (`K=5`) | **4-card Ascend 910B half-node + 1.35× 1M native BF16 KV**: **91.7 tok/s** JSON, **76.7 tok/s** math, **12/12** GSM8K-12, **289.6 tok/s** at C=32; deploy `replicas=2` on 8 cards |
+| `w4a8-vllm-ascend-910b-tp8-throughput` | **8 × Ascend 910B (64 GiB)** | W4A8 + HBM INT8 Engram · BF16 KV **1.46M** · No-DFly | **8-card Ascend 910B high concurrency**: **481.0 tok/s** steady at C=32, **684.8 tok/s** steady at C=64, **1,173.3 tok/s** steady aggregate at C=128 |
 
 ## What the template does for you
 
+- **Ascend 910B MSE-W4A8 + Group-16 INT8 Engram + Custom 910B Triton Kernels**: Ascend 910B specs consume [`gpuworks/Hy4.1-flash-w4a8-Ascend`](https://www.modelscope.cn/models/gpuworks/Hy4.1-flash-w4a8-Ascend) (156.67 GiB, 2.81× smaller than BF16) on top of `cann9.3-910b-vllm0.35.0.dev2-r2` (SWR & quay.io) with a deterministic 23 KiB runtime patch (`hy41-flash-ascend-910b.tar.gz`). It fixes two upstream CANN 9.3 clamped-SwiGLU MoE / shared-expert correctness issues, fuses clamped SwiGLU+quant (`2.24×–3.84×`), HBM INT8 Engram gather, non-recompiling fused Engram hashing, iHC pre/post, MLA softmax-sink, paged KV gather/write, UB-safe int32 sparse expansion, TND varlen `npu_fusion_attention`, and Batched DFly 2.1 LM Head while reserving `1.42M–1.47M` native BF16 KV tokens on both 4-card and 8-card 910B nodes.
 - **Hygon K100_AI (`gfx928`) Grouped INT8-MFMA W4A8 MoE + Zero-Workspace Online Flash Sparse MLA**: Because `gfx928` lacks `gfx936`-only DeepGEMM HIP-C/ASM and `flash_mla_cuda` binaries, K100_AI specs reuse the shared 150.28 GB W4A8 checkpoint and `dtk26.04-sglang0.5.23-r5` image with the deterministic 116 KiB `hy41-flash-k100.tar.gz` patch: enables `gfx928` 132 B/tok scaled INT8 index-K cache, replaces stock Triton MoE with a custom Grouped INT8-MFMA W4A8 MoE kernel (lock-free 1-launch bucketing, coalesced INT8 activation loads, in-register INT4 nibble unpacking into `gfx928` INT8 MFMA), and adds zero-workspace Online Flash Sparse MLA Prefill & Split-K Decode/Verify kernels supporting BF16 and 256-entry L1-LUT FP8 KV with native `attn_sink` and `topk_length` early stop.
 - **Hygon BW W4A8 + Per-Row FP8 Engram + 256-entry L1 LUT Split-K Sparse MLA**: Hygon BW specs pull [`gpuworks/Hy4.1-flash-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/Hy4.1-flash-Channel-INT4-w4a8) (150.28 GB: per-channel W4A8 INT8 routed MoE, per-row FP8 E4M3 Engram, BF16 ViT & DFly2.1) on top of `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5` with a 111 KiB deterministic runtime patch (HIP-C W4A8 repack, Split-K Sparse MLA + L1 LUT FP8 dequant, EP local-expert pre-filter, `HY4_ENGRAM_CPU_OFFLOAD=1`, `--scheduler-recv-interval 10`, and `GLOO_SOCKET_IFNAME=lo`).
 
@@ -111,3 +115,26 @@ Single-node **4 × Hygon K100_AI** (`gfx928`, 64 GiB HBM2e/card, 832.2 GB/s meas
 | Reasoning / Tools / Code / Vision / NIAH 4K–64K | **All PASS (2/2 · 3/3 · 3/3 · 4/4 · 5/5)** | **All PASS (2/2 · 3/3 · 3/3 · 4/4 · 5/5)** | — |
 
 - On 4 × K100_AI, DFly2.1 boosts single-stream generation up to **3.53×** (`31.4 → 110.7 tok/s` at `draft=8`). The default latency spec uses `draft=6` to balance 100+ tok/s interactive speed with C=32 throughput; choose `w4a8-sglang-hygon-k100ai-tp4-throughput` for 32–64 concurrency workloads (**834.1 tok/s** steady decode peak).
+
+## Measured on Huawei Ascend 910B2 (2026-12-25)
+
+Single-node **Ascend 910B2** (64 GiB HBM2e/card, HCCS, aarch64, CANN 9.3.0, vLLM-Ascend `cann9.3-910b-vllm0.35.0.dev2-r2` + `hy41-flash-ascend-910b.tar.gz`, checkpoint `gpuworks/Hy4.1-flash-w4a8-Ascend`, deterministic `temperature=0.0`).
+
+| Workload / Metric | 8 × 910B2 DFly2.1 (`K=5`, HBM Engram) | 4 × 910B2 DFly2.1 (`K=5`, CPU Engram) | 8 × 910B2 Throughput (No-DFly, HBM Engram) |
+| --- | ---: | ---: | ---: |
+| Weight HBM / card | **22.62 GiB** | **23.56 GiB** | **21.70 GiB** |
+| Native BF16 HBM KV pool | **1,469,779 (1.40× 1M)** | **1,415,679 (1.35× 1M)** | **1,461,982 (1.39× 1M)** |
+| C=1 JSON (`no_think`, 512t) | **112.5** (`3.10×`, `acc=4.73`) | **91.7** (`acc=4.74`) | 36.3 |
+| C=1 Math (`think`, 512t) | **90.8** (`acc=3.79`) | **76.7** (`acc=3.72`) | 36.5 |
+| C=1 Code (`no_think`, 512t) | **85.3** (`acc=3.56`) | **65.3** (`acc=3.54`) | 36.6 |
+| C=1 Chat (`no_think`, 512t) | **54.0** (`acc=2.24`) | **50.4** (`acc=2.37`) | 36.6 |
+| GSM8K single-Q peak | **125.7** (`140.9` at `K=7`) | **110.6** | — |
+| C=4 / C=8 steady agg (256t/req) | **145.2 / 209.3 tok/s** | **119.3 / 177.7 tok/s** | — |
+| C=16 / C=32 steady agg (256t/req) | **281.0 / 345.1 tok/s** | **225.0 / 289.6 tok/s** | **326.3 / 481.0 tok/s** |
+| C=64 / C=128 steady agg (256t/req) | — | — | **684.8 / 1,173.3 tok/s** |
+| 128K warm prefix cache hit | **1.49 s (80,132 tok/s)** | — | — |
+| GSM8K-12 (`no_think`, `temp=0`) | **12 / 12 (100.0%)** | **12 / 12 (100.0%)** | — |
+| NIAH 4K–128K & Reasoning / Tools / Vision | **5/5 NIAH · 3/3 PASS** | — | — |
+
+- On `w4a8-vllm-ascend-910b-tp8-dfly21`, keeping `num_speculative_tokens=5` delivers the best balance across math, code, concurrency, and graph memory (`3.07 GiB`); increasing it to `7` lifts JSON single-stream to **117.0 tok/s** and GSM8K peak to **140.9 tok/s** (`12/12` GSM8K-12).
+- On 8-card 910B nodes needing higher DFly2.1 concurrency, deploy `w4a8-vllm-ascend-910b-tp4-dfly21` with `replicas=2` (~579 tok/s steady DFly throughput + 2 × 1.41M native BF16 KV pools).

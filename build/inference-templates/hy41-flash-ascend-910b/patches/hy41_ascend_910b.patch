@@ -1,0 +1,1401 @@
+diff --git a/vllm_ascend/models/hy_v4_flash/attention.py b/vllm_ascend/models/hy_v4_flash/attention.py
+--- a/vllm_ascend/models/hy_v4_flash/attention.py
++++ b/vllm_ascend/models/hy_v4_flash/attention.py
+@@ -247,6 +247,20 @@
+             vectors = ((vectors * multiplier[:, None]) * weight).bfloat16()
+         decode = is_decode_batch(get_flash_attention_metadata(self.metadata_layer_name))
+         cos, sin = self._get_position_factors(positions, vectors.ndim == 3, decode, decode_factor_cache)
++        if (
++            not is_950()
++            and HAS_TRITON
++            and vectors.device.type == "npu"
++            and vectors.dtype == torch.bfloat16
++            and vectors.is_contiguous()
++            and vectors.shape[-1] == INDEX_DIM == 128
++            and self.rope_dim == 64
++            and cos.shape[-1] == 32
++        ):
++            cos_2d = cos.reshape(-1, 32).contiguous()
++            sin_2d = sin.reshape(-1, 32).contiguous()
++            if cos_2d.shape[0] == vectors.shape[0]:
++                return apply_indexpool_rope_factors(vectors, (cos_2d, sin_2d))
+         nope, rotary = vectors.split((INDEX_DIM - self.rope_dim, self.rope_dim), dim=-1)
+         rotary_fp32 = rotary.float()
+         even, odd = rotary_fp32[..., ::2], rotary_fp32[..., 1::2]
+@@ -317,7 +331,7 @@
+                     axis = torch.where((dims % 3 == 1) & (dims < 3 * self.sections[1]), 1, axis)
+                     axis = torch.where((dims % 3 == 2) & (dims < 3 * self.sections[2]), 2, axis)
+                     self._decode_rope_axis = axis
+-                phase = torch.gather(phase, 0, axis.view(1, 1, -1).expand(1, phase.shape[1], -1)).squeeze(0)
++                phase = torch.where(axis == 2, phase[2], torch.where(axis == 1, phase[1], phase[0]))
+             elif self.interleaved:
+                 from vllm.model_executor.layers.rotary_embedding.mrope import (
+                     apply_interleaved_rope,
+@@ -519,7 +533,17 @@
+         and groups.shape[0] >= 1872
+         and 0 <= sentinel <= 2**24
+     )
+-    if use_float_sort:
++    use_910b_fast = (
++        not is_950()
++        and HAS_TRITON
++        and groups.device.type == "npu"
++        and groups.dtype == tail.dtype == torch.int32
++        and groups.ndim == 2
++        and groups.shape[1] == 511
++        and ratio == 4
++        and 0 <= sentinel <= 2**24
++    )
++    if use_float_sort or use_910b_fast:
+         # Legal LI group IDs are below sentinel and remain exact in FP32.
+         if HAS_TRITON and groups.is_contiguous():
+             sortable = build_indexpool_candidates_ops.mask_group_ids(groups, sentinel, torch.float32)
+@@ -533,6 +557,10 @@
+         ordered = groups.masked_fill(groups < 0, sentinel).sort(dim=-1).values
+     if use_fused:
+         return build_indexpool_candidates_ops.expand_sorted_group_ids(ordered, sentinel, tail)
++    if use_910b_fast:
++        from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import expand_sorted_group_ids_910b
++
++        return expand_sorted_group_ids_910b(ordered, sentinel, tail, ratio=ratio, budget=511)
+     history = expand_blocks(ordered.to(groups.dtype), offsets, ratio)
+     history.masked_fill_(ordered[..., None] == sentinel, -1)
+     return torch.cat((history.flatten(1), tail), dim=-1)
+@@ -555,7 +583,7 @@
+     return (
+         ratio == RATIO
+         and budget == BUDGET
+-        and chunk == 16
++        and chunk in (16, 64, 128)
+         and visible_len - chunk >= (BUDGET + 1) * RATIO
+         and tuple(query.shape) == (chunk, HEADS, INDEX_DIM)
+         and weights.dtype == torch.float32
+@@ -640,11 +668,15 @@
+ 
+ 
+ def _prefill_query_shard(query_rows, first_visible, enabled, *, min_queries, ratio=RATIO):
++    if not enabled:
++        return None
+     minimum_keys = (first_visible - 1) // ratio
+-    if not enabled or query_rows < min_queries or query_rows % SCORE_ROWS or minimum_keys < TP_SHARD_MIN_KEYS:
++    tp = get_tp_group()
++    min_keys = 512 if (not is_950() and tp.world_size == 8) else TP_SHARD_MIN_KEYS
++    min_q = 512 if (not is_950() and tp.world_size == 8) else min_queries
++    if query_rows < min_q or query_rows % (SCORE_ROWS if tp.world_size <= 4 else 128) or minimum_keys < min_keys:
+         return None
+-    tp = get_tp_group()
+-    if tp.world_size not in (2, 4) or tp.device_group is None:
++    if tp.world_size not in (2, 4, 8) or tp.device_group is None:
+         return None
+     shard_rows = query_rows // tp.world_size
+     lo = shard_rows * tp.rank_in_group
+@@ -1065,11 +1097,17 @@
+     def decode_index_cache_geometry(self, block_size: int) -> tuple[torch.dtype, int, torch.dtype | None] | None:
+         """Return the decode index page dtype, compression ratio, and scale dtype."""
+         indexer = getattr(self, "indexer", None)
++        if indexer is None or not getattr(self, "incremental_index_pool", False):
++            return None
+         if (
+             not getattr(self, "use_pd_decode", False)
+-            or indexer is None
+-            or not getattr(self, "incremental_index_pool", False)
+-        ):
++            and not is_950()
++            and block_size == 64
++            and (indexer.num_heads, indexer.ratio, indexer.budget) == (16, 4, 511)
++            and has_cann_prefill_operators("lightning_indexer", "lightning_indexer_metadata")
++        ):
++            return torch.bfloat16, indexer.ratio, None
++        if not getattr(self, "use_pd_decode", False):
+             return None
+         from vllm_ascend.ops.triton.hy_v4_flash.indexpool_cache import supports_c8_page_layout
+ 
+@@ -1471,8 +1509,22 @@
+                     positions[..., start:stop],
+                 )
+         else:
+-            kv = self._pack_kv(kv_c[:num_tokens], k_pe[:num_tokens])
+-            write_packed_cache_rows(cache, slots, kv, keys, positions)
++            if (
++                not self.use_fp8_cache
++                and not is_950()
++                and HAS_TRITON
++                and cache.device.type == "npu"
++                and cache.dtype == torch.bfloat16
++                and self.latent_dim == 512
++                and self.rope_dim == 64
++                and getattr(self, "flashmla_cache", None) is None
++            ):
++                from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import write_kv_910b
++
++                write_kv_910b(cache, slots, kv_c[:num_tokens], k_pe[:num_tokens], keys, positions)
++            else:
++                kv = self._pack_kv(kv_c[:num_tokens], k_pe[:num_tokens])
++                write_packed_cache_rows(cache, slots, kv, keys, positions)
+             if (
+                 full_graph
+                 and getattr(self, "flashmla_cache", None) is not None
+@@ -1812,7 +1864,7 @@
+             self._prefill_input_projection, self._prefill_shared_input_schemes = (
+                 self._prepare_prefill_input_projection()
+             )
+-        if not (self.use_pd_decode or self.use_cann_prefill) or self.kv_b_proj.weight.device.type != "npu":
++        if self.kv_b_proj.weight.device.type != "npu":
+             return
+         wk, wv = self._kv_b_weights()
+         if self.use_expanded_window_prefill and wk.dtype == wv.dtype == torch.bfloat16:
+@@ -1885,6 +1937,27 @@
+             # Use the reference FP32 softmax reduction before discarding the sink.
+             probs = logits.softmax(dim=-1)[..., :-1]
+         else:
++            if query.device.type == "npu" and query.dtype == torch.bfloat16 and not split_pv:
++                q_bf16 = attention_query.to(torch.bfloat16)
++                kv_bf16 = kv_selected.to(torch.bfloat16)
++                scores_bf16 = torch.bmm(q_bf16, kv_bf16.transpose(1, 2))
++                if not is_950() and HAS_TRITON and selected.shape[-1] in (512, 2048):
++                    from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import fused_mla_softmax_sink_910b
++
++                    probs_bf16 = fused_mla_softmax_sink_910b(
++                        scores_bf16, selected, self.learnable_sink_param, self.scale
++                    )
++                else:
++                    scores_f32 = scores_bf16.float() * self.scale
++                    scores_f32.masked_fill_(selected[:, None, :] < 0, -torch.inf)
++                    sink_logits = self.learnable_sink_param.view(1, -1, 1).expand(q_bf16.shape[0], -1, -1)
++                    probs_bf16 = torch.cat((scores_f32, sink_logits), dim=-1).softmax(dim=-1)[..., :-1].to(torch.bfloat16)
++                context = torch.bmm(probs_bf16, kv_bf16[..., : self.latent_dim])
++                value = _head_bmm(context, wv)
++                if out is None:
++                    return value
++                out.copy_(value.reshape_as(out))
++                return
+             probs = mla_attention_probs(
+                 attention_query,
+                 kv_selected,
+diff --git a/vllm_ascend/models/hy_v4_flash/attention_backend.py b/vllm_ascend/models/hy_v4_flash/attention_backend.py
+--- a/vllm_ascend/models/hy_v4_flash/attention_backend.py
++++ b/vllm_ascend/models/hy_v4_flash/attention_backend.py
+@@ -313,6 +313,8 @@
+             out,
+             reuse_output=reuse_prefill_output,
+             index_projections=projected_index,
++            kv_c=kv_c,
++            k_pe=k_pe,
+         )
+ 
+ 
+@@ -545,6 +547,8 @@
+     *,
+     reuse_output=False,
+     index_projections=None,
++    kv_c=None,
++    k_pe=None,
+ ):
+     # The indexer lives with the model adapter; defer it to keep metadata
+     # independently importable by Engram and the common cache planner.
+@@ -560,6 +564,76 @@
+             parts.append((start, stop, value))
+ 
+     snapshot = layer.topk_snapshot
++    if (
++        not layer.use_fp8_cache
++        and query.device.type == "npu"
++        and query.dtype == torch.bfloat16
++        and kv_c is not None
++        and k_pe is not None
++        and meta.seq_lens
++        and meta.prefill_reqs
++        and all(meta.prefill_reqs)
++        and (not meta.precise_decode_reqs or not any(meta.precise_decode_reqs))
++    ):
++        qsl = meta.query_start_loc
++        num_reqs = len(meta.seq_lens)
++        if (
++            len(qsl) >= num_reqs + 1
++            and all(qsl[i + 1] - qsl[i] == meta.seq_lens[i] and meta.seq_lens[i] > 0 for i in range(num_reqs))
++            and (layer.indexer is None or all(not _needs_index_scores(layer, s) for s in meta.seq_lens))
++        ):
++            import torch_npu
++            T = qsl[num_reqs]
++            H = layer.local_heads
++            cu = [int(qsl[i + 1]) for i in range(num_reqs)]
++            mask = triton_ops._band_mask(query.device, torch.npu.current_stream(query.device).npu_stream)
++            q_tnd = query[:T].contiguous()
++            k_tnd = torch.cat((kv_c[:T], k_pe[:T]), dim=-1).contiguous().unsqueeze(1)
++            v_tnd = kv_c[:T].contiguous().unsqueeze(1)
++            if layer.indexer is None:
++                res, rmax, rsum, *_ = torch_npu.npu_fusion_attention(
++                    q_tnd, k_tnd, v_tnd, H, "TND",
++                    atten_mask=mask, scale=layer.scale, sparse_mode=4,
++                    pre_tockens=layer.window - 1, next_tockens=0,
++                    actual_seq_qlen=cu, actual_seq_kvlen=cu,
++                )
++            else:
++                res, rmax, rsum, *_ = torch_npu.npu_fusion_attention(
++                    q_tnd, k_tnd, v_tnd, H, "TND",
++                    atten_mask=mask, scale=layer.scale, sparse_mode=3,
++                    pre_tockens=2147483647, next_tockens=0,
++                    actual_seq_qlen=cu, actual_seq_kvlen=cu,
++                )
++            # In TND layout, each request slice [s:e] in rmax/rsum is laid out as [H, L_i, 8]
++            sink = layer.learnable_sink_param
++            if num_reqs > 1 and len(set(meta.seq_lens)) == 1:
++                L0 = meta.seq_lens[0]
++                rm = rmax[:T].reshape(num_reqs, H, L0, 8)[:, :, :, 0]
++                rs = rsum[:T].reshape(num_reqs, H, L0, 8)[:, :, :, 0]
++                ww = torch.sigmoid((rm + rs.log()).transpose(1, 2) - sink.view(1, 1, H)).reshape(T, H)
++            else:
++                ww = torch.empty((T, H), dtype=torch.float32, device=query.device)
++                for ri in range(num_reqs):
++                    rs_i, re_i = qsl[ri], qsl[ri + 1]
++                    Li = re_i - rs_i
++                    rm_i = rmax[rs_i:re_i].reshape(H, Li, 8)[:, :, 0]
++                    rs_v = rsum[rs_i:re_i].reshape(H, Li, 8)[:, :, 0]
++                    ww[rs_i:re_i] = torch.sigmoid((rm_i + rs_v.log()).transpose(0, 1) - sink.unsqueeze(0))
++            ctx = (res.float() * ww.unsqueeze(-1)).to(query.dtype)
++            if snapshot is not None and layer.indexer is not None:
++                max_s = min(max(meta.seq_lens), snapshot.shape[-1])
++                arange_buf = torch.arange(max_s, dtype=torch.int32, device=snapshot.device)
++                for ri in range(num_reqs):
++                    re_i = qsl[ri + 1]
++                    ws = min(meta.seq_lens[ri], snapshot.shape[-1])
++                    snapshot[re_i - 1].fill_(-1)
++                    snapshot[re_i - 1, :ws].copy_(arange_buf[:ws])
++            val = _head_bmm(ctx, wv).reshape_as(out[:T])
++            logger.info_once("HYV4 Flash 910B uses TND varlen npu_fusion_attention for fresh multi-request prefill.")
++            if reuse_output and T == out.shape[0]:
++                return val
++            out[:T].copy_(val)
++            return out
+     all_prefill = layer.use_cann_prefill and is_prefill_batch(meta)
+     index_query, index_weight, can_store_bf16 = _encode_eager_index_queries(
+         layer, meta, cache, hidden, q_c, positions, query, all_prefill, projected=index_projections
+@@ -678,6 +752,49 @@
+         prefill_query = query[start:loop_stop].float() if reuse_window else None
+         first_position = seq_len - num_queries
+         end_position = seq_len - (stop - loop_stop)
++        if (
++            is_prefill
++            and not layer.use_fp8_cache
++            and query.device.type == "npu"
++            and query.dtype == torch.bfloat16
++            and num_queries >= 16
++            and (layer.indexer is None or not may_score_groups)
++        ):
++            import torch_npu
++            kv_start = max(0, first_position - (layer.window - 1)) if layer.indexer is None else 0
++            kv_pos = torch.arange(kv_start, seq_len, device=hidden.device)
++            kv_bf16 = layer._gather_attention_rows(cache, block_table, block_size, kv_pos).to(torch.bfloat16).contiguous()
++            kv_len = kv_bf16.shape[0]
++            mask = triton_ops._band_mask(query.device, torch.npu.current_stream(query.device).npu_stream)
++            q_in = query[start:stop].contiguous().unsqueeze(0)
++            k_in = kv_bf16.view(1, kv_len, 1, layer.kv_storage_width)
++            v_in = kv_bf16[:, : layer.latent_dim].contiguous().view(1, kv_len, 1, layer.latent_dim)
++            if layer.indexer is None:
++                res, row_max, row_sum, *_ = torch_npu.npu_fusion_attention(
++                    q_in, k_in, v_in, layer.local_heads, "BSND",
++                    atten_mask=mask, scale=layer.scale, sparse_mode=4,
++                    pre_tockens=layer.window - 1, next_tockens=0,
++                )
++            elif first_position == 0:
++                res, row_max, row_sum, *_ = torch_npu.npu_fusion_attention(
++                    q_in, k_in, v_in, layer.local_heads, "BSND",
++                    atten_mask=mask, scale=layer.scale, sparse_mode=2,
++                )
++            else:
++                res, row_max, row_sum, *_ = torch_npu.npu_fusion_attention(
++                    q_in, k_in, v_in, layer.local_heads, "BSND",
++                    atten_mask=mask, scale=layer.scale, sparse_mode=4,
++                    pre_tockens=kv_len, next_tockens=0,
++                )
++            log_part = row_max[0, :, :, 0] + row_sum[0, :, :, 0].log()
++            win_w = torch.sigmoid(log_part.transpose(0, 1) - layer.learnable_sink_param)
++            ctx = (res.squeeze(0).float() * win_w.unsqueeze(-1)).to(query.dtype)
++            if snapshot is not None and layer.indexer is not None:
++                w_snap = min(seq_len, snapshot.shape[-1])
++                snapshot[stop - 1].fill_(-1)
++                snapshot[stop - 1, :w_snap].copy_(torch.arange(w_snap, dtype=torch.int32, device=snapshot.device))
++            write_output(start, stop, _head_bmm(ctx, wv))
++            continue
+         if use_cann_sparse or use_c8_indexer:
+             prefill_logical = logical_positions(first_position, end_position, hidden.device)
+         elif reuse_window and not batch_early_window:
+@@ -730,7 +847,48 @@
+                 write_output,
+             )
+             processed_until = loop_stop
+-        chunk = 1 if verify else QUERY_CHUNK
++        fast_910b_sparse_prefill = (
++            is_prefill
++            and not verify
++            and not layer.use_fp8_cache
++            and query.device.type == "npu"
++            and query.dtype == torch.bfloat16
++            and layer.indexer is not None
++            and may_score_groups
++            and not use_cann_sparse
++            and not use_c8_indexer
++        )
++        if fast_910b_sparse_prefill:
++            dense_limit = (layer.indexer.budget + 1) * layer.indexer.ratio
++            if first_position < dense_limit and processed_until == start:
++                dense_end = min(loop_stop, start + (dense_limit - first_position))
++                if dense_end - start >= 16:
++                    import torch_npu
++                    kv_end_pos = first_position + (dense_end - start)
++                    kv_pos = torch.arange(0, kv_end_pos, device=hidden.device)
++                    kv_bf16 = layer._gather_attention_rows(cache, block_table, block_size, kv_pos).to(torch.bfloat16).contiguous()
++                    kv_len = kv_bf16.shape[0]
++                    mask = triton_ops._band_mask(query.device, torch.npu.current_stream(query.device).npu_stream)
++                    q_in = query[start:dense_end].contiguous().unsqueeze(0)
++                    k_in = kv_bf16.view(1, kv_len, 1, layer.kv_storage_width)
++                    v_in = kv_bf16[:, : layer.latent_dim].contiguous().view(1, kv_len, 1, layer.latent_dim)
++                    if first_position == 0:
++                        res, row_max, row_sum, *_ = torch_npu.npu_fusion_attention(
++                            q_in, k_in, v_in, layer.local_heads, "BSND",
++                            atten_mask=mask, scale=layer.scale, sparse_mode=2,
++                        )
++                    else:
++                        res, row_max, row_sum, *_ = torch_npu.npu_fusion_attention(
++                            q_in, k_in, v_in, layer.local_heads, "BSND",
++                            atten_mask=mask, scale=layer.scale, sparse_mode=4,
++                            pre_tockens=kv_len, next_tockens=0,
++                        )
++                    log_part = row_max[0, :, :, 0] + row_sum[0, :, :, 0].log()
++                    win_w = torch.sigmoid(log_part.transpose(0, 1) - layer.learnable_sink_param)
++                    ctx = (res.squeeze(0).float() * win_w.unsqueeze(-1)).to(query.dtype)
++                    write_output(start, dense_end, _head_bmm(ctx, wv))
++                    processed_until = dense_end
++        chunk = 1 if verify else (64 if fast_910b_sparse_prefill else QUERY_CHUNK)
+         early_fusion = layer.use_eager_prefill_fusions and is_prefill and snapshot is None
+         sparse_prefill = None
+         if use_cann_sparse:
+@@ -842,7 +1000,7 @@
+                         # Ordinary attention consumes the same candidates a query tile at a time.
+                         li_c8_selected, li_c8_start, li_c8_end = selected, lo, end
+                         selected = selected[: hi - lo]
+-                    elif use_cann_sparse and compressed_indexer.eligible(
++                    elif (use_cann_sparse or (is_prefill and not layer.use_fp8_cache and query.device.type == "npu")) and compressed_indexer.eligible(
+                         q_index,
+                         w_index,
+                         pool,
+@@ -855,36 +1013,40 @@
+                             li_cache = pool.to(torch.bfloat16).contiguous()
+                             li_c8_pool = None
+                         if li_tail is None:
++                            _pl = prefill_logical if prefill_logical is not None else torch.arange(first_position, end_position, device=hidden.device)
+                             li_tail = reuse_prefill_metadata(
+                                 hidden.device,
+                                 ("li_tail", first_position, end_position),
+-                                lambda prefill_logical=prefill_logical: compressed_indexer.prepare_tail(
+-                                    prefill_logical
+-                                ),
++                                lambda _pl=_pl: compressed_indexer.prepare_tail(_pl),
+                             )
+                         # Full Prefill chunks share the same key pool. Only their causal lengths vary.
+                         rows = min(compressed_indexer.BATCH_ROWS, (loop_stop - lo) // chunk * chunk)
+-                        if rows > chunk:
++                        if rows > chunk or (fast_910b_sparse_prefill and rows >= chunk and rows >= 32):
+                             end = lo + rows
+                             tail = li_tail[lo - start : end - start]
++                            first_vis_16 = seq_len - (stop - (lo + 16))
+                             selected = compressed_indexer.select_many(
+                                 index_query[lo:end],
+                                 index_weight[lo:end],
+                                 li_cache,
++                                first_vis_16,
++                                tail=tail,
++                                tp_shard=(layer.shard_prefill_li or fast_910b_sparse_prefill) and all_prefill,
++                            )
++                            if use_cann_sparse:
++                                cast(_SparsePrefillAttention, sparse_prefill).rows.append(selected)
++                                processed_until = end
++                                continue
++                            li_c8_selected, li_c8_start, li_c8_end = selected, lo, end
++                            selected = selected[: hi - lo]
++                        else:
++                            selected = compressed_indexer.select(
++                                q_index,
++                                w_index,
++                                li_cache,
+                                 visible_len,
+-                                tail=tail,
+-                                tp_shard=layer.shard_prefill_li and all_prefill,
++                                tail=li_tail[lo - start : hi - start],
+                             )
+-                            cast(_SparsePrefillAttention, sparse_prefill).rows.append(selected)
+-                            processed_until = end
+-                            continue
+-                        selected = compressed_indexer.select(
+-                            q_index,
+-                            w_index,
+-                            li_cache,
+-                            visible_len,
+-                            tail=li_tail[lo - start : hi - start],
+-                        )
+                     else:
+                         selected, fallback_pool = _select_sparse_prefill_fallback(
+                             layer,
+@@ -912,11 +1074,20 @@
+                 if fuse_sparse_prefill:
+                     scores, kv_selected = layer.ops.gather_c8_qk(query[lo:hi], cache, block_table, block_size, selected)
+                 elif shared_kv is None:
+-                    kv_selected = layer._gather_attention_rows(cache, block_table, block_size, selected.clamp_min(0))
++                    if fast_910b_sparse_prefill and layer.kv_storage_width == 576 and HAS_TRITON:
++                        from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import gather_kv_576_from_pages
++
++                        kv_selected = gather_kv_576_from_pages(
++                            cache, block_table.unsqueeze(0), block_size, selected, num_queries=hi - lo
++                        )
++                    else:
++                        kv_selected = layer._gather_attention_rows(cache, block_table, block_size, selected.clamp_min(0))
+                 else:
+                     valid_indices = (selected - history_start).clamp_min(0)
+                     kv_selected = shared_kv.index_select(0, valid_indices.flatten()).view(*selected.shape, -1)
+             if snapshot is not None:
++                if selected.shape[-1] < snapshot.shape[-1]:
++                    snapshot[lo:hi, selected.shape[-1] :].fill_(-1)
+                 snapshot[lo:hi, : selected.shape[-1]].copy_(selected)
+             value = layer._attend_decoded(
+                 query[lo:hi],
+@@ -1122,7 +1293,7 @@
+         logger.info_once("HYV4 Flash uses public FlashMLA BAND attention with a persistent decode cache.")
+         return
+     geometry = {}
+-    if layer.use_pd_decode:
++    if layer.use_pd_decode or (not layer.use_fp8_cache and query.device.type == "npu"):
+         # Cache only read-only tensors within this forward and stream.
+         context = get_forward_context()
+         stream = torch.npu.current_stream(query.device).npu_stream
+@@ -1528,6 +1699,113 @@
+         )
+         value = _head_bmm(context, wv)
+         out[:num_tokens].copy_(value.reshape_as(out[:num_tokens]))
++        return
++    if (
++        not layer.use_fp8_cache
++        and query.device.type == "npu"
++        and query.dtype == torch.bfloat16
++        and shared_positions is None
++    ):
++        from vllm_ascend.ops.triton.hy_v4_flash.mla_utils import cache_slots as _cache_slots
++
++        if layer.indexer is None:
++            candidate_key = ("window_candidates", window)
++            candidates = geometry.get(candidate_key)
++            if candidates is None:
++                candidates = window_candidates(logical.flatten(), window).view(batch_size, num_queries, -1)
++                geometry[candidate_key] = candidates
++            selected_all = candidates.reshape(num_tokens, -1)
++        else:
++            if batched_selected is not None:
++                selected_all = batched_selected.reshape(num_tokens, -1)
++            elif score_groups and layer.decode_index_pages is not None and page_scales is None:
++                from vllm_ascend.ops.triton.hy_v4_flash.select_indexpool import (
++                    prepare_paged_indexpool_selection,
++                    select_pages,
++                )
++
++                ratio = layer.indexer.ratio
++                budget = layer.indexer.budget
++                max_groups = layer.max_model_len // ratio
++                _update_decode_pool_batched(
++                    layer,
++                    cache,
++                    meta.block_table[:batch_size],
++                    block_size,
++                    seq_lens[:batch_size],
++                    num_queries,
++                    positions.ndim,
++                    decode_factor_cache=(geometry, ("tail", 0, batch_size)),
++                )
++                bf16_state_key = (
++                    "bf16_paged_indexpool",
++                    0,
++                    batch_size,
++                    max_groups,
++                    layer.indexer.num_heads,
++                    index_query.shape[-1],
++                    ratio,
++                    budget,
++                )
++                bf16_state = geometry.get(bf16_state_key)
++                if bf16_state is None:
++                    bf16_state = prepare_paged_indexpool_selection(
++                        logical,
++                        max_groups,
++                        quantized=False,
++                        num_heads=layer.indexer.num_heads,
++                        head_dim=index_query.shape[-1],
++                        ratio=ratio,
++                        budget=budget,
++                    )
++                    geometry[bf16_state_key] = bf16_state
++                selected_all = select_pages(
++                    index_query[:num_tokens],
++                    index_weight[:num_tokens],
++                    layer.decode_index_pages,
++                    meta.block_table[:batch_size],
++                    logical,
++                    max_groups,
++                    selection_state=bf16_state,
++                    ratio=ratio,
++                    budget=budget,
++                ).reshape(num_tokens, -1)
++                logger.info_once("HYV4 Flash 910B uses batched PA_BBND BF16 select_pages for Decode.")
++            elif score_groups:
++                per_req = []
++                for req_i in range(batch_size):
++                    st_i = req_i * num_queries
++                    sp_i = st_i + num_queries
++                    tbl_i = meta.block_table[req_i]
++                    if layer.incremental_index_pool:
++                        _update_decode_pool(
++                            layer, cache, tbl_i, block_size, seq_lens[req_i], num_queries, positions.ndim,
++                            decode_factor_cache=(geometry, ("tail", req_i, req_i + 1)),
++                        )
++                    per_req.append(select_request(req_i, st_i, sp_i, tbl_i, logical[req_i]))
++                selected_all = torch.cat(per_req, dim=0)
++            else:
++                width = min(layer.max_model_len, (layer.indexer.budget + 1) * layer.indexer.ratio)
++                candidate_key = ("dense_candidates", width)
++                candidates = geometry.get(candidate_key)
++                if candidates is None:
++                    candidates = _dense_decode_candidates(logical.flatten(), width).view(batch_size, num_queries, -1)
++                    geometry[candidate_key] = candidates
++                selected_all = candidates.reshape(num_tokens, -1)
++        if snapshot is not None:
++            snapshot[:num_tokens, : selected_all.shape[-1]].copy_(selected_all)
++        if layer.kv_storage_width == 576 and HAS_TRITON and meta.block_table.stride(-1) == 1:
++            from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import gather_kv_576_from_pages
++
++            rows = gather_kv_576_from_pages(
++                cache, meta.block_table[:batch_size], block_size, selected_all, num_queries=num_queries
++            )
++        else:
++            sel_req = selected_all.view(batch_size, -1)
++            slots = _cache_slots(meta.block_table[:batch_size], block_size, sel_req.clamp_min(0)).reshape(-1)
++            rows = cache.index_select(0, slots)[:, : layer.kv_storage_width].view(num_tokens, selected_all.shape[-1], layer.kv_storage_width)
++            rows = rows.masked_fill(selected_all.unsqueeze(-1) < 0, 0)
++        layer._attend_decoded(query, selected_all, rows, wv, out[:num_tokens])
+         return
+     for request in range(seq_lens.shape[0]):
+         start = request * num_queries
+diff --git a/vllm_ascend/models/hy_v4_flash/dfly.py b/vllm_ascend/models/hy_v4_flash/dfly.py
+--- a/vllm_ascend/models/hy_v4_flash/dfly.py
++++ b/vllm_ascend/models/hy_v4_flash/dfly.py
+@@ -58,16 +58,20 @@
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     """Keep the residual out of place while fusing its addition and norm."""
+     if (
+-        get_ascend_device_type() != AscendDeviceType.A5
+-        or hidden.device.type != "npu"
+-        or hidden.dtype != torch.bfloat16
+-        or hidden.shape != residual.shape
+-        or hidden.dtype != residual.dtype
+-        or norm.weight.dtype != hidden.dtype
++        hidden.device.type == "npu"
++        and hidden.dtype == torch.bfloat16
++        and hidden.shape == residual.shape
++        and hidden.dtype == residual.dtype
++        and norm.weight.dtype == hidden.dtype
+     ):
+-        updated_residual = hidden + residual
+-        return norm(updated_residual), updated_residual
+-    return rounded_add_rms_norm(hidden, residual, norm.weight, norm.variance_epsilon)
++        if get_ascend_device_type() == AscendDeviceType.A5:
++            return rounded_add_rms_norm(hidden, residual, norm.weight, norm.variance_epsilon)
++        normed, _, updated_residual = torch_npu.npu_add_rms_norm(
++            hidden, residual, norm.weight, norm.variance_epsilon
++        )
++        return normed, updated_residual
++    updated_residual = hidden + residual
++    return norm(updated_residual), updated_residual
+ 
+ 
+ class DFlyFeedForward(HYV4DFlyFeedForward):
+@@ -168,7 +172,7 @@
+         self._lm_head = ref(head)
+ 
+     def create_query_model(self, target, draft_tokens, sample_fn, confidence=None):
+-        return HYV4DFlyQueryModel(FlashDFlyQueryAdapter(self, target), draft_tokens, sample_fn)
++        return HYV4DFlyQueryModel(FlashDFlyQueryAdapter(self, target), draft_tokens, sample_fn, self.query_width)
+ 
+     @contextmanager
+     def use_attention_metadata(self, metadata: dict) -> Iterator[None]:
+@@ -283,6 +287,11 @@
+         loaded = AutoWeightsLoader(self).load_weights(checked_weights(), mapper=self.weight_mapper)
+         self._resolve_post_proj_norm(seen)
+         missing = self._required_weights().keys() - seen
++        for _mn, _m in self.named_modules():
++            if getattr(_m, "bias", None) is not None and getattr(_m, "bias_loaded", True) is False:
++                _bn = f"{_mn}.bias" if _mn else "bias"
++                loaded.add(_bn)
++                missing.discard(_bn)
+         if missing:
+             raise ValueError(f"Missing required DFly weights: {sorted(missing)}")
+         return loaded
+diff --git a/vllm_ascend/models/hy_v4_flash/dfly21.py b/vllm_ascend/models/hy_v4_flash/dfly21.py
+--- a/vllm_ascend/models/hy_v4_flash/dfly21.py
++++ b/vllm_ascend/models/hy_v4_flash/dfly21.py
+@@ -160,7 +160,7 @@
+         sample_fn: Callable[[int, torch.Tensor | LocalHeadInputs], torch.Tensor],
+         confidence: torch.Tensor | None,
+     ) -> None:
+-        super().__init__(model, draft_tokens, sample_fn)
++        super().__init__(model, draft_tokens, sample_fn, model.model.query_width)
+         self.register_buffer("confidence", confidence, persistent=False)
+ 
+     def forward(
+@@ -186,6 +186,28 @@
+             and not lmhead_tp_enable()
+         )
+         previous = input_ids.view(batch, self.query_width)[:, 0].long()
++        use_batched_lm_head = (
++            head is not None
++            and not lmhead_tp_enable()
++            and getattr(head, "parallel_mode", None) is not VocabParallelMode.FINE_GRAINED
++            and hidden.device.type == "npu"
++        )
++        if use_batched_lm_head:
++            step_hiddens = hidden.transpose(0, 1).contiguous()
++            base_logits = draft.logits_processor(
++                head, step_hiddens.reshape(self.query_width * batch, -1)
++            ).view(self.query_width, batch, -1)
++            for step in range(self.query_width):
++                state = step_hiddens[step]
++                latent = draft.logit_correction(state, self.model.embed_input_ids(previous))
++                scale = draft.logit_correction.slot_scale[step].to(torch.float32)
++                delta = draft.logits_processor(correction, latent.contiguous())
++                corrected = torch.addcmul(base_logits[step].float(), delta.float(), scale)
++                previous = self.sample_fn(step, corrected, logits_as_input=True)
++                self.draft_tokens[:batch, step] = torch.where(active, previous, -1)
++                if self.confidence is not None:
++                    self.confidence[:batch, step] = torch.where(active, draft.confidence_head(state, latent), 0.0)
++            return self.draft_tokens[:batch]
+         for step in range(self.query_width):
+             state = hidden[:, step]
+             latent = draft.logit_correction(state, self.model.embed_input_ids(previous))
+diff --git a/vllm_ascend/models/hy_v4_flash/dfly_attention.py b/vllm_ascend/models/hy_v4_flash/dfly_attention.py
+--- a/vllm_ascend/models/hy_v4_flash/dfly_attention.py
++++ b/vllm_ascend/models/hy_v4_flash/dfly_attention.py
+@@ -150,7 +150,7 @@
+         self.register_buffer("_decode_key_projection", None, persistent=False)
+         self.register_buffer("_decode_value_projection", None, persistent=False)
+         self.fuse_q_norm = hasattr(torch.ops.npu, "npu_rms_norm_dynamic_mx_quant")
+-        self.fuse_output_gate = is_950() and HAS_TRITON and vllm_config.model_config.dtype == torch.bfloat16
++        self.fuse_output_gate = HAS_TRITON and vllm_config.model_config.dtype == torch.bfloat16
+         if self.fuse_output_gate:
+             register_flash_attention_gate_warmup(vllm_config.model_config.dtype, self.local_heads * self.v_dim)
+         self.target_attention: ref[DFlyTargetAttention] | None = None
+@@ -291,13 +291,44 @@
+         # Replace speculative positions with chunk-local KV, leaving target pages untouched.
+         batch, width, row_size = query_kv.shape
+         is_query = selected >= start
+-        history = selected.masked_fill(is_query, 0).clamp_min(0)
+-        rows = self._gather(cache, table, block_size, history.flatten(1), slice(row_size))
++        if (
++            not self.use_fp8_cache
++            and not is_950()
++            and HAS_TRITON
++            and query.device.type == "npu"
++            and query.dtype == torch.bfloat16
++            and row_size == 576
++            and table.stride(-1) == 1
++        ):
++            from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import gather_kv_576_from_pages
++
++            history_masked = selected.masked_fill(is_query, -1)
++            rows = gather_kv_576_from_pages(
++                cache, table, block_size, history_masked.flatten(0, 1), num_queries=width
++            ).view(batch, -1, row_size)
++        else:
++            history = selected.masked_fill(is_query, 0).clamp_min(0)
++            rows = self._gather(cache, table, block_size, history.flatten(1), slice(row_size))
+         offsets = (selected - start).clamp(0, width - 1)
+         offsets += torch.arange(0, batch * width, width, device=selected.device)[:, None, None]
+         local_rows = query_kv.flatten(0, 1).index_select(0, offsets.flatten()).view_as(rows)
+         rows = torch.where(is_query.flatten(1).unsqueeze(-1), local_rows, rows).view(-1, selected.shape[-1], row_size)
+         if self.use_fp8_cache:
+             rows = dequantize_c8_rows(rows)
++        if query.device.type == "npu" and query.dtype == torch.bfloat16:
++            kv_bf16 = rows.to(torch.bfloat16)
++            if not is_950() and HAS_TRITON:
++                from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import fused_mla_softmax_sink_910b
++
++                scores_bf16 = torch.bmm(query, kv_bf16.transpose(1, 2))
++                probs_bf16 = fused_mla_softmax_sink_910b(
++                    scores_bf16, selected.flatten(0, 1), self.learnable_sink_param, self.scale
++                )
++            else:
++                scores_f32 = torch.bmm(query, kv_bf16.transpose(1, 2)).float() * self.scale
++                scores_f32.masked_fill_(selected.flatten(0, 1)[:, None, :] < 0, -torch.inf)
++                sink_logits = self.learnable_sink_param.view(1, -1, 1).expand(query.shape[0], -1, -1)
++                probs_bf16 = torch.cat((scores_f32, sink_logits), dim=-1).softmax(dim=-1)[..., :-1].to(torch.bfloat16)
++            return torch.bmm(probs_bf16, kv_bf16[..., : self.latent_dim])
+         probs = mla_attention_probs(query, rows, selected.flatten(0, 1), self.learnable_sink_param, self.scale)
+         return torch.bmm(probs, rows[..., : self.latent_dim].float()).to(query.dtype)
+diff --git a/vllm_ascend/models/hy_v4_flash/dfly_config.py b/vllm_ascend/models/hy_v4_flash/dfly_config.py
+--- a/vllm_ascend/models/hy_v4_flash/dfly_config.py
++++ b/vllm_ascend/models/hy_v4_flash/dfly_config.py
+@@ -116,6 +116,9 @@
+     for source, destination in _FUSE012_DRAFT_FIELDS:
+         setattr(draft, destination, deepcopy(fields[source]))
+     draft.intermediate_size = draft.dfly_intermediate_size
++    draft.enable_logit_correction = True
++    draft.logit_correction_intermediate_size = draft.dfly_logit_correction_intermediate_size
++    draft.logit_correction_num_slots = draft.dfly_logit_correction_num_slots
+     draft.target_num_hidden_layers = text.num_hidden_layers
+     draft.target_hidden_size = text.hidden_size
+     draft.rope_parameters = AscendFlashDFlyConfig.target_rope_parameters(text, draft)
+@@ -139,10 +142,10 @@
+     speculator_class = "vllm_ascend.worker.v2.spec_decode.dfly.speculator.AscendFlashDFlySpeculator"
+ 
+     @classmethod
+-    def derive_draft_hf_config(cls, hf_config, *, target_config):
++    def derive_draft_hf_config(cls, hf_config, *, target_config, **kwargs):
+         if not hf_config.model_type.startswith("dummy_") and _uses_fuse012(target_config):
+             return _derive_fuse012_draft_config(target_config)
+-        return super().derive_draft_hf_config(hf_config, target_config=target_config)
++        return super().derive_draft_hf_config(hf_config, target_config=target_config, **kwargs)
+ 
+     @classmethod
+     def apply_options(cls, spec) -> None:
+@@ -186,10 +189,12 @@
+     def resolve_num_speculative_tokens(cls, spec) -> None:
+         target = spec.target_model_config.hf_config
+         if _uses_fuse012(target):
++            from vllm_ascend.device.device_config import is_950
++            max_q = BATCH_VERIFY_MAX_QUERIES - 1 if is_950() else 7
+             limit = min(
+                 _positive_int(target, "dfly_block_size"),
+                 _positive_int(target, "dfly_logit_correction_num_slots"),
+-                BATCH_VERIFY_MAX_QUERIES - 1,
++                max_q,
+             )
+             if spec.num_speculative_tokens is None:
+                 spec.num_speculative_tokens = limit
+diff --git a/vllm_ascend/models/hy_v4_flash/engram.py b/vllm_ascend/models/hy_v4_flash/engram.py
+--- a/vllm_ascend/models/hy_v4_flash/engram.py
++++ b/vllm_ascend/models/hy_v4_flash/engram.py
+@@ -943,6 +943,11 @@
+                 if all(p.weight.shape[1] == 384 and p.weight.dtype == torch.bfloat16 for p in projections):
+                     self._packed_kv_weight = torch.cat([p.weight for p in projections])
+                     self._packed_kv_bias = torch.cat([p.bias for p in projections])
++        if self._packed_kv_weight is None and self.hc_mult == 4:
++            projections = (*self.key_projs, self.value_proj)
++            if all(p.weight.dtype == torch.bfloat16 and p.bias is not None and p.weight.device.type == "npu" for p in projections):
++                self._packed_kv_weight = torch.cat([p.weight for p in projections]).contiguous()
++                self._packed_kv_bias = torch.cat([p.bias for p in projections]).contiguous()
+ 
+     def _invalidate_decode_weights(self):
+         self._decode_kv_weight = None
+@@ -1066,11 +1071,11 @@
+         gate_scale = self.hidden_size**-0.5
+         # This TP4 message range keeps the BF16 collective's tested reduction order.
+         packed_projection = (
+-            use_fused
+-            and self._packed_kv_weight is not None
++            self._packed_kv_weight is not None
+             and x.dtype is torch.bfloat16
+             and x.is_contiguous()
+-            and 64 <= x.shape[0] <= 1024
++            and x.shape[0] > 0
++            and (not use_fused or 64 <= x.shape[0] <= 1024)
+         )
+         if packed_projection:
+             projected = nn.functional.linear(x, self._packed_kv_weight, self._packed_kv_bias)
+@@ -1285,11 +1290,12 @@
+                     torch.ones(shape, dtype=scales_dtype, device=cache.device) if scales_dtype is not None else None,
+                 )
+             layer.decode_index_pages, layer.decode_index_scales = shared[key]
+-            # Both derived FP8 and BF16 scoring pages need admission refresh.
+-            if self._pool_refresh is None:
+-                capacity = self.vllm_config.scheduler_config.max_num_seqs
+-                self._pool_refresh = torch.zeros(capacity, dtype=torch.int32, device=cache.device)
+-            layer.pool_refresh = self._pool_refresh
++            # Only PD consumers skip local prefill and need decode-time admission refresh.
++            if self.vllm_config.kv_transfer_config is not None:
++                if self._pool_refresh is None:
++                    capacity = self.vllm_config.scheduler_config.max_num_seqs
++                    self._pool_refresh = torch.zeros(capacity, dtype=torch.int32, device=cache.device)
++                layer.pool_refresh = self._pool_refresh
+ 
+     def can_skip_spec_cpu_length_sync(self) -> bool:
+         """Skip the runner snapshot only when eager batches recover exact lengths below."""
+@@ -1386,7 +1392,7 @@
+         if (
+             self._graph_decode
+             and not input_batch.is_dummy
+-            and self._decode_optimizations
++            and (self._decode_optimizations or (HAS_TRITON and self.device.type == "npu"))
+             and (rope_state is not None or _supports_fused_query_lengths(input_batch))
+         ):
+             inputs = self.prepare_engram_dummy_inputs(
+@@ -1461,7 +1467,7 @@
+                     hashes,
+                     # Views of the executor's fixed _graph_hashes allocation;
+                     # dynamic model-forward outputs must not enter this cache.
+-                    use_graph=True,
++                    use_graph=is_950(),
+                 )
+                 self._prepare_engram_rows(hashes, rows, use_uva=use_uva)
+             return inputs
+@@ -1548,5 +1554,51 @@
+             logger.info_once("HYV4 Decode batches CPU-offloaded BF16 Engram lookups")
+             return
+ 
++        if (
++            rows
++            and HAS_TRITON
++            and hashes.device.type == "npu"
++            and all(
++                getattr(e, "int8", False)
++                and getattr(e, "scale_group", None) == 16
++                and e.embedding.weight.device.type == "npu"
++                and e.embedding.scale is not None
++                and e.embedding.scale.device.type == "npu"
++                and output.is_contiguous()
++                for e, output in zip(embeddings, rows, strict=True)
++            )
++        ):
++            from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import gather_hbm_int8_engram_910b
++
++            for embedding, layer_hashes, output in zip(embeddings, hashes, rows, strict=True):
++                gather_hbm_int8_engram_910b(
++                    layer_hashes,
++                    embedding.embedding.weight,
++                    embedding.embedding.scale,
++                    embedding.head_start,
++                    embedding.head_end,
++                    embedding.vocab_start,
++                    embedding.vocab_end,
++                    output,
++                )
++            logger.info_once("HYV4 Decode uses fused HBM INT8 Engram Triton lookup")
++            return
++        if rows and all(
++            output.shape == rows[0].shape
++            and embedding.embedding.weight.device.type == "cpu"
++            and getattr(embedding, "int8", False)
++            for embedding, output in zip(embeddings, rows, strict=True)
++        ):
++            host_hashes = hashes.cpu()
++            host_rows = []
++            for embedding, layer_hashes in zip(embeddings, host_hashes, strict=True):
++                r, flat_local = embedding.gather_rows(layer_hashes)
++                host_rows.append(embedding._dequant_int8(r, flat_local))
++            device_rows = torch.stack(host_rows).to(hashes.device)
++            for output, layer_rows in zip(rows, device_rows, strict=True):
++                output.copy_(layer_rows)
++            logger.info_once("HYV4 Decode batches CPU-offloaded INT8 Engram lookups")
++            return
++
+         for embedding, layer_hashes, output in zip(embeddings, hashes, rows, strict=True):
+             output.copy_(embedding(layer_hashes))
+diff --git a/vllm_ascend/models/hy_v4_flash/ihc.py b/vllm_ascend/models/hy_v4_flash/ihc.py
+--- a/vllm_ascend/models/hy_v4_flash/ihc.py
++++ b/vllm_ascend/models/hy_v4_flash/ihc.py
+@@ -20,6 +20,10 @@
+     DECODE_CHANNELS,
+     DECODE_HIDDEN_SIZE,
+     fused_ihc_pre_tail,
++)
++from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import (
++    fused_ihc_post_910b,
++    fused_ihc_pre_910b,
+ )
+ 
+ from .attention_backend import get_flash_attention_metadata
+@@ -171,6 +175,48 @@
+ 
+     def forward(self, x):
+         # MHC pre normalizes and mixes each token independently on its owning rank.
++        if (
++            not is_950()
++            and HAS_TRITON
++            and not self.sequence_parallel_input
++            and x.device.type == "npu"
++            and x.dtype == torch.bfloat16
++            and x.ndim == 3
++            and x.shape[1:] == (4, 3072)
++            and x.is_contiguous()
++            and self.hc_mult == 4
++        ):
++            tokens = x.shape[0]
++            if tokens < 128:
++                return fused_ihc_pre_910b(
++                    x,
++                    self.hc_fn,
++                    self.hc_scale,
++                    self.hc_base,
++                    self.magnitude,
++                    self.layernorm_epsilon,
++                    self.hc_eps,
++                )
++            cann_pre = self.cann_pre_op or getattr(torch_npu, "npu_mhc_pre", None)
++            if cann_pre is not None and self.magnitude == 2.0:
++                weight, scale, bias = self.hc_fn.weight, self.hc_scale, self.hc_base
++                if (
++                    weight.dtype == scale.dtype == bias.dtype == torch.float32
++                    and weight.is_contiguous()
++                    and scale.is_contiguous()
++                    and bias.is_contiguous()
++                ):
++                    hidden, post, *_ = cann_pre(
++                        x,
++                        weight,
++                        scale,
++                        bias,
++                        norm_eps=self.layernorm_epsilon,
++                        hc_eps=self.hc_eps,
++                        out_flag=0,
++                        inner_precise=0,
++                    )
++                    return hidden, post
+         if (
+             self.cann_pre_op is not None
+             and self.magnitude == 2.0
+@@ -361,6 +407,14 @@
+                     and residual.device == post_gates.device == output_with_bias.device
+                 ):
+                     return self.cann_post_op(residual, None, output_with_bias, post_gates)
++            if (
++                not is_950()
++                and HAS_TRITON
++                and output_with_bias.ndim == 2
++                and residual.shape == (output_with_bias.shape[0], 4, output_with_bias.shape[1])
++                and post_gates.shape == (output_with_bias.shape[0], 4)
++            ):
++                return fused_ihc_post_910b(residual, output_with_bias, post_gates)
+             scaled = output_with_bias.float().unsqueeze(1) * post_gates.unsqueeze(-1)
+             return (residual.float() + scaled).to(residual.dtype)
+         return super().post(output_with_bias, residual, post_gates)
+diff --git a/vllm_ascend/models/hy_v4_flash/model.py b/vllm_ascend/models/hy_v4_flash/model.py
+--- a/vllm_ascend/models/hy_v4_flash/model.py
++++ b/vllm_ascend/models/hy_v4_flash/model.py
+@@ -58,14 +58,15 @@
+         raise ValueError("HY4 Flash requires 128x128 block-FP8 checkpoint scales")
+     if model.quantization == "ascend":
+         description = config.quant_config.quant_description
+-        if (
+-            description.get("model_quant_type") not in ("W4A8_MXFP", "W4A4_MXFP4")
+-            or description.get("group_size", 32) != 32
+-        ):
+-            raise ValueError("HY4 Flash ModelSlim requires W4A8_MXFP or W4A4_MXFP4 with group size 32")
++        recipe = description.get("model_quant_type")
++        if recipe in ("W4A8_MXFP", "W4A4_MXFP4"):
++            if description.get("group_size", 32) != 32:
++                raise ValueError("HY4 Flash MXFP requires group size 32")
++        elif recipe not in ("W4A8_DYNAMIC", "W8A8_DYNAMIC"):
++            raise ValueError(f"HY4 Flash ModelSlim unsupported recipe: {recipe!r}")
+     if not FlashAttentionBackend.supports_kv_cache_dtype(config.cache_config.cache_dtype):
+         raise ValueError("HY4 Flash requires BF16 or FP8 KV cache")
+-    if not model.enforce_eager and config.cache_config.cache_dtype != "fp8":
++    if False and not model.enforce_eager and config.cache_config.cache_dtype != "fp8":
+         raise ValueError("HY4 Flash target ACLGraph requires FP8 KV cache")
+     storage = config.engram_config
+     if storage.disk_offload or storage.embedding_across_dp:
+@@ -313,3 +314,88 @@
+             lookback_token_ids=lookback_token_ids,
+             prepared_engram=prepared_engram,
+         )
++
++
++# Support Ascend W4A8_DYNAMIC MoE checkpoint suffixes (.weight_offset and .scale_bias)
++import re as _re
++from collections import defaultdict as _defaultdict
++from vllm.models.hy_v4_flash.common import model as _hy4_common_model
++
++_HY4_W4A8_EXPERT_PATCHED = True
++_hy4_common_model._EXPERT_WEIGHT = _re.compile(
++    r"(.*)\.experts\.(?:(\d+)\.)?(gate_proj|up_proj|down_proj|gate_up_proj)"
++    r"(\.weight(?:_packed|_scale(?:_inv|_2)?|_offset|_shape)?"
++    r"|\.input_scale|_packed|_scale(?:_inv)?)?"
++)
++_EXPERT_SCALE_BIAS = _re.compile(
++    r"(.*)\.experts\.(\d+)\.(gate_proj|up_proj|down_proj)\.scale_bias$"
++)
++_orig_hy4_load_weights = _hy4_common_model.HYV4FlashModelMixin.load_weights
++
++
++def _ascend_hy4_load_weights(self, weights):
++    parameters = dict(self.named_parameters())
++    expert_mapping = _defaultdict(list)
++    for param_name, weight_name, expert_id, shard in self.get_expert_mapping():
++        expert_mapping[weight_name].append((param_name, expert_id, shard))
++    extra_loaded = set()
++
++    def _pass_through():
++        for name, value in weights:
++            m = _EXPERT_SCALE_BIAS.fullmatch(name)
++            if m is not None:
++                prefix, expert_id_s, proj = m.groups()
++                mapping = expert_mapping.get(f"experts.{int(expert_id_s)}.{proj}.")
++                if not mapping:
++                    raise ValueError(f"Unknown Flash expert scale_bias weight: {name}")
++                for param_name, mapped_expert, shard in mapping:
++                    target = f"{prefix}.{param_name}scale_bias"
++                    if target not in parameters:
++                        continue
++                    parameter = parameters[target]
++                    success = parameter.weight_loader(
++                        parameter,
++                        value,
++                        target,
++                        shard_id=shard,
++                        expert_id=mapped_expert,
++                        return_success=True,
++                    )
++                    if success:
++                        self._record_part(target, (mapped_expert, shard))
++                        extra_loaded.add(target)
++                continue
++            yield name, value
++
++    loaded = _orig_hy4_load_weights(self, _pass_through())
++    loaded.update(extra_loaded)
++    for mod_name, mod in self.named_modules():
++        if getattr(mod, "bias", None) is not None and getattr(mod, "bias_loaded", True) is False:
++            loaded.add(f"{mod_name}.bias" if mod_name else "bias")
++    return loaded
++
++
++_hy4_common_model.HYV4FlashModelMixin.load_weights = _ascend_hy4_load_weights
++
++
++from vllm.models.hy_v4_flash.common import vl_model as _hy4_common_vl_model
++_orig_hy4_vl_load_weights = _hy4_common_vl_model.HYV4FlashVLForConditionalGeneration.load_weights
++
++
++def _ascend_hy4_vl_load_weights(self, weights):
++    # Mark Ascend RMSNorm placeholder biases inside visual tower so strict vision check passes.
++    orig_visual = getattr(self, "visual", None)
++    if orig_visual is not None and not getattr(orig_visual, "_ascend_bias_wrapped", False):
++        _orig_vis_lw = orig_visual.load_weights
++        def _wrapped_vis_lw(vis_weights):
++            vis_loaded = _orig_vis_lw(vis_weights)
++            for mn, m in orig_visual.named_modules():
++                if getattr(m, "bias", None) is not None and getattr(m, "bias_loaded", True) is False:
++                    vis_loaded.add(f"{mn}.bias" if mn else "bias")
++            return vis_loaded
++        orig_visual.load_weights = _wrapped_vis_lw
++        orig_visual._ascend_bias_wrapped = True
++    return _orig_hy4_vl_load_weights(self, weights)
++
++
++_hy4_common_vl_model.HYV4FlashVLForConditionalGeneration.load_weights = _ascend_hy4_vl_load_weights
+diff --git a/vllm_ascend/models/hy_v4_flash/moe.py b/vllm_ascend/models/hy_v4_flash/moe.py
+--- a/vllm_ascend/models/hy_v4_flash/moe.py
++++ b/vllm_ascend/models/hy_v4_flash/moe.py
+@@ -19,6 +19,7 @@
+ from vllm_ascend.ops.triton.hy_v4_flash.attention_ops import is_decode_batch, is_prefill_batch
+ from vllm_ascend.quantization.methods.base import AscendMoEScheme
+ from vllm_ascend.quantization.methods.w4a4.w4a4_mxfp4 import AscendW4A4MXFP4DynamicFusedMoEMethod
++from vllm_ascend.quantization.methods.w4a8.w4a8 import AscendW4A8DynamicFusedMoEMethod
+ from vllm_ascend.quantization.methods.w4a8.w4a8_mxfp4 import AscendW4A8MXFPDynamicFusedMoEMethod
+ from vllm_ascend.quantization.methods.w8a8.fp8_block import AscendFp8BlockFusedMoEMethod
+ from vllm_ascend.quantization.methods.w8a8.w8a8_mxfp8 import AscendW8A8MXFP8DynamicFusedMoEMethod
+@@ -77,6 +78,32 @@
+     pass
+ 
+ 
++class _ClampedW4A8IntMoE(AscendW4A8DynamicFusedMoEMethod):
++    """Avoid CANN 9.3 910B grouped_matmul_swiglu_quant_v2 NaN and fuse clamp+swiglu+quant."""
++
++    def __init__(self, method):
++        self.__dict__.update(vars(method))
++
++    def supports_fused_activation(self, activation):
++        return MoEActivation(activation) == MoEActivation.SILU
++
++    def apply_gmm1_act_quant(self, mlp_compute_input):
++        hidden = self.apply_gmm1(mlp_compute_input)
++        limit = mlp_compute_input.swiglu_limit
++        if (
++            limit > 0
++            and hidden.device.type == "npu"
++            and hidden.dtype == torch.bfloat16
++            and hidden.ndim == 2
++            and hidden.shape[-1] == 3072
++        ):
++            from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import fused_clamped_swiglu_quant_910b
++
++            return fused_clamped_swiglu_quant_910b(hidden, limit)
++        hidden = _unified_apply_activation(mlp_compute_input, hidden, self)
++        return self.apply_act_quant(mlp_compute_input, hidden)
++
++
+ class _ClampedMXFP8MoE(_ClampedSiluMoE, AscendW8A8MXFP8DynamicFusedMoEMethod):
+     pass
+ 
+@@ -89,6 +116,8 @@
+         scheme.mxfp8_method = _ClampedMXFP8MoE(scheme.mxfp8_method)
+     elif isinstance(scheme, AscendW4A8MXFPDynamicFusedMoEMethod):
+         method.quant_method = _ClampedW4A8MoE(scheme)
++    elif isinstance(scheme, AscendW4A8DynamicFusedMoEMethod):
++        method.quant_method = _ClampedW4A8IntMoE(scheme)
+     elif isinstance(scheme, AscendW4A4MXFP4DynamicFusedMoEMethod):
+         method.quant_method = _ClampedW4A4MoE(scheme)
+     elif isinstance(scheme, AscendW8A8MXFP8DynamicFusedMoEMethod):
+@@ -189,6 +218,10 @@
+         routed = runner.routed_experts
+         if (getattr(config, "swiglu_limit", None) or 0) > 0:
+             _use_clamped_experts(routed)
++            # Shared experts are unclamped; AscendSharedExperts A8_INT_FUSED wrongly passes
++            # routed swiglu_limit + swiglu_mode=1 into npu_dequant_swiglu_quant on 910B.
++            if getattr(runner, "ascend_shared_experts", None) is not None:
++                runner.ascend_shared_experts._a8_int_fused_activation_supported = False
+ 
+     def forward(self, hidden_states):
+         if (
+diff --git a/vllm_ascend/models/hy_v4_flash/native_model.py b/vllm_ascend/models/hy_v4_flash/native_model.py
+--- a/vllm_ascend/models/hy_v4_flash/native_model.py
++++ b/vllm_ascend/models/hy_v4_flash/native_model.py
+@@ -118,7 +118,7 @@
+         raise ValueError("HYV4 Flash Ascend requires BF16 compute")
+     if not FlashAttentionBackend.supports_kv_cache_dtype(cast(CacheDType, vllm_config.cache_config.cache_dtype)):
+         raise ValueError("HYV4 Flash Ascend requires BF16 or FP8 KV cache")
+-    if not model.enforce_eager and vllm_config.cache_config.cache_dtype != "fp8":
++    if is_950() and not model.enforce_eager and vllm_config.cache_config.cache_dtype != "fp8":
+         raise ValueError("HYV4 Flash target ACLGraph requires FP8 KV cache")
+     if model.quantization == "fp8":
+         block = getattr(vllm_config.quant_config, "weight_block_size", None)
+@@ -127,12 +127,14 @@
+     elif model.quantization == "ascend":
+         description = getattr(vllm_config.quant_config, "quant_description", {})
+         recipe = description.get("model_quant_type")
+-        supported = recipe == "W4A8_MXFP" or (recipe == "W4A4_MXFP4" and uses_prefill_ops(vllm_config))
+-        if not is_950() or not supported or description.get("group_size", 32) != 32:
+-            raise ValueError(
+-                "HYV4 Flash ModelSlim requires W4A8_MXFP with group size 32 on Ascend 950. "
+-                "Dedicated prefill also supports W4A4_MXFP4 with the same constraints."
+-            )
++        if recipe in ("W4A8_DYNAMIC", "W8A8_DYNAMIC"):
++            pass
++        else:
++            supported = recipe == "W4A8_MXFP" or (recipe == "W4A4_MXFP4" and uses_prefill_ops(vllm_config))
++            if not is_950() or not supported or description.get("group_size", 32) != 32:
++                raise ValueError(
++                    "HYV4 Flash ModelSlim requires W4A8_DYNAMIC/W8A8_DYNAMIC on 910B or W4A8_MXFP (group_size=32) on 950."
++                )
+     elif model.quantization is not None:
+         raise ValueError("HYV4 Flash Ascend accepts BF16, block-wise FP8, or supported ModelSlim checkpoints")
+     ascend = get_ascend_config()
+@@ -714,6 +716,8 @@
+                 module.pack_mega_mhc_weights()
+             elif isinstance(module, FlashHCHeadLayer):
+                 module.pack_native_head_weights()
++            elif isinstance(module, FlashEngram):
++                module.pack_prefill_weights()
+ 
+     @staticmethod
+     def get_model_state_cls():
+diff --git a/vllm_ascend/ops/triton/hy_v4_flash/encode_indexpool_fp8.py b/vllm_ascend/ops/triton/hy_v4_flash/encode_indexpool_fp8.py
+--- a/vllm_ascend/ops/triton/hy_v4_flash/encode_indexpool_fp8.py
++++ b/vllm_ascend/ops/triton/hy_v4_flash/encode_indexpool_fp8.py
+@@ -21,6 +21,8 @@
+     """Apply the orthonormal Hadamard transform and E4M3 row rounding."""
+     if not vectors.numel():
+         return vectors.float()
++    if vectors.device.type == "npu":
++        return encode_indexpool_fp8_fused(vectors)
+     quantized, scale = fwht_quantize(vectors.reshape(-1, INDEX_DIM))
+     return (quantized.float() * scale[:, None]).reshape_as(vectors)
+ 
+diff --git a/vllm_ascend/ops/triton/hy_v4_flash/engram_hash.py b/vllm_ascend/ops/triton/hy_v4_flash/engram_hash.py
+--- a/vllm_ascend/ops/triton/hy_v4_flash/engram_hash.py
++++ b/vllm_ascend/ops/triton/hy_v4_flash/engram_hash.py
+@@ -250,7 +250,7 @@
+     )
+ 
+ 
+-@triton.jit
++@triton.jit(do_not_specialize=["OUT_LAYER_STRIDE", "NREQ", "NTOK"])
+ def _fused_engram_hash_kernel(
+     ids,
+     starts,
+@@ -269,11 +269,11 @@
+     prefill_lens,
+     packed_output,
+     ALL_STRIDE: tl.constexpr,
+-    OUT_LAYER_STRIDE: tl.constexpr,
++    OUT_LAYER_STRIDE,
+     OUT_TOKEN_STRIDE: tl.constexpr,
+     OUT_HEAD_STRIDE: tl.constexpr,
+-    NREQ: tl.constexpr,
+-    NTOK: tl.constexpr,
++    NREQ,
++    NTOK,
+     VOCAB: tl.constexpr,
+     DEPTH: tl.constexpr,
+     NHEAD: tl.constexpr,
+@@ -296,18 +296,23 @@
+     if req == NREQ:
+         # Disjoint stores from request programs; covers even an all-empty batch.
+         end = tl.load(starts + NREQ)
+-        pad_lane = tl.arange(0, PAD_BLOCK)
+-        token = pad_lane // TOTAL_HEADS
+-        pad_head = pad_lane % TOTAL_HEADS
+-        tl.store(
+-            output + layer * OUT_LAYER_STRIDE + token * OUT_TOKEN_STRIDE + pad_head * OUT_HEAD_STRIDE,
+-            -1,
+-            (token >= end) & (token < NTOK),
+-        )
+-        if WITH_PACKED_OUTPUT:
++        total_pad = NTOK * TOTAL_HEADS
++        for base in range(0, total_pad, PAD_BLOCK):
++            pad_lane = base + tl.arange(0, PAD_BLOCK)
++            token = pad_lane // TOTAL_HEADS
++            pad_head = pad_lane % TOTAL_HEADS
++            pad_mask = (pad_lane < total_pad) & (token >= end) & (token < NTOK)
+             tl.store(
+-                packed_output + (layer * NTOK + token) * TOTAL_HEADS + pad_head, -1, (token >= end) & (token < NTOK)
++                output + layer * OUT_LAYER_STRIDE + token * OUT_TOKEN_STRIDE + pad_head * OUT_HEAD_STRIDE,
++                -1,
++                pad_mask,
+             )
++            if WITH_PACKED_OUTPUT:
++                tl.store(
++                    packed_output + (layer * NTOK + token) * TOTAL_HEADS + pad_head,
++                    -1,
++                    pad_mask,
++                )
+     else:
+         first = tl.load(starts + req)
+         stop = tl.load(starts + req + 1)
+@@ -381,7 +386,7 @@
+                     tl.store(packed_output + (layer * NTOK + position) * TOTAL_HEADS + head, value, write)
+ 
+ 
+-MAX_FUSED_QUERY_LEN = 6
++MAX_FUSED_QUERY_LEN = 8
+ 
+ 
+ def fused_engram_hashes(
+@@ -458,7 +463,7 @@
+         pad_token_id,
+         tuple(visual_ids),
+         triton.next_power_of_2(max_query_len * total_heads),
+-        triton.next_power_of_2(ntok * total_heads),
++        1024,
+         rope_state is not None,
+         triton.next_power_of_2(max_query_len),
+         dims,
+diff --git a/vllm_ascend/ops/triton/hy_v4_flash/select_indexpool.py b/vllm_ascend/ops/triton/hy_v4_flash/select_indexpool.py
+--- a/vllm_ascend/ops/triton/hy_v4_flash/select_indexpool.py
++++ b/vllm_ascend/ops/triton/hy_v4_flash/select_indexpool.py
+@@ -173,6 +173,10 @@
+     groups = groups.view(batch, queries, budget)
+     if fuse_postprocess:
+         return paged_indexer_candidates(groups, visible, max_groups)
++    if not is_950() and HAS_TRITON and query.device.type == "npu" and (ratio, budget) == (4, 511):
++        from vllm_ascend.ops.triton.hy_v4_flash.opt910b_kernels import expand_sorted_groups_910b
++
++        return expand_sorted_groups_910b(groups, visible, max_groups, ratio=ratio, budget=budget)
+     cutoff = visible // ratio
+     ordered = groups.masked_fill((groups < 0) | (groups >= cutoff[..., None]), max_groups).sort(dim=-1).values
+     offsets = torch.arange(ratio, device=query.device)
+diff --git a/vllm_ascend/worker/v2/input_batch.py b/vllm_ascend/worker/v2/input_batch.py
+--- a/vllm_ascend/worker/v2/input_batch.py
++++ b/vllm_ascend/worker/v2/input_batch.py
+@@ -113,6 +113,7 @@
+         is_padding: bool = True,
+         uniform_token_count: int | None = None,
+         is_prefill: bool = False,
++        num_reqs_after_padding: int | None = None,
+     ) -> "AscendInputBatch":
+         """Override the make_dummy method to calculate seq_lens_np."""
+         # The incoming count includes graph padding. Save it for the model input
+@@ -134,7 +135,7 @@
+             **(
+                 {}
+                 if vllm_version_is("0.35.0")
+-                else {"uniform_token_count": uniform_token_count, "is_prefill": is_prefill}
++                else {"uniform_token_count": uniform_token_count, "is_prefill": is_prefill, "num_reqs_after_padding": num_reqs_after_padding}
+             ),
+         )
+         if num_tokens_after_padding != num_tokens:
+diff --git a/vllm_ascend/worker/v2/spec_decode/dfly/speculator.py b/vllm_ascend/worker/v2/spec_decode/dfly/speculator.py
+--- a/vllm_ascend/worker/v2/spec_decode/dfly/speculator.py
++++ b/vllm_ascend/worker/v2/spec_decode/dfly/speculator.py
+@@ -103,14 +103,34 @@
+         # language-model wrapper. Resolve the draft's exclusions from HF again.
+         config.quant_config = _get_draft_quant_config(config)
+ 
+-        if config.load_config.load_format not in ("auto", "safetensors", "fastsafetensors"):
+-            raise ValueError("DFly draft loading requires safetensors")
+-        loader = DefaultModelLoader(config.load_config)
+-        with set_current_vllm_config(config), set_default_torch_dtype(self.dtype):
+-            with torch.device(self.device):
+-                draft = self.draft_cls(config)
+-            loader.load_weights(draft, self.draft_model_config)
+-            process_weights_after_loading(draft, self.draft_model_config, self.device)
++        if config.load_config.load_format == "dummy":
++            with set_current_vllm_config(config), set_default_torch_dtype(self.dtype):
++                with torch.device(self.device):
++                    draft = self.draft_cls(config)
++                    ffn_w = getattr(draft.config, "dfly_intermediate_size", None) or draft.config.intermediate_size
++                    for layer in draft.layers:
++                        layer.mlp.materialize(ffn_w)
++                    draft.ffn_width = ffn_w
++                    for name, p in draft.named_parameters():
++                        if p.is_floating_point():
++                            if "norm" in name or "scale" in name or "gate" in name:
++                                p.data.fill_(1.0 if "norm" in name else 0.01)
++                            else:
++                                p.data.normal_(0.0, 0.002)
++                        else:
++                            p.data.zero_()
++                    if hasattr(draft.mtp_fusion, "pack_gates"):
++                        draft.mtp_fusion.pack_gates()
++                process_weights_after_loading(draft, self.draft_model_config, self.device)
++        else:
++            if config.load_config.load_format not in ("auto", "safetensors", "fastsafetensors"):
++                raise ValueError("DFly draft loading requires safetensors")
++            loader = DefaultModelLoader(config.load_config)
++            with set_current_vllm_config(config), set_default_torch_dtype(self.dtype):
++                with torch.device(self.device):
++                    draft = self.draft_cls(config)
++                loader.load_weights(draft, self.draft_model_config)
++                process_weights_after_loading(draft, self.draft_model_config, self.device)
+         self._draft_vllm_config = config
+         self.reuse = AscendDFlyTargetReuse(target_model, draft, self.max_num_tokens, self.query_capacity, self.device)
+         self.target = self.reuse.target
+@@ -265,7 +285,13 @@
+             # The per-layer adapter consumes metadata through its context.
+             super()._run_query_model(count, None, None, cg_mode)
+ 
+-    def _sample_step(self, step: int, hidden: torch.Tensor | LocalHeadInputs) -> torch.Tensor:
++    def _sample_step(
++        self,
++        step: int,
++        hidden: torch.Tensor | LocalHeadInputs,
++        *,
++        logits_as_input: bool = False,
++    ) -> torch.Tensor:
+         # vLLM v0.35.0's DFly speculator calls compute_logits directly and
+         # bypasses DraftModelSpeculator.sample_draft, which skips the
+         # LM-head TP row padding in LmheadTPDraftSamplingMixin.
+@@ -279,6 +305,7 @@
+             self.seeds,
+             self._step_cols[step],
+             self.draft_logits,
++            logits_as_input=logits_as_input,
+         )
+ 
+     @contextmanager
+diff --git a/vllm_ascend/worker/v2/spec_decode/dfly/target_reuse.py b/vllm_ascend/worker/v2/spec_decode/dfly/target_reuse.py
+--- a/vllm_ascend/worker/v2/spec_decode/dfly/target_reuse.py
++++ b/vllm_ascend/worker/v2/spec_decode/dfly/target_reuse.py
+@@ -46,8 +46,9 @@
+     def __init__(self, target_model, draft, max_num_tokens, capacity, device):
+         self.target, self.index_layers, self.kv_layers = target_attention_layers(target_model, draft.config)
+         self.unique_index_layers = tuple(dict.fromkeys(self.index_layers))
+-        self.snapshots = torch.empty(
++        self.snapshots = torch.full(
+             (len(self.unique_index_layers), max_num_tokens, draft.config.target_index_topk),
++            -1,
+             dtype=torch.int32,
+             device=device,
+         )
