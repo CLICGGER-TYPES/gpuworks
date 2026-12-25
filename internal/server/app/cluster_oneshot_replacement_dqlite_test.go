@@ -201,9 +201,9 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 	if err := os.RemoveAll(third.cfg.DataDir); err != nil {
 		t.Fatalf("remove dead voter data dir: %v", err)
 	}
-	servedEventually(t, "surviving members ready after third stops", 2*time.Minute, func() bool {
-		return first.ready() == http.StatusOK && second.ready() == http.StatusOK
-	})
+	// The death of a voter may itself cost an election. The watch starts once
+	// that is over, so every drop it sees belongs to the replacement.
+	awaitSettled(t, first, second)
 
 	watch := watchReadiness(first, second)
 	fourth := newServedMember(t, "fourth", ports)
@@ -224,7 +224,7 @@ func TestOneShotReplacementOfDeadVoterWithBaselineAndOpenBusiness(t *testing.T) 
 		t.Fatalf("dead-voter replacement observed %+v, want voter in 3-voter fault-tolerant set with materials", observed)
 	}
 	if len(unready) != 0 {
-		t.Errorf("surviving members stopped being ready during dead-voter replacement:\n%s", strings.Join(unready, "\n"))
+		t.Errorf("surviving members stopped being ready during dead-voter replacement: %s", strings.Join(unready, "; "))
 	}
 
 	if err := session.Close(); err != nil {
@@ -269,9 +269,7 @@ func TestReplacementJoinsAfterTheLeaderThatTookAnUploadDies(t *testing.T) {
 	content := `{"custom_id":"last-upload","method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"hi"}]}}` + "\n"
 	id := leader.uploadBatchFile(t, content)
 	leader.stop(t)
-	servedEventually(t, "surviving members ready after the leader stops", 2*time.Minute, func() bool {
-		return survivors[0].ready() == http.StatusOK && survivors[1].ready() == http.StatusOK
-	})
+	awaitSettled(t, survivors...)
 
 	fourth := newServedMember(t, "fourth", ports)
 	session, observed := fourth.joinReplacementObserved(t, survivors[0], leaderKey)
