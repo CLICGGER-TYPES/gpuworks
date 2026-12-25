@@ -14,9 +14,13 @@ All T-Head PPU-ZW810E specs consume the official [`Tencent-Hunyuan/Hy4.1-flash-I
 | `w4a8-sglang-hygon-bw-tp8-dfly21` | **8 × Hygon BW (64 GiB)** | W4A8 + CPU FP8 Engram · BF16 KV **651K** · DFly2.1 (`draft=6`) | **8-card Hygon BW low latency + >1K tok/s C=32**: **166.4 tok/s** C=1 code (**203.0** math / **177.1** code at `draft=8`), **1,012.4 tok/s** at C=32, **94%** GSM8K-100 |
 | `w4a8-sglang-hygon-bw-tp8-dfly21-fp8kv` | **8 × Hygon BW (64 GiB)** | W4A8 + CPU FP8 Engram · **Native 1M FP8 LUT KV (1.02M)** · DFly2.1 | **8-card Hygon BW native 1M context**: 256-entry L1 LUT Split-K Sparse MLA with 1,023,488-token HBM KV pool, **829.5 tok/s** at C=32, **91%** GSM8K-100 |
 | `w4a8-sglang-hygon-bw-tp4-dfly21` | **4 × Hygon BW (64 GiB)** | W4A8 + CPU FP8 Engram · BF16 KV **459K** · DFly2.1 (`draft=6`) | **4-card deployment & 2×4-card DP2 throughput**: **811.0 tok/s** single instance at C=32; `replicas=2` on 8 cards delivers **1,719.6 tok/s** at C=64 and **9,108.9 tok/s** 4K×16 prefill |
+| `w4a8-sglang-hygon-k100ai-tp4-dfly21` | **4 × Hygon K100_AI (64 GiB)** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **538K** · DFly2.1 (`draft=6`) | **4-card Hygon K100_AI low latency & top accuracy**: **101.8 tok/s** JSON, **99.9 tok/s** math (**110.7** math / **107.9** JSON at `draft=8`), **410.0 tok/s** at C=32, **96%** GSM8K-100 |
+| `w4a8-sglang-hygon-k100ai-tp4-dfly21-fp8kv` | **4 × Hygon K100_AI (64 GiB)** | W4A8 INT8-MFMA + CPU FP8 Engram · **847K FP8 LUT KV** · DFly2.1 (`draft=6`) | **4-card Hygon K100_AI extended context**: 256-entry L1-LUT FP8 Online Flash Sparse MLA expanding native HBM KV pool by +57% to **846,912 tokens**, **94%** GSM8K-100 |
+| `w4a8-sglang-hygon-k100ai-tp4-throughput` | **4 × Hygon K100_AI (64 GiB)** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **465K** · No-DFly (`max_bs=64`) | **4-card Hygon K100_AI peak batch throughput**: **682.2 tok/s** E2E at C=64 (**834.1 tok/s** steady decode peak = **208.5 tok/s/card**, 4% KV usage) |
 
 ## What the template does for you
 
+- **Hygon K100_AI (`gfx928`) Grouped INT8-MFMA W4A8 MoE + Zero-Workspace Online Flash Sparse MLA**: Because `gfx928` lacks `gfx936`-only DeepGEMM HIP-C/ASM and `flash_mla_cuda` binaries, K100_AI specs reuse the shared 150.28 GB W4A8 checkpoint and `dtk26.04-sglang0.5.23-r5` image with the deterministic 116 KiB `hy41-flash-k100.tar.gz` patch: enables `gfx928` 132 B/tok scaled INT8 index-K cache, replaces stock Triton MoE with a custom Grouped INT8-MFMA W4A8 MoE kernel (lock-free 1-launch bucketing, coalesced INT8 activation loads, in-register INT4 nibble unpacking into `gfx928` INT8 MFMA), and adds zero-workspace Online Flash Sparse MLA Prefill & Split-K Decode/Verify kernels supporting BF16 and 256-entry L1-LUT FP8 KV with native `attn_sink` and `topk_length` early stop.
 - **Hygon BW W4A8 + Per-Row FP8 Engram + 256-entry L1 LUT Split-K Sparse MLA**: Hygon BW specs pull [`gpuworks/Hy4.1-flash-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/Hy4.1-flash-Channel-INT4-w4a8) (150.28 GB: per-channel W4A8 INT8 routed MoE, per-row FP8 E4M3 Engram, BF16 ViT & DFly2.1) on top of `gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5` with a 111 KiB deterministic runtime patch (HIP-C W4A8 repack, Split-K Sparse MLA + L1 LUT FP8 dequant, EP local-expert pre-filter, `HY4_ENGRAM_CPU_OFFLOAD=1`, `--scheduler-recv-interval 10`, and `GLOO_SOCKET_IFNAME=lo`).
 
 - **Bit-exact SAIL DeepGEMM W4A16 nopad MoE**: repacks official `compressed-tensors` `pack-quantized` INT4 routed experts (`group_size=128`) into Marlin layout with bit-exact 4× scale expansion (`group_size=128 -> 32`, `0.0000` max error, `1.000000` cosine) and dispatches via `m_grouped_gemm_w4a16_nopad` (`SGLANG_SAIL_DEEPGEMM_MOE_TP_FUSED=0`, 1.65×–2.74× faster than fused W4A16 on PPU-ZW810E).
@@ -86,3 +90,24 @@ Single-node **8 × Hygon BW1000** (`gfx936`, 64 GiB HBM2e/card, 28 full-mesh HSW
 
 - Deploying `w4a8-sglang-hygon-bw-tp4-dfly21` with `replicas=2` on one 8-card BW1000 node delivers **852.2 tok/s** at C=16, **1,298.8 tok/s** at C=32 (`64.2 tok/s/req`), **1,719.6 tok/s** at C=64 (`215 tok/s/card`), and **9,108.9 tok/s** on 4K×16 concurrent cold prefill.
 - On `w4a8-sglang-hygon-bw-tp8-dfly21`, the default `--speculative-num-draft-tokens 6` balances C=32 throughput and low latency; set it to `8` for peak single-stream speed (**203.0 tok/s** math, **177.1 tok/s** code, **163.9 tok/s** JSON).
+
+## Measured on Hygon K100_AI (2026-12-25)
+
+Single-node **4 × Hygon K100_AI** (`gfx928`, 64 GiB HBM2e/card, 832.2 GB/s measured HBM copy BW, PCIe topology, DTK 26.04.1, SGLang 0.5.23 `dtk26.04-sglang0.5.23-r5` + `hy41-flash-k100.tar.gz`, checkpoint `gpuworks/Hy4.1-flash-Channel-INT4-w4a8`, deterministic `temperature=0.0`).
+
+| Workload / Metric | 4 × K100_AI BF16 KV + DFly2.1 | 4 × K100_AI 847K FP8 LUT KV | 4 × K100_AI Throughput (No-DFly) |
+| --- | ---: | ---: | ---: |
+| Weight HBM / card | **24.45 GiB** | **24.45 GiB** | **24.16 GiB** |
+| Native HBM KV pool | **538,944** | **846,912 (+57.1%)** | **464,896** |
+| C=1 JSON (`no_think`, 512t) | **101.8** (**107.9** at `draft=8`) | **90.5** | 31.4 |
+| C=1 Math (`think`, 512t) | **99.9** (**110.7** at `draft=8`) | **89.4** | 31.5 |
+| C=1 Code (`no_think`, 512t) | **69.5** | **66.0** | 31.4 |
+| C=16 aggregate (256t/req) | **371.8** (`40.7`/req) | **294.6** (`30.4`/req) | 236.7 |
+| C=32 aggregate (256t/req) | **410.0** (steady peak **437.8**) | **337.6** | **423.2** (steady peak **523.1**) |
+| C=64 aggregate (256t/req) | — | — | **682.2** (steady peak **834.1**, **208.5**/card) |
+| 16K cold prefill / 8K×8 concurrent prefill | **1,768.9 / 1,831.2 tok/s** | **1,874.0 / 1,968.9 tok/s** | — |
+| 64K Radix warm prefix hit | **59,666.1 tok/s** (1.01 s) | **60,036.7 tok/s** (1.00 s) | — |
+| GSM8K-100 (`no_think`) | **96 / 100 (96.0%)** | **94 / 100 (94.0%)** | — |
+| Reasoning / Tools / Code / Vision / NIAH 4K–64K | **All PASS (2/2 · 3/3 · 3/3 · 4/4 · 5/5)** | **All PASS (2/2 · 3/3 · 3/3 · 4/4 · 5/5)** | — |
+
+- On 4 × K100_AI, DFly2.1 boosts single-stream generation up to **3.53×** (`31.4 → 110.7 tok/s` at `draft=8`). The default latency spec uses `draft=6` to balance 100+ tok/s interactive speed with C=32 throughput; choose `w4a8-sglang-hygon-k100ai-tp4-throughput` for 32–64 concurrency workloads (**834.1 tok/s** steady decode peak).

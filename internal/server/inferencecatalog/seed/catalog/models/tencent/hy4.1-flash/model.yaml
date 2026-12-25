@@ -682,3 +682,355 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+
+# Four Hygon K100_AI (gfx928, 64 GiB HBM2e/card, PCIe) running the shared
+# 150.28 GB Channel-INT4-w4a8 + Per-Row FP8 E4M3 Engram checkpoint with
+# HY4_ENGRAM_CPU_OFFLOAD=1 (24.45 GiB/card weights), V4 Grouped INT8-MFMA W4A8
+# MoE (hcu_k100_w4a8_moe.py), zero-workspace online Flash Sparse MLA prefill
+# and Split-K decode/verify, built-in DFly2.1 speculative decoding (draft=6),
+# and a 538,944-token native BF16 HBM KV pool. Measured on 4x K100_AI (temp=0):
+# 101.8 tok/s C=1 JSON, 99.9 tok/s math (110.7 math / 107.9 JSON at draft=8),
+# 69.5 tok/s code, 371.8 tok/s at C=16, 410.0 tok/s at C=32 (437.8 steady peak),
+# 1,831.2 tok/s 8Kx8 prefill, 59,666 tok/s 64K Radix hit, 96/100 GSM8K-100,
+# 4/4 vision, 5/5 NIAH 4K-64K, 3/3 tools, 3/3 executable Python code.
+- name: w4a8-sglang-hygon-k100ai-tp4-dfly21
+  display_name_zh_cn: 海光 K100_AI · W4A8 · 4 卡 · DFly2.1 极速单路
+  display_name_en: Hygon K100_AI · W4A8 · 4 GPUs · DFly2.1 Low Latency
+  scenario: latency
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Hy4.1-flash-Channel-INT4-w4a8
+        revision: e6fe97ced572fad76c676dc22c800dad8c12727f
+  weight_bytes: 150282397794
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])K100[_ -]?AI([^A-Za-z0-9_-]|$)
+  assets:
+  - file: assets/hy41-flash-k100.tar.gz
+    sha256: 8be35ee9ed4b7886bad09912efe5f7ec50bfab2a95ed3f7321207742fc10074a
+    size_bytes: 115811
+    unpack_to: /opt/gpuworks/hy41-flash-k100
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  - '0.85'
+  - --max-total-tokens
+  - '589824'
+  - --chunked-prefill-size
+  - '16384'
+  - --moe-runner-backend
+  - triton
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --cuda-graph-max-bs-decode
+  - '32'
+  - --scheduler-recv-interval
+  - '10'
+  - --kv-cache-dtype
+  - bfloat16
+  - --speculative-algorithm
+  - DFLY
+  - --speculative-num-draft-tokens
+  - '6'
+  - --reasoning-parser
+  - hunyuan
+  - --tool-call-parser
+  - hunyuan
+  - --dist-timeout
+  - '1800'
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    GLOO_SOCKET_IFNAME: lo
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    HY4_ENGRAM_CPU_OFFLOAD: '1'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_DEEPGEMM_MOE: '0'
+    SGLANG_INT8_DEEPGEMM_ASM: '0'
+    SGLANG_USE_FUSED_RMS_QUANT: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    SGLANG_USE_FUSED_SILU_MUL_CLAMP_QUANT: '1'
+    SGLANG_OPT_HY4_IHC_TILELANG: '0'
+    SGLANG_DSA_HCU_INT8_INDEX_K_CACHE: '1'
+    W8A8_SUPPORT_METHODS: '3'
+    GPUWORKS_HCU_W4A8_HIPC: '0'
+    GPUWORKS_HCU_FAST_INT8_LINEAR: '0'
+    GPUWORKS_K100_W4A8_MFMA_MOE: '1'
+    GPUWORKS_HY4_SPLIT_MLA: '1'
+    GPUWORKS_HY4_SPLIT_MLA_MAX_ROWS: '256'
+    GPUWORKS_HY4_DENSE_INDEX_SKIP: '1'
+    SGLANG_ROCM_USE_MULTI_STREAM: '0'
+    SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  pre_start_script: |
+    set -e
+    . /opt/hyhal/env.sh
+    if [ ! -e /opt/hyhal/lib/librocm_smi64.so.2 ] && [ -d /opt/dtk/.hyhal/rocm_smi/lib ]; then
+      export LD_LIBRARY_PATH="/opt/dtk/.hyhal/rocm_smi/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    python3 /opt/gpuworks/hy41-flash-k100/apply_patch.py
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 4 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs four cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=29696, variables={"TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+
+# Four Hygon K100_AI (gfx928) with packed FP8 E4M3 KV cache accelerated by the
+# 256-entry L1-LUT Online Flash Sparse MLA Prefill & Split-K Decode/Verify
+# kernels, expanding the native HBM KV pool to 846,912 tokens (+57.1% vs BF16).
+# Measured on 4x K100_AI (temp=0): 90.5 tok/s C=1 JSON, 89.4 tok/s math, 66.0
+# tok/s code, 294.6 tok/s at C=16, 337.6 tok/s at C=32, 1,968.9 tok/s 8Kx8 cold
+# prefill, 60,036.7 tok/s 64K Radix hit, 94/100 GSM8K-100, 4/4 vision, 5/5 NIAH.
+- name: w4a8-sglang-hygon-k100ai-tp4-dfly21-fp8kv
+  display_name_zh_cn: 海光 K100_AI · W4A8 · 4 卡 · 847K FP8 LUT KV
+  display_name_en: Hygon K100_AI · W4A8 · 4 GPUs · 847K FP8 LUT KV
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Hy4.1-flash-Channel-INT4-w4a8
+        revision: e6fe97ced572fad76c676dc22c800dad8c12727f
+  weight_bytes: 150282397794
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])K100[_ -]?AI([^A-Za-z0-9_-]|$)
+  assets:
+  - file: assets/hy41-flash-k100.tar.gz
+    sha256: 8be35ee9ed4b7886bad09912efe5f7ec50bfab2a95ed3f7321207742fc10074a
+    size_bytes: 115811
+    unpack_to: /opt/gpuworks/hy41-flash-k100
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  - '0.85'
+  - --max-total-tokens
+  - '917504'
+  - --chunked-prefill-size
+  - '16384'
+  - --moe-runner-backend
+  - triton
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --cuda-graph-max-bs-decode
+  - '32'
+  - --scheduler-recv-interval
+  - '10'
+  - --kv-cache-dtype
+  - fp8_e4m3
+  - --speculative-algorithm
+  - DFLY
+  - --speculative-num-draft-tokens
+  - '6'
+  - --reasoning-parser
+  - hunyuan
+  - --tool-call-parser
+  - hunyuan
+  - --dist-timeout
+  - '1800'
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    GLOO_SOCKET_IFNAME: lo
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    HY4_ENGRAM_CPU_OFFLOAD: '1'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_DEEPGEMM_MOE: '0'
+    SGLANG_INT8_DEEPGEMM_ASM: '0'
+    SGLANG_USE_FUSED_RMS_QUANT: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    SGLANG_USE_FUSED_SILU_MUL_CLAMP_QUANT: '1'
+    SGLANG_OPT_HY4_IHC_TILELANG: '0'
+    SGLANG_DSA_HCU_INT8_INDEX_K_CACHE: '1'
+    W8A8_SUPPORT_METHODS: '3'
+    GPUWORKS_HCU_W4A8_HIPC: '0'
+    GPUWORKS_HCU_FAST_INT8_LINEAR: '0'
+    GPUWORKS_K100_W4A8_MFMA_MOE: '1'
+    GPUWORKS_HY4_SPLIT_MLA: '1'
+    GPUWORKS_HY4_SPLIT_MLA_MAX_ROWS: '256'
+    GPUWORKS_HY4_DENSE_INDEX_SKIP: '1'
+    SGLANG_ROCM_USE_MULTI_STREAM: '0'
+    SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  pre_start_script: |
+    set -e
+    . /opt/hyhal/env.sh
+    if [ ! -e /opt/hyhal/lib/librocm_smi64.so.2 ] && [ -d /opt/dtk/.hyhal/rocm_smi/lib ]; then
+      export LD_LIBRARY_PATH="/opt/dtk/.hyhal/rocm_smi/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    python3 /opt/gpuworks/hy41-flash-k100/apply_patch.py
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 4 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs four cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=29696, variables={"TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+
+# Four Hygon K100_AI (gfx928) without speculative decoding for peak batch
+# concurrency (max_running_requests=64, CUDA graphs up to bs=64, 464,896-token
+# native BF16 KV pool). Measured on 4x K100_AI (temp=0): 423.2 tok/s E2E at
+# C=32 (523.1 steady peak) and 682.2 tok/s E2E at C=64 (834.1 tok/s steady
+# decode peak = 208.5 tok/s/card, 17.1 tok/s/req, 4% KV usage).
+- name: w4a8-sglang-hygon-k100ai-tp4-throughput
+  display_name_zh_cn: 海光 K100_AI · W4A8 · 4 卡 · 高并发吞吐
+  display_name_en: Hygon K100_AI · W4A8 · 4 GPUs · High Throughput
+  scenario: throughput
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Hy4.1-flash-Channel-INT4-w4a8
+        revision: e6fe97ced572fad76c676dc22c800dad8c12727f
+  weight_bytes: 150282397794
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])K100[_ -]?AI([^A-Za-z0-9_-]|$)
+  assets:
+  - file: assets/hy41-flash-k100.tar.gz
+    sha256: 8be35ee9ed4b7886bad09912efe5f7ec50bfab2a95ed3f7321207742fc10074a
+    size_bytes: 115811
+    unpack_to: /opt/gpuworks/hy41-flash-k100
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '${TP_SIZE}'
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  - '0.78'
+  - --max-total-tokens
+  - '524288'
+  - --chunked-prefill-size
+  - '16384'
+  - --moe-runner-backend
+  - triton
+  - --max-running-requests
+  - '64'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --cuda-graph-max-bs-decode
+  - '64'
+  - --scheduler-recv-interval
+  - '10'
+  - --kv-cache-dtype
+  - bfloat16
+  - --reasoning-parser
+  - hunyuan
+  - --tool-call-parser
+  - hunyuan
+  - --dist-timeout
+  - '1800'
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    GLOO_SOCKET_IFNAME: lo
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    HY4_ENGRAM_CPU_OFFLOAD: '1'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_DEEPGEMM_MOE: '0'
+    SGLANG_INT8_DEEPGEMM_ASM: '0'
+    SGLANG_USE_FUSED_RMS_QUANT: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+    SGLANG_USE_FUSED_SILU_MUL_CLAMP_QUANT: '1'
+    SGLANG_OPT_HY4_IHC_TILELANG: '0'
+    SGLANG_DSA_HCU_INT8_INDEX_K_CACHE: '1'
+    W8A8_SUPPORT_METHODS: '3'
+    GPUWORKS_HCU_W4A8_HIPC: '0'
+    GPUWORKS_HCU_FAST_INT8_LINEAR: '0'
+    GPUWORKS_K100_W4A8_MFMA_MOE: '1'
+    GPUWORKS_HY4_SPLIT_MLA: '1'
+    GPUWORKS_HY4_SPLIT_MLA_MAX_ROWS: '256'
+    GPUWORKS_HY4_DENSE_INDEX_SKIP: '1'
+    SGLANG_ROCM_USE_MULTI_STREAM: '0'
+    SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  pre_start_script: |
+    set -e
+    . /opt/hyhal/env.sh
+    if [ ! -e /opt/hyhal/lib/librocm_smi64.so.2 ] && [ -d /opt/dtk/.hyhal/rocm_smi/lib ]; then
+      export LD_LIBRARY_PATH="/opt/dtk/.hyhal/rocm_smi/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    python3 /opt/gpuworks/hy41-flash-k100/apply_patch.py
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 4 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs four cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=29696, variables={"TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream

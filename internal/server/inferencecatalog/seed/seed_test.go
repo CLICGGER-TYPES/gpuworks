@@ -169,11 +169,11 @@ func TestEmbeddedCatalogMatchesReportedHygonNames(t *testing.T) {
 			// The vendor recipes select different kernels per SKU.
 			supported = []string{"K100AI", "K100_AI", "K100-AI", "BW1000", "BW_1000", "BW1100", "BW-1100", "Hygon DCU BW1000 64GB", "DCU K100_AI (64GB)"}
 			unsupported = append(unsupported, "K100", "BW", "BW100", "BW150", "BW3000", "K100_AI-X", "BW1000_X", "BW1100-X")
-		case "deepseek-ai/deepseek-v4.1-flash-1214":
+		case "deepseek-ai/deepseek-v4.1-flash-1214", "tencent/hy4.1-flash":
 			// The gfx928 recipe targets K100 AI only. The BW recipe stays independent.
 			supported = append(bwNames, "K100AI", "K100_AI", "K100-AI", "DCU K100_AI (64GB)")
 			unsupported = append(unsupported, "K100", "K100_AI-X", "K1000AI")
-		case "qwen/qwen4-35b-a3b", "zai-org/glm-5.3-flash", "zai-org/glm-5.4", "deepseek-ai/deepseek-v4.1-flash-1017", "tencent/hy4-flash", "tencent/hy4.1-flash":
+		case "qwen/qwen4-35b-a3b", "zai-org/glm-5.3-flash", "zai-org/glm-5.4", "deepseek-ai/deepseek-v4.1-flash-1017", "tencent/hy4-flash":
 			// Measured on BW (gfx936, 64 GiB) only; K100_AI is untested.
 			unsupported = append(unsupported, supported...)
 			supported = bwNames
