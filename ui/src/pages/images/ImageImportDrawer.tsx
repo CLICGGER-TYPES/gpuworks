@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm, useWatch, type UseFormReturn } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { api, type ImageArchivePreview, type ArchiveImageMetadata, type NodeImageSelection, type ImageCatalogEntry, type ImageEngineOption } from "../../api";
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
@@ -76,8 +77,18 @@ export default function ImageImportDrawer({
   const [sourceDraft, setSourceDraft] = useState("");
   const [previewing, setPreviewing] = useState(false);
   const [importMethod, setImportMethod] = useState("local");
-  const loadNodeFile = open && sourceTab === "custom" && importMethod === "local";
-  const fromRuntime = open && sourceTab === "custom" && importMethod === "runtime";
+  const { actions } = useConsoleActions();
+  const drawerOpen = open && actions.has("images.manage");
+  const canReadNodes = actions.has("nodes.read");
+  const methods = [
+    ...(canReadNodes && actions.has("images.distribute") ? [{ value: "local", label: t("import.local.enable") }] : []),
+    { value: "url", label: t("import.url.title") },
+    ...(canReadNodes ? [{ value: "runtime", label: t("import.runtime.title") }] : []),
+  ];
+  // A revoked node permission must unmount the picker immediately.
+  const activeImportMethod = methods.some(option => option.value === importMethod) ? importMethod : "url";
+  const loadNodeFile = drawerOpen && sourceTab === "custom" && activeImportMethod === "local";
+  const fromRuntime = drawerOpen && sourceTab === "custom" && activeImportMethod === "runtime";
   const [selectedImage, setSelectedImage] = useState<NodeImageSelection>();
   const archive = useForm<NodeArchive>({ defaultValues: { node: "", path: "" } });
   const previous = useRef<{ fields: ArchiveImageMetadata & { image_ref: string }; url?: string } | null>(null);
@@ -111,7 +122,7 @@ export default function ImageImportDrawer({
     previous.current = { fields, url: addedURL };
   };
   useEffect(() => {
-    if (!open) {
+    if (!drawerOpen) {
       clearPreview();
       form.clearErrors("root.server");
       setImportMethod("local");
@@ -119,14 +130,15 @@ export default function ImageImportDrawer({
       setSelectedImage(undefined);
       archive.reset();
     }
-  }, [open, archive, clearPreview, form]);
+  }, [drawerOpen, archive, clearPreview, form]);
   const [sources, engine, framework, frameworkVersion] = useWatch({
     control: form.control, name: ["registry_sources", "engine", "framework", "framework_version"],
   });
   const runtimeReady = selectedImage && engine && framework && frameworkVersion.trim();
-  const access = useOutboundHostAccess(sources.filter(isArchiveURL), open && !fromRuntime);
+  const access = useOutboundHostAccess(sources.filter(isArchiveURL), drawerOpen && !fromRuntime && actions.has("server.configure"));
   const saving = useRef(false);
   const save = async () => {
+    if (!drawerOpen) return;
     if (saving.current || importing || previewing || (fromRuntime && !runtimeReady)) return;
     saving.current = true;
     setSavePhase("validating");
@@ -145,7 +157,7 @@ export default function ImageImportDrawer({
     form.setValue("registry_sources", [...new Set([...form.getValues("registry_sources"), ...parts.filter(Boolean)])]);
   };
   useEffect(() => {
-    if (!open || engines) return;
+    if (!drawerOpen || engines) return;
     let alive = true;
     setEnginesError(null);
     api
@@ -157,10 +169,10 @@ export default function ImageImportDrawer({
     return () => {
       alive = false;
     };
-  }, [open, engines]);
+  }, [drawerOpen, engines]);
   const engineOptions = (engines ?? []).map((option) => ({ value: option.name, label: option.label }));
   return (
-    <SideDrawer className="image-typography" title={t(`import.title.${sourceTab}`)} open={open} onClose={onClose} busy={savePhase !== "idle" || importing}>
+    <SideDrawer className="image-typography" title={t(`import.title.${sourceTab}`)} open={drawerOpen} onClose={onClose} busy={savePhase !== "idle" || importing}>
       <div className="grid min-w-0 gap-5">
         {sourceTab === "community" && (
           <ImageCommunityBrowser
@@ -181,7 +193,7 @@ export default function ImageImportDrawer({
             <OptionSelect
               id="image-import-method"
               aria-label={t("import.method")}
-              value={importMethod}
+              value={activeImportMethod}
               onChange={method => {
                 if (method === "runtime" || fromRuntime) clearRuntimeSelection();
                 else clearPreview();
@@ -189,11 +201,7 @@ export default function ImageImportDrawer({
                 setImportMethod(method);
               }}
               disabled={importing || savePhase !== "idle"}
-              options={[
-                { value: "local", label: t("import.local.enable") },
-                { value: "url", label: t("import.url.title") },
-                { value: "runtime", label: t("import.runtime.title") },
-              ]}
+              options={methods}
             />
           </div>
         )}
@@ -210,7 +218,7 @@ export default function ImageImportDrawer({
               onPick={prefill}
               onInvalidate={clearPreview}
             />
-          ) : open && (
+          ) : drawerOpen && (
             <ImageArchiveURLImport
               setBusy={setPreviewing}
               showTitle={sourceTab === "community"}

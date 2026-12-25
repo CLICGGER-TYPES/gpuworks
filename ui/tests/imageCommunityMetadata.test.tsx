@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, beforeEach } from "node:test";
+import { loadImageActions } from "./helpers/imageActions.ts";
 import React from "react";
 import { dom } from "./helpers/dom.ts";
 import { catalogRoutes, i18n, installFetch, json, zhImages, type Handler } from "./helpers/imagesHarness.ts";
@@ -18,6 +19,7 @@ const tags = [
   { tag: "latest", rolling_tag: true },
 ];
 let restoreFetch = () => {};
+beforeEach(loadImageActions);
 afterEach(() => { cleanup(); restoreFetch(); });
 
 function mount(handler?: Handler) {

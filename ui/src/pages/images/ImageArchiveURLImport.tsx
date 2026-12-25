@@ -1,3 +1,4 @@
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
@@ -82,7 +83,8 @@ type Props = {
 export default function ImageArchiveURLImport({ versions, onMatched, onPrefill, onInvalidate, setBusy, showTitle = true }: Props) {
   const { t } = useTranslation("images");
   const [url, setUrl] = useState("");
-  const access = useOutboundHostAccess([url]);
+  const { actions } = useConsoleActions();
+  const access = useOutboundHostAccess([url], actions.has("server.configure"));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [preview, setPreview] = useState<ImageArchivePreview | null>(null);

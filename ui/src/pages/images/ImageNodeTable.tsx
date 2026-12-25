@@ -1,4 +1,4 @@
-import { useIsAdmin } from "../../components/useIsAdmin";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import { Button } from "../../components/ui/button";
 import { PeerTransferDetails } from "../../components/peerTransfer/PeerTransferDetails";
 import { productMessageText } from "../../apiError";
@@ -7,13 +7,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "../../componen
 import { Tooltip } from "../../components/ui/tooltip";
 import { ConfirmPopover } from "../../ui-kit/ConfirmPopover";
 import InstanceLaunchValue from "../InstanceLaunchValue";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ImageCatalogEntry, ImageNode } from "../../api";
 import { useTranslation } from "react-i18next";
 import { agoText } from "../../format";
 import { formatTime } from "../../i18n/datetime";
 import {
   archiveURLDialogValue,
+  autoSourceValue,
   bytes,
   imageSourceOptions,
   isArchiveURL,
@@ -101,7 +102,12 @@ export default function ImageNodeTable({
   removeFromNode,
   repullVersion,
 }: Props) {
-  const isAdmin = useIsAdmin();
+  const { actions, manifest } = useConsoleActions();
+  const canObserveTransfers = manifestGrants(manifest, "fleet.read");
+  const canManage = actions.has("images.manage");
+  const canDistribute = actions.has("images.distribute");
+  // URL preview and local file loads also require catalog management.
+  const canLoadArchive = canDistribute && canManage;
   const { t } = useTranslation("images");
   const { t: common } = useTranslation("common");
   // The archive dialog is the one place an address is entered, resolved and
@@ -116,6 +122,13 @@ export default function ImageNodeTable({
   // URL fetch: the choices belong to one transfer, not to the table row.
   const [peerDialog, setPeerDialog] = useState<{ version: ImageCatalogEntry; row: ImageNode } | null>(null);
   const [pathDialog, setPathDialog] = useState<{ version: ImageCatalogEntry; row: ImageNode } | null>(null);
+  useEffect(() => {
+    if (!canLoadArchive) {
+      setDialog(null);
+      setPathDialog(null);
+    }
+    if (!canDistribute) setPeerDialog(null);
+  }, [canDistribute, canLoadArchive]);
   const declaredArchiveURL = (version: ImageCatalogEntry) =>
     (version.registry_sources ?? []).find((entry) => isArchiveURL(entry)) || "";
   // Each row names its node; the page lists no nodes of its own.
@@ -129,9 +142,12 @@ export default function ImageNodeTable({
       ...(availablePeer(selectedVersion, row)
         ? [{ value: "peer", label: t("nodeTable.peerOption") }]
         : []),
-      ...archives,
-      { value: "local", label: t("nodeTable.localOption"), disabled: !isAdmin },
+      ...(canLoadArchive ? [...archives, { value: "local", label: t("nodeTable.localOption") }] : []),
     ];
+  };
+  const sourceMode = (row: ImageNode) => {
+    const mode = modeFor(selectedVersion, row);
+    return canLoadArchive || mode === "peer" ? mode : autoSourceValue;
   };
   const sourceLabels = new Map([
     ["local", t("nodeTable.sourceLocal")], ["runtime", t("nodeTable.sourceRuntime")],
@@ -166,6 +182,7 @@ export default function ImageNodeTable({
   // already holds: one step down from the row, so the row keeps to what the
   // table is read for and the actions that move bytes (detailDrawer.css).
   const renderExtra = (row: ImageNode) => {
+    const canRepull = canDistribute && row.state === "present" && selectedVersion.rolling_tag;
     const displayMessage = row.transfer_error_code
       ? productMessageText(common, { code: row.transfer_error_code, params: { reason: row.message ?? "" }, message: row.message ?? "" }) : row.message;
     const at = row.updated_at ? Date.parse(row.updated_at) : NaN;
@@ -194,14 +211,14 @@ export default function ImageNodeTable({
             <dt>{t("nodeTable.column.message")}</dt>
             <dd><span className={row.state === "failed" || row.transfer_error_code ? "text-fg-warning" : undefined}>{displayMessage || "—"}</span></dd>
           </div>
-          {row.transfer_id && !row.source_node_uuid && (
+          {row.transfer_id && (!row.source_node_uuid || !canObserveTransfers) && (
             <div className="image-node-message">
               <dt>{common("peerTransfer.transferId")}</dt>
               <dd><code>{row.transfer_id}</code></dd>
             </div>
           )}
         </dl>
-        {row.transfer_id && row.source_node_uuid && (
+        {canObserveTransfers && row.transfer_id && row.source_node_uuid && (
           <PeerTransferDetails
             key={row.transfer_id}
             transferId={row.transfer_id}
@@ -209,8 +226,8 @@ export default function ImageNodeTable({
             showEmptyFields
           />
         )}
-        <div className="detail-extra-actions flex flex-wrap items-center gap-2">
-          <Tooltip content={t("nodeTable.inspectHelp")}>
+        {(canManage || canRepull) && <div className="detail-extra-actions flex flex-wrap items-center gap-2">
+          {canManage && <Tooltip content={t("nodeTable.inspectHelp")}>
             <span tabIndex={row.state === "present" ? undefined : 0}>
               <Button
                 type="button" size="sm" variant="tertiary"
@@ -221,13 +238,13 @@ export default function ImageNodeTable({
                 {t("nodeTable.refreshInspect")}
               </Button>
             </span>
-          </Tooltip>
-          {row.state === "present" && isAdmin ? (
+          </Tooltip>}
+          {row.state === "present" && canLoadArchive ? (
             <Button type="button" size="sm" variant="tertiary" onClick={(event) => { event.stopPropagation(); setPathDialog({ version: selectedVersion, row }); }}>
               {t("nodeTable.localDialog.replace")}
             </Button>
           ) : null}
-          {row.state === "present" && selectedVersion.rolling_tag ? (
+          {canRepull ? (
             <Tooltip content={t("nodeTable.repullHelp")}>
               <Button
                 size="sm" variant="tertiary"
@@ -240,7 +257,7 @@ export default function ImageNodeTable({
               </Button>
             </Tooltip>
           ) : null}
-          {row.state === "present" ? (
+          {row.state === "present" && canManage ? (
             <ConfirmPopover
               destructive
               title={t("nodeTable.removeConfirm", { ref: selectedVersion.image_ref, node: nodeLabel(row) })}
@@ -252,7 +269,7 @@ export default function ImageNodeTable({
               <p>{t("nodeTable.removeImpact")}</p>
             </ConfirmPopover>
           ) : null}
-        </div>
+        </div>}
       </div>
     );
   };
@@ -316,14 +333,14 @@ export default function ImageNodeTable({
       width: 190,
       className: "image-node-source",
       render: (_: unknown, row: ImageNode) =>
-        row.state === "present" || row.state === "pulling" || row.state === "syncing" ? recordedSource(row) : (
+        !canDistribute || row.state === "present" || row.state === "pulling" || row.state === "syncing" ? recordedSource(row) : (
           // A click in the picker must not also expand the row.
           <span onClick={(event) => event.stopPropagation()}>
-            <Select size="sm" value={modeFor(selectedVersion, row)} onValueChange={(value) => setMode(selectedVersion, row.node_uuid, value)}>
+            <Select size="sm" value={sourceMode(row)} onValueChange={(value) => setMode(selectedVersion, row.node_uuid, value)}>
               <SelectTrigger aria-label={t("nodeTable.column.source")} />
               <SelectContent>
                 {sourceOptions(row).map((option) => (
-                  <SelectItem key={option.value} value={option.value} disabled={"disabled" in option && option.disabled}
+                  <SelectItem key={option.value} value={option.value}
                     title={"title" in option ? option.title : undefined}>{option.label}</SelectItem>
                 ))}
               </SelectContent>
@@ -352,13 +369,12 @@ export default function ImageNodeTable({
             </Button>
           );
         }
+        const mode = sourceMode(row);
         return (
           <Button
             size="sm" variant="tertiary"
-            disabled={!isAdmin && modeFor(selectedVersion, row) === "local"}
             onClick={(event) => {
               event.stopPropagation();
-              const mode = String(modeFor(selectedVersion, row));
               const chosen = imageSourceOptions(selectedVersion.registry_sources, t)
                 .find((option) => option.value === mode);
               // A URL is fetched through the dialog: it asks for the
@@ -366,7 +382,7 @@ export default function ImageNodeTable({
               // different image. A failed URL transfer reopens it on the
               // address this image already declares.
               const retriedURL =
-                row.state === "failed" && /^url(-relay)?$/.test(row.source || "")
+                canLoadArchive && row.state === "failed" && /^url(-relay)?$/.test(row.source || "")
                   ? declaredArchiveURL(selectedVersion)
                   : "";
               if (mode === "local") {
@@ -391,12 +407,12 @@ export default function ImageNodeTable({
             {/* The label names what the click does, not what happened last
                 time: a URL fetch opens the dialog again, so it stays the URL
                 action even after a failure. */}
-            {isArchiveURL(String(modeFor(selectedVersion, row))) ||
-            modeFor(selectedVersion, row) === archiveURLDialogValue
+            {isArchiveURL(mode) ||
+            mode === archiveURLDialogValue
               ? t("nodeTable.pullFromURL")
-              : modeFor(selectedVersion, row) === "peer"
+              : mode === "peer"
                 ? t("nodeTable.peerAction")
-                : modeFor(selectedVersion, row) === "local"
+                : mode === "local"
                   ? t("nodeTable.localAction")
                   : t("nodeTable.pull")}
           </Button>
@@ -410,7 +426,7 @@ export default function ImageNodeTable({
         <ResourceTable
           tableId={tableId}
           rowKey="node_uuid"
-          columns={nodeColumns}
+          columns={canDistribute ? nodeColumns : nodeColumns.filter(column => column.key !== "action")}
           data={selectedVersion.nodes}
           loading={loading}
           columnSettings={false}
@@ -419,7 +435,7 @@ export default function ImageNodeTable({
           pagination={(selectedVersion.nodes?.length ?? 0) <= storedPageSize(tableId, 20) ? false : undefined}
         />
       </div>
-      {pathDialog && (
+      {canLoadArchive && pathDialog && (
         <ImageArchivePathDialog
           replace={pathDialog.row.state === "present"}
           imageRef={pathDialog.version.image_ref}
@@ -431,7 +447,7 @@ export default function ImageNodeTable({
           }}
         />
       )}
-      <ImageArchiveURLDialog
+      {canLoadArchive && <ImageArchiveURLDialog
         open={Boolean(dialog)}
         version={dialog?.version ?? null}
         nodeLabel={dialog ? nodeLabel(dialog.row) : ""}
@@ -442,8 +458,8 @@ export default function ImageNodeTable({
           await pullFromURL(dialog.version, dialog.row.node_uuid, url, relay);
           setDialog(null);
         }}
-      />
-      <ImagePeerSyncDialog
+      />}
+      {canDistribute && <ImagePeerSyncDialog
         open={Boolean(peerDialog)}
         version={peerDialog?.version ?? null}
         nodeLabel={peerDialog ? nodeLabel(peerDialog.row) : ""}
@@ -462,7 +478,7 @@ export default function ImageNodeTable({
           await syncFromPeer(peerDialog.version, peerDialog.row.node_uuid, sourceNode, rateLimitKiB);
           setPeerDialog(null);
         }}
-      />
+      />}
     </>
   );
 }

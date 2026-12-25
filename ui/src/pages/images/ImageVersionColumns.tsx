@@ -13,7 +13,7 @@ import type { TFunction } from "i18next";
 type Props = {
   seriesEnabled: boolean;
   onSelect: (row: ImageCatalogEntry) => void;
-  onToggle: (row: ImageCatalogEntry, enabled: boolean) => void;
+  onToggle?: (row: ImageCatalogEntry, enabled: boolean) => void;
 };
 
 // Catalog metadata is read-only here: a system image changes only through a
@@ -81,6 +81,8 @@ export function buildVersionColumns({
                 : t("versionTable.olderVersion")}
             </Badge>
           </Tooltip>
+        ) : !onToggle ? (
+          t((row.effective_enabled ?? row.enabled) ? "common.enabled" : "common.disabled")
         ) : (
           <div className="flex flex-wrap items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
             <Switch

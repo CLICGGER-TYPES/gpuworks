@@ -12,6 +12,7 @@ import ImageSummaryCards from "./ImageSummaryCards";
 export type ImageSourceTab = "official" | "community" | "custom";
 
 type Props = {
+  canManage: boolean;
   sourceTab: ImageSourceTab;
   onSourceTabChange: (tab: ImageSourceTab) => void;
   series: ImageSeries[];
@@ -37,6 +38,7 @@ type Props = {
 };
 
 export default function ImagesPageOverview({
+  canManage,
   sourceTab,
   onSourceTabChange,
   series,
@@ -97,7 +99,7 @@ export default function ImagesPageOverview({
           distributed={distributed}
         />
       </div>
-      {sourceTab === "official" && (
+      {canManage && sourceTab === "official" && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
@@ -135,7 +137,7 @@ export default function ImagesPageOverview({
           </span>
         </div>
       )}
-      {sourceTab !== "official" && (
+      {canManage && sourceTab !== "official" && (
         <div className="mb-3 flex items-center">
           <Button variant="primary" leadingIcon={ConsoleIcon.add} onClick={onOpenImport}>
             {t(sourceTab === "community" ? "page.addCommunity" : "page.addCustom")}
@@ -184,8 +186,8 @@ export default function ImagesPageOverview({
         updatedAt={updatedAt}
         onRefresh={onRefresh}
         onOpen={onOpenSeries}
-        onToggle={onToggleSeries}
-        onDelete={onDeleteSeries}
+        onToggle={canManage ? onToggleSeries : undefined}
+        onDelete={canManage ? onDeleteSeries : undefined}
       />
     </>
   );

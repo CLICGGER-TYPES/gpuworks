@@ -1,4 +1,5 @@
-import { afterEach } from "node:test";
+import { afterEach, beforeEach } from "node:test";
+import { loadImageActions } from "./imageActions.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { dom } from "./dom.ts";
@@ -11,6 +12,7 @@ const { toast, Toaster } = await import("../../src/components/ui/toast.tsx");
 const { default: ImagesPage } = await import("../../src/pages/ImagesPage.tsx");
 
 let restoreFetch = () => {};
+beforeEach(loadImageActions);
 afterEach(() => {
   cleanup();
   toast.dismiss();

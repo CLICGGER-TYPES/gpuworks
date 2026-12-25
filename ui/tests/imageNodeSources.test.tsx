@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, beforeEach } from "node:test";
+import { loadImageActions } from "./helpers/imageActions.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n } from "./helpers/dom.ts";
@@ -8,6 +9,7 @@ import type { ImageCatalogEntry } from "../src/api.ts";
 const { cleanup, render, screen, within } = await import("@testing-library/react");
 const ImageNodeTable = (await import("../src/pages/images/ImageNodeTable.tsx")).default;
 
+beforeEach(loadImageActions);
 afterEach(cleanup);
 
 const slug = (source: string) => source.replace(/[^a-z0-9-]/gi, "_") || "none";

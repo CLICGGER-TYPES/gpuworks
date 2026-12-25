@@ -19,6 +19,8 @@ import {
   type Handler,
 } from "./helpers/imagesHarness.ts";
 import { I18nextProvider } from "react-i18next";
+import { openSelect } from "./helpers/zeronSelect.ts";
+const { refreshConsoleManifest, resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
 
 const { MemoryRouter, useLocation } = await import("react-router-dom");
 // WhereAmI shows the address the router is at, for the tests of links.
@@ -37,17 +39,19 @@ afterEach(() => {
   cleanup();
   toast.dismiss();
   restoreFetch();
+  resetConsoleManifestForTest();
 });
 
 function renderPage(...handlers: Handler[]) { return renderPageAt("/images", ...handlers); }
 
 function renderPageAt(entry: string, ...handlers: Handler[]) {
+  resetConsoleManifestForTest();
   const stub = installFetch(async (call) => {
     for (const handler of handlers) {
       const res = await handler(call);
       if (res) return res;
     }
-    return catalogRoutes(call);
+    return defaultManifest(call) ?? catalogRoutes(call);
   });
   restoreFetch = stub.restore;
   render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={[entry]}><ImagesPage /><WhereAmI /><Toaster aria-label="Notices" /></MemoryRouter></I18nextProvider>);
@@ -59,6 +63,11 @@ const SYNC_RESULT = {
   series: [systemSeries],
 };
 const RESULT_TOAST = "新增 3 · 更新 22 · 删除 71 · 转为旧版本 1";
+const manifestWithActions = (...actions: string[]): Handler => (call) =>
+  call.method === "GET" && call.path === "/api/v1/console/manifest"
+    ? json(200, { edition: "community", features: [], nav: [], banners: [], actions })
+    : undefined;
+const defaultManifest = manifestWithActions("images.read", "images.manage", "images.distribute", "pull.read", "nodes.read", "server.configure");
 
 async function expectNewToast(text: string, action: () => Promise<void>) {
   const before = screen.queryAllByText(text).length;
@@ -91,6 +100,7 @@ async function expandNodeRows(user: ReturnType<typeof userEvent.setup>, drawer: 
 
 test("the page names three image sources and offers no offline package or manifest URL", async () => {
   renderPage();
+  await screen.findByRole("button", { name: systemSeries.name });
   for (const label of ["系统镜像", "社区镜像", "自定义镜像"]) assert.ok(screen.getByRole("tab", { name: label }), label);
   await screen.findByRole("button", { name: systemSeries.name });
 
@@ -106,6 +116,119 @@ test("the page names three image sources and offers no offline package or manife
   const row = screen.getByRole("button", { name: systemSeries.name }).closest("tr")!;
   assert.ok(within(row).getByRole("button", { name: zhImages.seriesTable.details }));
   assert.equal(within(row).queryByRole("button", { name: "删除" }), null, "an official series is not deleted from the list");
+});
+test("an unanswered action manifest exposes no image reads or write controls", async () => {
+  let answer: ((response: Response) => void) | undefined;
+  const heldManifest: Handler = (call) => call.method === "GET" && call.path === "/api/v1/console/manifest"
+    ? new Promise<Response>((resolve) => { answer = resolve; })
+    : undefined;
+  const { calls } = renderPage(heldManifest);
+  await waitFor(() => assert.ok(calls.some((call) => call.path === "/api/v1/console/manifest")));
+  assert.equal(calls.some((call) => call.path === "/api/v1/images" || call.path === "/api/v1/images/versions"), false,
+    "image catalogs wait until images.read is known");
+  assert.equal(screen.queryByRole("button", { name: z.page.catalog.update }), null);
+  answer?.(json(200, { edition: "community", features: [], nav: [], banners: [], actions: ["images.read"] }));
+  await screen.findByRole("button", { name: systemSeries.name });
+});
+test("images.read keeps catalog browsing and details while hiding image mutations", async () => {
+  const { calls, user } = renderPage(manifestWithActions("images.read"));
+  await screen.findByRole("button", { name: systemSeries.name });
+  assert.equal(screen.queryByRole("button", { name: z.page.catalog.update }), null);
+  assert.equal(screen.queryByRole("button", { name: /上传 manifest/ }), null);
+  const row = screen.getByRole("button", { name: systemSeries.name }).closest("tr")!;
+  assert.ok(within(row).getByRole("button", { name: z.seriesTable.details }));
+  assert.equal(within(row).queryByRole("switch"), null);
+  const drawer = await openSeries(user, systemSeries.name);
+  await waitFor(() => assert.ok(calls.some((call) => call.method === "GET" && call.path === "/api/v1/images/1")));
+  assert.equal(within(drawer).queryByRole("switch"), null);
+  await user.keyboard("{Escape}");
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  await user.click(screen.getByRole("tab", { name: z.page.tab.community }));
+  const communityRow = await screen.findByRole("button", { name: communitySeries.name });
+  assert.equal(screen.queryByRole("button", { name: z.page.addCommunity }), null);
+  assert.equal(within(communityRow.closest("tr")!).queryByRole("button", { name: /删除/ }), null,
+    "read-only viewers can inspect community series without deleting them");
+});
+test("images.manage exposes catalog and import controls without distributing to nodes", async () => {
+  const { calls, user } = renderPage(manifestWithActions("images.read", "images.manage"));
+  await screen.findByRole("button", { name: systemSeries.name });
+  assert.ok(screen.getByRole("button", { name: z.page.catalog.update }));
+  await user.click(screen.getByRole("tab", { name: z.page.tab.custom }));
+  await user.click(screen.getByRole("button", { name: z.page.addCustom }));
+  const drawer = await screen.findByRole("dialog", { name: z.import.title.custom });
+  assert.ok(calls.some((call) => call.method === "GET" && call.path === "/api/v1/images/engines"), "opening an authorized import form loads the engine dictionary");
+  assert.equal(calls.some(call => call.path.startsWith("/api/v1/nodes")), false);
+  const method = within(drawer).getByRole("combobox", { name: z.import.method });
+  assert.deepEqual(await openSelect(method), [z.import.url.title], "local and runtime import methods require their separate node permissions");
+  await user.keyboard("{Escape}");
+});
+test("images.distribute with images.read exposes node pulls while keeping import controls hidden", async () => {
+  const { user } = renderPage(manifestWithActions("images.read", "images.distribute"));
+  await screen.findByRole("button", { name: systemSeries.name });
+  assert.equal(screen.queryByRole("button", { name: z.page.catalog.update }), null);
+  await user.click(screen.getByRole("tab", { name: z.page.tab.community }));
+  assert.equal(screen.queryByRole("button", { name: z.page.addCommunity }), null);
+  const drawer = await openSeries(user, communitySeries.name);
+  await user.click(within(drawer).getByRole("link", { name: nightlyVersion.image_ref }));
+  await expandNodeRows(user, drawer);
+  assert.ok(await within(drawer).findByRole("button", { name: z.nodeTable.pull }));
+  assert.equal(within(drawer).queryByRole("link", { name: z.nodeTable.autoNoteLink }), null);
+  for (const name of [z.detail.deleteVersion, z.nodeTable.refreshInspect, z.nodeTable.remove, z.nodeTable.localDialog.replace]) {
+    assert.equal(within(drawer).queryByRole("button", { name }), null, name);
+  }
+  const sources = within(drawer).getByRole("combobox", { name: z.nodeTable.column.source });
+  assert.deepEqual(await openSelect(sources), [z.nodeTable.sourceAuto, z.nodeTable.peerOption]);
+});
+test("pull.read controls the link to pull settings independently of image management", async () => {
+  const { user } = renderPage(manifestWithActions("images.read", "pull.read"));
+  await screen.findByRole("button", { name: systemSeries.name });
+  await user.click(screen.getByRole("tab", { name: z.page.tab.community }));
+  await screen.findByRole("button", { name: communitySeries.name });
+  const drawer = await openSeries(user, communitySeries.name);
+  await user.click(within(drawer).getByRole("link", { name: nightlyVersion.image_ref }));
+  assert.ok(await within(drawer).findByRole("link", { name: z.nodeTable.autoNoteLink }));
+  await expandNodeRows(user, drawer);
+  assert.equal(within(drawer).queryByRole("columnheader", { name: z.nodeTable.column.actions }), null);
+  assert.equal(within(drawer).queryByRole("combobox", { name: z.nodeTable.column.source }), null);
+  assert.equal(within(drawer).queryByRole("button", { name: z.nodeTable.pull }), null);
+});
+for (const status of [200, 503]) {
+  test(`a manifest without actions (HTTP ${status}) preserves read-only catalog access`, async () => {
+    renderPage(call => call.path === "/api/v1/console/manifest"
+      ? json(status, status === 200 ? { edition: "community", features: [] } : { code: "SERVICE_UNAVAILABLE", error: "busy" })
+      : undefined);
+    await screen.findByRole("button", { name: systemSeries.name });
+    assert.equal(screen.queryByRole("button", { name: z.page.catalog.update }), null);
+    assert.equal(screen.queryByRole("switch"), null);
+  });
+}
+for (const action of ["images.manage", "images.distribute", "pull.manage", "pull_credentials.manage"]) {
+  test(`${action} alone does not mount the Images page or read its catalog`, async () => {
+    const { calls } = renderPage(manifestWithActions(action));
+    await waitFor(() => assert.ok(calls.some(call => call.path === "/api/v1/console/manifest")));
+    await refreshConsoleManifest();
+    assert.equal(calls.some(call => call.path.startsWith("/api/v1/images")), false);
+    assert.equal(screen.queryByRole("button", { name: systemSeries.name }), null);
+  });
+}
+test("revoking images.manage closes an import drawer that was already open", async () => {
+  let actions = ["images.read", "images.manage"];
+  const mutableManifest: Handler = call => manifestWithActions(...actions)(call);
+  const { calls, user } = renderPage(mutableManifest);
+  await screen.findByRole("button", { name: systemSeries.name });
+  await user.click(screen.getByRole("tab", { name: z.page.tab.custom }));
+  await user.click(screen.getByRole("button", { name: z.page.addCustom }));
+  await screen.findByRole("heading", { name: z.import.title.custom });
+  assert.ok(calls.some((call) => call.path === "/api/v1/images/engines"));
+  actions = ["images.read"];
+  await refreshConsoleManifest();
+  await waitFor(() => assert.equal(screen.queryByRole("heading", { name: z.import.title.custom }), null));
+  actions = ["images.read", "images.manage"];
+  await refreshConsoleManifest();
+  await screen.findByRole("button", { name: z.page.addCustom });
+  assert.equal(screen.queryByRole("dialog", { name: z.import.title.custom }), null);
+  assert.equal(calls.some((call) => call.method === "POST" && call.path === "/api/v1/images/import"), false,
+    "a form opened under a stale grant cannot submit after its permission is revoked");
 });
 
 test("the series list shows loading, then its rows; a failed load says so; an empty tab is empty", async () => {
@@ -234,6 +357,7 @@ test("system images are read-only and an older one shows its references", async 
 test("a community series is deleted from its detail drawer after confirming", async () => {
   const { calls, user } = renderPage((call) =>
     call.method === "DELETE" && call.path === "/api/v1/image-series/3" ? new Response(null, { status: 204 }) : undefined);
+  await screen.findByRole("button", { name: systemSeries.name });
   await user.click(screen.getByRole("tab", { name: "社区镜像" }));
   const drawer = await openSeries(user, communitySeries.name);
   await user.click(within(drawer).getByRole("button", { name: /删除系列/ }));
@@ -247,6 +371,7 @@ test("a rolling tag shows each node's image ID and age, flags differing IDs, and
     call.method === "POST" && /\/api\/v1\/images\/31\/nodes\/n\d\/sync$/.test(call.path)
       ? json(202, { state: "pulling", transfer_id: "t-2" })
       : undefined);
+  await screen.findByRole("button", { name: systemSeries.name });
   await user.click(screen.getByRole("tab", { name: "社区镜像" }));
   const drawer = await openSeries(user, communitySeries.name);
   await within(drawer).findByText("vllm/vllm-openai:nightly：2 个节点的 digest 不一致");
@@ -356,6 +481,7 @@ test("an address naming only a series opens its drawer; one naming a series that
 
 test("opening a series reads its node rows from GET /images/{series_id}", async () => {
   const { calls, user } = renderPage();
+  await screen.findByRole("button", { name: systemSeries.name });
   await user.click(screen.getByRole("tab", { name: "社区镜像" }));
   const drawer = await openSeries(user, communitySeries.name);
   await waitFor(() => assert.ok(calls.some((call) => call.method === "GET" && call.path === "/api/v1/images/3")));
@@ -387,6 +513,7 @@ test("while a node of the open series is transferring, the detail is polled fast
   Object.defineProperty(document, "hidden", { value: false, configurable: true });
   try {
     const { calls, user } = renderPage(moving);
+    await screen.findByRole("button", { name: systemSeries.name });
     await user.click(screen.getByRole("tab", { name: "社区镜像" }));
     const drawer = await openSeries(user, communitySeries.name);
     await user.click(within(drawer).getByRole("link", { name: nightlyVersion.image_ref }));

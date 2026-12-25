@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 import { useForm } from "react-hook-form";
 import { toast } from "../components/ui/toast";
 import { useTranslation } from "react-i18next";
@@ -37,6 +38,12 @@ function hasExplicitTag(ref: string) {
   return name.includes(":") && !ref.toLowerCase().includes("@sha256:");
 }
 export default function ImagesPage() {
+  const { manifest, actions } = useConsoleActions();
+  if (!manifestGrants(manifest, "images.read")) return null;
+  return <ImageCatalog canManage={actions.has("images.manage")} />;
+}
+
+function ImageCatalog({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation("images");
   const { t: tCommon } = useTranslation("common");
   const importForm = useForm<ImageImportFields>({ defaultValues: imageImportDefaults, shouldFocusError: false });
@@ -87,6 +94,12 @@ export default function ImagesPage() {
   // The uploaded catalog the channel's would replace, while the server waits to be asked for that.
   const [replacingUpload, setReplacingUpload] = useState<{ current?: string; latest?: string } | null>(null);
   const [uploadingManifest, setUploadingManifest] = useState(false);
+  useEffect(() => {
+    if (!canManage) {
+      setImportOpen(false);
+      setReplacingUpload(null);
+    }
+  }, [canManage]);
   // A count that has not been read, or whose last read failed, shows as
   // unknown rather than as zero or a stale number beside the error.
   const seriesReady = data !== undefined && data !== null && !error;
@@ -459,13 +472,14 @@ export default function ImagesPage() {
   const versionColumns = buildVersionColumns({
     seriesEnabled: detail?.enabled ?? true,
     onSelect: selectVersion,
-    onToggle: (row, enabled) => void toggleVersion(row, enabled),
+    onToggle: canManage ? (row, enabled) => void toggleVersion(row, enabled) : undefined,
   }, t);
   return (
     <div className="resource-page image-typography">
-      <ReplaceUploadedCatalogDialog versions={replacingUpload} onCancel={() => setReplacingUpload(null)}
-        onConfirm={() => { setReplacingUpload(null); void applyCatalog(() => api.syncImages(true), setSyncingCatalog); }} />
+      {canManage && <ReplaceUploadedCatalogDialog versions={replacingUpload} onCancel={() => setReplacingUpload(null)}
+        onConfirm={() => { setReplacingUpload(null); void applyCatalog(() => api.syncImages(true), setSyncingCatalog); }} />}
       <ImagesPageOverview
+        canManage={canManage}
         sourceTab={sourceTab}
         onSourceTabChange={(tab) => {
           setSourceTab(tab);
@@ -544,7 +558,7 @@ export default function ImagesPage() {
         deleteSeries={(row) => void deleteSeries(row)}
         deleteVersion={(row) => void deleteVersion(row)}
       />
-      <ImageImportDrawer
+      {canManage && <ImageImportDrawer
         open={importOpen && sourceTab !== "official"}
         onClose={() => setImportOpen(false)}
         form={importForm}
@@ -556,7 +570,7 @@ export default function ImagesPage() {
         onArchiveURLMatched={(version, preview) =>
           void recordArchiveURL(version, preview)
         }
-      />
+      />}
     </div>
   );
 }

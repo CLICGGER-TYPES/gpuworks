@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, beforeEach } from "node:test";
+import { loadImageActions } from "./helpers/imageActions.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n } from "./helpers/dom.ts";
@@ -9,6 +10,7 @@ const { i18n } = await createI18n(["images"]);
 const { cleanup, render, screen } = await import("@testing-library/react");
 const { useForm } = await import("react-hook-form");
 const { default: ImageImportDrawer, imageImportDefaults } = await import("../src/pages/images/ImageImportDrawer.tsx");
+beforeEach(loadImageActions);
 afterEach(cleanup);
 
 function Harness() {

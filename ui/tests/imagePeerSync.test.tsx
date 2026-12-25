@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, beforeEach } from "node:test";
+import { loadImageActions } from "./helpers/imageActions.ts";
 import { createI18n, dom } from "./helpers/dom.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
@@ -13,6 +14,11 @@ const userEvent = userEventModule.default ?? userEventModule;
 const ImageNodeTable = (await import("../src/pages/images/ImageNodeTable.tsx")).default;
 const { peerSources } = await import("../src/pages/images/ImagePageHelpers.tsx");
 
+let actions: string[];
+beforeEach(t => {
+  actions = ["images.read", "images.distribute"];
+  return loadImageActions(t, actions);
+});
 afterEach(() => cleanup());
 
 function wrap(node: React.ReactElement) {
@@ -67,6 +73,23 @@ function renderTable(target: Record<string, unknown>, probe: () => Promise<unkno
 }
 
 const dialogText = imagesLocale.nodeTable.peerDialog;
+
+test("changing from distribution to management closes peer sync and leaves node inspection available", async () => {
+  const { refreshConsoleManifest } = await import("../src/extensions/featureAccess.ts");
+  const { syncs, probes } = renderTable({ state: "absent" }, async () => ({ state: "ready" }));
+  const user = userEvent.setup({ document: dom.window.document });
+  await user.click(screen.getByRole("button", { name: imagesLocale.nodeTable.peerAction }));
+  await screen.findByText(dialogText.description);
+  actions.splice(1, 1, "images.manage");
+  await refreshConsoleManifest();
+  await waitFor(() => assert.equal(screen.queryByText(dialogText.description), null));
+  assert.equal(screen.queryByRole("button", { name: imagesLocale.nodeTable.peerAction }), null);
+  assert.equal(screen.queryByRole("columnheader", { name: imagesLocale.nodeTable.column.actions }), null);
+  await user.click(screen.getAllByRole("button", { name: locale.common.resourceTable.expandRow })[0]);
+  assert.ok(screen.getByRole("button", { name: imagesLocale.nodeTable.refreshInspect }));
+  assert.equal(screen.queryByRole("button", { name: imagesLocale.nodeTable.localDialog.replace }), null);
+  assert.deepEqual({ syncs, probes }, { syncs: [], probes: [] });
+});
 
 function startButton() {
   return screen.getByRole("button", { name: dialogText.start }) as HTMLButtonElement;

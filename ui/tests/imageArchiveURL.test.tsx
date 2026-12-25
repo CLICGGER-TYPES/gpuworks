@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { after, afterEach, test } from "node:test";
+import { after, afterEach, test, beforeEach } from "node:test";
+import { loadImageActions } from "./helpers/imageActions.ts";
 import { dom } from "./helpers/dom.ts";
 import React from "react";
 import { createInstance } from "i18next";
@@ -30,6 +31,7 @@ const ImageArchiveURLImport = (await import("../src/pages/images/ImageArchiveURL
 const ImageNodeTable = (await import("../src/pages/images/ImageNodeTable.tsx")).default;
 const { archiveURLDialogValue, autoSourceValue, imageSourceOptions, isArchiveURL, archiveURLHost, transferRunning } = await import("../src/pages/images/ImagePageHelpers.tsx");
 
+beforeEach(loadImageActions);
 afterEach(() => cleanup());
 after(() => { closeChannels(); dom.window.close(); });
 

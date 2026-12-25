@@ -1,3 +1,4 @@
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type ImageArchivePreview, type ImageCatalogEntry } from "../../api";
@@ -50,7 +51,8 @@ export default function ImageArchiveURLDialog({
   const { t } = useTranslation("images");
   const { t: tCommon } = useTranslation("common");
   const [url, setUrl] = useState(initialURL);
-  const access = useOutboundHostAccess([url], open);
+  const { actions } = useConsoleActions();
+  const access = useOutboundHostAccess([url], open && actions.has("server.configure"));
   const [relay, setRelay] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [starting, setStarting] = useState(false);

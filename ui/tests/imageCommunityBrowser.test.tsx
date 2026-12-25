@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, beforeEach } from "node:test";
+import { loadImageActions } from "./helpers/imageActions.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { dom } from "./helpers/dom.ts";
@@ -11,6 +12,7 @@ const { default: userEvent } = await import("@testing-library/user-event");
 const { default: ImageCommunityBrowser } = await import("../src/pages/images/ImageCommunityBrowser.tsx");
 
 let restoreFetch = () => {};
+beforeEach(t => loadImageActions(t, ["images.read", "server.configure"]));
 afterEach(() => {
   cleanup();
   restoreFetch();

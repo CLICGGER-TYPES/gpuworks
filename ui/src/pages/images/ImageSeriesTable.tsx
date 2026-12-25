@@ -20,8 +20,8 @@ type Props = {
   updatedAt?: Date | null;
   onRefresh?: () => void;
   onOpen: (row: ImageSeries) => void;
-  onToggle: (row: ImageSeries, enabled: boolean) => void;
-  onDelete: (row: ImageSeries) => void;
+  onToggle?: (row: ImageSeries, enabled: boolean) => void;
+  onDelete?: (row: ImageSeries) => void;
 };
 
 const distinct = (values: Array<string | undefined>) => [...new Set(values.filter((value): value is string => !!value))].sort();
@@ -109,7 +109,7 @@ export default function ImageSeriesTable({ rows, loading, updatedAt, onRefresh, 
       width: 110,
       filters: [{ value: "enabled", text: t("common.enabled") }, { value: "disabled", text: t("common.disabled") }],
       onFilter: (value, row) => (value === "enabled") === row.enabled,
-      render: (_value, row) => (
+      render: (_value, row) => onToggle ? (
         <div className="isolate inline-flex items-center" onClick={(event) => event.stopPropagation()}>
           <Switch
             label={t("seriesTable.enabledLabel", { name: row.name })}
@@ -119,7 +119,7 @@ export default function ImageSeriesTable({ rows, loading, updatedAt, onRefresh, 
             onCheckedChange={(checked) => onToggle(row, checked)}
           />
         </div>
-      ),
+      ) : t(row.enabled ? "common.enabled" : "common.disabled"),
     },
     {
       key: "actions",
@@ -139,7 +139,7 @@ export default function ImageSeriesTable({ rows, loading, updatedAt, onRefresh, 
             </Button>
           </Tooltip>
           {/* Official series come from the catalog and are not deleted here. */}
-          {row.source !== "official" && (
+          {onDelete && row.source !== "official" && (
             <ConfirmPopover
               destructive
               title={t("seriesTable.deleteTitle", { name: row.name })}

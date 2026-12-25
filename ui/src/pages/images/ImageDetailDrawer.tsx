@@ -15,6 +15,7 @@ import type {
 } from "../../api";
 import DetailDrawer from "../../components/detail/DetailDrawer";
 import DetailSection from "../../components/detail/DetailSection";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import ImageNodeTable from "./ImageNodeTable";
 import { VersionExtra } from "./ImageVersionColumns";
 import ImageBuiltInConfig from "./ImageBuiltInConfig";
@@ -118,7 +119,8 @@ export default function ImageDetailDrawer({
     if (selectedVersion) setTab("nodes");
   }, [selectedVersion?.id]);
   // System rows are maintained by the catalog manifest: no delete here.
-  const editable = Boolean(detail && detail.source !== "official");
+  const { actions, manifest } = useConsoleActions();
+  const editable = actions.has("images.manage") && Boolean(detail && detail.source !== "official");
   const mismatched = detailVersions
     .map((version) => ({ version, nodes: digestMismatchNodes(version) }))
     .filter((item) => item.nodes > 0);
@@ -253,7 +255,7 @@ export default function ImageDetailDrawer({
                             repullVersion={repullVersion}
                           />
                           <p className="mt-2 text-label text-fg-muted">
-                            {t("nodeTable.autoNote")} <Link className="text-fg-brand underline" to="/settings#pull">{t("nodeTable.autoNoteLink")}</Link>
+                            {t("nodeTable.autoNote")} {manifestGrants(manifest, "pull.read") && <Link className="text-fg-brand underline" to="/settings#pull">{t("nodeTable.autoNoteLink")}</Link>}
                           </p>
                         </>
                       )}
