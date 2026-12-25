@@ -18,6 +18,7 @@ import (
 const (
 	AuditActorSession       = auditlog.ActorSession
 	AuditActorPlatformToken = auditlog.ActorPlatformToken
+	AuditActorExtension     = auditlog.ActorExtension
 
 	AuditResultOK      = auditlog.ResultOK
 	AuditResultRefused = auditlog.ResultRefused
@@ -162,6 +163,10 @@ func (m *AuditMark) NoteNotOK() {
 // NotOK reports whether NoteNotOK was called.
 func (m *AuditMark) NotOK() bool { return m != nil && m.notOK.Load() }
 
+// NoteUnchanged says that a write of the request found nothing to change. It
+// does not hide an event that is there.
+func (m *AuditMark) NoteUnchanged() { m.raise(auditMarkUnchanged) }
+
 func (m *AuditMark) raise(to uint32) {
 	if m == nil {
 		return
@@ -234,13 +239,14 @@ func appendOnce(ctx context.Context, storage auditlog.Storage, batch []auditlog.
 }
 
 // Why an event of something that happened was not stored, a closed set. The
-// last three are of refused and failed requests only (audit_refusals.go).
+// last three are of what is limited or waits (audit_refusals.go).
 const (
 	AuditDropFailed  = "append_failed"
 	AuditDropTimeout = "append_timeout"
 	// AuditDropInvalid is a mistake of the code that recorded the event.
 	AuditDropInvalid = "invalid"
-	// AuditDropRateLimited: over the limits of one caller, tenant or group.
+	// AuditDropRateLimited: over the limits of one caller, tenant or group;
+	// also the success of a public route (AppendPublicAudit).
 	AuditDropRateLimited = "rate_limited"
 	// AuditDropBufferFull: too many events waited for a slow storage.
 	AuditDropBufferFull = "buffer_full"

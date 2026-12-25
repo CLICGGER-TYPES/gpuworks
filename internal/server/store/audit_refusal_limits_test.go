@@ -32,6 +32,10 @@ func actorOf(tenant TenantID, user uint) RefusalKey {
 	return RefusalByActor(Audit{Tenant: tenant, ActorUserID: user})
 }
 
+func publicKey(i int) RefusalKey {
+	return RefusalKey{kind: publicRouteFromAddr, addr: fmt.Sprint(i)}
+}
+
 // Each group of refusals has a rate of its own per caller, one per tenant and
 // one for all.
 func TestRefusalLimits(t *testing.T) {
@@ -53,9 +57,11 @@ func TestRefusalLimits(t *testing.T) {
 		"accounts and addresses": {func(i int) RefusalKey {
 			return []RefusalKey{RefusalOfAccount(7, uint(i+1)), RefusalFromAddr(7, fmt.Sprint(i))}[i%2]
 		}, 30, 5 * time.Second},
-		"sign-ins of all tenants":    {func(i int) RefusalKey { return RefusalOfAccount(TenantID(i+1), uint(i+1)) }, 60, time.Second},
-		"one cluster":                {sameKey(RefusalOfCluster(3)), 20, 10 * time.Second},
-		"enrollments of all of them": {func(i int) RefusalKey { return RefusalOfCluster(uint(i + 1)) }, 30, 5 * time.Second},
+		"sign-ins of all tenants":     {func(i int) RefusalKey { return RefusalOfAccount(TenantID(i+1), uint(i+1)) }, 60, time.Second},
+		"one cluster":                 {sameKey(RefusalOfCluster(3)), 20, 10 * time.Second},
+		"one client of public routes": {sameKey(publicKey(1)), 20, 10 * time.Second},
+		"all public routes":           {publicKey, 60, 2 * time.Second},
+		"enrollments of all of them":  {func(i int) RefusalKey { return RefusalOfCluster(uint(i + 1)) }, 30, 5 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var l refusalLimits
@@ -93,8 +99,10 @@ func TestAFloodLeavesRoomForOthers(t *testing.T) {
 			[]RefusalKey{RefusalOfAccount(8, 9001), RefusalFromAddr(8, "192.0.2.1"), actorOf(7, 1), RefusalOfCluster(1)}},
 		"sign-ins everywhere": {func(i int) RefusalKey { return RefusalFromAddr(TenantID(i%90+1), fmt.Sprint(i)) },
 			[]RefusalKey{actorOf(7, 1), RefusalOfCluster(1)}},
+		"public routes": {publicKey,
+			[]RefusalKey{actorOf(7, 1), RefusalOfAccount(7, 1), RefusalFromAddr(1, "192.0.2.1"), RefusalOfCluster(1)}},
 		"enrollments": {func(i int) RefusalKey { return RefusalOfCluster(uint(i + 1)) },
-			[]RefusalKey{actorOf(7, 1), RefusalOfAccount(7, 1)}},
+			[]RefusalKey{actorOf(7, 1), RefusalOfAccount(7, 1), publicKey(1)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var l refusalLimits

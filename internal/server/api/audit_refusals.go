@@ -9,7 +9,8 @@ import (
 )
 
 // auditOutcome records what a management request was refused or failed with
-// (ADR 0104 decision 3). It stands right behind the authentication, so it
+// (ADR 0104 decision 3), and the success of an extension's route that reported
+// none itself (decision 5). It stands right behind the authentication, so it
 // sees the refusals of the credential rules and of the action check too. who is
 // the caller of the request. A request that named no caller, a 401 included,
 // never gets here or leaves nothing; the access log has it.
@@ -26,16 +27,21 @@ func auditOutcome(st *store.Store, who func(*http.Request) store.Audit, next htt
 			next.ServeHTTP(w, r)
 			return
 		}
+		ext := auditedExtensionOf(r)
 		r, mark := withAuditMark(r)
 		watchAnswer(w, r, next, func(answer *statusWriter, panicked any) {
 			a := who(r)
 			if a.Action == "" || mark.NotOK() {
-				return // a route of an extension, or recorded where it happened
+				return // a route without a name, or recorded where it happened
 			}
 			if scope := requestScopeOf(w); scope != nil && scope.mayHaveRun {
 				// This may be all that says so: it takes no turn behind
 				// refusals, and a client that left does not matter.
 				_ = st.AppendAudit(r.Context(), a, requestedObject(r, pattern), store.AuditResultFailed, messages.ErrorClusterWriteOutcomeUnknown) // logged and counted there
+				return
+			}
+			if ext.owesOK(answer, mark, panicked) {
+				_ = st.AppendAudit(r.Context(), a, store.AuditObject{}, store.AuditResultOK, "") // logged and counted there
 				return
 			}
 			if result, code := outcomeOf(answer, panicked); result != "" {

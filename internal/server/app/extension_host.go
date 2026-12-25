@@ -399,6 +399,11 @@ func (h *Host) TenantBySlug(ctx context.Context, slug string) (store.TenantSumma
 	return h.st.TenantBySlug(ctx, slug)
 }
 
+// MarkAuditUnchanged says that the write request of ctx found nothing to
+// change, so that its success leaves no audit event (api.MarkAuditUnchanged).
+// It does nothing in a build that keeps none.
+func (h *Host) MarkAuditUnchanged(ctx context.Context) { api.MarkAuditUnchanged(ctx) }
+
 func (h *Host) mustBeOpen(method string) {
 	if h.reg.closed {
 		panic(fmt.Sprintf("extension %s: %s: %v", h.name, method, ErrHostClosed))

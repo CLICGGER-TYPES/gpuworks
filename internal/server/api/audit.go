@@ -48,6 +48,17 @@ func auditOf(r *http.Request, id identity, origin requestOrigin, action string) 
 	}
 }
 
+// publicAudit is audit for a route of ext that anyone may call: nobody is
+// signed in, so the extension acts by itself, in the default tenant.
+func (a *apiHandlers) publicAudit(r *http.Request, ext *auditedExtension) store.Audit {
+	origin := a.requestOrigin(r)
+	mark, _ := r.Context().Value(auditMarkKey{}).(*store.AuditMark)
+	return store.Audit{
+		Tenant: store.DefaultTenantID, ActorKind: store.AuditActorExtension, ActorName: ext.name, Action: ext.action,
+		RequestID: middleware.GetReqID(r.Context()), ClientAddr: origin.client, PeerAddr: origin.peer, Mark: mark,
+	}
+}
+
 // requestOrigin is where a request came from.
 type requestOrigin struct {
 	// agent is what sent it for the user (the store.AuditBy values), empty for
@@ -88,7 +99,8 @@ func (o requestOrigin) asAgent(ctx context.Context, agent string) context.Contex
 }
 
 // routeActionName is the action of the core route r was routed to (ADR 0101),
-// or its audit-only name (auditRouteNames), empty for a route without either.
+// or its audit-only name (auditRouteNames); on an extension's route the action
+// of its events (auditedExtension). It is empty for a route without any.
 func routeActionName(r *http.Request) string {
 	route := chi.RouteContext(r.Context())
 	if route == nil {
@@ -96,6 +108,9 @@ func routeActionName(r *http.Request) string {
 	}
 	act, ok := coreRouteAction(r.Method, route.RoutePattern())
 	if !ok {
+		if ext := auditedExtensionOf(r); ext != nil {
+			return ext.action
+		}
 		return auditRouteNames[r.Method+" "+route.RoutePattern()]
 	}
 	return act.Name()

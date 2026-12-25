@@ -51,7 +51,7 @@ func (e *dynamicEndpoint) servePublic(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusTooManyRequests, messages.ErrorTooManyRequests, "too many requests to this route; try again later", nil)
 		return
 	}
-	e.serve(w, r, DynamicCaller{Kind: dynamicCallerPublic})
+	e.public.ServeHTTP(w, r)
 }
 
 // serve takes a matched, authenticated request through the rest of the

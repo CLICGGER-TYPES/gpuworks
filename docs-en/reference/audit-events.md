@@ -2,7 +2,7 @@
 
 A build that keeps audit events stores each event as one row of the table `audit_events` in the main database, and the rows form one hash chain ([ADR 0104](../adr/0104-audit-events.md)). This page is the exact description of the table, the encoding of the chain and the rules for verifying it, for tools that compute the hashes again elsewhere.
 
-Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. So far the only successful writes that leave audit events are creating, changing and deleting request priority classes, choosing the default one, and `PUT /api/v1/settings/{key}`; refused and failed writes are described [below](#被拒绝与失败的请求); no interface reads them yet, and nothing prunes them on a schedule.
+Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. So far the only successful writes that leave audit events are creating, changing and deleting request priority classes, choosing the default one, and `PUT /api/v1/settings/{key}`; the routes of extensions are described [below](#扩展的路由), and refused and failed writes under [Refused and failed requests](#被拒绝与失败的请求); no interface reads them yet, and nothing prunes them on a schedule.
 
 ## What a row holds
 
@@ -33,12 +33,23 @@ A settings change has the object kind `setting`, and the key of the setting as i
 
 ## Refused and failed requests
 
-When a signed-in caller (a session or a platform token) sends a request to a write route of the core and it is refused or fails, it leaves one event that is not `ok`. `GET /api/v1/nodes/{uuid}/terminal`, which opens a node's terminal, and inviting, removing and replacing members on the cluster enrollment listener are included:
+When a signed-in caller (a session or a platform token) sends a request to a write route of the core or of an extension and it is refused or fails, it leaves one event that is not `ok`. `GET /api/v1/nodes/{uuid}/terminal`, which opens a node's terminal, and inviting, removing and replacing members on the cluster enrollment listener are included:
 
 - A 4xx answer is recorded as `refused` and a 5xx answer as `failed`; `code` is the error code of the answer, or the generic code of the status when the answer has none or one that breaks the rules for codes. The text and the parameters of the error are not recorded.
-- The object is the one the path of the request names, and nobody looked it up: it may not exist or may belong to another tenant, so there is no `object_name` and the event is filed in the caller's tenant. When the value in the path does not look like an identifier of such an object (for example a whole API key pasted into it), or such objects have no kind of their own yet, the event has no object.
+- The object is the one the path of the request names, and nobody looked it up: it may not exist or may belong to another tenant, so there is no `object_name` and the event is filed in the caller's tenant. When the value in the path does not look like an identifier of such an object (for example a whole API key pasted into it), or such objects have no kind of their own yet, the event has no object. The events of extension routes never have one.
 - A request that wrote its `ok` event and failed afterwards keeps both, with the same `request_id`.
-- Not recorded: a 401 and other refusals before sign-in, refusals while the whole platform is restricted, routes that leave no event by rule (except removed routes that only answer 410), requests whose client left before the answer (except an unknown outcome, see below), and the routes of extensions. The access log has them.
+- Not recorded: a 401 and other refusals before sign-in, refusals while the whole platform is restricted, routes that leave no event by rule (except removed routes that only answer 410), requests whose client left before the answer (except an unknown outcome, see below), and the routes of extensions that need no sign-in. The access log has them.
+
+## Extension routes
+
+When a write route of an extension (a compiled module or a plugin package) answers 2xx and the extension neither recorded an event itself nor said that nothing changed, the server adds one `ok` event:
+
+- The action is the one the route declares; when it declares none, or one that is not the extension's own name, it is `<extension>.<method in lower case>`, such as `acme.post`. There is no object.
+- Routes that need a sign-in: the actor is the caller, the event is filed in the caller's tenant, and there is no limit.
+- Routes that need no sign-in: `actor_kind` is `extension`, `actor_name` is the extension's name, and the event is filed in the default tenant with the client's address. The limits in the table below apply; what is over them is dropped and counted as `rate_limited`.
+- A compiled module can declare on a route why its successes leave no event (a POST that only computes, or a chunk of a session that is audited itself). Its refusals and failures are recorded all the same.
+
+This event is appended after the extension's write, within at most 2 seconds; it is lost when the server crashes between the two.
 
 ## Events that were not recorded
 
@@ -55,13 +66,14 @@ Both counters start with the process and are sampled once a minute. Only a build
 
 A request that was refused or failed changed nothing, so its event is kept with best effort only: it waits in memory for about a second and is then appended together with others, once, within at most 2 seconds. What cannot be stored is dropped and counted in `gpuworks_audit_dropped_total`; it is not tried again, nor written elsewhere for later. A crash loses at most what was still waiting. A write whose outcome is unknown (`CLUSTER_WRITE_OUTCOME_UNKNOWN`) may have taken effect; its `failed` event neither waits nor is limited, and is appended directly, once, also when the client has left. This holds only when the write itself reports an unknown commit outcome, or when the request had already sent a commit, a node call or an outbound call. A request that was refused before it sent anything and is still answered with this code, and this code answered by a plugin package itself, are handled as ordinary failures.
 
-A script that keeps failing or a password spray causes many such events, so there are limits, and what is over them is dropped and counted as `rate_limited`:
+A script that keeps failing or a password spray causes many such events, and anyone can call the routes that need no sign-in, so there are limits, and what is over them is dropped and counted as `rate_limited`:
 
 | Event | Each | Per tenant | In total |
 |---|---|---|---|
 | Refusal of a signed-in caller, by account | 20, then 1 every 10 seconds | 100, then 3 a second | 200, then 10 a second |
 | Failed sign-in, by account, or by client address when the account is not known | 20, then 1 every 10 seconds | 30, then 1 every 5 seconds | 60, then 1 a second |
 | Refused enrollment, by cluster | 20, then 1 every 10 seconds | none, it is platform data | 30, then 1 every 5 seconds |
+| Success of an extension route that needs no sign-in, by client address (IPv6 by /64) | 20, then 1 every 10 seconds | none, filed in the default tenant | 60, then 1 every 2 seconds |
 
 The `reason` of `gpuworks_audit_dropped_total` has six values:
 
@@ -70,7 +82,7 @@ The `reason` of `gpuworks_audit_dropped_total` has six values:
 | `append_failed` | The storage refused the append, or the outcome of its commit is unknown |
 | `append_timeout` | The append did not finish within 2 seconds |
 | `invalid` | The event breaks the rules for its content, a mistake in the server's code |
-| `rate_limited` | A refusal or failure over the limits above |
+| `rate_limited` | Over the limits above |
 | `buffer_full` | The storage is too slow, and 1000 refusals and failures were already waiting |
 | `shutdown` | Still waiting when the server stopped, and not in the last batch |
 
@@ -142,13 +154,15 @@ The chain detects changes made without computing the hashes again: a row in the 
 
 The first two are found with a chain head kept outside the database (the `id` and `hash` of the last row of a verification): in later verifications the `hash` of that `id` must be the same. The third is found only with a copy of the events kept outside the database. Restoring a backup also takes the chain back to its head at the time of the backup, and later rows use those `id`s again.
 
-<!-- translation-source-sha256: 4b33ddaeef4f92ee8f2fc8861d579a6aca5d6d44533a93c877c387628c5e1c5d # Audit Event Storage and Hash Chain -->
+<!-- translation-source-sha256: 6acc209321d74b43a29bbf56ec8c56bc0b69db9d0e3d4c7075403e72c89f7af8 # Audit Event Storage and Hash Chain -->
 
 <!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
 
-<!-- translation-source-sha256: f527b2f837cb50f68860daae8a7a9d1f6a15952990e05a8c760998df34bb5d8e ## Refused and failed requests -->
+<!-- translation-source-sha256: c2dc6450374bc6cc707d5c9cb516fd70604cd420dd1871c427fbc92994c55a88 ## Refused and failed requests -->
 
-<!-- translation-source-sha256: 17367489d0b7b1c8432b88884b9f8114ddbb54464c222aa16c708ebca014346b ## Events that were not recorded -->
+<!-- translation-source-sha256: 40b73b6a0a6194267f693f88c517741479cb8519c0e8bfe6fecbdcf8bbbda097 ## Extension routes -->
+
+<!-- translation-source-sha256: 783fddaa4034358e4d98a19139228e394562a0048690edbd94357080093c15c5 ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 

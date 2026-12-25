@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // refusalKeyKind is the group of refusals a key counts in.
 type refusalKeyKind uint8
@@ -10,10 +13,12 @@ const (
 	refusalOfAccount
 	refusalFromAddr
 	refusalOfCluster
+	publicRouteFromAddr // no refusal: see AppendPublicAudit
 )
 
 // RefusalKey is whose rate a refused or failed event counts against. Only the
-// functions below make one. Every key but a cluster's names a tenant.
+// functions below make one. Every key but a cluster's and a public route's
+// names a tenant.
 type RefusalKey struct {
 	kind   refusalKeyKind
 	tenant TenantID
@@ -47,6 +52,36 @@ func RefusalOfCluster(id uint) RefusalKey {
 	return RefusalKey{kind: refusalOfCluster, id: id}
 }
 
+// AppendPublicAudit records that a route nobody signs in to succeeded, as
+// AppendAudit does, as long as the client's address and all such routes
+// together are within their limits. Nobody answers for these requests, and a
+// plugin package sets the rate of its routes itself, so without limits a
+// stranger could fill the record. What is over them is counted. group is what
+// the caller counts a client by, as in RefusalFromAddr.
+//
+// The effect has happened, so the event does not wait with the refusals.
+func (s *Store) AppendPublicAudit(ctx context.Context, a Audit, group string) {
+	if !s.KeepsAudit() {
+		return
+	}
+	if r := s.audit.refusals; r != nil && !r.takeToken(RefusalKey{kind: publicRouteFromAddr, addr: group}, elapsedClock()) {
+		s.audit.counters.count(AuditDropRateLimited, 1)
+		return
+	}
+	_ = s.AppendAudit(ctx, a, AuditObject{}, AuditResultOK, "") // logged and counted there
+}
+
+// takeToken takes a token of every bucket of key, or none.
+func (r *auditRefusals) takeToken(key RefusalKey, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	need, ok := r.limits.draw(key, now)
+	for _, b := range need {
+		b.tokens--
+	}
+	return ok
+}
+
 // refusalRate is a token bucket: burst events at once, then one each every.
 type refusalRate struct {
 	burst int
@@ -60,6 +95,7 @@ const (
 	refusalsSignedIn refusalBudget = iota
 	refusalsSignIn
 	refusalsEnrollment
+	publicRoutes
 	refusalBudgets // how many there are
 )
 
@@ -73,7 +109,7 @@ var refusalOwnRate = refusalRate{20, 10 * time.Second}
 // stranger who knows some of its usernames, from hiding what happens in
 // another: it takes five flooded tenants to use up the sign-in budget. People
 // who are not signed in so cause at most about 86,000 rows a day by failing to
-// sign in.
+// sign in, and 43,000 by calling public routes.
 var refusalRates = [refusalBudgets]struct {
 	tenant refusalRate // the zero rate: the events are the platform's
 	all    refusalRate
@@ -81,6 +117,7 @@ var refusalRates = [refusalBudgets]struct {
 	refusalsSignedIn:   {refusalRate{100, time.Second / 3}, refusalRate{200, time.Second / 10}},
 	refusalsSignIn:     {refusalRate{30, 5 * time.Second}, refusalRate{60, time.Second}},
 	refusalsEnrollment: {refusalRate{}, refusalRate{30, 5 * time.Second}},
+	publicRoutes:       {refusalRate{}, refusalRate{60, 2 * time.Second}},
 }
 
 func (k RefusalKey) budget() (refusalBudget, bool) {
@@ -91,6 +128,8 @@ func (k RefusalKey) budget() (refusalBudget, bool) {
 		return refusalsSignIn, true
 	case refusalOfCluster:
 		return refusalsEnrollment, true
+	case publicRouteFromAddr:
+		return publicRoutes, true
 	}
 	return 0, false
 }

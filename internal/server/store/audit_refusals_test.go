@@ -415,3 +415,24 @@ func TestAnUnknownOutcomeIsNeverLimited(t *testing.T) {
 		})
 	}
 }
+
+// The success of a public route is stored at once while it is within its
+// limits. A storage that does not answer holds it up no longer than any other
+// event, and a store without audit events ignores it.
+func TestAppendPublicAuditStaysWithinItsLimits(t *testing.T) {
+	a := Audit{Tenant: DefaultTenantID, ActorKind: AuditActorExtension, ActorName: "acme", Action: "acme.post", Mark: &AuditMark{}}
+	storage := &countedStorage{}
+	s := auditStoreOn(t, storage)
+	for range 30 {
+		s.AppendPublicAudit(t.Context(), a, "192.0.2.1")
+	}
+	got := storage.Events()
+	if n := len(got); n < 20 || n > 25 || !a.Mark.Recorded() {
+		t.Fatalf("%d events, recorded %v, want about 20", n, a.Mark.Recorded())
+	}
+	if e := got[0]; e.Result != AuditResultOK || e.ObjectKind != "" || e.TenantID != uint(DefaultTenantID) || e.ActorName != "acme" {
+		t.Errorf("event = %+v", e)
+	}
+	wantDrops(t, s.audit.counters, map[string]uint64{AuditDropRateLimited: uint64(30 - len(got))})
+	new(Store).AppendPublicAudit(t.Context(), a, "192.0.2.1")
+}
