@@ -46,7 +46,7 @@ When a write route of an extension (a compiled module or a plugin package) answe
 
 - The action is the one the route declares; when it declares none, or one that is not the extension's own name, it is `<extension>.<method in lower case>`, such as `acme.post`. There is no object.
 - Routes that need a sign-in: the actor is the caller, the event is filed in the caller's tenant, and there is no limit.
-- Routes that need no sign-in: `actor_kind` is `extension`, `actor_name` is the extension's name, and the event is filed in the default tenant with the client's address. The limits in the table below apply; what is over them is dropped and counted as `rate_limited`.
+- Routes that need no sign-in: `actor_kind` is `extension`, `actor_name` is the extension's name, and the event is filed in the default tenant with the client's address. The limits in the table below apply; what is over them is dropped and counted as `rate_limited`. Only successes are recorded: refusals, failures, unknown outcomes and requests whose client left midway are neither recorded nor counted.
 - A compiled module can declare on a route why its successes leave no event (a POST that only computes, or a chunk of a session that is audited itself). Its refusals and failures are recorded all the same.
 
 This event is appended after the extension's write, within at most 2 seconds; it is lost when the server crashes between the two.
@@ -64,7 +64,7 @@ A value of 0 does not mean that nothing is missing. The following requests curre
 
 Both counters start with the process and are sampled once a minute. Only a build that keeps audit events has these two metrics; the metric catalog of other builds does not list them.
 
-A request that was refused or failed changed nothing, so its event is kept with best effort only: it waits in memory for about a second and is then appended together with others, once, within at most 2 seconds. What cannot be stored is dropped and counted in `gpuworks_audit_dropped_total`; it is not tried again, nor written elsewhere for later. A crash loses at most what was still waiting. A write whose outcome is unknown (`CLUSTER_WRITE_OUTCOME_UNKNOWN`) may have taken effect; its `failed` event neither waits nor is limited, and is appended directly, once, also when the client has left. This holds only when the write itself reports an unknown commit outcome, or when the request had already sent a commit, a node call or an outbound call. A request that was refused before it sent anything and is still answered with this code, and this code answered by a plugin package itself, are handled as ordinary failures.
+A request that was refused or failed changed nothing, so its event is kept with best effort only: it waits in memory for about a second and is then appended together with others, once, within at most 2 seconds. What cannot be stored is dropped and counted in `gpuworks_audit_dropped_total`; it is not tried again, nor written elsewhere for later. A crash loses at most what was still waiting. A write whose outcome is unknown (`CLUSTER_WRITE_OUTCOME_UNKNOWN`) may have taken effect; its `failed` event neither waits nor is limited, and is appended directly, once, also when the client has left. This holds in three cases only: the write itself reports an unknown commit outcome; the request was refused after it had already sent a commit, a node call or an outbound call; or it had sent one when its client left without an answer, and it neither recorded an event nor said that nothing changed. A request that was refused before it sent anything and is still answered with this code, and this code answered by a plugin package itself, are handled as ordinary failures.
 
 A script that keeps failing or a password spray causes many such events, and anyone can call the routes that need no sign-in, so there are limits, and what is over them is dropped and counted as `rate_limited`:
 
@@ -160,9 +160,9 @@ The first two are found with a chain head kept outside the database (the `id` an
 
 <!-- translation-source-sha256: c2dc6450374bc6cc707d5c9cb516fd70604cd420dd1871c427fbc92994c55a88 ## Refused and failed requests -->
 
-<!-- translation-source-sha256: 40b73b6a0a6194267f693f88c517741479cb8519c0e8bfe6fecbdcf8bbbda097 ## Extension routes -->
+<!-- translation-source-sha256: 3552082f4a9d2ce3bb8f62b52678a72df5bcefa5b953f23d089370973bd89be3 ## Extension routes -->
 
-<!-- translation-source-sha256: 783fddaa4034358e4d98a19139228e394562a0048690edbd94357080093c15c5 ## Events that were not recorded -->
+<!-- translation-source-sha256: 5d42cd4a9688cecc17c3f933c44114f73cb2c432a0c1e2e01549e9a5f65d0188 ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 

@@ -34,7 +34,7 @@ func auditOutcome(st *store.Store, who func(*http.Request) store.Audit, next htt
 			if a.Action == "" || mark.NotOK() {
 				return // a route without a name, or recorded where it happened
 			}
-			if scope := requestScopeOf(w); scope != nil && scope.mayHaveRun {
+			if outcomeLost(requestScopeOf(w), ext, answer, mark) {
 				// This may be all that says so: it takes no turn behind
 				// refusals, and a client that left does not matter.
 				_ = st.AppendAudit(r.Context(), a, requestedObject(r, pattern), store.AuditResultFailed, messages.ErrorClusterWriteOutcomeUnknown) // logged and counted there
@@ -51,18 +51,40 @@ func auditOutcome(st *store.Store, who func(*http.Request) store.Audit, next htt
 	})
 }
 
-// watchAnswer serves r with next and then calls after with the answer and with
-// what the handler panicked with, nil when it returned. The panic goes on from
-// there, which keeps its first stack for the log.
+// outcomeLost reports whether the request may have changed something and no
+// answer says what. Either a write of it said so (requestScope.noteOutcome), or
+// it had sent a commit, a node RPC or a call when its client left without an
+// answer. The second is not lost when the request recorded what it did or said
+// that nothing changed, nor on an extension's exempt route, whose successes
+// leave nothing either.
+func outcomeLost(scope *requestScope, ext *auditedExtension, answer *statusWriter, mark *store.AuditMark) bool {
+	if scope == nil {
+		return false
+	}
+	if scope.mayHaveRun {
+		return true
+	}
+	if answer.status != 0 || answer.hijacked || !scope.clientLeft() || scope.ledger.Empty() {
+		return false
+	}
+	return !mark.Recorded() && !mark.Unchanged() && (ext == nil || !ext.exempt)
+}
+
+// watchAnswer serves r with next and then calls after, once, with the answer
+// and with what the handler panicked with, nil when it returned. The panic goes
+// on from there, which keeps its first stack for the log. A panic of after is
+// not taken for one of the handler.
 func watchAnswer(w http.ResponseWriter, r *http.Request, next http.Handler, after func(answer *statusWriter, panicked any)) {
 	answer := &statusWriter{ResponseWriter: w}
-	defer func() {
-		if p := recover(); p != nil {
-			after(answer, p)
-			panic(p)
-		}
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				after(answer, p)
+				panic(p)
+			}
+		}()
+		next.ServeHTTP(answer, r)
 	}()
-	next.ServeHTTP(answer, r)
 	after(answer, nil)
 }
 

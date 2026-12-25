@@ -55,8 +55,10 @@ type auditedExtensionKey struct{}
 
 // auditedExtensionRoute is the route of extension name for its events. Their
 // action is the declared one, or <name>.<method in lower case> for a route
-// that declares none or one that is not the extension's own: an extension
-// never writes under the name of a core action or of another extension.
+// that declares none or one that does not begin with the extension's name, so
+// an extension never writes under the name of another one. Nothing here keeps an
+// extension from having the name of a core resource, whose actions look the
+// same.
 func auditedExtensionRoute(name, method, action string, exempt AuditExempt) *auditedExtension {
 	if !strings.HasPrefix(action, name+".") || !auditlog.ValidAction(action) {
 		action = name + "." + strings.ToLower(method)

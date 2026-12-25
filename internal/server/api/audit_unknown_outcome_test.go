@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auditlog"
+	"gpuworks.ai/gpuworks/internal/server/auditlog/auditlogtest"
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Most routes answer every refusal as an unknown outcome. Only a request that
@@ -86,7 +90,7 @@ func TestARefusalThatSentNothingIsLimited(t *testing.T) {
 }
 
 // What may have taken effect is recorded also when nobody waited for the
-// answer. A refusal nobody waited for is not.
+// answer, whatever ended it. What sent nothing is not.
 func TestAnUnknownOutcomeIsRecordedAfterTheClientLeft(t *testing.T) {
 	o := newOutcomeRig(t)
 	refused := messages.NodeSessionReconnectingRefusal("n")
@@ -94,7 +98,7 @@ func TestAnUnknownOutcomeIsRecordedAfterTheClientLeft(t *testing.T) {
 		err  error
 		sent bool
 		want int
-	}{{errUnknownOutcome, false, 1}, {refused, true, 2}, {refused, false, 2}, {errors.New("boom"), true, 2}} {
+	}{{errUnknownOutcome, false, 1}, {refused, true, 2}, {refused, false, 2}, {errors.New("boom"), true, 3}, {errors.New("boom"), false, 3}} {
 		gone, leave := context.WithCancel(t.Context())
 		rec := httptest.NewRecorder()
 		o.serve(rec, o.request(http.MethodPost).WithContext(gone), "/api/v1/priority-classes",
@@ -113,7 +117,139 @@ func TestAnUnknownOutcomeIsRecordedAfterTheClientLeft(t *testing.T) {
 		}
 	}
 	unknown := o.left(auditlog.ResultFailed, messages.ErrorClusterWriteOutcomeUnknown)
-	wantEvents(t, recorded(t, o.st, o.memory), []auditlog.Event{unknown, unknown})
+	wantEvents(t, recorded(t, o.st, o.memory), []auditlog.Event{unknown, unknown, unknown})
+}
+
+// A client cannot hide a write by leaving while an extension works on it: the
+// core records at once that its outcome is unknown, unless the extension
+// reported it or nothing had been sent.
+func TestAClientThatLeavesAnExtensionHidesNoWrite(t *testing.T) {
+	var leave context.CancelFunc
+	x := newExtensionAudit(t, []RouteSpec{
+		{Method: "POST", Pattern: "/x/fake/things", Action: "fake.create", Community: true},
+		{Method: "POST", Pattern: "/x/fake/chunk", Action: "fake.chunk", Community: true, AuditExempt: AuditedSessionChunk},
+	}, dynRoute("POST", "/items", DynamicMember), dynRoute("POST", "/hook", DynamicPublic))
+	call := func(path string) []auditlog.Event {
+		t.Helper()
+		before := len(x.memory.Events())
+		req := httptestRequest(http.MethodPost, path, x.member)
+		var gone context.Context
+		gone, leave = context.WithCancel(t.Context())
+		defer leave()
+		rec := httptest.NewRecorder()
+		x.h.ServeHTTP(rec, req.WithContext(gone))
+		if rec.Body.Len() != 0 {
+			t.Errorf("%s: a client that left was answered %s", path, rec.Body)
+		}
+		got := x.memory.Events()[before:]
+		for i := range got {
+			got[i].At, got[i].RequestID = 0, ""
+		}
+		return got
+	}
+	ran := make(chan struct{}, 2)
+	x.dyn.serve(func(_ http.ResponseWriter, r *http.Request) {
+		leave()
+		<-r.Context().Done() // the plugin has the request, and its caller is gone
+		ran <- struct{}{}
+	})
+	unknown := func(action string) []auditlog.Event {
+		return []auditlog.Event{x.by(x.member, action, auditlog.ResultFailed, messages.ErrorClusterWriteOutcomeUnknown)}
+	}
+	wantEvents(t, call(pluginRoot+"/items"), unknown("acme_fake.x"))
+	<-ran
+	wantEvents(t, call(pluginRoot+"/hook"), nil) // of a public route only successes are recorded
+	<-ran
+	x.dyn.refuse = func(*DynamicRoute) error {
+		leave()
+		return messages.NewProductError(messages.ErrorPluginBusy, "busy", nil)
+	}
+	wantEvents(t, call(pluginRoot+"/items"), nil)
+
+	sent := func(r *http.Request) { rpccontext.Sending(r.Context(), rpccontext.CallSend); leave() }
+	for _, c := range []struct {
+		name, path string
+		h          http.HandlerFunc
+		want       []auditlog.Event
+	}{
+		{"an error", "/things", func(w http.ResponseWriter, r *http.Request) { sent(r); writeErr(w, 500, r.Context().Err()) }, unknown("fake.create")},
+		{"no word", "/things", func(_ http.ResponseWriter, r *http.Request) { sent(r) }, unknown("fake.create")},
+		{"nothing sent", "/things", func(http.ResponseWriter, *http.Request) { leave() }, nil},
+		{"nothing changed", "/things", func(_ http.ResponseWriter, r *http.Request) { sent(r); MarkAuditUnchanged(r.Context()) }, nil},
+		{"its own event", "/things", func(_ http.ResponseWriter, r *http.Request) {
+			sent(r)
+			_ = x.st.AppendAudit(r.Context(), (&apiHandlers{}).audit(r), store.AuditObject{}, store.AuditResultOK, "")
+		}, []auditlog.Event{x.by(x.member, "fake.create", auditlog.ResultOK, "")}},
+		{"exempt", "/chunk", func(_ http.ResponseWriter, r *http.Request) { sent(r) }, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			x.compiled = c.h
+			wantEvents(t, call(compiledRoot+c.path), c.want)
+		})
+	}
+	before := len(x.memory.Events())
+	if n := len(recorded(t, x.st, x.memory)); n != before {
+		t.Errorf("%d events came later", n-before)
+	}
+}
+
+// onceBroken panics at its first append.
+type onceBroken struct {
+	*auditlogtest.Memory
+	broke atomic.Bool
+}
+
+func (s *onceBroken) Append(ctx context.Context, events []auditlog.Event) error {
+	if s.broke.CompareAndSwap(false, true) {
+		panic("no connection")
+	}
+	return s.Memory.Append(ctx, events)
+}
+
+// A storage that panics costs the event of a success. It neither breaks the
+// answer nor makes a failure of it.
+func TestAPanickingStorageDoesNotTurnASuccessIntoAFailure(t *testing.T) {
+	storage := &onceBroken{Memory: &auditlogtest.Memory{}}
+	st, err := store.OpenWith(memdb.DSN(t, ""), bus.New(), store.OpenOptions{Audit: true, AuditStorage: storage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	answer := statusOnly(http.StatusCreated)
+	rig := newTokenRigOn(t, st, func(d *Deps) {
+		d.Extensions.Extensions = []Extension{scriptedExtension{[]RouteSpec{{Method: "POST", Pattern: "/x/fake/things", Community: true}}, &answer}}
+	})
+	if rec := rig.do(rig.session, "POST", compiledRoot+"/things", ""); rec.Code != http.StatusCreated {
+		t.Errorf("answered %d %s", rec.Code, rec.Body)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := storage.Events(); !storage.broke.Load() || len(got) != 0 {
+		t.Errorf("events = %+v, want none", got)
+	}
+	if c, _ := st.AuditCounters(); c.Dropped[store.AuditDropFailed] != 1 {
+		t.Errorf("dropped %v, want one append_failed", c.Dropped)
+	}
+}
+
+// What follows the answer runs once, also when it panics itself.
+func TestWatchAnswerDoesNotTakeItsOwnPanicForTheHandlers(t *testing.T) {
+	var calls []any
+	func() {
+		defer func() {
+			if p := recover(); p != "after" {
+				t.Errorf("the panic went on as %v", p)
+			}
+		}()
+		watchAnswer(httptest.NewRecorder(), httptest.NewRequest("POST", "/", nil), statusOnly(200), func(_ *statusWriter, panicked any) {
+			calls = append(calls, panicked)
+			panic("after")
+		})
+	}()
+	if len(calls) != 1 || calls[0] != nil {
+		t.Errorf("called with %v, want once with nil", calls)
+	}
 }
 
 // The event has the code of the answer also where a handler writes the answer

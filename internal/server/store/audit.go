@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -227,8 +228,14 @@ func (st *auditState) appendApart(ctx context.Context, storage auditlog.Storage,
 }
 
 // appendOnce makes one attempt to store batch within ctx, and says why it
-// failed.
+// failed. A storage that panics has failed: the write it comes after is in
+// effect and keeps its answer, and the flusher goes on.
 func appendOnce(ctx context.Context, storage auditlog.Storage, batch []auditlog.Event) (reason string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			reason, err = AuditDropFailed, fmt.Errorf("the audit storage panicked: %v\n%s", p, debug.Stack())
+		}
+	}()
 	if err = storage.Append(ctx, batch); err == nil {
 		return "", nil
 	}
