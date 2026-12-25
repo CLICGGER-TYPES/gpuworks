@@ -9,10 +9,10 @@ import (
 )
 
 // auditOutcome records what a management request was refused or failed with
-// (ADR 0104 decision 3). It stands right behind the authentication, so it sees
-// the refusals of the credential rules and of the action check too. who is the
-// caller of the request. A request that named no caller, a 401 included, never
-// gets here or leaves nothing; the access log has it.
+// (ADR 0104 decision 3). It stands right behind the authentication, so it
+// sees the refusals of the credential rules and of the action check too. who is
+// the caller of the request. A request that named no caller, a 401 included,
+// never gets here or leaves nothing; the access log has it.
 //
 // It changes no answer. A store that keeps no audit events leaves the handler
 // as it is.
@@ -27,34 +27,49 @@ func auditOutcome(st *store.Store, who func(*http.Request) store.Audit, next htt
 			return
 		}
 		r, mark := withAuditMark(r)
-		record := func(result, code string) {
+		watchAnswer(w, r, next, func(answer *statusWriter, panicked any) {
 			a := who(r)
-			if result == "" || a.Action == "" || mark.NotOK() {
-				return // nothing went wrong, a route of an extension, or recorded where it happened
+			if a.Action == "" || mark.NotOK() {
+				return // a route of an extension, or recorded where it happened
 			}
-			obj := requestedObject(r, pattern)
-			if code == messages.ErrorClusterWriteOutcomeUnknown {
-				// The write may have taken effect, and this may be all that
-				// says so: it takes no turn behind refusals.
-				_ = st.AppendAudit(r.Context(), a, obj, result, code) // logged and counted there
+			if scope := requestScopeOf(w); scope != nil && scope.mayHaveRun {
+				// This may be all that says so: it takes no turn behind
+				// refusals, and a client that left does not matter.
+				_ = st.AppendAudit(r.Context(), a, requestedObject(r, pattern), store.AuditResultFailed, messages.ErrorClusterWriteOutcomeUnknown) // logged and counted there
 				return
 			}
-			st.RecordRefusal(a, obj, result, code, store.RefusalByActor(a))
-		}
-		answer := &statusWriter{ResponseWriter: w}
-		defer func() {
-			// Panicking again from here keeps the stack of the first panic for
-			// the log.
-			if p := recover(); p != nil {
-				if p != http.ErrAbortHandler {
-					record(store.AuditResultFailed, messages.ErrorInternal)
-				}
-				panic(p)
+			if result, code := outcomeOf(answer, panicked); result != "" {
+				st.RecordRefusal(a, requestedObject(r, pattern), result, code, store.RefusalByActor(a))
 			}
-		}()
-		next.ServeHTTP(answer, r)
-		record(answer.outcome())
+		})
 	})
+}
+
+// watchAnswer serves r with next and then calls after with the answer and with
+// what the handler panicked with, nil when it returned. The panic goes on from
+// there, which keeps its first stack for the log.
+func watchAnswer(w http.ResponseWriter, r *http.Request, next http.Handler, after func(answer *statusWriter, panicked any)) {
+	answer := &statusWriter{ResponseWriter: w}
+	defer func() {
+		if p := recover(); p != nil {
+			after(answer, p)
+			panic(p)
+		}
+	}()
+	next.ServeHTTP(answer, r)
+	after(answer, nil)
+}
+
+// outcomeOf is the result and the code of the event of a request that was
+// refused or failed, both empty for any other.
+func outcomeOf(answer *statusWriter, panicked any) (result, code string) {
+	switch panicked {
+	case nil:
+		return answer.outcome()
+	case http.ErrAbortHandler:
+		return "", ""
+	}
+	return store.AuditResultFailed, messages.ErrorInternal
 }
 
 // auditsOutcome reports whether a refusal or failure of the route is recorded:

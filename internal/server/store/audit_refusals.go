@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -148,10 +149,21 @@ func (r *auditRefusals) take() ([]auditlog.Event, auditlog.Storage) {
 func (r *auditRefusals) flush(storage auditlog.Storage, batch []auditlog.Event, limit time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	if reason, err := appendOnce(ctx, storage, batch); err != nil {
+	if reason, err := appendRecovered(ctx, storage, batch); err != nil {
 		r.counters.count(reason, len(batch))
 		slog.Error("refused and failed requests were not recorded", "reason", reason, "events", len(batch), "err", err)
 	}
+}
+
+// appendRecovered is appendOnce for the flusher, which no request's recovery
+// stands around: a storage that panics loses the batch, not the server.
+func appendRecovered(ctx context.Context, storage auditlog.Storage, batch []auditlog.Event) (reason string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			reason, err = AuditDropFailed, fmt.Errorf("the audit storage panicked: %v\n%s", p, debug.Stack())
+		}
+	}()
+	return appendOnce(ctx, storage, batch)
 }
 
 // last appends at most one batch before close's time is up, and gives up what

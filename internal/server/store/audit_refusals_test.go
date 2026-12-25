@@ -26,6 +26,11 @@ func (c *countedStorage) Append(ctx context.Context, events []auditlog.Event) er
 	return c.Memory.Append(ctx, events)
 }
 
+// panickingStorage breaks where a storage should return an error.
+type panickingStorage struct{ auditlog.Storage }
+
+func (panickingStorage) Append(context.Context, []auditlog.Event) error { panic("no connection") }
+
 // dropsOf is a store's losses without the reasons that lost nothing.
 func dropsOf(c *auditCounters) map[string]uint64 {
 	lost := map[string]uint64{}
@@ -177,6 +182,24 @@ func TestAFailedRefusalBatchIsDroppedOnceAndCounted(t *testing.T) {
 			})
 		})
 	}
+	// A storage that panics loses its batch, not the server.
+	t.Run("panicking", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := newAuditRefusals(&auditCounters{})
+			defer r.close()
+			r.add(panickingStorage{}, refusalEvent(t, "LOST"), actorOf(1, 1), time.Now())
+			time.Sleep(refusalFlushEvery + time.Millisecond)
+			synctest.Wait()
+			wantDrops(t, r.counters, map[string]uint64{AuditDropFailed: 1})
+			storage := &countedStorage{}
+			r.add(storage, refusalEvent(t, "KEPT"), actorOf(1, 1), time.Now())
+			time.Sleep(refusalFlushEvery + time.Millisecond)
+			synctest.Wait()
+			if got := storage.Events(); len(got) != 1 || got[0].Code != "KEPT" {
+				t.Errorf("after the panic: %+v", got)
+			}
+		})
+	})
 	// A commit whose outcome is unknown: no event may be there twice.
 	for _, kept := range []bool{false, true} {
 		t.Run(fmt.Sprintf("unknown commit, kept=%v", kept), func(t *testing.T) {

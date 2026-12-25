@@ -36,6 +36,8 @@ type requestScope struct {
 	// body (its own read deadline ran out): net/http cancels the request's
 	// context on that read error as well, and the client is still there.
 	readEnded bool
+	// mayHaveRun is set by noteOutcome.
+	mayHaveRun bool
 }
 
 // answerScope puts a requestScope at the outside of every request the
@@ -174,6 +176,22 @@ func (s *requestScope) refusalStands(code string) bool {
 		return false
 	}
 	return readRoutes[s.route] || ledgerCompleteRoutes[s.route] || refusalsBeforeWork[s.route][code]
+}
+
+// noteOutcome remembers that the request was ended by err though it may have
+// changed something: err says so of a write itself, or refuses a request that
+// had already sent a commit, a node RPC or a call. A refusal with an empty
+// ledger is answered CLUSTER_WRITE_OUTCOME_UNKNOWN on most routes as well
+// (refusalStands), but there nothing is known to have been sent. Nor is what a
+// plugin declares about itself taken for the server's own knowledge.
+func (s *requestScope) noteOutcome(err error, declared bool) {
+	if s == nil || declared {
+		return
+	}
+	var refusal *messages.Refusal
+	if outcomeUnknown(err) || errors.As(err, &refusal) && !s.ledger.Empty() {
+		s.mayHaveRun = true
+	}
 }
 
 // outcomeUnknownAfter is what a refusal becomes once the request may have

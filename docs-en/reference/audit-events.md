@@ -38,7 +38,7 @@ When a signed-in caller (a session or a platform token) sends a request to a wri
 - A 4xx answer is recorded as `refused` and a 5xx answer as `failed`; `code` is the error code of the answer, or the generic code of the status when the answer has none or one that breaks the rules for codes. The text and the parameters of the error are not recorded.
 - The object is the one the path of the request names, and nobody looked it up: it may not exist or may belong to another tenant, so there is no `object_name` and the event is filed in the caller's tenant. When the value in the path does not look like an identifier of such an object (for example a whole API key pasted into it), or such objects have no kind of their own yet, the event has no object.
 - A request that wrote its `ok` event and failed afterwards keeps both, with the same `request_id`.
-- Not recorded: a 401 and other refusals before sign-in, refusals while the whole platform is restricted, routes that leave no event by rule (except removed routes that only answer 410), requests whose client left before the answer, and the routes of extensions. The access log has them.
+- Not recorded: a 401 and other refusals before sign-in, refusals while the whole platform is restricted, routes that leave no event by rule (except removed routes that only answer 410), requests whose client left before the answer (except an unknown outcome, see below), and the routes of extensions. The access log has them.
 
 ## Events that were not recorded
 
@@ -53,7 +53,7 @@ A value of 0 does not mean that nothing is missing. The following requests curre
 
 Both counters start with the process and are sampled once a minute. Only a build that keeps audit events has these two metrics; the metric catalog of other builds does not list them.
 
-A request that was refused or failed changed nothing, so its event is kept with best effort only: it waits in memory for about a second and is then appended together with others, once, within at most 2 seconds. What cannot be stored is dropped and counted in `gpuworks_audit_dropped_total`; it is not tried again, nor written elsewhere for later. A crash loses at most what was still waiting. A write whose commit outcome is unknown (`CLUSTER_WRITE_OUTCOME_UNKNOWN`) may have taken effect; its `failed` event neither waits nor is limited, and is appended directly, once.
+A request that was refused or failed changed nothing, so its event is kept with best effort only: it waits in memory for about a second and is then appended together with others, once, within at most 2 seconds. What cannot be stored is dropped and counted in `gpuworks_audit_dropped_total`; it is not tried again, nor written elsewhere for later. A crash loses at most what was still waiting. A write whose outcome is unknown (`CLUSTER_WRITE_OUTCOME_UNKNOWN`) may have taken effect; its `failed` event neither waits nor is limited, and is appended directly, once, also when the client has left. This holds only when the write itself reports an unknown commit outcome, or when the request had already sent a commit, a node call or an outbound call. A request that was refused before it sent anything and is still answered with this code, and this code answered by a plugin package itself, are handled as ordinary failures.
 
 A script that keeps failing or a password spray causes many such events, so there are limits, and what is over them is dropped and counted as `rate_limited`:
 
@@ -146,9 +146,9 @@ The first two are found with a chain head kept outside the database (the `id` an
 
 <!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
 
-<!-- translation-source-sha256: bc5416464aef3c1c0fc3269987107dcf1a4ed6e74bc47b8eca808c007c4b2f45 ## Refused and failed requests -->
+<!-- translation-source-sha256: f527b2f837cb50f68860daae8a7a9d1f6a15952990e05a8c760998df34bb5d8e ## Refused and failed requests -->
 
-<!-- translation-source-sha256: a23fad02b6e4d960fd30facac6596e551c5d779609173397d78f07e5a1cf49cc ## Events that were not recorded -->
+<!-- translation-source-sha256: 17367489d0b7b1c8432b88884b9f8114ddbb54464c222aa16c708ebca014346b ## Events that were not recorded -->
 
 <!-- translation-source-sha256: 9e88e70ac48237810fce3a766da7ad1bfb10fae2b768c75803c5d25c155f078b ## Hash and encoding -->
 

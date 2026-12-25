@@ -194,7 +194,7 @@ func (a *clusterEnrollment) invite(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, unavailable, ok := claimsFromRequestWithClock(a.store, a.signer, a.clusterClock, r)
 	if unavailable {
-		messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
+		answerRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
 		return
 	}
 	if !ok {
@@ -213,7 +213,7 @@ func (a *clusterEnrollment) invite(w http.ResponseWriter, r *http.Request) {
 		if a.liveMembers != nil {
 			live, err = a.liveMembers(r.Context())
 			if err != nil {
-				messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster membership is unavailable"))
+				answerRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster membership is unavailable"))
 				return
 			}
 		}
