@@ -75,8 +75,8 @@ func TestAuditCountersBecomeMetrics(t *testing.T) {
 		cancel()
 		<-done
 		dropped := read(opsstats.MetricAuditDroppedTotal)
-		if on && (len(got) != 1 || got[0] != 1 || len(dropped) != 3) {
-			t.Errorf("unreported = %v, dropped = %v, want [1] and three reasons", got, dropped)
+		if on && (len(got) != 1 || got[0] != 1 || len(dropped) != 6) {
+			t.Errorf("unreported = %v, dropped = %v, want [1] and six reasons", got, dropped)
 		}
 		if got = read(opsstats.MetricAuditUnreportedTotal); !on && len(got)+len(dropped) != 0 {
 			t.Errorf("a store without audit events left samples: %v, %v", got, dropped)

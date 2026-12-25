@@ -182,6 +182,11 @@ type RouteSpec struct {
 	// none answers only accounts of the default tenant. A public route has
 	// no caller and keeps the zero value.
 	Scope RouteScope
+	// AuditExempt says why a success of a write route leaves no audit event.
+	// Without it the core records one for every 2xx answer whose handler
+	// recorded none and did not call MarkAuditUnchanged. A GET route leaves
+	// none and cannot set it.
+	AuditExempt AuditExempt
 }
 
 // RouteScope is the scope of an extension route's action, as the role
@@ -325,6 +330,12 @@ func (m *extensionMounter) Handle(spec RouteSpec, h http.Handler) {
 	if spec.Access == AccessPublic && spec.Scope != RouteScopePlatform {
 		panic(fmt.Sprintf("api: extension %s: %s: a public route has no caller and so no scope", m.name, where))
 	}
+	if spec.AuditExempt > AuditedSessionChunk {
+		panic(fmt.Sprintf("api: extension %s: %s: unknown audit exemption %d", m.name, where, spec.AuditExempt))
+	}
+	if spec.AuditExempt != AuditExemptNone && spec.Method == http.MethodGet {
+		panic(fmt.Sprintf("api: extension %s: %s: a GET route leaves no audit event and cannot be exempt", m.name, where))
+	}
 	m.checkFeature(where, spec.Feature, spec.Community)
 	m.seen[key] = true
 	if spec.Access == AccessPublic {
@@ -335,7 +346,7 @@ func (m *extensionMounter) Handle(spec RouteSpec, h http.Handler) {
 		}
 	}
 	m.a.extensionRules.note(m.name, spec)
-	m.r.Method(spec.Method, spec.Pattern, &extensionEndpoint{spec: spec, next: m.a.extensionChain(m.name, spec, h)})
+	m.r.Method(spec.Method, spec.Pattern, &extensionEndpoint{spec: spec, next: m.a.onAuditedRoute(m.name, spec, m.a.extensionChain(m.name, spec, h))})
 }
 
 func (m *extensionMounter) checkFeature(where string, key featuregate.Key, community bool) {
@@ -384,7 +395,7 @@ func (a *apiHandlers) extensionChain(name string, spec RouteSpec, h http.Handler
 		// No session is read, so there are no claims, no restriction and
 		// no assistant read; the limiter stands where authentication
 		// would.
-		return a.publicRouteLimit(spec, a.featureGuard(spec, h))
+		return a.publicRouteLimit(spec, a.auditPublicOK(a.featureGuard(spec, h)))
 	}
 	action := extensionRouteAction(name, spec)
 	refusal := actionNotAllowed(action, name)

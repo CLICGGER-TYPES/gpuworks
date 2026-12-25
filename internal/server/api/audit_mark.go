@@ -14,8 +14,8 @@ import (
 // auditMarkKey holds the *store.AuditMark of a request.
 type auditMarkKey struct{}
 
-// auditMark gives every request of a core route a mark of its own, which the
-// store raises when a write of the request reports what it changed
+// auditMark gives every request of a core route a mark, unless auditOutcome
+// already did, which the store raises when a write of the request reports what it changed
 // (store.Audit.Mark). A write request answered with 2xx whose mark says
 // nothing is a mistake of the route's code: it is logged and counted, and no
 // event is made up for it (ADR 0104 decision 3). A route of auditExemptRoutes
@@ -27,8 +27,7 @@ func auditMark(st *store.Store, method, pattern string, next http.Handler) http.
 	}
 	exempt := auditExempts(method, pattern)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mark := &store.AuditMark{}
-		r = r.WithContext(context.WithValue(r.Context(), auditMarkKey{}, mark))
+		r, mark := withAuditMark(r)
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			next.ServeHTTP(w, r)
@@ -51,10 +50,20 @@ func auditMark(st *store.Store, method, pattern string, next http.Handler) http.
 	})
 }
 
-// statusWriter notes the status a handler answered with.
+// withAuditMark is r with a mark, the one it has or a new one.
+func withAuditMark(r *http.Request) (*http.Request, *store.AuditMark) {
+	if mark, _ := r.Context().Value(auditMarkKey{}).(*store.AuditMark); mark != nil {
+		return r, mark
+	}
+	mark := &store.AuditMark{}
+	return r.WithContext(context.WithValue(r.Context(), auditMarkKey{}, mark)), mark
+}
+
+// statusWriter notes the status and the product code a handler answered with.
 type statusWriter struct {
 	http.ResponseWriter
-	status   int // 0 until the final status is written
+	status   int    // 0 until the final status is written
+	code     string // as noted; it may be a plugin's and break the form of a code
 	hijacked bool
 }
 
@@ -81,6 +90,15 @@ func (s *statusWriter) Write(p []byte) (int, error) {
 		s.status = http.StatusOK
 	}
 	return s.ResponseWriter.Write(p)
+}
+
+// NoteProductError keeps the code for the audit event, and hands it on with
+// its parameters, which no event has, to the next writer that records them.
+func (s *statusWriter) NoteProductError(code string, params map[string]any) {
+	if s.status == 0 {
+		s.code = code
+	}
+	noteProductError(s.ResponseWriter, code, params)
 }
 
 // Unwrap lets http.ResponseController and the noters reach the writers

@@ -76,6 +76,14 @@ var (
 	codePattern       = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 )
 
+// ValidAction reports whether action has the form of an event's action.
+func ValidAction(action string) bool {
+	return len(action) <= MaxAction && actionPattern.MatchString(action)
+}
+
+// ValidCode reports whether an event may carry code.
+func ValidCode(code string) bool { return len(code) <= MaxCode && codePattern.MatchString(code) }
+
 // Event is one recorded action. It has no id and no hash: those belong to the
 // implementation that has them. An empty string, a zero ActorUserID and a nil
 // pointer mean the fact is absent.
@@ -142,7 +150,7 @@ func (e *Event) check() error {
 		return fmt.Errorf("unknown actor kind %q", e.ActorKind)
 	case e.ActorUserID != 0 && !actorHasUser(e.ActorKind):
 		return fmt.Errorf("an actor of kind %s has no user id", e.ActorKind)
-	case len(e.Action) > MaxAction || !actionPattern.MatchString(e.Action):
+	case !ValidAction(e.Action):
 		return fmt.Errorf("action %q is not <resource>.<verb> of at most %d bytes", e.Action, MaxAction)
 	case e.ObjectKind != "" && (len(e.ObjectKind) > MaxObjectKind || !objectKindPattern.MatchString(e.ObjectKind)):
 		return fmt.Errorf("object kind %q is not a lower_snake name of at most %d bytes", e.ObjectKind, MaxObjectKind)
@@ -150,7 +158,7 @@ func (e *Event) check() error {
 		return fmt.Errorf("unknown result %q", e.Result)
 	case e.Result == ResultOK && e.Code != "":
 		return fmt.Errorf("the result ok carries the code %q", e.Code)
-	case e.Result != ResultOK && (len(e.Code) > MaxCode || !codePattern.MatchString(e.Code)):
+	case e.Result != ResultOK && !ValidCode(e.Code):
 		return fmt.Errorf("the result %s needs an UPPER_SNAKE code of at most %d bytes, not %q", e.Result, MaxCode, e.Code)
 	case (e.RetentionDaysBefore != nil || e.RetentionDaysAfter != nil) &&
 		(e.Action != ActionRetentionSet || e.Result != ResultOK):

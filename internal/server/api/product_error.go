@@ -29,6 +29,13 @@ func writeUnavailable(w http.ResponseWriter, code, fallback string, params map[s
 	writeErr(w, http.StatusServiceUnavailable, messages.Persistent(code, params, fallback))
 }
 
+// answerRefusal answers refusal as it is and notes its code for the access log
+// and the audit event. It is for a handler that knows that nothing ran.
+func answerRefusal(w http.ResponseWriter, refusal *messages.Refusal) {
+	noteProductError(w, refusal.Code(), refusal.Params())
+	messages.WriteRefusal(w, refusal)
+}
+
 // containsProductCode reports whether err is, or wraps, the product error code.
 func containsProductCode(err error, code string) bool {
 	var product *messages.ProductError

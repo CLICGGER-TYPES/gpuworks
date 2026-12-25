@@ -25,6 +25,7 @@ type auditState struct {
 	storage  auditlog.Storage
 	inner    bool
 	counters *auditCounters // shared with the stores bound from this one
+	refusals *auditRefusals // nil in a bound store, which records nothing
 }
 
 // newAuditState is the state of a store opened with o.
@@ -32,7 +33,16 @@ func newAuditState(o OpenOptions) *auditState {
 	if !o.Audit {
 		return nil
 	}
-	return &auditState{storage: o.AuditStorage, counters: &auditCounters{}}
+	counters := &auditCounters{}
+	return &auditState{storage: o.AuditStorage, counters: counters, refusals: newAuditRefusals(counters)}
+}
+
+// close gives the waiting refusals their last attempt. The store's pools are
+// still open.
+func (a *auditState) close() {
+	if a != nil && a.refusals != nil {
+		a.refusals.close()
+	}
 }
 
 func (a *auditState) enabled() bool { return a != nil }

@@ -229,7 +229,8 @@ func TestAnotherStorageCannotUndoTheWrite(t *testing.T) {
 		t.Errorf("events were stored later: %+v", got)
 	}
 	c, on := s.AuditCounters()
-	if want := map[string]uint64{AuditDropFailed: 1, AuditDropTimeout: 1, AuditDropInvalid: 0}; !on || !maps.Equal(c.Dropped, want) {
+	if want := map[string]uint64{AuditDropFailed: 1, AuditDropTimeout: 1, AuditDropInvalid: 0,
+		AuditDropRateLimited: 0, AuditDropBufferFull: 0, AuditDropShutdown: 0}; !on || !maps.Equal(c.Dropped, want) {
 		t.Errorf("dropped = %v, want %v", c.Dropped, want)
 	}
 	create("repaired")
@@ -479,6 +480,15 @@ func TestAppendAudit(t *testing.T) {
 	memory := &auditlogtest.Memory{}
 	s, a, injected := auditStoreOn(t, memory), testAudit(), errors.New("injected")
 	a.Mark = &AuditMark{}
+	panicking := auditStoreOn(t, panickingStorage{memory})
+	if err := errors.Join(panicking.CreatePriorityClass(testAudit(), &PriorityClass{Name: "written", Value: 1}),
+		panicking.AppendAudit(t.Context(), testAudit(), NodeAuditObject(node), AuditResultOK, "")); err == nil {
+		t.Error("an append that panicked reported no error")
+	}
+	if _, there := classNames(t, panicking)["written"]; !there {
+		t.Error("a storage that panicked undid the write")
+	}
+	wantDrops(t, panicking.audit.counters, map[string]uint64{AuditDropFailed: 2})
 	memory.Fail(auditlogtest.OpAppend, injected)
 	if err := s.AppendAudit(t.Context(), a, NodeAuditObject(node), AuditResultOK, ""); !errors.Is(err, injected) || !a.Mark.Recorded() {
 		t.Errorf("a failed append = %v, recorded %v", err, a.Mark.Recorded())

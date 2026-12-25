@@ -60,6 +60,7 @@ func writeDeclaredErr(w http.ResponseWriter, code int, err *messages.ProductErro
 
 func writeErrAnswer(w http.ResponseWriter, code int, err error, extra map[string]any, declared bool) {
 	scope := requestScopeOf(w)
+	scope.noteOutcome(err, declared)
 	if scope.clientLeft() {
 		// The client went away: no code, no refusal, no body. The access
 		// log records client_closed (ADR 0147 decision 3 B).

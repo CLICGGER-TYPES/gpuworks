@@ -25,8 +25,8 @@ func auditedStore(t *testing.T) (*store.Store, *auditlogtest.Memory) {
 }
 
 // Each priority class route leaves one event that says who asked, by which
-// kind of credential, for which action and in which request. A refused request
-// leaves none.
+// kind of credential, for which action and in which request. That of a refused
+// request says so and comes later (TestRefusedWritesAreRecorded).
 func TestPriorityClassRoutesRecordWhoAsked(t *testing.T) {
 	st, memory := auditedStore(t)
 	rig := newTokenRigOn(t, st)
@@ -38,11 +38,19 @@ func TestPriorityClassRoutesRecordWhoAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	written := func() (ok []auditlog.Event) {
+		for _, e := range memory.Events() {
+			if e.Result == auditlog.ResultOK {
+				ok = append(ok, e)
+			}
+		}
+		return ok
+	}
 	requests := map[string]bool{"": true}
 	for _, c := range []struct {
 		bearer, method, path, body string
 		status                     int
-		kind, object               string // "" for a request without an event
+		kind, object               string // "" for a refused request
 	}{
 		{rig.session, http.MethodPost, "", `{"name":"gold","value":30}`, http.StatusCreated, store.AuditActorSession, "gold"},
 		{rig.session, http.MethodPost, "", `{"name":"gold","value":30}`, http.StatusConflict, "", ""},
@@ -51,11 +59,11 @@ func TestPriorityClassRoutesRecordWhoAsked(t *testing.T) {
 		{token, http.MethodDelete, "/gold", "", http.StatusNoContent, store.AuditActorPlatformToken, "gold"},
 		{rig.session, http.MethodDelete, "/gold", "", http.StatusNotFound, "", ""},
 	} {
-		had := len(memory.Events())
+		had := len(written())
 		if rec := rig.do(c.bearer, c.method, "/api/v1/priority-classes"+c.path, c.body); rec.Code != c.status {
 			t.Fatalf("%s %s = %d %s, want %d", c.method, c.path, rec.Code, rec.Body, c.status)
 		}
-		left := memory.Events()[had:]
+		left := written()[had:]
 		if c.kind == "" {
 			if len(left) != 0 {
 				t.Errorf("%s %s was refused, but left %+v", c.method, c.path, left)

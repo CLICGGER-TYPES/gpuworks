@@ -58,6 +58,9 @@ type ClusterEnrollmentDeps struct {
 	// ClusterClock, when non-nil, returns the leader-adjusted UTC wall clock
 	// used to check management session expiry on this member.
 	ClusterClock func() time.Time
+	// Proxies is whom the listener trusts to name a request's client in its
+	// audit event; nil trusts nobody.
+	Proxies *auth.ProxyTrust
 }
 
 // ClusterCertificateIssuer owns signing policy and private material. The
@@ -149,7 +152,7 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 		})
 	})
 	// Inviting a member configures the server (ADR 0101 decision 4).
-	configure := enrollmentActionWithClock(d.Store, d.Signer, auth.ActionServerConfigure, d.ClusterClock)
+	configure := enrollmentActionWithClock(d.Store, d.Signer, auth.ActionServerConfigure, d.ClusterClock, d.Proxies)
 	route(r.With(configure), http.MethodPost, "/api/v1/cluster/invitations", a.invite)
 	if d.Membership != nil {
 		// Changing the membership configures the server, as inviting a
@@ -191,7 +194,7 @@ func (a *clusterEnrollment) invite(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, unavailable, ok := claimsFromRequestWithClock(a.store, a.signer, a.clusterClock, r)
 	if unavailable {
-		messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
+		answerRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
 		return
 	}
 	if !ok {
@@ -210,7 +213,7 @@ func (a *clusterEnrollment) invite(w http.ResponseWriter, r *http.Request) {
 		if a.liveMembers != nil {
 			live, err = a.liveMembers(r.Context())
 			if err != nil {
-				messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster membership is unavailable"))
+				answerRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster membership is unavailable"))
 				return
 			}
 		}

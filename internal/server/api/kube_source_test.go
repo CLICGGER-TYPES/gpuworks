@@ -140,6 +140,12 @@ func newKubeSourceRig(t *testing.T) *kubeSourceRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newKubeSourceRigOn(t, st)
+}
+
+// newKubeSourceRigOn is newKubeSourceRig over a store the test opened.
+func newKubeSourceRigOn(t *testing.T, st *store.Store) *kubeSourceRig {
+	t.Helper()
 	if _, _, _, err := st.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil {
 		t.Fatal(err)
 	}

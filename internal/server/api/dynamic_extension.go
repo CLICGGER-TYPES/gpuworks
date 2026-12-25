@@ -178,6 +178,8 @@ type dynamicEndpoint struct {
 	names    map[string]bool
 	// chains authenticate a matched route by access level, then serve it.
 	chains [DynamicRole + 1]http.Handler
+	// public serves a request servePublic let through.
+	public http.Handler
 	limits *publicLimiter
 }
 
@@ -211,6 +213,9 @@ func (a *apiHandlers) mountDynamic(r chi.Router) {
 	e.chains[DynamicAdmin] = a.managementAuth(tokensWithinScope(admin))
 	e.chains[DynamicAdminSession] = a.managementAuth(sessionOnly(admin))
 	e.chains[DynamicMember] = a.managementAuth(tokensWithinScope(member))
+	e.public = a.auditPublicOK(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.serve(w, r, DynamicCaller{Kind: dynamicCallerPublic})
+	}))
 	e.chains[DynamicPublic] = http.HandlerFunc(e.servePublic)
 	// A role route's level is a member's: who else passes is the grants'
 	// to decide, after the feature gate (serve).
@@ -279,6 +284,9 @@ func (e *dynamicEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(context.WithValue(r.Context(), dynamicRouteKey{}, &matchedRoute{route: route, rest: rest}))
+	if e.a.d.Store.KeepsAudit() && !isReadMethod(r.Method) {
+		r = auditedExtensionRoute(route.Plugin, route.Method, route.Action, AuditExemptNone).onRoute(r)
+	}
 	e.chains[route.Access].ServeHTTP(w, r)
 }
 

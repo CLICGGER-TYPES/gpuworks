@@ -79,7 +79,8 @@ func TestSettingsInServerYAMLAreRecorded(t *testing.T) {
 	if idle, _ := s.SessionDurations(); err != nil || saved.SessionIdleTimeout != "1h0m0s" || idle != time.Hour || s.AuthLocalPassword() != serverconfig.LocalPasswordAll {
 		t.Errorf("server.yaml = %+v, %v; in effect %q, %v", saved, err, s.AuthLocalPassword(), idle)
 	}
-	if c, _ := st.AuditCounters(); !maps.Equal(c.Dropped, map[string]uint64{store.AuditDropFailed: 2, store.AuditDropTimeout: 0, store.AuditDropInvalid: 0}) {
+	if c, _ := st.AuditCounters(); !maps.Equal(c.Dropped, map[string]uint64{store.AuditDropFailed: 2, store.AuditDropTimeout: 0, store.AuditDropInvalid: 0,
+		store.AuditDropRateLimited: 0, store.AuditDropBufferFull: 0, store.AuditDropShutdown: 0}) {
 		t.Errorf("dropped = %v, want two failed appends", c.Dropped)
 	}
 }

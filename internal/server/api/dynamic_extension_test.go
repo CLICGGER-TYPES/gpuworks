@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // fakeDynamic is a plugin host for the API: a route table it matches as
@@ -124,6 +125,7 @@ func (f *fakeDynamic) forward(ctx context.Context, route *DynamicRoute, req *htt
 			return nil, err
 		}
 	}
+	rpccontext.Sending(ctx, rpccontext.CallSend) // as the plugin host does right before it sends
 	req.URL.Scheme, req.URL.Host, req.Host = "http", strings.TrimPrefix(f.srv.URL, "http://"), ""
 	return (&http.Transport{}).RoundTrip(req)
 }

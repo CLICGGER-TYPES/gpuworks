@@ -25,11 +25,20 @@ type enrollmentClaimsContextKey struct{}
 // with Retry-After rather than 401, so a client does not discard a valid
 // session when the database loses majority (ADR 0109 decision 19).
 func enrollmentAction(st *store.Store, signer *auth.TokenSigner, act auth.Action) func(http.Handler) http.Handler {
-	return enrollmentActionWithClock(st, signer, act, nil)
+	return enrollmentActionWithClock(st, signer, act, nil, nil)
 }
 
-func enrollmentActionWithClock(st *store.Store, signer *auth.TokenSigner, act auth.Action, clock func() time.Time) func(http.Handler) http.Handler {
+// enrollmentActionWithClock resolves the session first and checks the action
+// after it, so that what a known caller is refused or fails with is recorded
+// (auditOutcome) and what a stranger sends is not.
+func enrollmentActionWithClock(st *store.Store, signer *auth.TokenSigner, act auth.Action, clock func() time.Time, proxies *auth.ProxyTrust) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		permitted := auditOutcome(st, enrollmentAudit(proxies, act), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, _ := r.Context().Value(enrollmentClaimsContextKey{}).(auth.Claims)
+			if writeCeilingRefusal(w, claims.Decide(act), act) {
+				next.ServeHTTP(w, r)
+			}
+		}))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims, unavailable, ok := claimsFromRequestWithClock(st, signer, clock, r)
 			if unavailable {
@@ -40,9 +49,7 @@ func enrollmentActionWithClock(st *store.Store, signer *auth.TokenSigner, act au
 				writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
 				return
 			}
-			if writeCeilingRefusal(w, claims.Decide(act), act) {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), enrollmentClaimsContextKey{}, claims)))
-			}
+			permitted.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), enrollmentClaimsContextKey{}, claims)))
 		})
 	}
 }

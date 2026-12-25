@@ -18,6 +18,19 @@ import (
 // has the id and addresses of the request the agent serves.
 func (a *apiHandlers) audit(r *http.Request) store.Audit {
 	id, _ := r.Context().Value(identityKey{}).(identity)
+	return auditOf(r, id, a.requestOrigin(r), routeActionName(r))
+}
+
+// enrollmentAudit is audit for the administrator routes of the enrollment
+// listener, which all take act and only a login session (enrollmentAction).
+func enrollmentAudit(proxies *auth.ProxyTrust, act auth.Action) func(*http.Request) store.Audit {
+	return func(r *http.Request) store.Audit {
+		claims, _ := r.Context().Value(enrollmentClaimsContextKey{}).(auth.Claims)
+		return auditOf(r, identity{claims: claims}, originOf(proxies, r), act.Name())
+	}
+}
+
+func auditOf(r *http.Request, id identity, origin requestOrigin, action string) store.Audit {
 	kind := store.AuditActorSession
 	if id.token != nil {
 		kind = store.AuditActorPlatformToken
@@ -26,13 +39,23 @@ func (a *apiHandlers) audit(r *http.Request) store.Audit {
 	if id.claims.InDefaultTenant() {
 		tenant = store.DefaultTenantID // claims without a tenant are its
 	}
-	origin := a.requestOrigin(r)
 	mark, _ := r.Context().Value(auditMarkKey{}).(*store.AuditMark)
 	return store.Audit{
 		Tenant: tenant, ActorKind: kind, ActorUserID: id.claims.UserID, ActorName: id.claims.Username,
-		OnBehalfOf: origin.agent, Action: routeActionName(r), RequestID: middleware.GetReqID(r.Context()),
+		OnBehalfOf: origin.agent, Action: action, RequestID: middleware.GetReqID(r.Context()),
 		ClientAddr: origin.client, PeerAddr: origin.peer, CredentialRef: id.credentialRef(),
 		Mark: mark,
+	}
+}
+
+// publicAudit is audit for a route of ext that anyone may call: nobody is
+// signed in, so the extension acts by itself, in the default tenant.
+func (a *apiHandlers) publicAudit(r *http.Request, ext *auditedExtension) store.Audit {
+	origin := a.requestOrigin(r)
+	mark, _ := r.Context().Value(auditMarkKey{}).(*store.AuditMark)
+	return store.Audit{
+		Tenant: store.DefaultTenantID, ActorKind: store.AuditActorExtension, ActorName: ext.name, Action: ext.action,
+		RequestID: middleware.GetReqID(r.Context()), ClientAddr: origin.client, PeerAddr: origin.peer, Mark: mark,
 	}
 }
 
@@ -55,7 +78,13 @@ func (a *apiHandlers) requestOrigin(r *http.Request) requestOrigin {
 	if o, ok := r.Context().Value(requestOriginKey{}).(requestOrigin); ok {
 		return o
 	}
-	o := requestOrigin{client: a.loginClientIP(r)}
+	return originOf(a.sessionPolicy.Proxies, r)
+}
+
+// originOf is the origin of a request that arrived on a listener which trusts
+// proxies to name the client.
+func originOf(proxies *auth.ProxyTrust, r *http.Request) requestOrigin {
+	o := requestOrigin{client: proxies.ClientAddr(r)}
 	if peer := auth.PeerAddr(r); peer != o.client {
 		o.peer = peer
 	}
@@ -70,7 +99,8 @@ func (o requestOrigin) asAgent(ctx context.Context, agent string) context.Contex
 }
 
 // routeActionName is the action of the core route r was routed to (ADR 0101),
-// empty for a route without one.
+// or its audit-only name (auditRouteNames); on an extension's route the action
+// of its events (auditedExtension). It is empty for a route without any.
 func routeActionName(r *http.Request) string {
 	route := chi.RouteContext(r.Context())
 	if route == nil {
@@ -78,7 +108,10 @@ func routeActionName(r *http.Request) string {
 	}
 	act, ok := coreRouteAction(r.Method, route.RoutePattern())
 	if !ok {
-		return ""
+		if ext := auditedExtensionOf(r); ext != nil {
+			return ext.action
+		}
+		return auditRouteNames[r.Method+" "+route.RoutePattern()]
 	}
 	return act.Name()
 }

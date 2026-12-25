@@ -76,6 +76,11 @@ func newMembershipRig(t *testing.T, membership ClusterMembership) membershipRig 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	return newMembershipRigOn(t, st, membership)
+}
+
+func newMembershipRigOn(t *testing.T, st *store.Store, membership ClusterMembership, with ...func(*ClusterEnrollmentDeps)) membershipRig {
+	t.Helper()
 	now := time.Now()
 	clusterID := strings.Repeat("c", 32)
 	ca, caKey, err := clusteridentity.NewAuthority(clusterID, now)
@@ -105,7 +110,11 @@ func newMembershipRig(t *testing.T, membership ClusterMembership) membershipRig 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := ClusterEnrollmentRouter(t.Context(), ClusterEnrollmentDeps{Store: st, Signer: signer, Issuer: authority, PublicURL: "https://127.0.0.1:9910", Membership: membership})
+	deps := ClusterEnrollmentDeps{Store: st, Signer: signer, Issuer: authority, PublicURL: "https://127.0.0.1:9910", Membership: membership}
+	for _, f := range with {
+		f(&deps)
+	}
+	h, err := ClusterEnrollmentRouter(t.Context(), deps)
 	if err != nil {
 		t.Fatal(err)
 	}

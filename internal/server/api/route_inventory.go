@@ -14,7 +14,8 @@ import (
 // route adds its access, action and feature:
 // "METHOD /path [access=admin] [action=x.y] [feature=k]", or "[community]"
 // in place of the feature, "[scope=tenant]" after the access on a route of
-// tenant scope, and "[sign-in]" last on a SignIn route. A plugin route, installed now, reads
+// tenant scope, "[audit-exempt=..]" on a route whose successes leave no audit
+// event, and "[sign-in]" last on a SignIn route. A plugin route, installed now, reads
 // "METHOD /api/v1/x/<id><pattern> [access=..] [action=..] [feature=k]
 // [x=<id>@<version>]", with "[ungated]" in place of an absent feature and
 // "[scope=tenant]" after the access as above; the
@@ -52,6 +53,9 @@ func RouteInventory(h http.Handler) ([]string, error) {
 				line += " [community]"
 			} else {
 				line += " [feature=" + string(s.Feature) + "]"
+			}
+			if s.AuditExempt != AuditExemptNone {
+				line += " [audit-exempt=" + s.AuditExempt.String() + "]"
 			}
 			if s.SignIn {
 				line += " [sign-in]"

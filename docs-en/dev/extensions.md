@@ -72,7 +72,7 @@ type LeaderHandover interface {
 
 A module's name is its only identity: its `extensions.<name>` section in `server.yaml`, its migration namespace and the `module` label on its log records all use it. An invalid or repeated name, or a migration set whose namespace is not the module's name, stops the server before the database is opened.
 
-A module that implements `AuditStoreUser` makes the whole build keep audit events ([ADR 0104](../adr/0104-audit-events.md)): when `app.AuditEnabled` is true, opening the database applies the optional core migration `audit_events` and writes the core marker `audit`. From then on a build without such a module refuses that database with `AUDIT_REQUIRED`. The replicated database does not support this yet, and such a build refuses to open it. Today there are the table, the marker and the storage in the main database ([Audit Event Storage and Hash Chain](../reference/audit-events.md)); so far only changes of request priority classes and `PUT /api/v1/settings/{key}` record audit events.
+A module that implements `AuditStoreUser` makes the whole build keep audit events ([ADR 0104](../adr/0104-audit-events.md)): when `app.AuditEnabled` is true, opening the database applies the optional core migration `audit_events` and writes the core marker `audit`. From then on a build without such a module refuses that database with `AUDIT_REQUIRED`. The replicated database does not support this yet, and such a build refuses to open it. Today there are the table, the marker and the storage in the main database ([Audit Event Storage and Hash Chain](../reference/audit-events.md)); of the core's successful writes, so far only changes of request priority classes and `PUT /api/v1/settings/{key}` record audit events. The core records the non-GET routes of modules: one event for each that is refused or fails, and one `ok` for each that answers 2xx and whose handler did not call `Host.MarkAuditUnchanged(ctx)`. Setting `api.RouteSpec.AuditExempt` on a route leaves out that `ok`; it takes only two values, `ReadOnlyComputePost` (only computes, writes nothing to the database and reaches neither a node nor anything outside) and `AuditedSessionChunk` (a chunk of an upload session that is audited itself); mounting panics when a GET route sets it or when it has another value. The `ok` of an `AccessPublic` route is recorded in the module's name and within limits; refusals of such routes are not recorded.
 
 `Init` runs once, in `app.New`, in module order, after the API dependencies are built and before the router. A module reaches the server only through the `Host`:
 
@@ -99,6 +99,7 @@ A module that implements `AuditStoreUser` makes the whole build keep audit event
 | `CardFleet(ctx)` | Every card's hold facts (`store.CardHoldFacts`), ordered by node ID and then card identity, in one query on the read pool |
 | `NodeIdentity(ctx, ids, salt)` | The salted hardware identity of the named nodes (`store.NodeIdentity`); raw serials never leave the core. See [Node identity and node inventory](#节点身份与节点清单) |
 | `NodeInventory(ctx, cursor, limit)` | A page of the node inventory in enrollment order (`store.NodeInventoryPage`): names, enrollment times, each node's own cards (index, model, whether it has a serial) |
+| `MarkAuditUnchanged(ctx)` | The handler says that this write request changed nothing, so the core adds no audit event for it; does nothing when audit is not enabled |
 | `NodeNamesByID(ctx, ids)` | The display names of the named nodes, keyed by ID (`map[uint]string`), in one query on the read pool |
 | `Tenants(ctx, cursor, limit)` / `TenantBySlug(ctx, slug)` | The tenants page by page in creation order (`store.TenantDirectoryPage`), and one tenant by its slug (`store.TenantSummary`); see [Tenants](#租户) |
 | `ClusterObservation(ctx, timeout)` | One observation of the control-plane cluster this server belongs to (`app.ClusterObservation`): the members, their roles, which of them answer, whether the cluster can lose another member, and each member's Raft progress as its own database node answered it (`RaftProgress`, empty when not known, with the reason code, a `ClusterProgressReason`, in `RaftProgressUnknown`; the members are asked at once, so a member that does not answer adds at most one deadline); it has the same source as the `cluster-status` report. A single server, or a build without the cluster runtime, answers `Clustered: false`. Read-only, and may be called after `Init`, while serving; each probe is bounded by `timeout` and they run one after the other, except the Raft progress question, which goes to every member at once and waits at most 5 seconds |
@@ -111,7 +112,7 @@ A module that implements `AuditStoreUser` makes the whole build keep audit event
 | `FinishSignIn(w, r, source, outcome)` | Ends a connector's callback with an outcome (`accounts.SignInOutcome`) the module had the core compute: `Accounts().Outcome(…)` handles an unlinked identity by `auth.external.provision`, `Accounts().OutcomeWithoutProvisioning(…)` never creates an account, and both sign in to the tenant of the `Accounts` used; then, as `CompleteSignIn` does, sends the browser on to redeem the ticket or to the sign-in page with the refusal. A connector picks the latter when it must not create accounts now (for example while its feature is read-only); the connector chooses by the availability it reads, the core does not judge that for it ([ADR 0135](../adr/0135-account-display-name-and-sign-in-without-provisioning.md)). Only package `accounts` makes an outcome, so a module can make up neither a ticket nor a refusal; an outcome that does not belong to this source the module declared (another source's outcome, the zero outcome, a source the module did not declare) is logged as an error and shown as `SERVICE_UNAVAILABLE` without params |
 | `RefuseSignIn(w, r, source, cause)` | Ends a callback when the identity source refused or its result did not check out: the browser lands on the sign-in page with `IDENTITY_SIGN_IN_FAILED`, and `cause` is logged |
 
-The `Host` hands out neither the `*store.Store` nor a database handle. A registration after `Init` returns is refused (`ReapplySchedulingHolds`, `ReapplySchedulingHoldsFor`, `NodeFleet`, `NodeFleetWork`, `CardFleet`, `NodeIdentity`, `NodeInventory` `NodeNamesByID`, `Tenants`, `TenantBySlug`, `HostIdentity`, `SetSignInTenants` and `Accounts` are not registrations and may be called at any time; `PushState` and `WithdrawState` may be called only once every `Init` has run, and return `app.ErrStateNotOpen` before): methods with an error result return `app.ErrHostClosed`, the others panic. If `Init` fails, `New` fails and closes the database, so the same data directory starts again at once.
+The `Host` hands out neither the `*store.Store` nor a database handle. A registration after `Init` returns is refused (`ReapplySchedulingHolds`, `ReapplySchedulingHoldsFor`, `NodeFleet`, `NodeFleetWork`, `CardFleet`, `NodeIdentity`, `NodeInventory`, `NodeNamesByID`, `MarkAuditUnchanged`, `Tenants`, `TenantBySlug`, `HostIdentity`, `SetSignInTenants` and `Accounts` are not registrations and may be called at any time; `PushState` and `WithdrawState` may be called only once every `Init` has run, and return `app.ErrStateNotOpen` before): methods with an error result return `app.ErrHostClosed`, the others panic. If `Init` fails, `New` fails and closes the database, so the same data directory starts again at once.
 
 Extension routes live under `/api/v1/x/<name>/`: `api.RouteSpec.Pattern` is relative to `/api/v1` and is `/x/<name>` or starts with `/x/<name>/`, and is a clean path (no `.`, `..`, `//` or trailing `/`). A route outside the module's own namespace, an unclean pattern, or two patterns of one method that differ only in parameter names (`{id}` and `{name}`) panic while the router is built. The core registers no route under `/api/v1/x/`, so a module name may equal a core path segment (such as `nodes`) and never collides with a path the core adds later.
 
@@ -288,7 +289,7 @@ Feature sources and banner sources are called on request threads and likewise an
 
 Open-source code speaks only of availability: a feature source answers each feature key with full, read-only, locked or hidden, optionally with limits, a link and a coded notice.
 
-- An extension route (`api.RouteSpec`) either names a `Feature` or is marked `Community`, exactly one of the two. The route inventory (`api.RouteInventory`) prints each extension route's access level, action and feature, `[scope=tenant]` after the access level on a route of tenant scope, and `[sign-in]` last on a sign-in route.
+- An extension route (`api.RouteSpec`) either names a `Feature` or is marked `Community`, exactly one of the two. The route inventory (`api.RouteInventory`) prints each extension route's access level, action and feature, `[scope=tenant]` after the access level on a route of tenant scope, `[audit-exempt=..]` on a route that sets `AuditExempt`, and `[sign-in]` last on a sign-in route.
 - Full: passes. Read-only: reads pass, and so do writes marked `WriteWhenReadOnly` (writes that only remove or relax); other writes get 403 `FEATURE_READ_ONLY`. Locked: 403 `FEATURE_UNAVAILABLE`. Hidden, or a locked feature declared with concealed presentation: 404. When the source supplies its own notice, its code is returned.
 - Without a module that provides a feature source, every declared feature is locked (`FEATURE_PROVIDER_ABSENT`).
 - Community paths never consult the gate, and running workloads are never interrupted by a change of availability. Core code never names a feature key in a literal: key-shaped literals handed to the gate, `featuregate.Key("…")` conversions, a literal assigned to a `featuregate.Key` constant, a feature declaration's `Key: "…"` (`featuregate.Feature{Key: …}`) and a route's `Feature: "…"` in non-test code are held at 0 by the architecture budget `feature_key_literals_in_core`.
@@ -443,7 +444,7 @@ The evaluators of pushed constraints, admission holds and pushed roles do not ex
 
 ### Not built yet
 
-- Host API endpoints not listed in this guide; per-action authorization and persisted route audit records (today audit is a structured log line only).
+- Host API endpoints not listed in this guide; per-action authorization of plugin routes; a plugin package appending audit events of its own.
 - Bundled packages in the catalog.
 - Running plugins on the leader only under high availability.
 - No capability of the manifest vocabulary other than `table.<kind>`, `host.node_identity`, `host.nodes`, `host.host_identity`, `host.clock`, `host.state_read`, `host.derive_key`, `host.setup` ([Host setup](#主机配置)) and `routes` is offered yet: the other read surfaces (`host.*`), `host.notify`, `metrics.expose`, settings (`host.config`), WebSocket routes (`routes.websocket`) and the part capabilities `node.app` (which `node:workloads` and `node:jobs` also name) and `ui.bundle`. A package that requires one is refused with `PLUGIN_INCOMPATIBLE`; one that only uses it installs but does not get the service ([Permissions](../reference/plugin-protocol.md#权限)).
@@ -551,7 +552,7 @@ Each request goes through these steps in order, and a step that refuses ends it:
 5. **Assistant and MCP**: they read only GET routes that declare `ai_readable`, and get 404 elsewhere; the assistant's route list names only those routes.
 6. **Action**: the role ceiling first, with the route's scope (manifest schema 2's `scope`, platform when none is declared): a route of platform scope answers an account outside the default tenant 403 `ACTION_NOT_ALLOWED{action, extension}`, and a route of tenant scope passes the accounts of every tenant by level ([ADR 0101](../adr/0101-action-authorization.md) decision 7). Then [action restrictions](#动作收紧) decide whether the caller may take the route's action (in the package's namespace), with the same 403 `ACTION_NOT_ALLOWED{action, extension}` when not. A `role` route also needs a caller who holds a role granted the action, or a platform administrator; no package grants roles yet, so only platform administrators pass and everyone else gets the same 403 `ACTION_NOT_ALLOWED{action, extension}` ([ADR 0081](../adr/0081-role-gated-plugin-routes.md) decision 1, ADR 0101 decision 7). These checks all come after the feature gate, so a hidden feature's route answers 404 first and does not reveal the feature; a refused call does not reach the plugin. A `public` route has no caller and is not checked.
 7. **Body cap**: a `Content-Length` above `max_body` answers 413 `REQUEST_TOO_LARGE{max_bytes}` before the plugin is called; a body without a length that outgrows the cap ends the forward and answers 413 too.
-8. **Audit**: once a non-GET request ends, a write the body cap refused included, a structured log line with `audit=true`: package, version, action, method, route, the caller's kind and user, the status, the request id and the time taken.
+8. **Audit**: once a non-GET request ends, a write the body cap refused included, a structured log line with `audit=true`: package, version, action, method, route, the caller's kind and user, the status, the request id and the time taken. A build that keeps audit events also records the request by the [rules of audit events](../reference/audit-events.md#扩展的路由).
 9. **Deadline**: a plain route's whole request is bounded by `timeout_s`; on a `stream` route `timeout_s` bounds only the wait for the response headers, after which every write the plugin makes restarts an idle timer and a minute without one cuts the connection. An `on_demand` plugin's cold start counts against `timeout_s`.
 10. **Inbound headers stripped**: a client's `Gwx-*`, `X-Gpuworks-*`, `Authorization`, hop-by-hop headers (including those `Connection` names), the address it claims (`Forwarded`, `X-Forwarded-*`, `X-Real-Ip`) and `Cookie` are not forwarded; a `cookies: true` route gets only the cookies whose names are not the core's (the session cookie and any name starting with `gpuworks`) and do not start with `__Host-`. A valid `traceparent` is forwarded as it is, otherwise a fresh one.
 11. **Signed forward**: the plugin host signs `Gwx-Principal`, `Gwx-Principal-Mac` and `Gwx-Feature-Access` with the principal key of the process that takes the call (the principal carries `route_action` and `route` and expires `timeout_s` plus 5 seconds after signing; a request id that is too long or not printable is clipped to 128 bytes or replaced), and forwards to the plugin's `/r<route path>`. `admin` and `admin_session` routes count as administrator calls (they may use the reserved slots), and `stream` routes use the stream pool.
@@ -690,7 +691,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: b76a8e8851205efc202b60cc91feba41f2719c3a1457927d50ea88ed10913890 ## How a build composes -->
 
-<!-- translation-source-sha256: b2b0f2fbd1c660f14cbe7eb234522610d6bf316fe8c35c6c7826acf4a6f192c6 ## Modules and the Host -->
+<!-- translation-source-sha256: b3f1839de3b91bb36518d9d217ff45e6f83a3776798f5145ce005b664f630185 ## Modules and the Host -->
 
 <!-- translation-source-sha256: 598d355ba73821c3b48200914588ce531a0a25ae88ec9e137f0d6290f900901a ## Identity connectors -->
 
@@ -712,7 +713,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: be530f73e0c666ae072bec0b9e53f42c2dbf56c02ee693e60fe50bfe16d85a0f ## Purity rules -->
 
-<!-- translation-source-sha256: a7e015f0e791c5f383c92e2231853829b67b91a16f0301394d8a689161c1f4ed ## Availability -->
+<!-- translation-source-sha256: cc22b4280d9c5ed97d1914daabbf6264c273a4babe9348bef8a1b5d753425192 ## Availability -->
 
 <!-- translation-source-sha256: e53f9f4c8d2db5da9a4d787418507e185a29d95758a115aeb5a4707dcdc3ac89 ### Availability of the whole server -->
 
@@ -732,7 +733,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: ee1585e74c9cef0b04f22119405aae3edd9a2fa237b17373f4924915a347e4ed ### Local administrator floor -->
 
-<!-- translation-source-sha256: 11a2a79af68dee78e6260046e43fb148f11bb660e4b545aa1331fd11dafe52f8 ### Not built yet -->
+<!-- translation-source-sha256: 04b4f5fe9b40976a7a306fd611de2c88cbec5c672cea0a0fe71b9f3337741f9a ### Not built yet -->
 
 <!-- translation-source-sha256: 363fc87d5e625d6ac6f187464547bf40922265cd3965db0d0008e7ba40cc8b0b ### Trampoline: `gpuworks plugin-exec` -->
 
@@ -744,7 +745,7 @@ The core's part of the first five pushed tables (`availability`, `fleet_capacity
 
 <!-- translation-source-sha256: 0f233829a95996c53912e15001b159b3f1da7a84878fdbfdd06a0298c40096bc ### Host setup -->
 
-<!-- translation-source-sha256: 689a18cd265c2f38c87a37531dbd753813eef965bf41cd8024d72335f83d7b36 ### Plugin routes -->
+<!-- translation-source-sha256: 215d9a8cbeb1ab262d44031a4e6885808cce099255920c9579b08379c8e474a3 ### Plugin routes -->
 
 <!-- translation-source-sha256: 14fa2e1c9fb41cb50efb0b831f714c10a449381862dbcb9478707c85e83d3919 ### gwx/1 connections and the host API -->
 
