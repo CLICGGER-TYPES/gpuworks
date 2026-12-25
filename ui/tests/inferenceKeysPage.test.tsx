@@ -7,13 +7,13 @@ import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 
 const closeChannels = trackMessageChannels();
 const { i18n, locale } = await createI18n(["apikeys"]);
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { MemoryRouter } = await import("react-router-dom");
 const { api } = await import("../src/api.ts");
 const { analyticsApi } = await import("../src/analyticsApi.ts");
 const { consoleManifestApi } = await import("../src/consoleManifest.ts");
-const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+const { refreshConsoleManifest, resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
 const { default: APIKeysPage } = await import("../src/pages/APIKeysPage.tsx");
 const k = locale.apikeys;
 const originalManifest = consoleManifestApi.manifest;
@@ -29,9 +29,16 @@ const deployments = [
   { id: 7, name: "qwen", served_name: "qwen-chat" },
   { id: 9, name: "llama", served_name: "llama" },
 ] as unknown as import("../src/api.ts").Deployment[];
-function setup(items: import("../src/api.ts").ApiKey[] = [], actions: string[] | null = ["apikeys.read", "apikeys.manage"]) {
+function setup(items: import("../src/api.ts").ApiKey[] = [], actions: string[] | null | Error = ["apikeys.read", "apikeys.manage"]) {
   resetConsoleManifestForTest();
-  consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], ...(actions === null ? {} : { actions }) });
+  consoleManifestApi.manifest = async () => {
+    if (actions instanceof Error) throw actions;
+    return { edition: "community", features: [], nav: [], banners: [], ...(actions === null ? {} : { actions }) };
+  };
+  async function refreshActions(next: string[]) {
+    actions = next;
+    await act(async () => { assert.equal(await refreshConsoleManifest(), true); });
+  }
   let keyReads = 0;
   let platformTokenReads = 0;
   api.apiKeys = async () => { keyReads++; return { items, total: items.length }; };
@@ -44,7 +51,7 @@ function setup(items: import("../src/api.ts").ApiKey[] = [], actions: string[] |
     return { key: "gw-ONE_TIME_SECRET", name };
   };
   render(<MemoryRouter><I18nextProvider i18n={i18n}><APIKeysPage /></I18nextProvider></MemoryRouter>);
-  return { created, user: userEvent.setup(), keyReads: () => keyReads, platformTokenReads: () => platformTokenReads };
+  return { created, refreshActions, user: userEvent.setup(), keyReads: () => keyReads, platformTokenReads: () => platformTokenReads };
 }
 afterEach(() => {
   cleanup();
@@ -323,6 +330,24 @@ test("read-only and unlisted actions hide inference writes and do not load platf
     assert.equal(platformTokenReads(), 0, "platform token requests require platform_tokens.manage");
     cleanup();
   }
+});
+
+test("a failed first manifest read keeps inference keys readable and hides management controls until recovery", async () => {
+  const item = { name: "svc", prefix: "gw-svc000000", user_id: 7, created_at: "2026-12-01T00:00:00Z", ...all };
+  const { refreshActions, platformTokenReads } = setup([item], new Error("offline"));
+  assert.ok(await screen.findByText(item.prefix));
+  assert.equal(screen.queryByRole("button", { name: k.create.button }), null);
+  assert.equal(screen.queryByRole("button", { name: k.actions.revoke }), null);
+  assert.equal(screen.queryByRole("button", { name: i18n.t("apikeys:scope.editAria", { name: item.name }) }), null);
+  assert.equal(screen.queryByText(k.platform.title), null);
+  assert.equal(platformTokenReads(), 0);
+
+  await refreshActions(["apikeys.read", "apikeys.manage", "platform_tokens.manage"]);
+  assert.ok(screen.getByRole("button", { name: k.create.button }));
+  assert.ok(screen.getByRole("button", { name: k.actions.revoke }));
+  assert.ok(screen.getByText(k.platform.title));
+  assert.ok(screen.getByRole("button", { name: k.platform.create }));
+  assert.ok(platformTokenReads() > 0);
 });
 
 test("a tenant's administrator manages keys without the priority control or a link to Usage analytics, and the classes are never read", async () => {

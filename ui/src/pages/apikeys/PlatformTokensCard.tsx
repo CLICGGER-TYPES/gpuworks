@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useReducer, useRef, useState } from "react";
 import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Radio, Select, Tag, Tooltip, Typography, message } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
@@ -19,18 +19,31 @@ const SCOPE_COLOR: Record<PlatformToken["scope"], string> = { read: "blue", reco
 /** Lifetimes offered when a token is created; 0 is "never expires". */
 const EXPIRY_DAYS = [0, 30, 90, 365];
 
+// A create can finish after access is withdrawn. Keep its one-time result
+// outside the card so it stays visible until the user dismisses it.
+export default function PlatformTokens({ mayManage }: { mayManage: boolean }) {
+  const [secret, setSecret] = useState<string | null>(null);
+  return (
+    <>
+      {mayManage && <PlatformTokensCard onCreated={setSecret} />}
+      <SecretModal secret={secret} onClose={() => setSecret(null)} />
+    </>
+  );
+}
+
 /**
  * PlatformTokensCard manages the signed-in user's platform API tokens: the
  * credential for the management API and MCP, as opposed to the gateway keys
  * that call deployed models.
  */
-export default function PlatformTokensCard() {
+function PlatformTokensCard({ onCreated }: { onCreated: (token: string) => void }) {
   const { t } = useTranslation("apikeys");
   const { t: tCommon } = useTranslation("common");
   const consoleOrigin = useDefaultAddress("console");
-  const { data, refetch, loading, error, updatedAt } = usePolling<List<PlatformToken>>(api.platformTokens, 15000);
+  // Refresh through the polling effect so a late response cannot fetch after unmount.
+  const [listVersion, refreshList] = useReducer((version: number) => version + 1, 0);
+  const { data, refetch, loading, error, updatedAt } = usePolling<List<PlatformToken>>(api.platformTokens, 15000, [listVersion]);
   const [createOpen, setCreateOpen] = useState(false);
-  const [secret, setSecret] = useState<string | null>(null);
 
   const columns: ResourceColumn<PlatformToken>[] = [
     { key: "name", role: "name", title: t("table.name"), width: 200, sortValue: (k) => k.name, render: (_: unknown, k: PlatformToken) => <Text strong>{k.name}</Text> },
@@ -53,7 +66,7 @@ export default function PlatformTokensCard() {
             try {
               await api.deletePlatformToken(k.id);
               message.success(t("platform.revoked"));
-              refetch();
+              refreshList();
             } catch (e) {
               message.error(apiErrorText(tCommon, e));
             }
@@ -104,11 +117,10 @@ export default function PlatformTokensCard() {
         onClose={() => setCreateOpen(false)}
         onCreated={(token) => {
           setCreateOpen(false);
-          setSecret(token);
-          refetch();
+          onCreated(token);
+          refreshList();
         }}
       />
-      <SecretModal secret={secret} onClose={() => setSecret(null)} />
     </Card>
   );
 }

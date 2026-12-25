@@ -13,7 +13,7 @@ const apiModule = await import("../src/api.ts");
 const { APIError } = await import("../src/apiError.ts");
 const { ConfigProvider } = await import("antd");
 const { default: SecretModal } = await import("../src/pages/apikeys/SecretModal.tsx");
-const { default: PlatformTokensCard } = await import("../src/pages/apikeys/PlatformTokensCard.tsx");
+const { default: PlatformTokens } = await import("../src/pages/apikeys/PlatformTokensCard.tsx");
 const k = locale.apikeys as Record<string, any>;
 const p = k.platform as Record<string, any>;
 
@@ -37,7 +37,7 @@ function stub(list: () => Promise<Token[]>) {
 
 function renderCard() {
   const user = userEvent.setup();
-  render(<I18nextProvider i18n={i18n}><PlatformTokensCard /></I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><PlatformTokens mayManage /></I18nextProvider>);
   return user;
 }
 
@@ -114,6 +114,45 @@ test("a new token defaults to read and is shown once", async () => {
   assert.ok(await screen.findByText("gwp_FULLSECRETVALUE"));
   assert.ok(screen.getByText(k.secret.warning));
 });
+
+for (const timing of ["during creation", "while the secret is visible"]) {
+  test(`the one-time platform token survives loss of manage access ${timing}`, async () => {
+    let reads = 0;
+    stub(async () => { reads++; return []; });
+    const secret = "gwp_ONCE";
+    let finishCreate!: () => void;
+    apiModule.api.createPlatformToken = ({ name, scope }) => new Promise((resolve) => {
+      finishCreate = () => resolve({ token: secret, item: token({ name, scope }) });
+    });
+    const user = userEvent.setup();
+    const view = (mayManage: boolean) => (
+      <I18nextProvider i18n={i18n}>
+        <ConfigProvider theme={{ token: { motion: false } }}><PlatformTokens mayManage={mayManage} /></ConfigProvider>
+      </I18nextProvider>
+    );
+    const { rerender } = render(view(true));
+    await user.click(screen.getByRole("button", { name: p.create }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByRole("textbox"), "ci");
+    await user.click(dialog.getByRole("button", { name: k.actions.create }));
+    await waitFor(() => assert.ok(finishCreate));
+    if (timing === "while the secret is visible") {
+      finishCreate();
+      assert.ok(await screen.findByText(secret));
+      assert.ok(reads > 1, "a successful create refreshes the mounted list");
+    }
+
+    const before = reads;
+    rerender(view(false));
+    assert.ok(screen.queryByText(p.title) === null);
+    assert.ok(screen.queryByRole("dialog", { name: p.createTitle }) === null);
+    if (timing === "during creation") finishCreate();
+    assert.ok(await screen.findByText(secret));
+    assert.equal(reads, before, "a late create must not refresh the unmounted list");
+    await user.click(screen.getByRole("button", { name: k.secret.saved }));
+    await waitFor(() => assert.ok(!document.body.innerHTML.includes(secret)));
+  });
+}
 
 test("a write token with a lifetime", async () => {
   const api = stub(async () => []);
@@ -203,7 +242,7 @@ test("Chinese names use the trimmed UTF-8 byte limit, not character count", asyn
   const { i18n: zh, locale: zhLocale } = await createI18n(["apikeys"], "zh");
   const labels = zhLocale.apikeys;
   const user = userEvent.setup();
-  render(<I18nextProvider i18n={zh}><PlatformTokensCard /></I18nextProvider>);
+  render(<I18nextProvider i18n={zh}><PlatformTokens mayManage /></I18nextProvider>);
   await user.click(screen.getByRole("button", { name: labels.platform.create }));
   const dialog = await screen.findByRole("dialog");
   const input = within(dialog).getByRole("textbox");

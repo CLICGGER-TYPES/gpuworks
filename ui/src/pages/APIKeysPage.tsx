@@ -24,7 +24,7 @@ import PageHeader from "../components/PageHeader";
 import { formatTime } from "../i18n/datetime";
 import { useTranslation } from "react-i18next";
 import { fmtCompact, fmtInt } from "./analytics/format";
-import PlatformTokensCard from "./apikeys/PlatformTokensCard";
+import PlatformTokens from "./apikeys/PlatformTokensCard";
 import { ALL_DEPLOYMENTS, KeyScopeCell, KeyScopeInput, KeyScopeModal, scopeRequest, scopeRule } from "./apikeys/KeyScope";
 import SecretModal from "./apikeys/SecretModal";
 import { KeyPriorityCell, usePriorityClasses } from "./apikeys/KeyPriority";
@@ -48,7 +48,7 @@ export default function APIKeysPage() {
         description={t("description")}
       />
       {keysShown && <InferenceKeys />}
-      {actions.has("platform_tokens.manage") && <PlatformTokensCard />}
+      <PlatformTokens mayManage={actions.has("platform_tokens.manage")} />
     </>
   );
 }
