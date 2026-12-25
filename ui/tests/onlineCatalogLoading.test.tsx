@@ -31,6 +31,8 @@ const {api} = await import("../src/api.ts");
 const {useCatalogPages} = await import("../src/pages/models/discovery/useCatalogPages.ts");
 const {readHub} = await import("../src/pages/models/discovery/hubs.ts");
 const {default: OnlineCatalog} = await import("../src/pages/models/discovery/OnlineCatalog.tsx");
+const { installModelsManifest } = await import("./helpers/modelsManifest.ts");
+const { loadConsoleManifest } = await import("../src/extensions/featureAccess.ts");
 const models = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/models.json", import.meta.url), "utf8"));
 const common = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/common.json", import.meta.url), "utf8"));
 const i18n = createInstance();
@@ -38,6 +40,7 @@ await i18n.use(initReactI18next).init({lng: "en", resources: {en: {models, commo
 const original = {fetch: globalThis.fetch, models: api.models, templates: api.inferenceTemplates, sources: api.metadataSources};
 const calls: URL[] = [];
 let responder: (url: URL, signal?: AbortSignal | null) => Promise<Response>;
+let restoreManifest = () => {};
 const rev = "a".repeat(40);
 const model = (id: string) => ({id, sha: rev, tasks: ["text-generation"], likes: 2, downloads: 5});
 const page = (ids: string[], total = ids.length) => Response.json({data: {models: ids.map(model), total_count: total}});
@@ -47,7 +50,13 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return {resolve, reject, promise};
 }
-beforeEach(() => {
+async function grant(actions: string[]) {
+  restoreManifest();
+  restoreManifest = installModelsManifest(actions);
+  await loadConsoleManifest();
+}
+beforeEach(async () => {
+  await grant(["models.read", "models.create", "deployments.create", "templates.read", "pull.read"]);
   calls.length = 0;
   observers.clear();
   localStorage.clear();
@@ -63,6 +72,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  restoreManifest();
   globalThis.fetch = original.fetch;
   api.models = original.models;
   api.inferenceTemplates = original.templates;
@@ -71,7 +81,7 @@ afterEach(() => {
 after(() => { closeChannels(); dom.window.close(); });
 
 function hook() {
-  return renderHook(({active, query}) => useCatalogPages(active, "modelscope", query, "all", "trending"), {initialProps: {active: true, query: ""}});
+  return renderHook(({active, query}) => useCatalogPages(active, "modelscope", query, "all", "trending", true), {initialProps: {active: true, query: ""}});
 }
 test("appending preserves previous results, deduplicates overlap and requests one next page", async () => {
   const second = deferred<Response>();
@@ -122,7 +132,7 @@ test("refresh follows the new Hugging Face cursor chain before replacing a cache
     if (cursor) assert.equal(cursor, prefix);
     return Response.json([model("org/" + prefix + (cursor ? "-2" : "-1"))], {headers: cursor ? {} : {"X-Catalog-Link": '<https://huggingface.co/api/models?cursor=' + prefix + '>; rel="next"'}});
   };
-  const h = renderHook(({active}) => useCatalogPages(active, "huggingface", "", "all", "trending"), {initialProps: {active: true}});
+  const h = renderHook(({active}) => useCatalogPages(active, "huggingface", "", "all", "trending", true), {initialProps: {active: true}});
   await waitFor(() => assert.equal(h.result.current.result?.pages, 1));
   act(() => h.result.current.loadMore());
   await waitFor(() => assert.equal(h.result.current.result?.pages, 2));
@@ -209,13 +219,13 @@ test("the browser fallback wins a stalled response body and cancels the relay", 
     }));
   };
   api.metadataSources = async () => ({source: "modelscope", bases: ["https://modelscope.cn"]});
-  const response = await readHub("modelscope", "https://modelscope.cn/openapi/v1/models", new AbortController().signal);
+  const response = await readHub("modelscope", "https://modelscope.cn/openapi/v1/models", new AbortController().signal, true);
   assert.equal(await response.text(), "complete");
   assert.equal(relaySignal?.aborted, true);
 });
 test("rate limits are returned intact when every permitted browser route fails", async () => {
   responder = async () => new Response("limited", {status: 429});
-  const response = await readHub("modelscope", "https://modelscope.cn/openapi/v1/models", new AbortController().signal);
+  const response = await readHub("modelscope", "https://modelscope.cn/openapi/v1/models", new AbortController().signal, true);
   assert.equal(response.status, 429);
 });
 test("a slow initial response beyond the former 2.8 second cutoff still displays its source", async () => {
@@ -281,4 +291,54 @@ test("card results do not request details until the user opens a model", async (
   assert.equal(calls.filter(u => u.searchParams.get("path")?.endsWith("README.md")).length, 0);
   fireEvent.click(screen.getByRole("button", {name: "org/one"}));
   await screen.findByRole("heading", {name: "Opened card"});
+});
+test("models.read keeps the server-relayed catalog and README readable without pull or write actions", async () => {
+  await grant(["models.read"]);
+  let metadataSourceReads = 0;
+  let templateReads = 0;
+  api.metadataSources = async () => { metadataSourceReads++; return {source: "modelscope", bases: ["https://modelscope.cn"]}; };
+  api.inferenceTemplates = async () => { templateReads++; return {items: [], total: 0, page: 1, page_size: 50}; };
+  responder = async url => {
+    const path = url.searchParams.get("path") || "";
+    if (path.endsWith("README.md")) return new Response("# Readable model");
+    return page(["org/one"]);
+  };
+  catalog();
+  await screen.findByRole("heading", {name: "Readable model"});
+  assert.ok(calls.some(url => url.pathname === "/api/v1/models/catalog"));
+  assert.equal(screen.queryByRole("button", {name: models.catalog.register}), null);
+  assert.equal(screen.queryByRole("button", {name: models.catalog.byID}), null);
+  assert.equal(metadataSourceReads, 0);
+  assert.equal(templateReads, 0);
+});
+test("without pull.read, a failed server relay does not request browser source rules", async () => {
+  await grant(["models.read"]);
+  let metadataSourceReads = 0;
+  api.metadataSources = async () => { metadataSourceReads++; return {source: "modelscope", bases: ["https://modelscope.cn"]}; };
+  responder = async () => new Response("unavailable", {status: 503});
+  catalog();
+  await screen.findByRole("button", {name: models.catalog.retry});
+  assert.equal(screen.queryByRole("button", {name: models.catalog.byID}), null);
+  assert.equal(metadataSourceReads, 0);
+  assert.ok(calls.some(url => url.pathname === "/api/v1/models/catalog"));
+});
+test("catalog registration and deployment require their own grants even with a matching template", async () => {
+  await grant(["models.read", "templates.read"]);
+  api.inferenceTemplates = async () => ({items: [{
+    id: 11,
+    specs: [{source: "upstream", name: "qwen-test", display_name_en: "Matching spec", engine: "vllm"}],
+  }], total: 1, page: 1, page_size: 50} as never);
+  responder = async url => url.searchParams.get("path")?.endsWith("README.md")
+    ? new Response("# Model README") : page(["org/one"]);
+  catalog();
+  await screen.findByText("Matching spec");
+  assert.equal(screen.queryByRole("button", {name: models.catalog.deploy}), null);
+  assert.equal(screen.queryByRole("button", {name: models.catalog.register}), null);
+
+  cleanup();
+  await grant(["models.read", "models.create", "templates.read", "deployments.create"]);
+  catalog();
+  await screen.findByText("Matching spec");
+  assert.ok(screen.getByRole("button", {name: models.catalog.deploy}));
+  assert.ok(screen.getByRole("button", {name: models.catalog.register}));
 });

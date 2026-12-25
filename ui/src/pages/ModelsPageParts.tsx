@@ -51,6 +51,7 @@ export { DownloadModal } from "./models/ModelDownloadModal";
 import { inputModalitiesOf, inputModalityTypes, operationLabelKey, operationTypes, operationTypesOf } from "../modelInference";
 import type { OperationType } from "../inferenceApi";
 import { nodeDisplayName } from "../nodeDisplay";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 import NodePicker from "../nodes/NodePicker";
 
 export const sourceLabel: Record<string, string> = {
@@ -125,6 +126,10 @@ export function ModelLogo({ model, size = "default" }: { model: ModelCore; size?
 
 export function ModelTile({
   model,
+  canDistribute,
+  canDelete,
+  canDeploy,
+  canAsk,
   onOpen,
   onDownload,
   onCopy,
@@ -132,6 +137,10 @@ export function ModelTile({
 	onDelete,
 }: {
   model: ModelCore;
+  canDistribute: boolean;
+  canDelete: boolean;
+  canDeploy: boolean;
+  canAsk: boolean;
   onOpen: () => void;
   onDownload: () => void;
   onCopy: () => void;
@@ -142,12 +151,12 @@ export function ModelTile({
   return <ModelTileFrame onOpen={onOpen} name={model.name || model.source_id} logo={<ModelLogo model={model} />}
     tags={<>{operationTypesOf(model.operations).slice(0, 2).map((value) => <Badge size="sm" color="blue" key={value}>{t(operationLabelKey[value])}</Badge>)}
             {inputModalitiesOf(model.input_modalities).slice(0, 2).map((value) => <Badge size="sm" key={value}>{modalityLabel[value] ? t(modalityLabel[value].labelKey) : value}</Badge>)}</>}
-    actions={<><Tooltip title={t("action.deployInferenceTemplate")}><Button type="text" icon={<RocketOutlined />} onClick={() => location.assign(`/deploy?model=${model.id}`)} aria-label={t("action.deployInferenceTemplate")} /></Tooltip>
-          {model.source !== "local" && <Tooltip title={t("action.downloadToNode")}><Button type="text" icon={<CloudDownloadOutlined />} onClick={onDownload} aria-label={t("action.downloadToNode")} /></Tooltip>}
-          <Tooltip title={t("action.copyTo")}><Button type="text" icon={<CopyOutlined />} onClick={onCopy} aria-label={t("action.copyTo")} /></Tooltip>
-          <Tooltip title={t("action.registerExistingPath")}><Button type="text" icon={<FolderAddOutlined />} onClick={onRegisterPath} aria-label={t("action.registerNodePath")} /></Tooltip>
-		  <Popconfirm title={t("delete.confirm", { name: model.name || model.source_id })} description={t("delete.tileDescription")} okText={t("action.delete")} cancelText={t("action.cancel")} okButtonProps={{ danger: true }} onConfirm={onDelete}><Tooltip title={t("action.deleteModel")}><Button danger type="text" icon={<DeleteOutlined />} aria-label={t("action.deleteModel")} /></Tooltip></Popconfirm>
-          <AIAssistant task="model.fit" subject={{ kind: "model", id: model.id, label: model.name || model.source_id }} buttonText="" buttonType="link" buttonSize="small" /></>}
+    actions={<>{canDeploy && <Tooltip title={t("action.deployInferenceTemplate")}><Button type="text" icon={<RocketOutlined />} onClick={() => location.assign(`/deploy?model=${model.id}`)} aria-label={t("action.deployInferenceTemplate")} /></Tooltip>}
+          {canDistribute && model.source !== "local" && <Tooltip title={t("action.downloadToNode")}><Button type="text" icon={<CloudDownloadOutlined />} onClick={onDownload} aria-label={t("action.downloadToNode")} /></Tooltip>}
+          {canDistribute && <Tooltip title={t("action.copyTo")}><Button type="text" icon={<CopyOutlined />} onClick={onCopy} aria-label={t("action.copyTo")} /></Tooltip>}
+          {canDistribute && <Tooltip title={t("action.registerExistingPath")}><Button type="text" icon={<FolderAddOutlined />} onClick={onRegisterPath} aria-label={t("action.registerNodePath")} /></Tooltip>}
+		  {canDelete && <Popconfirm title={t("delete.confirm", { name: model.name || model.source_id })} description={t("delete.tileDescription")} okText={t("action.delete")} cancelText={t("action.cancel")} okButtonProps={{ danger: true }} onConfirm={onDelete}><Tooltip title={t("action.deleteModel")}><Button danger type="text" icon={<DeleteOutlined />} aria-label={t("action.deleteModel")} /></Tooltip></Popconfirm>}
+          {canAsk && <AIAssistant task="model.fit" subject={{ kind: "model", id: model.id, label: model.name || model.source_id }} buttonText="" buttonType="link" buttonSize="small" />}</>}
     footer={<><ModelSourceTag source={model.source} badge />
         <span className="model-tile-divider" />
         <span>{model.weight_gib ? `${model.weight_gib.toFixed(1)} GiB` : t("unknownSize")}</span>
@@ -195,6 +204,9 @@ export function ModelDetailModal({
 }) {
   const { t } = useTranslation("models");
   const modelId = model?.id;
+  const { actions } = useConsoleActions();
+  const canUpdate = actions.has("models.update");
+  const canDistribute = actions.has("models.distribute");
   const displayName = model?.name || model?.source_id;
   useEffect(() => {
     if (!focusFiles || modelId == null) return;
@@ -218,13 +230,13 @@ export function ModelDetailModal({
   useEffect(() => {
     const prev = loadedInferenceConfig.current;
     loadedInferenceConfig.current = { id: model?.id, operations: serverOperationsKey, inputModalities: serverInputModalitiesKey };
-    const sameModel = prev.id === model?.id;
+    const sameModel = canUpdate && prev.id === model?.id;
     setSelectedOperations((current) => (sameModel && current.join(",") !== prev.operations ? current : serverOperations));
     setSelectedInputModalities((current) => (sameModel && current.join(",") !== prev.inputModalities ? current : serverInputModalities));
     // serverOperations/serverInputModalities are fully described by their keys.
-  }, [model?.id, serverOperationsKey, serverInputModalitiesKey]);
+  }, [model?.id, serverOperationsKey, serverInputModalitiesKey, canUpdate]);
   const saveInferenceConfig = async () => {
-    if (!model) return;
+    if (!model || !canUpdate) return;
     setSavingInferenceConfig(true);
     try {
       const updated = await api.updateModelInferenceConfig(model.id, selectedOperations.map((type) => ({ type })), selectedInputModalities);
@@ -246,10 +258,10 @@ export function ModelDetailModal({
       width={848}
       footer={model ? [
         <Button key="close" onClick={onClose}>{t("action.close")}</Button>,
-		<Button key="template" icon={<RocketOutlined />} onClick={() => location.assign(`/deploy?model=${model.id}`)}>{t("action.deployInferenceTemplate")}</Button>,
-        <Button key="path" icon={<FolderAddOutlined />} onClick={() => onRegisterPath(model)}>{t("action.registerPath")}</Button>,
-        <Button key="copy" icon={<CopyOutlined />} onClick={() => onCopy(model)}>{t("action.copyTo")}</Button>,
-        model.source !== "local" ? <Button key="download" type="primary" icon={<CloudDownloadOutlined />} onClick={() => onDownload(model)}>{t("action.downloadToNode")}</Button> : null,
+		actions.has("deployments.create") && <Button key="template" icon={<RocketOutlined />} onClick={() => location.assign(`/deploy?model=${model.id}`)}>{t("action.deployInferenceTemplate")}</Button>,
+        canDistribute && <Button key="path" icon={<FolderAddOutlined />} onClick={() => onRegisterPath(model)}>{t("action.registerPath")}</Button>,
+        canDistribute && <Button key="copy" icon={<CopyOutlined />} onClick={() => onCopy(model)}>{t("action.copyTo")}</Button>,
+        canDistribute && model.source !== "local" ? <Button key="download" type="primary" icon={<CloudDownloadOutlined />} onClick={() => onDownload(model)}>{t("action.downloadToNode")}</Button> : null,
       ] : null}
     >
       {model && (
@@ -260,7 +272,7 @@ export function ModelDetailModal({
               <div>
                 <Typography.Title level={4}>{displayName}</Typography.Title>
                 <Typography.Paragraph type="secondary" title={t("column.sourceID")} style={{ marginBottom: 0 }}>
-                  <ModelSourceIDField key={model.id} model={model} onChanged={onChanged} />
+                  <ModelSourceIDField key={model.id} editable={canUpdate} model={model} onChanged={onChanged} />
                 </Typography.Paragraph>
               </div>
             </Flex>
@@ -270,7 +282,7 @@ export function ModelDetailModal({
                 <Tag>{t("column.weight")} <span>{model.weight_gib ? `${model.weight_gib.toFixed(1)} GiB` : "—"}</span></Tag>
                 <Tag>{t("detail.precision")} <span>{model.precision || t("unrecognized")}</span></Tag>
               </div>
-              {model.source !== "local" && (
+              {canUpdate && model.source !== "local" && (
                 <ModelMetadataRefreshAction key={model.id} model={model} onChanged={onChanged} />
               )}
             </Flex>
@@ -294,6 +306,7 @@ export function ModelDetailModal({
                 id="model-detail-operations"
                 mode="multiple"
                 aria-label={t("detail.operations")}
+                disabled={!canUpdate}
                 value={selectedOperations}
                 onChange={(values) => setSelectedOperations(values as OperationType[])}
                 options={operationTypes.map((value) => ({ value, label: t(operationLabelKey[value]) }))}
@@ -305,13 +318,14 @@ export function ModelDetailModal({
                 id="model-detail-modalities"
                 mode="multiple"
                 aria-label={t("detail.inputModalities")}
+                disabled={!canUpdate}
                 value={selectedInputModalities}
                 onChange={setSelectedInputModalities}
                 options={inputModalityTypes.map((value) => ({ value, label: modalityLabel[value] ? t(modalityLabel[value].labelKey) : value }))}
                 placeholder={t("detail.inputModalitiesPlaceholder")}
               />
             </Form.Item>
-            <Button loading={savingInferenceConfig} onClick={saveInferenceConfig}>{t("action.save")}</Button>
+            {canUpdate && <Button loading={savingInferenceConfig} onClick={saveInferenceConfig}>{t("action.save")}</Button>}
           </Form>
         </>
       )}
@@ -323,6 +337,8 @@ export function ModelDetailModal({
 
 export function RegisterPathModal({ model, onClose, onDone }: { model: Model | null; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation("models");
+  const { manifest } = useConsoleActions();
+  const canReadNodes = manifestGrants(manifest, "nodes.read");
   const [nodeUuid, setNodeUuid] = useState<string>();
   const [path, setPath] = useState("");
   const [entries, setEntries] = useState<FSEntry[]>([]);
@@ -337,14 +353,14 @@ export function RegisterPathModal({ model, onClose, onDone }: { model: Model | n
   useEffect(() => { setStorageId(localStorages.defaultId); }, [localStorages.defaultId]);
   const reset = () => { setForce(false); setProblem(null); setNodeUuid(undefined); setPath(""); setEntries([]); setStorageId(localStorages.defaultId); };
   const list = async () => {
-    if (!nodeUuid || !path) return;
+    if (!canReadNodes || !nodeUuid || !path) return;
     setListing(true);
     try { const res = await api.nodeFSList(nodeUuid, path); setEntries(res.items); }
     catch (e) { message.error(t("path.listFailed", { detail: (e as Error).message })); }
     finally { setListing(false); }
   };
   const submit = async () => {
-    if (!model || !nodeUuid || !path) return;
+    if (!model || !canReadNodes || !nodeUuid || !path) return;
     setSubmitting(true);
     try {
       const result = force ? await api.registerModelPath(model.id, nodeUuid, path, localStorages.choose ? storageId : undefined, true) : await (localStorages.choose && storageId ? api.registerModelPath(model.id, nodeUuid, path, storageId) : api.registerModelPath(model.id, nodeUuid, path));
@@ -360,11 +376,11 @@ export function RegisterPathModal({ model, onClose, onDone }: { model: Model | n
       setSubmitting(false);
     }
   };
-  return <Modal title={t("path.title", { name: model?.name || model?.source_id || "" })} open={!!model} onCancel={() => { reset(); onClose(); }} onOk={submit} confirmLoading={submitting} okText={t(force ? "register.forceConfirm" : "path.register")} cancelText={t("action.cancel")} okButtonProps={{ disabled: !nodeUuid || !path }} destroyOnHidden width={680}>
+  return <Modal title={t("path.title", { name: model?.name || model?.source_id || "" })} open={!!model} onCancel={() => { reset(); onClose(); }} onOk={submit} confirmLoading={submitting} okText={t(force ? "register.forceConfirm" : "path.register")} cancelText={t("action.cancel")} okButtonProps={{ disabled: !canReadNodes || !nodeUuid || !path }} destroyOnHidden width={680}>
     <Space direction="vertical" size={12} style={{ width: "100%" }}>
       {localStorages.choose && <Select aria-label={t("register.storage")} style={{ width: "100%" }} value={storageId} onChange={setStorageId} options={localStorages.options.map((s) => ({ value: s.id, label: s.name }))} />}
-      <NodePicker style={{ width: "100%" }} aria-label={t("detail.node")} placeholder={t("register.selectOnlineNode")} value={nodeUuid} onChange={(v) => { setForce(false); setProblem(null); setNodeUuid(Array.isArray(v) ? v[0] : v); setEntries([]); }} filter={{ state: ["online"] }} optionLabel={(n) => `${nodeDisplayName(n)} · ${t("download.gpuCount", { count: n.gpu_count })}`} notFoundContent={t("download.noOnlineNodes")} />
-      <Space.Compact style={{ width: "100%" }}><Input value={path} onChange={(e) => { setForce(false); setProblem(null); setPath(e.target.value); }} placeholder="/models/Qwen/Qwen3-8B" /><Button loading={listing} onClick={list} disabled={!nodeUuid || !path}>{t("path.listDirectory")}</Button></Space.Compact>
+      {canReadNodes && <NodePicker style={{ width: "100%" }} aria-label={t("detail.node")} placeholder={t("register.selectOnlineNode")} value={nodeUuid} onChange={(v) => { setForce(false); setProblem(null); setNodeUuid(Array.isArray(v) ? v[0] : v); setEntries([]); }} filter={{ state: ["online"] }} optionLabel={(n) => `${nodeDisplayName(n)} · ${t("download.gpuCount", { count: n.gpu_count })}`} notFoundContent={t("download.noOnlineNodes")} />}
+      <Space.Compact style={{ width: "100%" }}><Input value={path} onChange={(e) => { setForce(false); setProblem(null); setPath(e.target.value); }} placeholder="/models/Qwen/Qwen3-8B" /><Button loading={listing} onClick={list} disabled={!canReadNodes || !nodeUuid || !path}>{t("path.listDirectory")}</Button></Space.Compact>
       {problem && <Notice tone={problem.rejected ? "warning" : "danger"} title={t(problem.rejected ? "register.inspectionWarning" : "register.failedTitle")}><div style={{ whiteSpace: "pre-wrap" }}>{problem.text}</div></Notice>}
       {problem?.forceable && <div className="flex items-center gap-1"><label className="flex items-center gap-2"><Checkbox checked={force} onCheckedChange={setForce} />{t("register.forceDirectory")}</label><HelpTip content={t("register.forceHelp")} /></div>}
       {entries.length > 0 && <Table<FSEntry> rowKey="name" size="small" pagination={false} dataSource={entries} columns={[{ title: t("column.name"), dataIndex: "name", render: (name: string, entry: FSEntry) => (entry.is_dir ? `${name}/` : name) }, { title: t("path.type"), dataIndex: "is_dir", width: 90, render: (isDir: boolean) => t(isDir ? "path.directory" : "path.file") }, { title: t("detail.size"), dataIndex: "size", width: 120, render: (size: number, entry: FSEntry) => (entry.is_dir ? "—" : formatBytes(size)) }]} />}

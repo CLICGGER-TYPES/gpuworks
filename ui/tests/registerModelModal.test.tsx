@@ -29,6 +29,7 @@ await i18n.use(initReactI18next).init({
 
 const { cleanup, render, screen, waitFor, fireEvent } = await import("@testing-library/react");
 const { api } = await import("../src/api.ts");
+const { installModelsManifest } = await import("./helpers/modelsManifest.ts");
 const { RegisterModal } = await import("../src/pages/models/RegisterModelModal.tsx");
 const { ModelSourceTag, ModelTile, sourceLabel } = await import("../src/pages/ModelsPageParts.tsx");
 
@@ -50,11 +51,14 @@ const original = { createModel: api.createModel, metadataSources: api.metadataSo
 // The dialogs search nodes on the server (NodePicker); the fake answers as GET /nodes?page=… does,
 // and refuses a request for the whole fleet.
 
+let restoreManifest = () => {};
 beforeEach(() => {
+  restoreManifest = installModelsManifest(["models.read", "models.create", "pull.read"]);
   api.imageVersions = (async () => list([])) as typeof api.imageVersions;
 });
 afterEach(() => {
   cleanup();
+  restoreManifest();
   Object.assign(api, original);
 });
 
@@ -195,7 +199,8 @@ test("a directory model keeps the actions a node-local model cannot offer", () =
   const base = { id: 1, source_id: "Qwen/Qwen3-0.6B", revision: "", name: "Qwen3-0.6B", arch: "", quant_label: "", weight_gib: 1.4, created_at: "2026-09-01T00:00:00Z" };
   const { rerender } = render(<I18nextProvider i18n={i18n}><ModelTile
     model={{ ...base, source: "url", source_url: "https://hf-mirror.example.com/Qwen/Qwen3-0.6B" } as never}
-    onOpen={() => {}} onDownload={() => {}} onRegisterPath={() => {}} onDelete={() => {}}
+    canDistribute canAsk={false} canDelete={false} canDeploy={false}
+    onOpen={() => {}} onDownload={() => {}} onCopy={() => {}} onRegisterPath={() => {}} onDelete={() => {}}
   /></I18nextProvider>);
   // The weights live on a server the platform can reach, so a node can be told
   // to fetch them — exactly as for a repository model.
@@ -203,7 +208,8 @@ test("a directory model keeps the actions a node-local model cannot offer", () =
 
   rerender(<I18nextProvider i18n={i18n}><ModelTile
     model={{ ...base, source: "local" } as never}
-    onOpen={() => {}} onDownload={() => {}} onRegisterPath={() => {}} onDelete={() => {}}
+    canDistribute canAsk={false} canDelete={false} canDeploy={false}
+    onOpen={() => {}} onDownload={() => {}} onCopy={() => {}} onRegisterPath={() => {}} onDelete={() => {}}
   /></I18nextProvider>);
   assert.equal(screen.queryByRole("button", { name: models.action.downloadToNode }), null, "a node-local model has nowhere to download from");
 });

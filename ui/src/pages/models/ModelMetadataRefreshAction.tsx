@@ -6,7 +6,7 @@ import { api, type Model } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { outboundPolicyApi } from "../../outboundPolicyApi";
 import { OutboundHostAccess, outboundHostName, useOutboundHostAccess } from "../../components/OutboundHostAccess";
-import { useIsAdmin } from "../../components/useIsAdmin";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import { Button } from "../../components/ui/button";
 import { refreshRemoteModelMetadata } from "./modelMetadataRefresh";
 
@@ -14,9 +14,11 @@ import { refreshRemoteModelMetadata } from "./modelMetadataRefresh";
 export default function ModelMetadataRefreshAction({ model, onChanged }: {model: Model; onChanged: (model: Model) => void}) {
  const { t } = useTranslation("models");
  const { t: tCommon } = useTranslation("common");
- const admin = useIsAdmin();
+ const { actions, manifest } = useConsoleActions();
+ const canConfigure = actions.has("server.configure");
+ const canReadSources = manifestGrants(manifest, "pull.read");
  const [sources, setSources] = useState<string[]>([]);
- const access = useOutboundHostAccess(sources, sources.length > 0);
+ const access = useOutboundHostAccess(sources, canConfigure && sources.length > 0);
  const [refreshing, setRefreshing] = useState(false);
  const [error, setError] = useState<unknown>(null);
  const refresh = async () => {
@@ -26,7 +28,7 @@ export default function ModelMetadataRefreshAction({ model, onChanged }: {model:
   try {
    const updated = await refreshRemoteModelMetadata(model, async (id, metadata) => {
     // Browser-provided metadata does not cause the server to read the source.
-    if (metadata || !admin) return api.refreshModelMetadata(id, metadata);
+    if (metadata || !canConfigure) return api.refreshModelMetadata(id, metadata);
     const policy = await outboundPolicyApi.get().catch(failure => {
      if (access.selected.length > 0) throw failure;
      return null;
@@ -37,7 +39,7 @@ export default function ModelMetadataRefreshAction({ model, onChanged }: {model:
     }
     const source = model.source.trim().toLowerCase();
     const bases = source === "url" ? [model.source_url || ""]
-     : source === "huggingface" || source === "modelscope" ? (await api.metadataSources(source)).bases : [];
+     : canReadSources && (source === "huggingface" || source === "modelscope") ? (await api.metadataSources(source)).bases : [];
     const hosts = [...new Set(bases.map(outboundHostName).filter(Boolean))];
     if (hosts.length === 0) return api.refreshModelMetadata(id);
     if (sources.length > 0 && sources.join("\n") === bases.join("\n")) {
@@ -52,7 +54,7 @@ export default function ModelMetadataRefreshAction({ model, onChanged }: {model:
     setSources(bases);
     awaitingPermission = true;
     return model;
-   });
+   }, canReadSources ? undefined : null);
    if (!awaitingPermission) {
     setSources([]);
     onChanged(updated);

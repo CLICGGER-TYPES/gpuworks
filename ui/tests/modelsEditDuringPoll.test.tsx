@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { createI18n, dom } from "./helpers/dom.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
@@ -9,6 +9,7 @@ Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStora
 const { i18n, locale } = await createI18n(["models"]);
 const text = locale.models;
 const common = locale.common;
+const { installModelsManifest } = await import("./helpers/modelsManifest.ts");
 
 // The page subscribes to the shared server-sent event stream; the test fires
 // "modelfile" events itself, the same trigger a running download produces.
@@ -41,6 +42,10 @@ let visible = true;
 let heldPresence: ((response: Response) => void) | null = null;
 let holdPresence = false;
 const patches: unknown[] = [];
+let restoreManifest = () => {};
+beforeEach(() => {
+  restoreManifest = installModelsManifest(["models.read", "models.update", "models.distribute"]);
+});
 
 // Every list request answers with freshly parsed objects, as a real HTTP
 // response does, while the download keeps advancing.
@@ -88,6 +93,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 afterEach(() => {
   cleanup();
+  restoreManifest();
   downloadedGiB = 1;
   modelListRequests = 0;
   detailRequests = 0;

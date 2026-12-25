@@ -11,9 +11,9 @@ type PersistMetadata = (id: number, metadata?: BrowserModelMetadata & { browser_
 export async function refreshRemoteModelMetadata(
   model: Model,
   persistMetadata: PersistMetadata,
-  fetchMetadata: FetchMetadata = fetchHuggingFaceMetadata,
+  fetchMetadata: FetchMetadata | null = fetchHuggingFaceMetadata,
 ): Promise<Model> {
-  if (model.source.trim().toLowerCase() !== "huggingface") {
+  if (!fetchMetadata || model.source.trim().toLowerCase() !== "huggingface") {
     return persistMetadata(model.id);
   }
   let metadata: BrowserModelMetadata;

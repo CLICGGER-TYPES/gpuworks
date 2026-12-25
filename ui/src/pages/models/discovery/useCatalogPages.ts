@@ -17,7 +17,7 @@ interface CatalogState {
   failedMore: boolean;
 }
 
-export function useCatalogPages(active: boolean, source: Provider, query: string, capability: OperationType | "all", sort: string) {
+export function useCatalogPages(active: boolean, source: Provider, query: string, capability: OperationType | "all", sort: string, canReadSources: boolean) {
   const firstURL = catalogUrl(source, query, capability, sort, 1);
   const cache = useRef(new Map<string, CatalogResult>());
   const controller = useRef<AbortController | null>(null);
@@ -42,7 +42,7 @@ export function useCatalogPages(active: boolean, source: Provider, query: string
       const visited = new Set<string>();
       while (next && page < lastPage && !visited.has(next)) {
         visited.add(next);
-        const data = await readPage(source, next, timeoutSignal(current.signal, 6000));
+        const data = await readPage(source, next, timeoutSignal(current.signal, 6000), canReadSources);
         current.signal.throwIfAborted();
         items = [...new Map([...items, ...data.items].map(item => [item.id, item])).values()];
         page++;
@@ -63,7 +63,7 @@ export function useCatalogPages(active: boolean, source: Provider, query: string
     } finally {
       if (controller.current === current) busy.current = false;
     }
-  }, [firstURL, source, query, capability, sort]);
+  }, [firstURL, source, query, capability, sort, canReadSources]);
 
   useEffect(() => {
     if (!active) return;

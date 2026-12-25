@@ -5,25 +5,24 @@ import { I18nextProvider } from "react-i18next";
 import { createI18n } from "./helpers/dom.ts";
 
 const { i18n, locale } = await createI18n(["models", "storage"]);
-const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
 const user = (await import("@testing-library/user-event")).default;
 const { ModelDetailModal } = await import("../src/pages/ModelsPageParts.tsx");
+const { installModelsManifest } = await import("./helpers/modelsManifest.ts");
 const originalFetch = globalThis.fetch;
+let restoreManifest = () => {};
 const current = { id: 9, source: "url", source_url: "http://models.private:8080/qwen/", source_id: "qwen", revision: "", name: "qwen", arch: "", quant_label: "", weight_gib: 0, created_at: "2026-11-12T00:00:00Z", nodes: [], storages: [] };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers:{"Content-Type":"application/json"}});
 type Call = { path: string; method: string; body?: unknown };
-let lastCalls: Call[] = [];
-function fixture(restrict = true, options: { editable?: boolean; status?: "blocked" | "unresolved"; conflict?: boolean; role?: string; stored?: typeof current; policyFailure?: boolean; browser?: boolean } = {}) {
+function fixture(restrict = true, options: { editable?: boolean; status?: "blocked" | "unresolved"; conflict?: boolean; stored?: typeof current; policyFailure?: boolean; browser?: boolean; actions?: string[] } = {}) {
  const stored = options.stored ?? current;
  const sourceHost = stored.source === "url" ? "models.private" : "mirror.private";
  const calls: Call[] = [];
- lastCalls = calls;
  const unexpected: string[] = [];
  let policy = { restrict_private_hosts: restrict, allow_private_hosts: ["retained.corp"], editable: options.editable ?? true, revision: "r1" };
  globalThis.fetch = (async (input, init) => {
   const call: Call = {path:String(input),method:init?.method ?? "GET",body:init?.body ? JSON.parse(String(init.body)) : undefined};calls.push(call);
-  if(call.path === "/api/v1/auth/me") return json({id:1,username:options.role ?? "admin",role:options.role ?? "admin"});
-  if(call.path.startsWith("/api/v1/server/outbound-policy") && options.role === "viewer") return json({code:"PERMISSION_DENIED",error:"administrator permission required"},403);
+  if(call.path === "/api/v1/auth/me") return json({id:1,username:"admin",role:"admin"});
   if(call.path === "/api/v1/server/outbound-policy" && call.method === "GET") return options.policyFailure ? json({error:"policy unavailable"},503) : json(policy);
   if(call.path === "/api/v1/server/outbound-policy/check") {
    const hosts = (call.body as {hosts:string[]}).hosts;
@@ -52,20 +51,16 @@ function fixture(restrict = true, options: { editable?: boolean; status?: "block
  }) as typeof fetch;
  return {calls,unexpected};
 }
-// The refresh action treats the user as a non-admin until /auth/me has answered
-// and the answer is rendered (useIsAdmin starts false), and a non-admin refresh
-// goes straight to the server without the permission step. A click that lands
-// before that, which a loaded machine allows, tests a different path. So the
-// modal counts as shown only once the role lookup has been answered and applied.
-async function show(onChanged: (...args: unknown[]) => void, model = current) {
+// The modal counts as shown once the server's manifest actions have been applied.
+async function show(onChanged: (...args: unknown[]) => void, model = current, actions = ["models.read", "models.update", "server.configure", "pull.read"]) {
+ restoreManifest();
+ restoreManifest = installModelsManifest(actions);
  render(<I18nextProvider i18n={i18n}><ModelDetailModal model={model} onClose={()=>{}} onDownload={()=>{}} onCopy={()=>{}} onRegisterPath={()=>{}} onChanged={onChanged} /></I18nextProvider>);
- const calls = lastCalls;
- await waitFor(()=>assert.ok(calls.some(c=>c.path==="/api/v1/auth/me"),"the role lookup was requested"));
- await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});
+ await screen.findByRole("button",{name:new RegExp(locale.models.detail.refreshMetadata)});
 }
-afterEach(()=>{cleanup();globalThis.fetch=originalFetch;});
+afterEach(()=>{cleanup();restoreManifest();globalThis.fetch=originalFetch;});
 
-test("model detail refresh lets an administrator explicitly allow the current source before retrying",async()=>{
+test("server.configure lets model detail refresh allow the current source before retrying",async()=>{
  const {calls,unexpected}=fixture();const changed:unknown[]=[];await show(m=>changed.push(m));const actor=user.setup();
  await actor.click(screen.getByRole("button",{name:new RegExp(locale.models.detail.refreshMetadata)}));
  const checkbox=await screen.findByRole("checkbox",{name:/models\.private/});
@@ -135,11 +130,12 @@ test("a successful Hugging Face browser refresh does not request server source a
  assert.equal(screen.queryByRole("checkbox"),null);assert.deepEqual(unexpected,[]);
 });
 
-test("a member and an unavailable policy preflight preserve the original backend refresh action",async()=>{
- for(const options of [{role:"viewer"},{policyFailure:true}]) {
-  const {calls,unexpected}=fixture(false,options);const changed:unknown[]=[];await show(m=>changed.push(m));
+test("missing server.configure and an unavailable policy preflight both preserve the backend refresh action",async()=>{
+ for(const options of [{actions:["models.read","models.update"]},{policyFailure:true}] as Array<{actions?:string[];policyFailure?:boolean}>) {
+  const {calls,unexpected}=fixture(false,options);const changed:unknown[]=[];await show(m=>changed.push(m),current,options.actions);
   await user.setup().click(screen.getByRole("button",{name:new RegExp(locale.models.detail.refreshMetadata)}));
   await waitFor(()=>assert.equal(changed.length,1));
+  if (options.actions) assert.equal(calls.some(c=>c.path.startsWith("/api/v1/server/outbound-policy")), false);
   assert.deepEqual(calls.filter(c=>c.path.endsWith("/check")||c.method==="PUT"),[]);assert.deepEqual(unexpected,[]);cleanup();
  }
 });
@@ -151,7 +147,7 @@ test("switching global SSRF restrictions off discards a pending host selection a
  const reply=await fetch("/api/v1/server/outbound-policy",{method:"PUT",body:JSON.stringify({restrict_private_hosts:false,allow_private_hosts:["retained.corp"],revision:"r1"})});assert.equal(reply.status,200);
  const checksBefore=calls.filter(c=>c.path.endsWith("/check")).length;
  await actor.click(refresh());await waitFor(()=>assert.equal(changed.length,1));
- assert.equal(calls.filter(c=>c.method==="PUT").length,1,"only the administrator's global toggle changed the policy");
+ assert.equal(calls.filter(c=>c.method==="PUT").length,1,"only the global toggle changed the policy");
  assert.equal(calls.filter(c=>c.path.endsWith("/check")).length,checksBefore);
  assert.equal(screen.queryByRole("checkbox"),null);
 });

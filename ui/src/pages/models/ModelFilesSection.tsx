@@ -8,7 +8,7 @@ import { api, type Model, type ModelNodePresence } from "../../api";
 import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
 import { detailExpandable } from "../../components/detail/DetailDrawer";
 import { formatTime } from "../../i18n/datetime";
-import { useIsAdmin } from "../../components/useIsAdmin";
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { nodeRowName } from "../../nodeDisplay";
 import { storageErrorText, storageTypeLabel } from "../../storageDisplay";
 import { formatBytes } from "../../format";
@@ -113,7 +113,7 @@ function SharedDownloadRetry({ modelId, row, onChanged }: { modelId: number; row
   return <RetryButton onClick={() => void runFileAction(t, () => api.downloadModelToStorage(modelId, { storage_id: row.storage_id }), outcome, onChanged)} />;
 }
 
-function NodeFileActions({ model, row, isAdmin, onChanged }: { model: Model; row: ModelNodePresence; isAdmin: boolean; onChanged: () => void }) {
+function NodeFileActions({ model, row, canDelete, canDistribute, onChanged }: { model: Model; row: ModelNodePresence; canDelete: boolean; canDistribute: boolean; onChanged: () => void }) {
   const { t } = useTranslation("models");
   const run = (action: () => Promise<unknown>, success: string) => runFileAction(t, action, success, onChanged);
   // The legacy sync endpoint resolves the target by node; only offer a new
@@ -133,17 +133,17 @@ function NodeFileActions({ model, row, isAdmin, onChanged }: { model: Model; row
     return run(() => api.syncModel(model.id, row.node_uuid, row.source_node_uuid, rateLimit), t("presenceMessage.syncStarted"));
   };
   return <Flex wrap>
-    {row.state === "download_required" && <Tooltip title={t("action.internetDownload")} trigger={["hover", "focus"]}>
+    {canDistribute && row.state === "download_required" && <Tooltip title={t("action.internetDownload")} trigger={["hover", "focus"]}>
       <Button type="text" size="small" icon={<CloudDownloadOutlined />} aria-label={t("action.internetDownload")} onClick={() => run(() => api.downloadModel(model.id, row.node_uuid), t("presenceMessage.downloadStarted"))} />
     </Tooltip>}
-    {(row.state === "failed" || row.state === "download_required" || row.state === "canceled" || diskRetry) && <RetryButton onClick={retry} />}
-    {row.acquisition === "download" && (row.state === "pending" || row.state === "downloading") && <CancelDownload modelId={model.id} storageId={row.storage_id} nodeUuid={row.node_uuid} onChanged={onChanged} />}
-    {row.state === "syncing" && <Popconfirm title={t("presenceAction.cancelConfirm")} onConfirm={() => run(() => api.cancelModelSync(model.id, row.node_uuid), t("presenceMessage.syncCanceled"))} okText={t("presenceAction.cancelSync")} cancelText={t("presenceAction.continueSync")}>
+    {canDistribute && (row.state === "failed" || row.state === "download_required" || row.state === "canceled" || diskRetry) && <RetryButton onClick={retry} />}
+    {canDistribute && row.acquisition === "download" && (row.state === "pending" || row.state === "downloading") && <CancelDownload modelId={model.id} storageId={row.storage_id} nodeUuid={row.node_uuid} onChanged={onChanged} />}
+    {canDistribute && row.state === "syncing" && <Popconfirm title={t("presenceAction.cancelConfirm")} onConfirm={() => run(() => api.cancelModelSync(model.id, row.node_uuid), t("presenceMessage.syncCanceled"))} okText={t("presenceAction.cancelSync")} cancelText={t("presenceAction.continueSync")}>
       <Tooltip title={t("presenceAction.cancelSync")} trigger={["hover", "focus"]}>
         <Button type="text" size="small" danger icon={<StopOutlined />} aria-label={t("presenceAction.cancelSync")} />
       </Tooltip>
     </Popconfirm>}
-    {isAdmin && <ModelNodeFileDelete
+    {canDelete && <ModelNodeFileDelete
       fileId={row.file_id}
       deleteRoot={row.delete_root}
       path={row.path}
@@ -223,7 +223,9 @@ function fileKey(row: ModelFile) {
 export function ModelFilesSection({ model, onChanged }: { model: Model; onChanged: () => void }) {
   const { t } = useTranslation("models");
   const { t: tStorage } = useTranslation("storage");
-  const isAdmin = useIsAdmin();
+  const { actions } = useConsoleActions();
+  const canDelete = actions.has("models.delete");
+  const canDistribute = actions.has("models.distribute");
   const nodes = model.nodes ?? [];
   const rows: ModelFile[] = [
     ...nodes.filter((row) => !row.cache),
@@ -235,18 +237,20 @@ export function ModelFilesSection({ model, onChanged }: { model: Model; onChange
     { key: "state", title: t("detail.status"), width: 88, ellipsis: false, render: (_, row) => <StateTag state={row.state} /> },
     { key: "progress", title: t("detail.progress"), width: 344, minWidth: 344, ellipsis: false, render: (_, row) => <TransferProgress row={row} /> },
     { key: "size", title: t("detail.size"), width: 78, render: (_, row) => row.size_bytes ? formatBytes(row.size_bytes) : "—" },
-    { key: "actions", role: "actions", title: t("column.actions"), width: 100, render: (_, row) => (
+  ];
+  if (canDistribute || canDelete) {
+    columns.push({ key: "actions", role: "actions", title: t("column.actions"), width: 100, render: (_, row) => (
       <div onClick={(event) => event.stopPropagation()}>
-        {"node_uuid" in row ? <NodeFileActions model={model} row={row} isAdmin={isAdmin} onChanged={onChanged} /> : <Space size={4} wrap>
-          {row.acquisition === "download" && (row.state === "pending" || row.state === "downloading") &&
+        {"node_uuid" in row ? <NodeFileActions model={model} row={row} canDelete={canDelete} canDistribute={canDistribute} onChanged={onChanged} /> : <Space size={4} wrap>
+          {canDistribute && row.acquisition === "download" && (row.state === "pending" || row.state === "downloading") &&
             <CancelDownload modelId={model.id} storageId={row.storage_id} onChanged={onChanged} />}
-          {row.acquisition === "download" && row.writable && ["failed", "canceled", "download_required", "insufficient_disk_space"].includes(row.state) &&
+          {canDistribute && row.acquisition === "download" && row.writable && ["failed", "canceled", "download_required", "insufficient_disk_space"].includes(row.state) &&
             <SharedDownloadRetry modelId={model.id} row={row} onChanged={onChanged} />}
-          {isAdmin && <ModelStorageFileDelete modelId={model.id} storageId={row.storage_id} storageName={row.storage_name} storageType={row.storage_type} writable={row.writable} cachedNodes={row.cached_nodes} onDone={onChanged} />}
+          {canDelete && <ModelStorageFileDelete modelId={model.id} storageId={row.storage_id} storageName={row.storage_name} storageType={row.storage_type} writable={row.writable} cachedNodes={row.cached_nodes} onDone={onChanged} />}
         </Space>}
       </div>
-    ) },
-  ];
+    ) });
+  }
 
   return <div id="model-files" style={{ marginTop: 16, scrollMarginTop: 16 }}>
     <Typography.Text strong>{t("files.title")}</Typography.Text>
