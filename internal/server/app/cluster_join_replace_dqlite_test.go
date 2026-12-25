@@ -118,14 +118,21 @@ func (w *readinessWatch) end() map[string]time.Duration {
 
 // history is, after end, every change the watch saw, in order, and the
 // spells in which a member answered anything but 200: from the change that
-// left 200 to the next change back, or to the end of the watch.
+// left 200 to the next change back, or to the end of the watch, with every
+// answer the member gave in between.
 func (w *readinessWatch) history() (changes []readinessChange, unready []string) {
 	w.mu.Lock()
 	changes, ended := slices.Clone(w.changes), w.ended
 	w.mu.Unlock()
 	from := map[string]readinessChange{}
 	spell := func(start readinessChange, until time.Time) string {
-		return fmt.Sprintf("%s from %s for %s (%d %s)", start.member, start.at.Format("15:04:05.000"), until.Sub(start.at).Round(time.Millisecond), start.status, start.refusal)
+		var answers []string
+		for _, change := range changes {
+			if change.member == start.member && !change.at.Before(start.at) && change.at.Before(until) {
+				answers = append(answers, fmt.Sprintf("%d %s", change.status, change.refusal))
+			}
+		}
+		return fmt.Sprintf("%s from %s for %s (%s)", start.member, start.at.Format("15:04:05.000"), until.Sub(start.at).Round(time.Millisecond), strings.Join(answers, ", "))
 	}
 	for _, change := range changes {
 		start, out := from[change.member]
@@ -213,7 +220,7 @@ func TestAFourthMemberJoinsAsASpareWhileTheOthersKeepServing(t *testing.T) {
 		t.Fatalf("membership after the fourth join: %+v", members)
 	}
 	if len(unready) != 0 {
-		t.Errorf("serving members stopped being ready while the fourth member joined:\n%s", strings.Join(unready, "\n"))
+		t.Errorf("serving members stopped being ready while the fourth member joined: %s", strings.Join(unready, "; "))
 	}
 }
 
@@ -235,7 +242,7 @@ func TestAMemberJoinsWhileAVoterIsDown(t *testing.T) {
 	formServedCluster(t, seed, second, third)
 
 	third.stop(t)
-	servedEventually(t, "seed ready with the third member down", 2*time.Minute, func() bool { return seed.ready() == http.StatusOK })
+	awaitSettled(t, seed, second)
 
 	replacement := newServedMember(t, "replacement", ports)
 	session, observed := replacement.joinObserved(t, seed)

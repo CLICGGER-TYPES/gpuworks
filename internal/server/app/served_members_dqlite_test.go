@@ -8,11 +8,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -353,7 +355,8 @@ func (m *servedMember) invite(t *testing.T, joiner *servedMember) dto.ClusterInv
 // formServedCluster forms three members the way the installation does
 // (seed, two joins, the joined members' starts, the seed's second start).
 // The joined members' business opens once the seed, which opened its
-// database as a single member, has started again.
+// database as a single member, has started again. It returns once the three
+// are settled, so that a test may stop one of them.
 func formServedCluster(t *testing.T, seed *servedMember, joiners ...*servedMember) {
 	t.Helper()
 	seed.start(t)
@@ -369,7 +372,129 @@ func formServedCluster(t *testing.T, seed *servedMember, joiners ...*servedMembe
 	}
 	seed.stop(t)
 	seed.start(t)
-	for _, m := range append([]*servedMember{seed}, joiners...) {
+	members := append([]*servedMember{seed}, joiners...)
+	for _, m := range members {
 		m.awaitReady(t)
 	}
+	awaitSettled(t, members...)
+}
+
+// settledHold is how long awaitSettled wants the same good answers. It is
+// longer than a member list waits for one database node (2 s): a node that
+// stops answering after the first good list either fails a later one, or
+// answers again before that one returns.
+const settledHold = 3 * time.Second
+
+// awaitSettled returns once running, the members a test left running, have a
+// settled database: each is ready, and each lists all of them as voters whose
+// database nodes answer, under one leader among them, without a break and
+// without a change of leader for settledHold.
+//
+// A test needs it before it stops a voter and again before it judges or
+// changes what is left. Ready is not enough: a member that restarted applies
+// its whole log in one step, seconds during which readyz can answer 200 while
+// its database node acknowledges nothing. Stopping another voter then takes
+// the majority away, and the refusals and the election that follow say
+// nothing about what the test does next.
+//
+// It signs in for itself and leaves the members' own sessions alone, so the
+// test's first sign-in afterwards still happens on the members it left.
+func awaitSettled(t *testing.T, running ...*servedMember) {
+	t.Helper()
+	var session, leader, last string
+	var since time.Time
+	names := make([]string, len(running))
+	for i, m := range running {
+		names[i] = m.name
+	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("last reason %v were not settled: %s", names, last)
+		}
+	}()
+	unsettled := func(why string) bool {
+		if why != last {
+			t.Logf("%s %v not settled: %s", time.Now().Format("15:04:05.000"), names, why)
+		}
+		last, leader = why, ""
+		return false
+	}
+	servedEventually(t, fmt.Sprintf("a settled database on %v", names), 2*time.Minute, func() bool {
+		if session == "" {
+			var why string
+			if session, why = running[0].trySignIn(); why != "" {
+				return unsettled(why)
+			}
+		}
+		agreed := ""
+		for _, m := range running {
+			if status := m.ready(); status != http.StatusOK {
+				return unsettled(fmt.Sprintf("readyz on %s: %d", m.name, status))
+			}
+			list, why := m.tryClusterMembers(session)
+			if why != "" {
+				return unsettled(why)
+			}
+			leads := false
+			for _, expected := range running {
+				i := slices.IndexFunc(list.Members, func(listed dto.ClusterMember) bool { return listed.Address == expected.database })
+				if i < 0 || list.Members[i].Role != "voter" || !list.Members[i].Answers {
+					return unsettled(fmt.Sprintf("%s does not list %s as an answering voter: %+v", m.name, expected.name, list.Members))
+				}
+				leads = leads || list.Members[i].ID == list.Leader
+			}
+			if !leads || (agreed != "" && agreed != list.Leader) {
+				return unsettled(fmt.Sprintf("%s names leader %q, another member %q", m.name, list.Leader, agreed))
+			}
+			agreed = list.Leader
+		}
+		if agreed != leader {
+			leader, since = agreed, time.Now()
+			return false
+		}
+		return time.Since(since) >= settledHold
+	})
+}
+
+// trySignIn is one sign-in on m, outside the session login keeps: its token,
+// or why there is none.
+func (m *servedMember) trySignIn() (token, why string) {
+	body, _ := json.Marshal(map[string]string{"username": "admin", "password": testenv.AdminPassword})
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Post(m.base()+"/api/v1/auth/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Sprintf("sign-in on %s: %v", m.name, err)
+	}
+	defer response.Body.Close()
+	answer, _ := io.ReadAll(response.Body)
+	var signedIn struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(answer, &signedIn); err != nil || response.StatusCode != http.StatusOK || signedIn.Token == "" {
+		return "", fmt.Sprintf("sign-in on %s: %d %s", m.name, response.StatusCode, answer)
+	}
+	return signedIn.Token, ""
+}
+
+// tryClusterMembers is one read of the member list on m's enrollment
+// listener, or why it gave none.
+func (m *servedMember) tryClusterMembers(session string) (list dto.ClusterMembersResponse, why string) {
+	ca, err := os.ReadFile(filepath.Join(m.cfg.DataDir, "cluster-enrollment", "ca.pem"))
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(ca) {
+		return list, fmt.Sprintf("cluster CA of %s unavailable: %v", m.name, err)
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}}
+	defer transport.CloseIdleConnections()
+	request, _ := http.NewRequest(http.MethodGet, "https://"+m.enroll+"/api/v1/cluster/members", nil)
+	request.Header.Set("Authorization", "Bearer "+session)
+	response, err := (&http.Client{Transport: transport, Timeout: 10 * time.Second}).Do(request)
+	if err != nil {
+		return list, fmt.Sprintf("members on %s: %v", m.name, err)
+	}
+	defer response.Body.Close()
+	answer, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || json.Unmarshal(answer, &list) != nil {
+		return list, fmt.Sprintf("members on %s: %d %s", m.name, response.StatusCode, answer)
+	}
+	return list, ""
 }
