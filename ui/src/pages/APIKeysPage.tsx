@@ -34,15 +34,12 @@ import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 const { Paragraph, Text } = Typography;
 
 /**
- * APIKeysPage holds the inference keys and the platform tokens. A viewer the
- * console manifest lists no apikeys.read to (an action restriction took it
- * away) sees the platform tokens alone, and the keys are not read; until the
- * manifest answers they wait, and a manifest that could not be read leaves
- * the keys to say for themselves.
+ * Inference keys can still be read if the manifest is unavailable. Writes
+ * require an explicit grant, as does listing platform tokens.
  */
 export default function APIKeysPage() {
   const { t } = useTranslation("apikeys");
-  const { manifest } = useConsoleActions();
+  const { actions, manifest } = useConsoleActions();
   const keysShown = manifestGrants(manifest, "apikeys.read");
   return (
     <>
@@ -51,7 +48,7 @@ export default function APIKeysPage() {
         description={t("description")}
       />
       {keysShown && <InferenceKeys />}
-      <PlatformTokensCard />
+      {actions.has("platform_tokens.manage") && <PlatformTokensCard />}
     </>
   );
 }
@@ -70,7 +67,8 @@ function InferenceKeys() {
   // What else the viewer may do here is the manifest's: an account outside
   // the default tenant holds keys without reading the platform's priority
   // classes or Usage analytics.
-  const { manifest } = useConsoleActions();
+  const { actions, manifest } = useConsoleActions();
+  const mayManage = actions.has("apikeys.manage");
   const priorityClasses = usePriorityClasses(manifestGrants(manifest, "priority_classes.read"));
   const opensUsage = manifestGrants(manifest, "usage.read");
   const usageByPrefix = new Map((usage.data?.items ?? []).map((u) => [u.prefix, u]));
@@ -135,7 +133,9 @@ function InferenceKeys() {
     },
     { key: "last_used", title: t("table.lastUsed"), width: 180, sortValue: (k) => k.last_used, render: (_: unknown, k: ApiKey) => formatTime(k.last_used, t("never")) },
     { key: "created_at", title: t("table.createdAt"), width: 180, sortValue: (k) => k.created_at, render: (_: unknown, k: ApiKey) => formatTime(k.created_at) },
-    {
+  ];
+  if (mayManage) {
+    columns.push({
       key: "action",
       role: "actions",
       width: 110,
@@ -166,8 +166,8 @@ function InferenceKeys() {
             </Popconfirm>
           </Space>
         ),
-    },
-  ];
+    });
+  }
 
   // Integration examples use the address this page was opened from.
   const gateway = useDefaultAddress("gateway");
@@ -177,7 +177,7 @@ function InferenceKeys() {
       <Card
         title={t("gateway.title")}
         style={{ marginBottom: 16 }}
-        extra={
+        extra={(mayManage || revokedCount > 0) && (
           <Space size={16}>
             {revokedCount > 0 && (
               <Space size={6}>
@@ -185,9 +185,9 @@ function InferenceKeys() {
                 <Text type="secondary">{t("showRevoked", { count: revokedCount })}</Text>
               </Space>
             )}
-            <Button type="primary" onClick={() => setCreateOpen(true)}>{t("create.button")}</Button>
+            {mayManage && <Button type="primary" onClick={() => setCreateOpen(true)}>{t("create.button")}</Button>}
           </Space>
-        }
+        )}
       >
       <Paragraph type="secondary">{t("gateway.description")}</Paragraph>
       <ResourceTable<ApiKey>
@@ -221,7 +221,7 @@ function InferenceKeys() {
       />
 
       <CreateModal
-        open={createOpen}
+        open={mayManage && createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={(key) => {
           setCreateOpen(false);
@@ -231,7 +231,7 @@ function InferenceKeys() {
       />
       <SecretModal secret={secret} onClose={() => setSecret(null)} />
       <KeyScopeModal
-        apiKey={editing}
+        apiKey={mayManage ? editing : null}
         onClose={() => setEditing(null)}
         onSaved={() => {
           setEditing(null);
