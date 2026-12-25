@@ -416,6 +416,7 @@ func TestChannelUsesMeasuredCatalogForStatusAndSync(t *testing.T) {
 	c := newTestChannel(t)
 	c.publishImageCatalog(imagecatalog.SeedJSON())
 	c.index.ImageCatalogV10 = c.index.ImageCatalog
+	c.index.ImageCatalogV10.CatalogDate = "2026-12-24"
 	want := c.imagePath
 	v9, err := manifest.PDIPCCatalog(imagecatalog.SeedJSON())
 	if err != nil {
@@ -423,22 +424,49 @@ func TestChannelUsesMeasuredCatalogForStatusAndSync(t *testing.T) {
 	}
 	c.publishImageCatalog(v9)
 	c.index.ImageCatalogV9 = c.index.ImageCatalog
+	c.index.ImageCatalogV9.CatalogDate = "2026-12-20"
 	c.publishImageCatalog([]byte(upstreamManifest))
 	run.useChannel(c)
 	status := getUpdateStatus(t, run)
-	if status.ImageCatalog.Latest != c.index.ImageCatalogV10.Version || !status.ImageCatalog.UpdateAvailable {
+	if status.ImageCatalog.Latest != c.index.ImageCatalogV10.Version || status.ImageCatalog.LatestDate != "2026-12-24" || !status.ImageCatalog.UpdateAvailable {
 		t.Fatalf("channel status %+v", status.ImageCatalog)
 	}
 	rec := run.do(http.MethodPost, "/api/v1/images/sync", "", "")
 	if rec.Code != http.StatusOK || !slices.Contains(c.requested(), want) {
 		t.Fatalf("sync %d, requested %v", rec.Code, c.requested())
 	}
-	if applied := getUpdateStatus(t, run); applied.ImageCatalog.Current != c.index.ImageCatalogV10.Version || applied.ImageCatalog.UpdateAvailable {
+	if applied := getUpdateStatus(t, run); applied.ImageCatalog.Current != c.index.ImageCatalogV10.Version || applied.ImageCatalog.CurrentDate != "2026-12-24" || applied.ImageCatalog.UpdateAvailable {
 		t.Fatalf("after sync: %+v", applied.ImageCatalog)
 	}
 	row, err := run.store.ImageByRef("gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4")
 	if err != nil || row.DownloadBytes == 0 || row.AutoSelect != "arm64" || !strings.Contains(row.RegistrySources, "swr.") {
 		t.Fatalf("template row %+v: %v", row, err)
+	}
+}
+
+func TestChannelRejectsDatedProjectionWithoutFullCatalog(t *testing.T) {
+	run := newImageManifestRun(t)
+	if err := run.store.RecordImageCatalogImportWithDate("before", false, "2026-12-17"); err != nil {
+		t.Fatal(err)
+	}
+	before := run.versionCount()
+	c := newTestChannel(t)
+	v8, err := manifest.MooncakeCatalog(imagecatalog.SeedJSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.publishImageCatalog(v8)
+	c.index.ImageCatalogV8, c.index.ImageCatalog = c.index.ImageCatalog, nil
+	c.index.ImageCatalogV8.CatalogDate = "2026-12-24"
+	c.sign()
+	run.useChannel(c)
+	if status := getUpdateStatus(t, run).ImageCatalog; status.Latest != c.index.ImageCatalogV8.Version || status.LatestDate != "2026-12-24" || !status.UpdateAvailable {
+		t.Fatalf("channel status %+v", status)
+	}
+	rec := run.do(http.MethodPost, "/api/v1/images/sync", "", "")
+	assertLegacyProjectionRejected(t, rec)
+	if after := getUpdateStatus(t, run).ImageCatalog; after.Current != "before" || after.CurrentDate != "2026-12-17" || after.Uploaded || run.versionCount() != before {
+		t.Fatalf("catalog changed after rejection: %+v", after)
 	}
 }
 
@@ -470,6 +498,19 @@ func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) 
 		t.Fatal(err)
 	}
 	rec := run.do(http.MethodPost, "/api/v1/images/import", "application/json", string(body))
+	assertLegacyProjectionRejected(t, rec)
+	state, err := run.store.OfficialCatalogState()
+	if err != nil || state.ImageCatalogUploaded || state.ImageCatalogVersion != "before" || run.versionCount() != before {
+		t.Fatalf("catalog changed: %+v %v", state, err)
+	}
+	row, err := run.store.ImageByRef("gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4")
+	if err != nil || row.Deprecated || row.AutoSelect != "arm64" {
+		t.Fatalf("policy after rejection: %+v %v", row, err)
+	}
+}
+
+func assertLegacyProjectionRejected(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
 	var response struct {
 		Code   string         `json:"code"`
 		Params map[string]any `json:"params"`
@@ -479,14 +520,6 @@ func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) 
 	}
 	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v10.path" {
 		t.Fatalf("rejection %d: %s", rec.Code, rec.Body.String())
-	}
-	state, err := run.store.OfficialCatalogState()
-	if err != nil || state.ImageCatalogUploaded || state.ImageCatalogVersion != "before" || run.versionCount() != before {
-		t.Fatalf("catalog changed: %+v %v", state, err)
-	}
-	row, err := run.store.ImageByRef("gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4")
-	if err != nil || row.Deprecated || row.AutoSelect != "arm64" {
-		t.Fatalf("policy after rejection: %+v %v", row, err)
 	}
 }
 

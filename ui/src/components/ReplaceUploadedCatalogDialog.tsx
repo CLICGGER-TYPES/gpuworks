@@ -16,7 +16,7 @@ export default function ReplaceUploadedCatalogDialog({ versions, onCancel, onCon
     <Dialog open={Boolean(versions)} onOpenChange={open => { if (!open) onCancel(); }}>
       <DialogContent closeButtonLabel={tCommon("actions.close")}>
         <DialogHeader><DialogTitle>{t("updates.useChannelTitle")}</DialogTitle></DialogHeader>
-        <p>{t("updates.useChannelConfirm", { current: versions?.current, latest: versions?.latest })}</p>
+        <p className="[overflow-wrap:anywhere]">{t("updates.useChannelConfirm", { current: versions?.current, latest: versions?.latest })}</p>
         <DialogFooter>
           <Button variant="secondary" onClick={onCancel}>{tCommon("actions.cancel")}</Button>
           <Button variant="destructive" onClick={onConfirm}>{t("updates.useChannel")}</Button>

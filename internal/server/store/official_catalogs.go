@@ -21,6 +21,8 @@ type OfficialCatalogState struct {
 	// last imported from any entry point: the embedded seed, the channel or an
 	// upload. Nothing in the image rows records it.
 	ImageCatalogVersion string `json:"image_catalog_version,omitempty"`
+	// ImageCatalogDate comes from the signed channel entry, when present.
+	ImageCatalogDate string `json:"image_catalog_date,omitempty"`
 	// ImageCatalogUploaded is true when that catalog was uploaded by hand.
 	// Its version cannot say so: an upload and a channel's earlier catalog
 	// both differ from the channel's latest.
@@ -87,8 +89,15 @@ func (s *Store) updateOfficialCatalogState(change func(*OfficialCatalogState)) e
 // RecordImageCatalogImport notes the catalog_version of an image catalog that
 // was just imported, and whether it was uploaded by hand.
 func (s *Store) RecordImageCatalogImport(catalogVersion string, uploaded bool) error {
+	return s.RecordImageCatalogImportWithDate(catalogVersion, uploaded, "")
+}
+
+// RecordImageCatalogImportWithDate replaces the version and its display date
+// together so a later upload or embedded seed cannot inherit a channel date.
+func (s *Store) RecordImageCatalogImportWithDate(catalogVersion string, uploaded bool, date string) error {
 	return s.updateOfficialCatalogState(func(state *OfficialCatalogState) {
 		state.ImageCatalogVersion, state.ImageCatalogUploaded = strings.TrimSpace(catalogVersion), uploaded
+		state.ImageCatalogDate = date
 	})
 }
 

@@ -103,6 +103,9 @@ type ReleaseFile struct {
 // is never ordered (ADR 0040).
 type CatalogFile struct {
 	Version string `json:"version"`
+	// CatalogDate is the source catalog's YYYY-MM-DD when this image
+	// catalog last changed. Display only, never part of version comparison.
+	CatalogDate string `json:"catalog_date,omitempty"`
 	File
 }
 

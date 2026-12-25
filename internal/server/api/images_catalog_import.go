@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/distribution"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/community"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -144,7 +145,7 @@ func (a *apiHandlers) importImages(w http.ResponseWriter, r *http.Request) {
 		SchemaVersion *int `json:"schema_version"`
 	}
 	if json.Unmarshal(body, &probe) == nil && probe.SchemaVersion != nil {
-		a.applyOfficialManifest(w, body, true)
+		a.applyOfficialManifest(w, body, nil)
 		return
 	}
 	var req imageImportPayload
@@ -183,9 +184,8 @@ const imageImportMaxBytes = 8 << 20
 
 // applyOfficialManifest imports a system catalog manifest and writes the
 // import counts. A conflict with a community or custom row fails the whole
-// import before anything is written. uploaded says the manifest was uploaded
-// by hand rather than fetched from the channel.
-func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, uploaded bool) {
+// import before anything is written. A manual upload has no channel entry.
+func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, channel *distribution.CatalogFile) {
 	result, err := imagecatalog.ImportManifest(a.d.Store.ImageCatalogRepo(), body)
 	switch {
 	case errors.Is(err, imagecatalog.ErrLegacyProjection):
@@ -202,7 +202,11 @@ func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, 
 		return
 	}
 	// Persist the import source and version in the control-plane database.
-	if err := a.d.Store.RecordImageCatalogImport(result.CatalogVersion, uploaded); err != nil {
+	var date string
+	if channel != nil && channel.Version == result.CatalogVersion {
+		date = channel.CatalogDate
+	}
+	if err := a.d.Store.RecordImageCatalogImportWithDate(result.CatalogVersion, channel == nil, date); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -337,7 +341,7 @@ func (a *apiHandlers) syncImagesManifest(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	a.applyOfficialManifest(w, body, false)
+	a.applyOfficialManifest(w, body, catalog)
 }
 
 func (a *apiHandlers) upsertImageInputs(inputs []imageInput) ([]dto.Image, error) {

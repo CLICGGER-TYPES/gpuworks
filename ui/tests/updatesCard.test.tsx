@@ -132,6 +132,164 @@ test("shows each item against the channel without naming the sources", async () 
   }
 });
 
+// The long ID comes from the pre-#1305 channel. These are display fixtures,
+// not successful imports of a legacy projection by the current server.
+const longProjection = "schema8.b9868792dc36752bb26f24ca8670b472dfb0a9b5317cdec2effdbe86934ea098";
+
+test("the image row uses catalog dates, never the server build date, and leaves raw IDs intact", async () => {
+  const before = statusFixture({
+    image_catalog: { current: "2026-12-17.19bec879", latest: longProjection, update_available: true, compatible: true },
+  });
+  const dated = statusFixture({
+    image_catalog: { current: "schema8.01234567", current_date: "2026-12-17", latest: "schema8.b9868792", latest_date: "2026-12-24", update_available: true, compatible: true },
+  });
+  const same = statusFixture({
+    image_catalog: { current: longProjection, latest: longProjection, latest_date: "2026-12-24", update_available: false, compatible: true },
+  });
+  const s = stub([before, dated, same]);
+  try {
+    renderCard();
+    await screen.findByText(u.images);
+    const images = () => within(row(u.images));
+    assert.equal(images().queryAllByText("2026-12-17.19bec879").length, 1);
+    assert.equal(images().queryAllByText("schema8.b9868792").length, 1);
+    assert.equal(within(row(u.templates)).queryAllByText(before.template_catalog.latest!).length, 1);
+    await userEvent.click(screen.getByRole("button", { name: u.check }));
+    await waitFor(() => assert.equal(images().queryAllByText("2026-12-24.b9868792").length, 1));
+    assert.equal(images().queryAllByText("2026-12-17.01234567").length, 1);
+    assert.equal(images().queryAllByText(u.available).length, 1);
+    await userEvent.click(screen.getByRole("button", { name: u.check }));
+    await waitFor(() => assert.equal(images().queryAllByText("2026-12-24.b9868792").length, 2));
+    assert.equal(images().queryAllByText(u.upToDate).length, 1);
+    assert.equal(before.image_catalog.latest, longProjection);
+    assert.equal(dated.image_catalog.latest, "schema8.b9868792");
+    assert.deepEqual(s.calls, []);
+  } finally {
+    s.restore();
+  }
+});
+
+// Match TestChannelUsesMeasuredCatalogForStatusAndSync and the full V10
+// catalog selected from the 2026-12-24 channel.
+test("sync applies the full image catalog and reports its own version", async () => {
+  const version = "2026-12-24.60ee96d2";
+  const channel = { latest: version, latest_date: "2026-12-24", compatible: true };
+  const s = stub([
+    statusFixture({ image_catalog: { ...channel, current: "2026-12-17.19bec879", update_available: true } }),
+    statusFixture({ image_catalog: { ...channel, current: version, current_date: "2026-12-24", update_available: false } }),
+  ]);
+  apiModule.api.syncImages = async () => ({ catalog_version: version, created: 0, updated: 1, deleted: 0, deprecated: 0, skipped: [], series: [] });
+  try {
+    renderCard();
+    await screen.findByText(u.images);
+    const images = () => within(row(u.images));
+    await userEvent.click(images().getByRole("button", { name: u.apply }));
+    await waitFor(() => assert.equal(images().queryAllByText(version).length, 2));
+    await screen.findByText(u.imagesApplied.replace("{{version}}", version));
+    assert.equal(images().queryAllByText(u.upToDate).length, 1);
+  } finally {
+    s.restore();
+  }
+});
+
+test("a dated legacy projection is displayed but a refused sync leaves the current catalog in place", async () => {
+  const current = "2026-12-17.19bec879";
+  const s = stub([statusFixture({
+    image_catalog: { current, latest: "schema8.b9868792", latest_date: "2026-12-24", update_available: true, compatible: true },
+  })]);
+  // The actual 400 response from TestChannelRejectsDatedProjectionWithoutFullCatalog.
+  apiModule.api.syncImages = async () => {
+    throw new APIError("IMAGE_MANIFEST_LEGACY_PROJECTION", { path: "image_catalog_v10.path" }, "this catalog is for older servers", 400);
+  };
+  try {
+    renderCard();
+    await screen.findByText(u.images);
+    const images = () => within(row(u.images));
+    assert.equal(images().queryAllByText("2026-12-24.b9868792").length, 1);
+    // A previous card's success toast may still be fading out in the document.
+    const successToasts = () => screen.queryAllByText(/System image catalog updated to/);
+    const previous = new Set(successToasts());
+    await userEvent.click(images().getByRole("button", { name: u.apply }));
+    const refusal = await screen.findByText(/image_catalog_v10\.path/);
+    assert.doesNotMatch(refusal.textContent ?? "", /schema 3/i);
+    assert.equal(images().queryAllByText(current).length, 1);
+    assert.equal(successToasts().some(toast => !previous.has(toast)), false);
+    assert.equal(s.checks(), 1);
+  } finally {
+    s.restore();
+  }
+});
+
+// A schema 3 upload can use either name. IsLegacyProjection checks the
+// manifest schema too, so both versions are accepted as custom labels.
+for (const version of ["2026-12-24.60ee96d2-schema8", longProjection]) {
+  test(`an uploaded image catalog keeps its exact name ${version} through replacement confirmation`, async () => {
+    const channel = { latest: "schema9.763e65d8", latest_date: "2026-12-24", compatible: true };
+    const s = stub([
+      statusFixture({ image_catalog: { ...channel, current: "before", update_available: true } }),
+      statusFixture({ image_catalog: { ...channel, current: version, uploaded: true, replaces_upload: true, update_available: false } }),
+    ]);
+    apiModule.api.importImageCatalogFile = async () => ({ catalog_version: version, created: 1, updated: 0, deleted: 0, deprecated: 0, skipped: [], series: [] });
+    try {
+      renderCard();
+      await screen.findByText(u.images);
+      const images = () => within(row(u.images));
+      const manifest = { schema_version: 3, catalog_version: version, series: [{ name: "runners", versions: [{ image_ref: "runner:test" }] }] };
+      await userEvent.upload(images().getByLabelText(u.uploadManifest), new File([JSON.stringify(manifest)], "manifest.json", { type: "application/json" }));
+      await waitFor(() => assert.equal(images().queryAllByText(version).length, 1));
+      await screen.findByText(u.imagesApplied.replace("{{version}}", version));
+      await userEvent.click(images().getByRole("button", { name: u.useChannel }));
+      const dialog = await screen.findByRole("dialog", { name: u.useChannelTitle });
+      const confirmation = u.useChannelConfirm.replace("{{current}}", version).replace("{{latest}}", "2026-12-24.763e65d8");
+      assert.equal(within(dialog).queryAllByText(confirmation).length, 1);
+      assert.deepEqual(s.calls, []);
+    } finally {
+      s.restore();
+    }
+  });
+}
+
+test("the uploaded name stays intact without a channel response or with an identical channel ID", async () => {
+  const uploaded = { current: longProjection, uploaded: true, update_available: false, compatible: true };
+  const s = stub([
+    statusFixture({ available: false, source: undefined, sources: [], image_catalog: uploaded }),
+    statusFixture({ image_catalog: { ...uploaded, latest: longProjection, latest_date: "2026-12-24" } }),
+  ]);
+  try {
+    renderCard();
+    await screen.findByText(u.images);
+    const images = () => within(row(u.images));
+    assert.equal(images().queryAllByText(longProjection).length, 1);
+    await userEvent.click(screen.getByRole("button", { name: u.check }));
+    await waitFor(() => assert.equal(images().queryAllByText(longProjection).length, 2));
+    assert.equal(images().queryAllByRole("button", { name: u.useChannel }).length, 0);
+  } finally {
+    s.restore();
+  }
+});
+
+for (const [current, latest, displayedCurrent, displayedLatest] of [
+  ["2026-12-21.5136397f-schema8", "schema8.b9868792", "2026-12-21.5136397f", "schema8.b9868792"],
+  ["schema8.b9868792" + "a".repeat(56), "schema8.b9868792", "schema8.b9868792aaaa", "schema8.b9868792"],
+  ["schema9.01234567" + "a".repeat(56), "schema9.01234567" + "b".repeat(56), "schema9.01234567aaaa", "schema9.01234567bbbb"],
+  ["2026-12-21.5136397f", "2026-12-21.5136397f-schema8", "2026-12-21.5136397f", "2026-12-21.5136397f-schema8"],
+  ["schema8.0123456789ab" + "c".repeat(52), "schema8.0123456789ab" + "d".repeat(52), "schema8.0123456789ab" + "c".repeat(52), "schema8.0123456789ab" + "d".repeat(52)],
+  ["custom-schema8", "schema8.local", "custom-schema8", "schema8.local"],
+]) {
+  test(`system image versions show ${displayedCurrent} and ${displayedLatest}`, async () => {
+    const s = stub([statusFixture({ image_catalog: { current, latest, update_available: true, compatible: true } })]);
+    try {
+      renderCard();
+      await screen.findByText(u.images);
+      const images = within(row(u.images));
+      assert.equal(images.queryAllByText(displayedCurrent).length, 1);
+      assert.equal(images.queryAllByText(displayedLatest).length, 1);
+    } finally {
+      s.restore();
+    }
+  });
+}
+
 test("the running build shows when its binary was built even if the channel index was republished later", async () => {
   const value = statusFixture();
   const build = { version: value.server.current, kind: "prerelease" as const, build_channel: value.channel,

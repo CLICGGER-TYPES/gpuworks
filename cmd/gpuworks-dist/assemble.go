@@ -258,6 +258,7 @@ func assemble(in assembleInput) (distribution.Index, error) {
 		}
 		index.Server.DatabaseMigrations = versions
 	}
+	var previous distribution.Index
 	if in.Previous != "" {
 		raw, err := os.ReadFile(in.Previous)
 		if err != nil {
@@ -271,7 +272,7 @@ func assemble(in assembleInput) (distribution.Index, error) {
 		}
 		// The history is the same edition's: another edition's index is
 		// refused like another channel's.
-		previous, err := distribution.ParseIndexFor(data, in.Channel, edition)
+		previous, err = distribution.ParseIndexFor(data, in.Channel, edition)
 		if err != nil {
 			return distribution.Index{}, err
 		}
@@ -291,6 +292,7 @@ func assemble(in assembleInput) (distribution.Index, error) {
 			}
 		}
 	}
+	setImageCatalogDates(index, previous, images.CatalogVersion)
 	if err := index.Validate(); err != nil {
 		return distribution.Index{}, fmt.Errorf("assembled index is invalid: %w", err)
 	}
@@ -309,6 +311,33 @@ func assemble(in assembleInput) (distribution.Index, error) {
 		return distribution.Index{}, err
 	}
 	return index, nil
+}
+
+// Only the signed descriptors carry dates. A projection that did not change
+// keeps its date even when the source was rebuilt for newer readers.
+func setImageCatalogDates(index, previous distribution.Index, sourceVersion string) {
+	date, _, ok := strings.Cut(sourceVersion, ".")
+	if _, err := time.Parse(time.DateOnly, date); !ok || err != nil {
+		date = ""
+	}
+	stamp := func(file, prior *distribution.CatalogFile) {
+		if file == nil {
+			return
+		}
+		if prior != nil && prior.SHA256 == file.SHA256 && prior.CatalogDate != "" {
+			file.CatalogDate = prior.CatalogDate
+		} else {
+			file.CatalogDate = date
+		}
+	}
+	stamp(index.ImageCatalogV10, previous.ImageCatalogV10)
+	stamp(index.ImageCatalogV9, previous.ImageCatalogV9)
+	stamp(index.ImageCatalogV8, previous.ImageCatalogV8)
+	stamp(index.ImageCatalogV7, previous.ImageCatalogV7)
+	stamp(index.ImageCatalogV6, previous.ImageCatalogV6)
+	stamp(index.ImageCatalogV5, previous.ImageCatalogV5)
+	stamp(index.ImageCatalogV4, previous.ImageCatalogV4)
+	stamp(index.ImageCatalog, previous.ImageCatalog)
 }
 
 type archiveName struct {

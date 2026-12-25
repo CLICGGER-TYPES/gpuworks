@@ -219,6 +219,42 @@ func getUpdateStatus(t *testing.T, run *imageManifestRun) dto.UpdateStatus {
 	return status
 }
 
+func TestImageCatalogDatesAreDisplayOnlyAndFollowTheImportedFile(t *testing.T) {
+	run := newImageManifestRun(t)
+	channel := newTestChannel(t)
+	const version = "2026-10-09.abcdef12"
+	channel.publishImageCatalog([]byte(upstreamManifest))
+	channel.index.ImageCatalog.CatalogDate = "2026-10-09"
+	channel.sign()
+	run.useChannel(channel)
+	if c := getUpdateStatus(t, run).ImageCatalog; c.Latest != version || c.LatestDate != "2026-10-09" || c.CurrentDate != "" || !c.UpdateAvailable {
+		t.Fatalf("before sync: %+v", c)
+	}
+	if rec := run.do(http.MethodPost, "/api/v1/images/sync", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
+	}
+	if c := getUpdateStatus(t, run).ImageCatalog; c.Current != version || c.CurrentDate != "2026-10-09" || c.UpdateAvailable {
+		t.Fatalf("after sync: %+v", c)
+	}
+	channel.index.ImageCatalog.CatalogDate = "2026-10-10"
+	channel.sign()
+	rec := run.do(http.MethodGet, "/api/v1/updates?refresh=true", "", "")
+	var status dto.UpdateStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if c := status.ImageCatalog; c.CurrentDate != "2026-10-09" || c.LatestDate != "2026-10-10" || c.UpdateAvailable {
+		t.Fatalf("date alone must not trigger an update: %+v", c)
+	}
+	upload := strings.Replace(upstreamManifest, version, "local-upload", 1)
+	if rec := run.do(http.MethodPost, "/api/v1/images/import", "application/json", upload); rec.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
+	}
+	if c := getUpdateStatus(t, run).ImageCatalog; c.CurrentDate != "" || !c.Uploaded || !c.ReplacesUpload || c.UpdateAvailable {
+		t.Fatalf("manual upload inherited a date or changed replacement rules: %+v", c)
+	}
+}
+
 func TestUpdatesComparesTheChannelWithThisServer(t *testing.T) {
 	run := newImageManifestRun(t)
 	channel := newTestChannel(t)
@@ -437,6 +473,21 @@ func TestUpdateStatusWire(t *testing.T) {
 		`"template_catalog":{"current":"t1","update_available":false,"compatible":true}}`
 	if string(wire) != want {
 		t.Fatalf("wire =\n%s\nwant\n%s", wire, want)
+	}
+}
+
+func TestUpdateStatusImageDatesWire(t *testing.T) {
+	// The settings page reads these exact keys independently of the Go DTO.
+	const wire = `{"current":"i1","latest":"i2","current_date":"2026-12-17","latest_date":"2026-12-24","update_available":true,"compatible":true}`
+	var catalog dto.CatalogUpdate
+	if err := json.Unmarshal([]byte(wire), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if catalog.CurrentDate != "2026-12-17" || catalog.LatestDate != "2026-12-24" {
+		t.Fatalf("decoded image dates: %+v", catalog)
+	}
+	if got, err := json.Marshal(catalog); err != nil || string(got) != wire {
+		t.Fatalf("image catalog wire = %s, error = %v", got, err)
 	}
 }
 

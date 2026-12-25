@@ -2551,6 +2551,7 @@ RunPod 需要开放端口或补平台公钥时，先返回 409 `INSTANCE_RESTART
 - `auto_check`：自动检测开关。为 `false` 时仅返回上次手动检查的结果；从未检查则为空答复，没有 `sources` 或 `unavailable_reason`。强制刷新仍会检查。
 - 来源信息：胜出源，以及已答复来源的 `{url,ok,latency_ms,error}`；尚未答复的慢源不列出，界面不展示来源详情。
 - `server`、`image_catalog`、`template_catalog`：各含 `current`、`latest`、`update_available`。`image_catalog` 在当前目录是手工上传的时另有 `uploaded: true`，此时 `update_available` 恒为 `false`；渠道目录与它不同时还有 `replaces_upload: true`，表示应用渠道目录会替换上传的目录。模板另有 `compatible`；server 另有 `installable`、`self_upgrade`、`self_upgrade_blocker`、`install_dir`（`server.yaml` 所在安装目录，无目录时省略）、`upgrade_command`（server 不能自升级、但能在主机上用命令行升级时给出的完整命令：一般是 `sudo gpuworks upgrade`，`shared_root` 时是 `sudo <install_dir>/gpuworks upgrade`；没有在线渠道时加 `--archive <file>`。能自升级、`cluster_member`、以及有安装目录的 `no_service_manager`（应先交给服务管理器）都不给。控制台原样显示和复制，不自己拼命令，没有这个字段就不提供命令）、`supervise_host_command` 与 `supervise_container_command`（只在有安装目录的 `no_service_manager` 时给出，把它交给服务管理器的两条命令：主机上执行 `<install_dir>/gpuworks restart --dir <install_dir>`，容器里把启动命令改为 `<install_dir>/gpuworks serve --supervise --config <install_dir>/server.yaml`；与有无在线渠道无关，控制台原样显示和复制，不自己拼）。
+- `image_catalog.current_date` 和 `image_catalog.latest_date` 是可选的目录日期（`YYYY-MM-DD`），分别来自已导入的渠道目录和本次渠道索引。缺少日期时省略。日期只用于展示，不参与 `update_available` 或上传替换判定。
 
 server 只有渠道版本更新时才标记 `update_available`。两份目录还须与当前内容不同，且发布不早于当前构建，避免把旧目录标成更新。
 

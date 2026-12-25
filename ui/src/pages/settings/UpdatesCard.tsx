@@ -42,6 +42,32 @@ interface Row {
   checkError?: ProductMessage;
 }
 
+function imageCatalogLabel(version: string, date?: string, digits = 8) {
+  const projection = /^(schema[1-9]\d*)\.([0-9a-f]{8}|[0-9a-f]{64})$/.exec(version);
+  if (!projection) return version.replace(/^(\d{4}-\d{2}-\d{2}\.[0-9a-f]{8})-schema[1-9]\d*$/, "$1");
+  return (date || projection[1]) + "." + projection[2].slice(0, digits);
+}
+
+function imageCatalogRow(row: Row, catalog: CatalogUpdate): Row {
+  const { current, latest } = row;
+  // An uploaded catalog can have any name, even one that looks like a projection.
+  const currentDate = catalog.current_date || (current === latest ? catalog.latest_date : undefined);
+  const currentLabel = (digits?: number) => catalog.uploaded ? current : imageCatalogLabel(current, currentDate, digits);
+  if (!latest) return { ...row, current: currentLabel() };
+  if (current === latest) {
+    const label = currentLabel();
+    return { ...row, current: label, latest: label };
+  }
+  // Distinct IDs can share a date and a short hash. Never show identical
+  // labels for different versions, especially in the replacement dialog.
+  for (const digits of [8, 12]) {
+    const left = currentLabel(digits);
+    const right = imageCatalogLabel(latest, catalog.latest_date, digits);
+    if (left !== right) return { ...row, current: left, latest: right };
+  }
+  return row;
+}
+
 // What each official item looks like next to the channel: the server release,
 // the system image catalog and the inference template catalog (ADR 0040).
 function rowsOf(status: UpdateStatus, names: Record<Row["key"], string>): Row[] {
@@ -53,7 +79,7 @@ function rowsOf(status: UpdateStatus, names: Record<Row["key"], string>): Row[] 
   });
   return [
     { key: "server", name: names.server, current: status.server.current, latest: status.available ? status.server.latest : undefined, updateAvailable: status.server.update_available, replacesUpload: false, compatible: true },
-    catalog("images", status.image_catalog),
+    imageCatalogRow(catalog("images", status.image_catalog), status.image_catalog),
     catalog("templates", status.template_catalog),
   ];
 }
@@ -152,7 +178,9 @@ export default function UpdatesCard() {
 
   const updateImages = (replaceUploaded = false) => apply("images", async () => {
     const result = await api.syncImages(replaceUploaded);
-    return t("updates.imagesApplied", { version: result.catalog_version });
+    const channel = status?.image_catalog;
+    const date = channel?.latest === result.catalog_version ? channel.latest_date : undefined;
+    return t("updates.imagesApplied", { version: imageCatalogLabel(result.catalog_version, date) });
   });
   const uploadImages = (file: File) => apply("imagesUpload", async () => {
     const result = await api.importImageCatalogFile(file);
@@ -328,11 +356,15 @@ export default function UpdatesCard() {
     );
   };
 
+  // An uploaded name can also appear in the channel column when the IDs match.
+  const versionCell = (row: Row) => ({
+    className: row.key === "images" && status?.image_catalog.uploaded ? "[overflow-wrap:anywhere]" : "gw-nowrap",
+  });
   const columns: ColumnsType<Row> = [
     { title: t("updates.updateItem"), dataIndex: "name", key: "name", className: "gw-nowrap", render: (_, row) => <span className="gw-item-name">{row.name}</span> },
-    { title: t("updates.current"), key: "current", className: "gw-nowrap", render: (_, row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.current")}</span>{row.current || "—"}</> },
+    { title: t("updates.current"), key: "current", onCell: versionCell, render: (_, row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.current")}</span>{row.current || "—"}</> },
     ...(hasChannel ? [
-      { title: t("updates.channelLatest"), key: "latest", className: "gw-nowrap", render: (_: unknown, row: Row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.channelLatest")}</span>{row.latest ? <Text>{row.latest}</Text> : <Text type="secondary">—</Text>}</> },
+      { title: t("updates.channelLatest"), key: "latest", onCell: versionCell, render: (_: unknown, row: Row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.channelLatest")}</span>{row.latest ? <Text>{row.latest}</Text> : <Text type="secondary">—</Text>}</> },
       { title: t("updates.state"), key: "state", className: "gw-nowrap", render: (_: unknown, row: Row) => stateOf(row) },
     ] : []),
     { title: t("updates.actions"), key: "actions", className: "gw-actions-col", render: (_, row) => actionsOf(row) },
