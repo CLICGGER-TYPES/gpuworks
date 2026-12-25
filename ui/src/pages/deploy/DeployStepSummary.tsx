@@ -79,7 +79,7 @@ export default function DeployStepSummary({
     />
   ) : warnings.some((warning) => warning.severity === "error") ? (
     null
-  ) : warnings.length > 0 ? (
+  ) : warnings.some(warning => warning.code !== "POOLING_TASK_CHANGED") ? (
     <Typography.Text type="warning">{t("summary.risk")}</Typography.Text>
   ) : (
     <Typography.Text type="success">{t("summary.passed")}</Typography.Text>
@@ -93,6 +93,9 @@ export default function DeployStepSummary({
         {conclusion}
         {!loading && <DeployDiagnostics report={failure instanceof APIError ? failure.diagnostics : result?.diagnostics} requestId={failure instanceof APIError ? failure.requestId : result?.request_id} />}
         {warnings.map((warning) => {
+          if (warning.code === "POOLING_TASK_CHANGED") {
+            return <Notice key={warningKey(warning)} role="status" title={warningText(t, warning)} />;
+          }
           const templateImage = templateImageToRestore(warning);
           return (
             <Alert

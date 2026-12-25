@@ -79,9 +79,8 @@ func (p *KunlunProber) runtimeInjectionForDriver(ctx context.Context, indexes []
 		if !strings.EqualFold(strings.TrimSpace(c.Name), "P800 PCIe") || !strings.EqualFold(strings.TrimSpace(c.Arch), "KL3") {
 			return fail("Kunlun device is not a supported P800 PCIe/KL3")
 		}
-		ecc, eccErr := strconv.ParseUint(strings.TrimSpace(c.ECC), 10, 64)
-		if eccErr == nil && ecc > 0 {
-			return fail("selected Kunlun card health is not ready")
+		if code := c.healthCode(); !accelerator.HealthSchedulable(accelerator.HealthLevel(code)) {
+			return fail(fmt.Sprintf("selected Kunlun card %d is not healthy: %s", n, code))
 		}
 		seen[n] = true
 		logical = append(logical, strconv.Itoa(len(logical)))
@@ -106,8 +105,8 @@ func (p *KunlunProber) runtimeInjectionForDriver(ctx context.Context, indexes []
 	}
 	devices = append(devices, agentruntime.Device{Path: "/dev/xpuctrl", Access: agentruntime.DeviceAccessAll})
 	return RuntimeInjection{
-		ClearEnv: []string{"XPU_VISIBLE_DEVICES"},
-		Env:      map[string]string{"XPU_VISIBLE_DEVICES": strings.Join(logical, ",")},
+		ClearEnv: []string{"XPU_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"},
+		Env:      map[string]string{"XPU_VISIBLE_DEVICES": strings.Join(logical, ","), "CUDA_VISIBLE_DEVICES": strings.Join(logical, ",")},
 		Grant: agentruntime.DeviceGrant{
 			// The plain runtime, so that a node whose default runtime
 			// injects another vendor's devices cannot add them.

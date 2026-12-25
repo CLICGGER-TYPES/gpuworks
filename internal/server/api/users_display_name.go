@@ -106,17 +106,25 @@ func (a *apiHandlers) setOwnDisplayName(w http.ResponseWriter, r *http.Request) 
 // linked to no external identity, read here.
 func (a *apiHandlers) meOf(r *http.Request, claims auth.Claims, session bool) (dto.Me, error) {
 	may := false
+	methods := []string{}
 	if session {
 		var err error
 		if may, err = a.callerTenant(r).MaySetOwnDisplayName(claims.UserID); err != nil {
 			return dto.Me{}, err
 		}
+		have, err := a.callerTenant(r).MFAMethods(claims.UserID)
+		if err != nil {
+			return dto.Me{}, err
+		}
+		methods = mfaMethodNames(have)
 	}
 	tenant, err := a.d.Store.TenantByID(r.Context(), claimsTenant(claims))
 	if err != nil {
 		return dto.Me{}, err
 	}
 	return dto.Me{ID: claims.UserID, Username: claims.Username, DisplayName: claims.DisplayName, Role: claims.Role,
-		LocalAdmin: claims.LocalAdmin, CanSetDisplayName: may, PasswordPolicy: passwordPolicy(),
+		TemplateMarketLocal:  hasLocalCatalog(a.d.Outside.Marketplace),
+		TemplateMarketOnline: a.d.Outside.Marketplace != nil && a.d.Outside.Marketplace.OnlineEnabled(),
+		LocalAdmin:           claims.LocalAdmin, CanSetDisplayName: may, PasswordPolicy: passwordPolicy(), MFAMethods: methods,
 		Tenant: dto.MeTenant{ID: uint64(tenant.ID), Slug: tenant.Slug, Name: tenant.Name, SignInPath: tenantSignInPath(tenant)}}, nil
 }

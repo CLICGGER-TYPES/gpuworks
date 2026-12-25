@@ -68,11 +68,11 @@ func TestKubeNodeIgnoresAutoDetection(t *testing.T) {
 		}
 	}
 	n.OnStateSync(ctx, proto.DesiredState{RuntimePreference: proto.RuntimePreferenceDocker})
-	n.recheckRuntimeFallback(ctx)
+	n.runtimeWork().recheckRuntimeFallback(ctx)
 	if got := n.RuntimeDriverName(); got != "kube" {
 		t.Fatalf("runtime = %q", got)
 	}
-	if auto, _ := n.runtimeChoice.get(); auto {
+	if auto, _ := n.runtimeCtl.choice.get(); auto {
 		t.Fatal("a Kubernetes node picked its runtime by auto-detection")
 	}
 }
@@ -82,7 +82,7 @@ func TestNonKubeNodeStillSwitchesRuntime(t *testing.T) {
 	host := newFakeDockerHost(t, daemonWithNVIDIA)
 	_ = host
 	n := fallbackNode(t)
-	if err := n.refuseRuntimeSwitch("docker"); err != nil {
+	if err := n.runtimeWork().refuseRuntimeSwitch("docker"); err != nil {
 		t.Fatalf("refuseRuntimeSwitch on an ordinary node = %v", err)
 	}
 }

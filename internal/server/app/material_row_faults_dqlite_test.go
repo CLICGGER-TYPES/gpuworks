@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -21,7 +22,9 @@ import (
 // before the fix each one failed every member's full pass, self-check and
 // readiness proof, closing business on all three. Now each is left out and
 // reported, by count and row, and no member closes (ADR 0095 decision 12).
-// A valid row whose bytes this member lacks is still a verdict.
+// A valid row whose bytes no member has stays in the wanted set, so the
+// completion still fetches it, and like every data-tier finding it closes
+// no member (ADR 0148).
 //
 //	GPUWORKS_DQLITE_BIN=<helper> go test -tags dqlite,linux -run TestNativeRowsWrongByThemselvesCloseNoMember ./internal/server/app/
 func TestNativeRowsWrongByThemselvesCloseNoMember(t *testing.T) {
@@ -45,7 +48,7 @@ func TestNativeRowsWrongByThemselvesCloseNoMember(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = checkMaterialReplicationRestart(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], sourceID, sourceKey, expected, members)
+		_, err = checkMaterialReplicationRestart(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], sourceID, sourceKey, expected, members, nil)
 		return err
 	}
 	ready := func(i int) {
@@ -78,7 +81,7 @@ func TestNativeRowsWrongByThemselvesCloseNoMember(t *testing.T) {
 		{Class: MaterialCatalogPackage, Row: fmt.Sprintf("inference model %d", catalogModel.ID), Reason: "the package reference is not valid JSON or not a SHA-256"},
 		{Class: MaterialOfflineImage, Row: fmt.Sprintf("image %d", escaping.ID), Reason: "offline_blob_path is not a plain file name"},
 		{Class: MaterialOfflineImage, Row: fmt.Sprintf("image %d", undigested.ID), Reason: "the row has no valid offline blob digest and size"},
-		{Class: MaterialBenchmarkDetail, Row: fmt.Sprintf("benchmark point %d of run %d", point.ID, run.ID), Reason: "the reference is not a plain file name"},
+		{Class: MaterialBenchmarkDetail, Row: fmt.Sprintf("benchmark point %d of run %d", point.ID, run.ID), Reason: "the reference is not this point's detail file"},
 		{Class: MaterialModelLogo, Row: fmt.Sprintf("model %d", logo.ID), Reason: "the reference is not a plain file name"},
 	}
 	for i := range f.bundles {
@@ -103,13 +106,31 @@ func TestNativeRowsWrongByThemselvesCloseNoMember(t *testing.T) {
 		ready(i)
 	}
 
-	// Leaving such rows out must not hide a real fault. A valid offline
-	// image row whose bytes no member has is still a verdict on the member
-	// that lists its material (ADR 0095 decision 3).
+	// Leaving such rows out must not hide a real one. A valid offline image
+	// row whose bytes no member has stays in the wanted set, so the
+	// completion fetches it; it is data tier, so it closes no member and
+	// changes no manifest (ADR 0148: data classes only degrade).
 	if err := db.Create(&store.Image{ImageRef: "row-fault:valid", OfflineBlobPath: "valid.tar", OfflineBlobSHA256: digest, OfflineBlobBytes: 7}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := pass(0, ""); err == nil || !materialReplicationFailureInvalidates(err) {
+	var wanted materialWanted
+	if err := f.stores[0].WithMaterialReadTx(ctx, func(tx *store.MaterialReadTx) error {
+		var err error
+		wanted, err = materialWantedAt(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(wanted.Items, func(item materialsync.Item) bool { return item.Key == digest }) {
+		t.Fatalf("the valid offline image row is left out of the wanted set: %+v", wanted.Items)
+	}
+	if err := pass(0, ""); err != nil {
 		t.Fatalf("source pass with a valid offline image row and no bytes closes=%v: %v", materialReplicationFailureInvalidates(err), err)
+	}
+	if got := pointer(0).Digest; got != published[0] {
+		t.Fatal("the source republished for a data-tier file it lacks")
+	}
+	for i := range f.bundles {
+		ready(i)
 	}
 }

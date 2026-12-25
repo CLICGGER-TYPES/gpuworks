@@ -16,9 +16,10 @@ import (
 
 // takesWorkFor is whether the card may host this request at all: a card no
 // gate withholds (resolveGates) that takes work, or one held outside the
-// platform that a partition may share by memory.
+// platform that a partition may share by memory. A node whose runtime does
+// not carry the card hosts nothing on it, whatever the request consents to.
 func (g GPU) takesWorkFor(req Request) bool {
-	if g.withheld > 0 {
+	if g.RuntimeRefusal != nil || g.withheld > 0 {
 		return false
 	}
 	if g.Schedulable {
@@ -82,4 +83,45 @@ func heldReason(req Request, node string, gpus []GPU, g GPU) Reason {
 		return gateRefusal(req, node, gpus, g)
 	}
 	return Reason{Code: ReasonGPUsHeldOutsidePlatform}
+}
+
+// ForeignReleaseRefusal explains a no-free-GPU refusal when releasing outside
+// processes alone would make the same request fit. The trial changes a copy
+// of the snapshot and keeps all claims made by platform deployments.
+func ForeignReleaseRefusal(req Request, node NodeSnapshot) *Reason {
+	if err := req.Validate(); err != nil {
+		return nil
+	}
+	var released bool
+	for i, g := range node.GPUs {
+		if !g.BlockedByForeignUse || g.Index < 0 || g.unclaimed() <= 0 ||
+			(len(req.AllowedGPUIndexes) > 0 && !slices.Contains(req.AllowedGPUIndexes, g.Index)) {
+			continue
+		}
+		if !released {
+			node.GPUs = slices.Clone(node.GPUs)
+			released = true
+		}
+		g.Schedulable, g.HeldOutsidePlatform, g.ForeignShareable = true, false, false
+		g.ForeignBytes, g.ForeignHeadroomBytes = 0, 0
+		node.GPUs[i] = g
+	}
+	if !released {
+		return nil
+	}
+
+	result := schedule(req, resolveGates(req, node))
+	if !result.OK {
+		return nil
+	}
+	var held []GPU
+	for _, g := range selectGPUsByIndex(node.GPUs, result.Plan.GPUIndexes) {
+		if g.BlockedByForeignUse && !g.HeldOutsidePlatform {
+			held = append(held, g)
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	return &Reason{Code: ReasonGPUsHeldOutsidePlatform, Params: cardListParams(held), cardsTaken: true}
 }

@@ -12,7 +12,11 @@ import (
 )
 
 func (n *NodeRuntime) StreamModelArchive(ctx context.Context, path string, w io.Writer) error {
-	root := n.resolveModelPath(path)
+	return n.modelWork().streamModelArchive(ctx, path, w)
+}
+
+func (m *nodeModels) streamModelArchive(ctx context.Context, path string, w io.Writer) error {
+	root := m.resolveModelPath(path)
 	if _, err := validateModelDir(root); err != nil {
 		return err
 	}
@@ -84,11 +88,15 @@ func (n *NodeRuntime) StreamModelArchive(ctx context.Context, path string, w io.
 // ReceiveModelArchive installs an archive streamed by a peer at path, relative
 // to the default models root (or absolute).
 func (n *NodeRuntime) ReceiveModelArchive(ctx context.Context, path string, r io.Reader) error {
-	root, err := resolveStorageTarget(n.ModelsRoot(), headerTarget(path))
+	return n.modelWork().receiveModelArchive(ctx, path, r)
+}
+
+func (m *nodeModels) receiveModelArchive(ctx context.Context, path string, r io.Reader) error {
+	root, err := resolveStorageTarget(m.deps.modelsRoot(), singlePathTarget(path))
 	if err != nil {
 		return err
 	}
-	_, err = n.receiveModelArchiveAtomic(ctx, root, r)
+	_, err = m.receiveModelArchiveAtomic(ctx, root, r)
 	return err
 }
 
@@ -97,7 +105,7 @@ func (n *NodeRuntime) ReceiveModelArchive(ctx context.Context, path string, r io
 // against the right storage (see resolveStorageTarget). kept is true when
 // root already held the completed copy the archive carries and was left in
 // place, the archive discarded.
-func (n *NodeRuntime) receiveModelArchiveAtomic(ctx context.Context, root string, r io.Reader) (kept bool, err error) {
+func (*nodeModels) receiveModelArchiveAtomic(ctx context.Context, root string, r io.Reader) (kept bool, err error) {
 	parent := filepath.Dir(root)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return false, err

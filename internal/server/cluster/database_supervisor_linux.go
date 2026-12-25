@@ -34,26 +34,7 @@ const (
 	helperStartAttempts = 25
 	helperStartPause    = 100 * time.Millisecond
 	helperReadyWait     = 30 * time.Second
-	// helperStopWait is how long an interrupted child may take to close its
-	// raft directory before it is killed. Closing ends with the directory's
-	// last writes reaching the disk, which on slow storage takes several
-	// seconds; a child killed over that is reported as a failed stop, and an
-	// install handing the member to its service then fails.
-	//
-	// The child is the last thing a stopping server closes. The service unit
-	// and the installer give the whole server 30 seconds and an upgrade of an
-	// install without a unit kills it after 20, so this wait leaves the steps
-	// before it (requests draining, the member withdrawing) 15 and 5 seconds.
-	// A member that leads the database hands its leadership over just before
-	// this wait (handoverBound, the tier's longest election timer). A handover
-	// that succeeds takes milliseconds; only one that fails while the steps
-	// before it also used their whole 15 seconds and the child then needs its
-	// whole wait can take the stop past the unit's 30 seconds, and then
-	// systemd kills what is left, which the next start recovers like any kill.
-	// An install without a unit is a single member, which has nobody to hand
-	// over to and skips the step at once.
-	helperStopWait    = 15 * time.Second
-	helperStderrLimit = 2048
+	helperStderrLimit   = 2048
 	// roleRecordsEnv is set in the database process' environment by a server
 	// that files role records. The process writes them only when it is set.
 	roleRecordsEnv = "GPUWORKS_RAFT_RECORDS"
@@ -105,6 +86,50 @@ type helperProcess struct {
 	leadership *nodeLeadership
 }
 
+// helperCoreDumpsAllowed reports whether the operator explicitly opted out of
+// disabling core dumps before starting the database process.
+func helperCoreDumpsAllowed() bool {
+	return os.Getenv(HelperAllowCoreEnv) == "1"
+}
+
+// disableHelperCoreDumps lowers only this process's soft RLIMIT_CORE to zero
+// before spawning a database process, unless HelperAllowCoreEnv opts out. The
+// child inherits Cur=0 atomically across fork/exec (preventing file core dumps
+// from instruction 0) while the parent retains its hard limit so other tests
+// in the same process are not permanently restricted. lockHelperCoreLimitHard
+// then locks the child's hard limit to zero immediately after start.
+func disableHelperCoreDumps() error {
+	if helperCoreDumpsAllowed() {
+		return nil
+	}
+	var cur unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &cur); err != nil {
+		return fmt.Errorf("read RLIMIT_CORE for dqlite helper: %w", err)
+	}
+	if cur.Cur == 0 {
+		return nil
+	}
+	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: cur.Max}); err != nil {
+		return fmt.Errorf("disable core dumps for dqlite helper: %w", err)
+	}
+	return nil
+}
+
+// lockHelperCoreLimitHard lowers the started child's hard RLIMIT_CORE to zero
+// so the database process cannot raise its own soft limit back up. Called
+// before the child can be waited on, so its PID cannot have been recycled;
+// ESRCH means a short-lived helper already exited.
+func lockHelperCoreLimitHard(pid int) error {
+	if helperCoreDumpsAllowed() {
+		return nil
+	}
+	err := unix.Prlimit(pid, unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: 0}, nil)
+	if err != nil && !errors.Is(err, unix.ESRCH) {
+		return fmt.Errorf("lock hard RLIMIT_CORE for dqlite helper pid %d: %w", pid, err)
+	}
+	return nil
+}
+
 // spawnHelper starts the child from a goroutine that stays locked to its OS
 // thread until the child has exited. The kernel delivers the parent-death
 // signal when the thread that forked the child exits, not when the process
@@ -113,12 +138,22 @@ type helperProcess struct {
 // healthy server. The caller must call release once it has finished reading
 // the child's pipes.
 func spawnHelper(cmd *exec.Cmd) (*helperProcess, error) {
+	if err := disableHelperCoreDumps(); err != nil {
+		return nil, err
+	}
 	p := &helperProcess{cmd: cmd, dir: argumentAfter(cmd.Args, "--dir"), reap: make(chan struct{}), exited: make(chan struct{})}
 	started := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
 		// Never unlocked: the thread ends with this goroutine, after the child.
 		err := cmd.Start()
+		if err == nil {
+			if limitErr := lockHelperCoreLimitHard(cmd.Process.Pid); limitErr != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				err = limitErr
+			}
+		}
 		started <- err
 		if err != nil {
 			return
@@ -208,12 +243,12 @@ func helperAccountEnvironment() []string {
 }
 
 func startHelperUntilReady(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
-	return startHelperUntilReadyAs(ctx, args, nil, nil)
+	return startHelperUntilReadyAs(ctx, args, nil, processStorageStalls)
 }
 
 // startHelperUntilReadyAs starts the database process as the account as
-// (nil for this process's) and files its health records into stalls (nil for
-// the window of this server process).
+// (nil for this process's) and files its health records into stalls (nil
+// disables the storage stall window, as for single-member databases).
 func startHelperUntilReadyAs(ctx context.Context, args []string, as *HelperAccount, stalls *storageStalls) (*helperProcess, helperIdentity, error) {
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -236,28 +271,48 @@ func startHelperUntilReadyAs(ctx context.Context, args []string, as *HelperAccou
 	}
 }
 
-func helperStartRetryable(err error) bool {
+func helperLockBusy(err error) bool {
+	if err == nil {
+		return false
+	}
 	text := err.Error()
-	return strings.Contains(text, "lock is held by another process") || strings.Contains(text, "address already in use")
+	return strings.Contains(text, "lock is held by another process")
 }
 
-// checkHelperProtocol refuses a database process that speaks another version
-// of the contract. A process that states none predates the check.
-func checkHelperProtocol(reported int) error {
-	switch {
-	case reported == HelperProtocolVersion:
-		return nil
-	case reported == 0:
-		return fmt.Errorf("dqlite helper did not report a protocol version; this server supports version %d and the helper predates it, install the helper shipped with this server", HelperProtocolVersion)
-	default:
-		return fmt.Errorf("dqlite helper speaks protocol version %d; this server supports version %d, install the helper shipped with this server", reported, HelperProtocolVersion)
+func helperStartRetryable(err error) bool {
+	if helperLockBusy(err) {
+		return true
+	}
+	text := err.Error()
+	return strings.Contains(text, "address already in use")
+}
+
+// retryHelperLockBusy repeats an offline helper invocation while a dying
+// previous database process still holds the directory lock until Pdeathsig
+// terminates it.
+func retryHelperLockBusy(ctx context.Context, fn func() error) error {
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := fn()
+		if err == nil || !helperLockBusy(err) || attempt == helperStartAttempts {
+			return err
+		}
+		timer := time.NewTimer(helperStartPause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 
 // startHelper starts the child and waits for its identity line. The child is
 // not bound to ctx after that: only stop ends it.
 func startHelper(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
-	return startHelperAs(ctx, args, nil, nil)
+	return startHelperAs(ctx, args, nil, processStorageStalls)
 }
 
 func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls *storageStalls) (*helperProcess, helperIdentity, error) {
@@ -272,7 +327,11 @@ func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls
 	}
 	// Taken before the start, so that no record of it comes before the mark.
 	leadership := newNodeLeadership(time.Now())
-	notes := &cappedStderr{stalls: stalls, started: stallsWindow(stalls).startedAt(), leadership: leadership}
+	var started time.Time
+	if stalls != nil {
+		started = stalls.noteProcessStart()
+	}
+	notes := &cappedStderr{stalls: stalls, noStalls: stalls == nil, started: started, leadership: leadership}
 	cmd.Stderr = notes
 	// Tells the database process that this server files its role records.
 	// One that is not told keeps them to itself, so a server without this
@@ -281,6 +340,9 @@ func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls
 	// environment.
 	if as == nil {
 		cmd.Env = append(os.Environ(), roleRecordsEnv+"=1")
+	}
+	if helperCoreDumpsAllowed() {
+		slog.Warn("dqlite helper core dumps are allowed by environment; remove after investigating crashes", "env", HelperAllowCoreEnv)
 	}
 	process, err := spawnHelper(cmd)
 	if err != nil {
@@ -370,7 +432,8 @@ func (p *helperProcess) stop(wait time.Duration) error {
 // records, into the storage stall window stalls (nil for the window of this
 // server process).
 type cappedStderr struct {
-	stalls *storageStalls
+	stalls   *storageStalls
+	noStalls bool
 	// started is when the database process writing here started.
 	started time.Time
 	mu      sync.Mutex
@@ -385,7 +448,10 @@ type cappedStderr struct {
 func (c *cappedStderr) Write(p []byte) (int, error) {
 	c.once.Do(func() {
 		tracker := newRoleTracker(nil)
-		tracker.stalls, tracker.started = stallsWindow(c.stalls), c.started
+		if !c.noStalls {
+			tracker.stalls = stallsWindow(c.stalls)
+		}
+		tracker.started = c.started
 		tracker.leadership = c.leadership
 		c.lines = &roleLineWriter{tracker: tracker, rest: stderrNotes{c}}
 	})
@@ -439,6 +505,16 @@ func runHelper(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("dqlite helper %s: %w", args[0], process.waitErr)
 	}
 	return stdout.Bytes(), nil
+}
+
+// probeHelperVersion runs the helper's "version" subcommand and decodes its
+// protocol version and advertised capabilities.
+func probeHelperVersion(ctx context.Context) (HelperVersion, error) {
+	out, err := runHelper(ctx, "version")
+	if err != nil {
+		return HelperVersion{}, err
+	}
+	return ParseHelperVersion(out)
 }
 
 // HelperExecutable is the database process's executable as this server would

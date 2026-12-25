@@ -107,9 +107,9 @@ func downloadTask(source *gatedModelSource, transferID string) proto.ModelFileTa
 
 func activeWriter(t *testing.T, r *storageTestRuntime, key string) *modelDownload {
 	t.Helper()
-	r.dlMu.Lock()
-	defer r.dlMu.Unlock()
-	active := r.downloading[key]
+	r.modelWork().dlMu.Lock()
+	defer r.modelWork().dlMu.Unlock()
+	active := r.modelWork().downloading[key]
 	if active == nil {
 		t.Fatalf("no writer registered for %s", key)
 	}
@@ -127,7 +127,7 @@ func TestRunningDownloadReportsItsEndAfterTaskParametersChange(t *testing.T) {
 				r := newStorageTestRuntime(t)
 				source := newGatedModelSource(t)
 				task := downloadTask(source, transferID)
-				r.reconcileModelFile(context.Background(), task)
+				r.modelWork().reconcileModelFile(context.Background(), task)
 				source.waitReached(t)
 				running := activeWriter(t, r, task.Key)
 
@@ -185,7 +185,7 @@ func TestNewDownloadPreparationReplacesTheRunningDownload(t *testing.T) {
 	r := newStorageTestRuntime(t)
 	source := newGatedModelSource(t)
 	first := downloadTask(source, "download-1")
-	r.reconcileModelFile(context.Background(), first)
+	r.modelWork().reconcileModelFile(context.Background(), first)
 	source.waitReached(t)
 	old := activeWriter(t, r, first.Key)
 
@@ -220,7 +220,7 @@ func TestWithdrawnDownloadStopsAndReportsNothing(t *testing.T) {
 	r := newStorageTestRuntime(t)
 	source := newGatedModelSource(t)
 	task := downloadTask(source, "download-1")
-	r.reconcileModelFile(context.Background(), task)
+	r.modelWork().reconcileModelFile(context.Background(), task)
 	source.waitReached(t)
 	running := activeWriter(t, r, task.Key)
 	before := len(r.fileStatuses(task.Key))

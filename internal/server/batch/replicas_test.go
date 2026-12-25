@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -68,6 +69,16 @@ func (f *fakeReplicas) Hold(ctx context.Context, digest, path string, size int64
 	f.held[digest] = raw
 	f.mu.Unlock()
 	return nil
+}
+
+// Keep and FetchPackage are not the batch service's: it puts its files and
+// fetches no package. Either call fails the test's expectations loudly.
+func (f *fakeReplicas) Keep(context.Context, string, string, int64) error {
+	return errors.New("the batch service keeps no file")
+}
+
+func (f *fakeReplicas) FetchPackage(context.Context, string) error {
+	return errors.New("the batch service fetches no package")
 }
 
 func (f *fakeReplicas) Fetch(_ context.Context, digest string, size int64, path string) error {
@@ -163,8 +174,9 @@ func TestTheHoldBudgetGrowsWithTheFileSize(t *testing.T) {
 // ADR 0120 decision 1.3: a member asked for a file it does not have fetches
 // it from a member that holds it. A file no member is known to hold (written
 // before digests were recorded) is BATCH_FILE_LOST, 404; one whose holders do
-// not answer is BATCH_FILE_MEMBER_UNAVAILABLE, a retryable 503 that counts
-// the members tried; neither leaves a file behind. Other bytes than the
+// not answer, give no verdict or refuse the read is
+// BATCH_FILE_MEMBER_UNAVAILABLE, a retryable 503 that counts the members
+// tried; neither leaves a file behind. Other bytes than the
 // digest's are never served.
 func TestAMemberServesAFileFromTheMemberThatHoldsIt(t *testing.T) {
 	replicas := newFakeReplicas()
@@ -209,6 +221,12 @@ func TestAMemberServesAFileFromTheMemberThatHoldsIt(t *testing.T) {
 	// not lost, the read can be retried.
 	replicas.fetchErr = &NotHeldError{Tried: 2, Err: errors.New("2 holders did not answer")}
 	refuse("open with every holder silent", messages.ErrorBatchFileMemberUnavailable, 503)
+	// Holders that are closed for now, or that refuse this member the read,
+	// leave the file not here the same way (ADR 0148 decision 8).
+	replicas.fetchErr = &memberdata.NoVerdictError{Answers: 1, Tried: 2}
+	refuse("open while a holder gives no verdict", messages.ErrorBatchFileMemberUnavailable, 503)
+	replicas.fetchErr = &memberdata.ReadForbiddenError{Refused: 2, Tried: 2}
+	refuse("open every holder refuses", messages.ErrorBatchFileMemberUnavailable, 503)
 	replicas.fetchErr = nil
 	replicas.fetchBytes = []byte(inputLines(1))
 	_ = os.Remove(path)
@@ -274,22 +292,26 @@ func TestTheResultFilesAreRecordedOnceAMajorityHoldsThem(t *testing.T) {
 		return okReply(`{"ok":true}`)
 	}
 	r := newRig(t, Config{Materials: memberdata.NewMaterials(replicas)}, half)
-	r.start()
-	b := r.batchFrom(inputLinesWithN(2))
-	replicas.mu.Lock()
+	content := inputLinesWithN(2)
+	b := r.batchFrom(content)
+	// The executor starts after the upload's hold, so the next hold is its
+	// first: the output file's.
 	replicas.holdErrs = []error{errors.New("1 of 3 members hold the file, 2 needed")}
-	replicas.mu.Unlock()
-	eventually(t, "a second attempt after the failed hold", func() bool {
-		if r.clock.waiting() > 0 {
-			r.clock.Advance(outputHoldRetry)
-		}
-		got, _ := r.repo.GetBatch(b.TenantID, b.ID)
-		return Terminal(got.Status)
+	r.start()
+	// The clock moves only once the retry is armed: time that passes while
+	// requests run seals partial-result segments, which are held too.
+	eventually(t, "the wait after the failed hold", func() bool {
+		return slices.Contains(r.clock.delaysSeen(), outputHoldRetry)
 	})
+	if got, err := r.repo.GetBatch(b.TenantID, b.ID); err != nil || Terminal(got.Status) {
+		t.Fatalf("batch whose result file no majority holds = %+v, %v", got, err)
+	}
+	r.clock.Advance(outputHoldRetry)
 	done := r.await(b.ID, StatusCompleted)
 	if done.OutputFileID == "" || done.ErrorFileID == "" {
 		t.Fatalf("finished batch = %+v", done)
 	}
+	var digests []string
 	for _, id := range []string{done.OutputFileID, done.ErrorFileID} {
 		row, err := r.repo.GetFile(done.TenantID, id)
 		if err != nil {
@@ -300,10 +322,12 @@ func TestTheResultFilesAreRecordedOnceAMajorityHoldsThem(t *testing.T) {
 		if err != nil || row.SHA256 != digestOf(string(raw)) || string(replicas.held[row.SHA256]) != string(raw) {
 			t.Fatalf("result file %s = %+v, held %t, %v", id, row, replicas.held[row.SHA256] != nil, err)
 		}
+		digests = append(digests, row.SHA256)
 	}
 	// The input once, the output twice (the first failed), the error file once.
-	if n := replicas.holdCount(); n != 4 {
-		t.Fatalf("holds = %d, want 4", n)
+	want := []string{digestOf(content), digests[0], digests[0], digests[1]}
+	if !slices.Equal(replicas.holds, want) {
+		t.Fatalf("holds = %v, want %v", replicas.holds, want)
 	}
 }
 

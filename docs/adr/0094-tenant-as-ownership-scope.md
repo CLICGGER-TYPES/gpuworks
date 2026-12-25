@@ -3,9 +3,10 @@
 日期：2026-12-01 · 状态：已接受；第 1 步已实施，第 2 步见 [ADR 0099](0099-resource-ownership-classified.md) 的实施状态，第 3 步部分实施（见 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md)）；决策 9 的四条约束已生效。修订 [ADR 0085](0085-external-identity-connectors.md) 决策 2，补充其决策 4、5 与 [ADR 0071](0071-installable-extensions.md) 决策 11、16；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)。
 
 - 2026-12-02：决策 1（子表从父行得出租户）、决策 6 的历史迁移清单与第 2 步分类由 [ADR 0099](0099-resource-ownership-classified.md) 细化与修订。
-- 2026-12-02（提议中）：决策 9.4 由 [ADR 0103](0103-metering-facts.md) 修订（扩展的读以调用请求为界）。
+- 2026-12-02（2026-12-09 接受）：决策 9.4 由 [ADR 0103](0103-metering-facts.md) 修订（扩展的读以调用请求为界）。
 - 2026-12-08：第 3 步由 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 细化（账号管理、登录落点、租户只停用不删除、7.4 三条检查的落地）；决策 8 的「按租户回答功能可用性」一行、决策 9 的「settings 拆出」一条与 9.4 的总线隔离由它修订。
 - 2026-12-13：能否建第二个租户由 [ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 11.4 决定：没有扩展设定租户容量时只允许默认租户，不能新建，已有的租户不受影响。
+- 2026-12-23：决策 9.4 由 [ADR 0104](0104-audit-events.md) 决策 5 修订：编译模块追加审计事件时可以指明对象所在的租户。
 
 ## 背景
 
@@ -89,21 +90,22 @@ GPUWorks 跑在 SQLite 与 dqlite 上，没有行级安全，隔离只能做在 
    | 一个租户一个数据库 | 不做，除非有物理隔离的硬要求 | 平台数据必须跨租户，只能是「租户数据分库、平台数据共用」的混合形态，而且是装机时的决定，不是运行期开关；隔离做在 Store 边界后，它只是句柄背后的实现 |
 
 9. **约束从本 ADR 起对所有新代码生效**，与实施进度无关。现有的每个核心实体类型（`internal/server/store` 里 87 个，第 1 步再加上 `Tenant`；`store/zstack/cloud` 里 2 个，加上 `store/pstate` 的推送状态表）都在下面三份清单之一里，清单是封闭的（[ADR 0099](0099-resource-ownership-classified.md) 决策 1 已把「第 2 步分类」的类型分好：`APIKeyDeployment` 与另外 7 个类型成为从父行得出租户的子表，18 个改归平台数据，`ClientRequestClaim` 删除；按类型的现行清单在 `scripts/check_architecture.sh`，`store` 里今天是 88 个类型；下面保留本 ADR 当时的清单）：
-   - **租户数据，步骤已定**：`User`、`UserIdentity`（第 1 步）；`APIKey`、`APIKeyDeployment`（第 2 步）；`ManagementSession`、`PlatformToken`、`SignInTicket`（第 3 步）。
+   - **租户数据，步骤已定**：`User`、`UserIdentity`（第 1 步）；`APIKey`、`APIKeyDeployment`（第 2 步）；`ManagementSession`、`PlatformToken`、`SignInTicket`（第 3 步）；`MFAFactor`、`TOTPFactor`、`MFAChallenge`（[ADR 0143](0143-multi-factor-sign-in.md)，建表即带租户）；`CardTimeHourly`、`CardTimeDaily`（[ADR 0103](0103-metering-facts.md)，建表即带租户）；`QualityHourly`、`QualityDaily`、`SchedDeploymentHourly`、`SchedDeploymentDaily`（[ADR 0120](0120-member-local-data-in-a-cluster.md) 决策 4.3，建表即带租户）；`AuditEvent`（[ADR 0104](0104-audit-events.md) 决策 1，建表即带租户）。
    - **平台数据**：
      - 节点、硬件与节点上的访问：`Node`、`GPU`、`CardHealthEpisode`、`DeletedNode`、`AgentUpgradeRun`、`AgentUpgradeItem`、`NodeSSHCredential`、`PlatformSSHKey`；
-     - 节点所在的集群与云厂商接入：`KubeCluster`、`KubeClusterPool`、`SlurmCluster`、`SlurmGPUNode`、`Provider`、`ProviderInstance`、`ProviderBootstrapToken`，以及 `store/zstack/cloud` 的 `CloudHost`、`CloudResourceLease`（ZStack Cloud 云主机的发现快照与云主机上资源的预留，和节点一样由多个租户的部署共用）；
-     - 节点挂载的存储与网络：`Storage`、`StorageNode`、`StorageNodeState`、`StorageCacheOperation`、`Network`、`NetworkAttachment`、`NetworkTestRun`。它们描述节点上挂的东西（挂载点、网卡、RDMA 网络），和节点一样由多个租户的部署共用，所以留在平台、保留全局名字；租户只通过部署用到它们，部署归属租户之后（第 2 步），一个租户看得到哪些存储与网络，由它的部署决定；
+     - 节点所在的集群与云厂商接入：`KubeCluster`、`KubeClusterPool`、`SlurmCluster`、`SlurmGPUNode`、`Provider`、`ProviderInstance`、`ProviderBootstrapToken`、`ProviderSSHHostKey`，以及 `store/zstack/cloud` 的 `CloudHost`、`CloudResourceLease`（ZStack Cloud 云主机的发现快照与云主机上资源的预留，和节点一样由多个租户的部署共用）；
+     - 节点挂载的存储与网络：`Storage`、`StorageNode`、`StorageNodeState`、`StorageCacheOperation`、`RetiredCacheDisposition`、`Network`、`NetworkAttachment`、`NetworkTestRun`。它们描述节点上挂的东西（挂载点、网卡、RDMA 网络），和节点一样由多个租户的部署共用，所以留在平台、保留全局名字；租户只通过部署用到它们，部署归属租户之后（第 2 步），一个租户看得到哪些存储与网络，由它的部署决定；
      - 控制面集群与复制：`ClusterIdentity`、`ClusterInvitation`、`ClusterAdmission`、`ActionDrainBarrier`、`ActionGrantReservation`、`ActionGrantRosterRecord`、`ActionGrantRosterMemberRecord`、`ActionRosterDrainBarrier`、`MaterialManifestRecord`、`MaterialRemoteReceipt`、`MaterialReplica`、`OfflineBlobGCClaim`、`CommittedNotification`；
      - 调度策略与整台安装的设置：`PriorityClass`、`Setting`、`AIConfig`；
      - 插件信任、版本标记与推送状态：`PluginFloor`、`PluginMarker`、`PluginRevocation`、`PluginTrustRoot`、`PluginTrustSerial`，以及 `pstate.Models()` 列出的全部推送状态表（扩展推的表种类，如 `node_holds`、`availability`）；
      - 租户本身：`Tenant`（`tenants` 表，第 1 步建立；一行就是一个租户，不属于任何租户）；
-     - 迁移记录与已退役的表：`SchemaMigration`、`DataStep`（一次性数据步骤的记录）、`NamespaceMigration`、`Profile`。
-   - **第 2 步分类，在那之前按租户数据对待**：`Deployment`、`DeploymentNodeRequirement`、`DeletedDeployment`、`Instance`、`InstanceEvent`、`InstanceModelFile`、`LifecycleSchedule`、`Model`、`ModelFile`、`InferenceModel`、`InferenceSpecRow`、`Image`、`ImageNode`、`ImageSeries`、`PullSourceRule`、`PullSourceRuleEndpoint`、`PullSourceRuleRequirement`、`PullProxy`、`PullProxyRequirement`、`SyncGroup`、`SyncGroupRequirement`、`SourceCredential`、`Batch`、`BatchFile`、`BatchMetadata`、`BenchmarkRun`、`BenchmarkPoint`、`UsageHourly`、`UsageDaily`、`UsageRolledDay`、`UsageRollupState`、`NoticeRead`、`ClientRequestClaim`、`TerminalSession`（每行记着打开终端的用户，第 2 步决定它跟着用户归租户、还是作为平台的审计记录留在平台、再按调用方限定范围）。
+     - 迁移记录与已退役的表：`SchemaMigration`、`DataStep`（一次性数据步骤的记录）、`NamespaceMigration`、`Profile`；
+     - 复制库里的平台级统计汇总与簿记：`GPUHourly`、`GPUDaily`、`GPUNodeHourly`、`GPUNodeDaily`、`GPUModelHourly`、`GPUModelDaily`、`SchedReasonHourly`、`SchedReasonDaily`、`SchedCardHourly`、`SchedCardDaily`、`StatsRolledDay`、`StatsRollupState`、`StatsLocalImport`（[ADR 0120](0120-member-local-data-in-a-cluster.md) 决策 4.3）。
+   - **第 2 步分类，在那之前按租户数据对待**：`Deployment`、`DeploymentNodeRequirement`、`DeletedDeployment`、`Instance`、`InstanceEvent`、`InstanceModelFile`、`LifecycleSchedule`、`Model`、`ModelFile`、`InferenceModel`、`InferenceSpecRow`、`Image`、`ImageNode`、`ImageSeries`、`PullSourceRule`、`PullSourceRuleEndpoint`、`PullSourceRuleRequirement`、`PullProxy`、`PullProxyRequirement`、`SyncGroup`、`SyncGroupRequirement`、`SourceCredential`、`Batch`、`BatchFile`、`BatchMetadata`、`BatchResultSegment`、`BenchmarkRun`、`BenchmarkPoint`、`UsageHourly`、`UsageDaily`、`UsageRolledDay`、`UsageRollupState`、`NoticeRead`、`ClientRequestClaim`、`TerminalSession`（每行记着打开终端的用户，第 2 步决定它跟着用户归租户、还是作为平台的审计记录留在平台、再按调用方限定范围）。
    - 扩展自己的表（`Host.Tables()`、命名空间迁移建的表）不是核心表，不在这三份清单里：它们的归属由拥有它的扩展说明；存租户数据的，按租户 id 存。
    - `settings` 里将来属于租户的那部分（如登录策略）在第 3 步拆出。（[ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 9.2 修订：第 3 步不拆；登录策略在 `server.yaml`，不在 `settings`。）
    1. 新的核心表在实体的 Go 文档注释里用一行写明归属：`// Ownership: tenant.` 或 `// Ownership: platform.`（「第 2 步分类」的类型在分类前写 `// Ownership: tenant.`，与它们在那之前按租户数据对待一致）。[ADR 0099](0099-resource-ownership-classified.md) 决策 2 之后，不存 `tenant_id`、从父行得出租户的子表写 `// Ownership: tenant, from <父类型>.`；两个父行时写 `from P and Q`（两个外键，各到一个父表）或 `from P or Q`（一个外键，父行在两张表之一）。新的核心实体类型同时加进上面的一份清单，在同一个改动里。现有的每个核心实体类型从本 ADR 起都带着这行；预算 `store_entities_without_ownership`（上限 0）按语法树检查 `store`、`store/zstack/cloud` 与 `store/pstate` 里带 GORM 标签的导出类型：没有这行注释、注释与清单不符、不在任何清单里或清单上的名字找不到类型的，各算一个。清单的代码形式在 `scripts/check_architecture.sh`，与这里逐项对应；「第 2 步分类」的类型按 ADR 0099 决策 1 分入存租户的租户数据、租户子表与平台数据三份清单，子表点名的父类型必须在存租户的清单上。租户数据表在它所在的那一步统一加 `tenant_id`；那一步已经实施的，新表建表时就带 `tenant_id`；不在三步列表里的归入第 2 步。
-   2. 账号实体（「租户数据，步骤已定」的七个类型）上不新增全局唯一键。预算 `store_global_unique_account_keys` 按语法树计数，只减不增；一个唯一键只有在它的列里有 `tenant_id` 列时才算带租户；随机生成的凭证列按 `Type.Field` 显式豁免（今天是 `APIKey.Prefix`、`PlatformToken.Hash` 与两个 `TokenHash` 主键），新增豁免在评审里写明理由。
+   2. 账号实体（「租户数据，步骤已定」的各个类型）上不新增全局唯一键。预算 `store_global_unique_account_keys` 按语法树计数，只减不增；一个唯一键只有在它的列里有 `tenant_id` 列时才算带租户；随机生成的凭证列按 `Type.Field` 显式豁免（今天是 `APIKey.Prefix`、`PlatformToken.Hash` 与两个 `TokenHash` 主键），新增豁免在评审里写明理由。
    3. 租户数据上新的列表方法：在该表带上 `tenant_id` 的那一步之后，挂在绑定租户的句柄上；在那之前照常写成 Store 方法，不另加租户参数，因为加列的那一步要把这张表的全部查询移到租户辅助函数上，决策 5 的静态预算（上限 0）会找出漏掉的。需要跨租户时，另加名字以 `AcrossTenants` 结尾的方法（如 `ListUsersAcrossTenants`），第 1 步起它走跨租户句柄（决策 5）。store 之外不拿 `*gorm.DB`，已有预算 `store_db_accessor_callers`（0）。
    4. 扩展契约里读写租户数据的操作，范围以调用方为界（它声明的来源 `user_identities.source` 且在一个租户内、它所在的租户或一行），不提供租户数据表的整表全量；分页不改变范围。新的总线主题若携带租户数据，事件带上租户 id，订阅方按租户过滤；`Host.Bus()` 给模块的原始总线不做租户隔离；是否隔离、怎样隔离由第 3 步决定（[ADR 0136](0136-tenant-accounts-sign-in-and-compatibility.md) 决策 9.3：不隔离，事件带租户，订阅方过滤）。平台数据不受此限（例如 `Host.NodeFleet` 与 `Host.NodeInventory` 读整个节点集合）。
 

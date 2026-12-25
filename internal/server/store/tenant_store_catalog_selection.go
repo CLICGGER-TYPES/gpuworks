@@ -18,6 +18,6 @@ func (t *TenantStore) SetDeploymentCatalogSelection(id uint, from, to string) er
 		}
 		return ErrStateChanged
 	}
-	t.s.Bus.PublishChange("deployment", uintKey(id), "catalog_selection")
+	t.s.publishOwned(t.id, "deployment", uintKey(id), "catalog_selection")
 	return nil
 }

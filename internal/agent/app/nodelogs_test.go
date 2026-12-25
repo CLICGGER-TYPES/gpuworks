@@ -60,7 +60,7 @@ func TestFollowNodeLogsStampsSourceAndCapsRate(t *testing.T) {
 	})
 	go func() {
 		defer close(batches)
-		n.followNodeLogs(ctx, reader)
+		n.logWork().followNodeLogs(ctx, reader, 0, nil, nil)
 	}()
 
 	// EOF flushes the final batch before the producer closes the channel.
@@ -89,10 +89,10 @@ func TestFollowNodeLogsStampsSourceAndCapsRate(t *testing.T) {
 			}
 			count(b)
 		case <-deadline:
-			t.Fatalf("timeout: shipped=%d dropped=%d", shipped, n.logNodeDropped.Load())
+			t.Fatalf("timeout: shipped=%d dropped=%d", shipped, n.logs.nodeDropped.Load())
 		}
 	}
-	dropped := int(n.logNodeDropped.Load())
+	dropped := int(n.logs.nodeDropped.Load())
 	if shipped != nodeLogRatePerMin {
 		t.Fatalf("shipped = %d, want the %d rate cap", shipped, nodeLogRatePerMin)
 	}

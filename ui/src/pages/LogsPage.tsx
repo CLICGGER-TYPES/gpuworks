@@ -211,8 +211,8 @@ export default function LogsPage() {
           level: level || undefined,
           source: source,
           from: append ? fromRef.current : fromMS,
-          // Arrival-order cursors do not imply a timestamp bound: keep the
-          // chosen window on every page, including out-of-order arrivals.
+          // The cursor says where the next page starts, not which window it
+          // is in: keep the chosen window on every page.
           to: toMS,
           cursor: append ? cursorRef.current : undefined,
           limit: PAGE_SIZE,

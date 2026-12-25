@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -280,6 +281,34 @@ func SetUsageReport(path string, on bool) error {
 			return nil
 		}
 		setKey(root, "usage_report", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+		return nil
+	})
+}
+
+// SetAuth rewrites auth in server.yaml, keeping every other key and comment.
+func SetAuth(path string, a Auth) error {
+	if err := a.Validate(); err != nil {
+		return err
+	}
+	return editDocument(path, func(root *yaml.Node) error {
+		var node yaml.Node
+		if err := node.Encode(a); err != nil {
+			return err
+		}
+		setKey(root, "auth", &node)
+		return nil
+	})
+}
+
+// SetSessionPolicy rewrites session_idle_timeout and session_max_lifetime in
+// server.yaml, keeping every other key and comment.
+func SetSessionPolicy(path string, idleTimeout, maxLifetime time.Duration) error {
+	if idleTimeout <= 0 || maxLifetime <= 0 {
+		return errors.New("session_idle_timeout and session_max_lifetime must be positive")
+	}
+	return editDocument(path, func(root *yaml.Node) error {
+		setKey(root, "session_idle_timeout", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: idleTimeout.String()})
+		setKey(root, "session_max_lifetime", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: maxLifetime.String()})
 		return nil
 	})
 }

@@ -6,6 +6,8 @@
 
 ## 1. Open the Page
 
+![Usage analytics view showing token usage, service quality, GPU utilization, and GPU hours](../assets/screenshots/readme/usage.webp)
+
 Choose **Usage analytics** under **Overview** in the console sidebar. At the top, select a time range (**Today**, **Yesterday**, **Last 7 days**, **Last 30 days**, **This month**, **Last month**, or **Custom**) and a granularity (**By hour** or **By day**). Hourly views cover at most 7 days and are available only within the hourly data retention period, which defaults to 31 days. Earlier data is available only by day. Day boundaries follow the **Statistics time zone** under **Settings → Data retention**, which defaults to the server's time zone.
 
 The page has four tabs:
@@ -16,6 +18,7 @@ The page has four tabs:
   Historical statistics are kept after a node is deleted or a card is removed: a deleted node is shown by the name it had when deleted and marked **Node deleted** (its heat map row has “(deleted)” after the name); its cards and its row are not counted in the current card count and are not counted as unassigned. A card that is gone from a node that still exists is marked **Removed**. While a node is offline its cards remain in the inventory and are not marked **Removed**. When cards are listed individually, cards of nodes deleted within the time range are listed too, so the list adds up to the group rows. One known exception: when filtering by card model, a card that was removed from a node that no longer has any card of that model is missing from the per-card list, although the group rows still count it.
   Current inventory cards remain in per-card details even when the selected range has no samples at all. Missing metrics stay unknown and are not counted as zero utilization or low load. **Low-load cards** counts cards whose average utilization is below 5%, by load alone, whoever uses them: a card held by a program outside the platform counts when its load is low and does not when it is high. Its denominator includes only current cards with utilization samples, with the unsampled count shown separately. Removed historical cards do not count toward the current inventory, so details may contain more rows than the current card count.
 - **GPU hours**: Shows the number of cards held by each deployment multiplied by hours (dGPUs are weighted by their allocated share of GPU memory), average and maximum replica counts, and **GPU hours per million output tokens**, calculated using tokens from the same period. GPU hours do not include prices.
+  The card time here is in the statistics database `stats.db`, for analysis, and can be switched off in the data retention settings. The main database keeps a second copy of card time, recorded under the tenant the deployment is in and the deployment's owner account, as a metering fact ([ADR 0103](../adr/0103-metering-facts.md)); that switch does not affect it, and it is included in backups. Both copies come from the same once-a-minute sample, and both are precise to one minute: a sample counts the cards held at that moment as held for the whole previous minute; a minute whose sample cannot be read is not counted, and nothing is sampled while the server is not running. In a cluster only the scheduling leader samples for metering.
 
 Periods backfilled from before the upgrade appear with a light background in charts. Backfill uses per-request records, which were sampled under high traffic and are estimated using their weights. At that time, the gateway did not recognize usage from `/v1/messages` or `/v1/responses`, so those requests have no token counts.
 
@@ -33,7 +36,7 @@ Under **Settings → Data retention**, configure hourly and daily retention sepa
 
 <!-- translation-source-sha256: d4a2cc2f3aa2b764d12baeb1a01e1402aa4ec08b45e3b713b2cfa3e1545cb4e2 # View Usage Analytics -->
 
-<!-- translation-source-sha256: b2e27906d2b2699ab62572a9ff60254f472a5a1dd7caa95cb8597e60a87fdf86 ## 1. Open the Page -->
+<!-- translation-source-sha256: 9c2eee6e22592a29338cbc2b1f38a5a412fca14dc789615114071fa14143b289 ## 1. Open the Page -->
 
 <!-- translation-source-sha256: 7aca1a287c098397c0bf1999a944114ac3f68dd00aa9b4ad439218d9d7c057f0 ## 2. View Each Key's Usage on the API Tokens Page -->
 

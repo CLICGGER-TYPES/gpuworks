@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/selfinstall/selfinstalltest"
 )
@@ -40,6 +41,9 @@ var productDropInContents = map[string]string{
 	"license current, root":   selfinstalltest.EnterpriseLicenseDropIn("root"),
 	"license current, member": selfinstalltest.EnterpriseLicenseDropIn("ops"),
 	"kill-mode":               KillModeDropIn,
+	// The enterprise cluster commands' stop bound for a member on a slow
+	// tier (ADR 0112 decision 10; enterprise ADR 0055 decision 10).
+	"stop-timeout": StopTimeoutDropIn(105 * time.Second),
 }
 
 func TestCheckDropInContentAcceptsEveryProductContent(t *testing.T) {
@@ -206,3 +210,46 @@ type declaringHook struct{ names []string }
 func (declaringHook) Install(context.Context, Runner, Layout, string) error { return nil }
 func (declaringHook) Uninstall(context.Context, Runner, Layout) error       { return nil }
 func (d declaringHook) DropIns() []string                                   { return d.names }
+
+// A product drop-in may set the unit's stop bound, but only in the one form
+// StopTimeoutDropIn writes: one to four digits of whole seconds followed by
+// "s". Zero (no limit for systemd), a bound long enough to mean none, other
+// units and specifiers are refused (ADR 0113, decision 2, as amended for
+// ADR 0112 decision 10).
+func TestCheckDropInContentTakesOnlyAWholeSecondsStopBound(t *testing.T) {
+	for _, content := range []string{
+		"[Service]\nTimeoutStopSec=30s\n",
+		"[Service]\nTimeoutStopSec = 105s\n",
+		"[Service]\nTimeoutStopSec=9999s\n",
+		"[Service]\nKillMode=mixed\nTimeoutStopSec=1s\n",
+		StopTimeoutDropIn(30 * time.Second),
+	} {
+		if err := CheckDropInContent(content); err != nil {
+			t.Errorf("%q: %v", content, err)
+		}
+	}
+	for _, value := range []string{"0s", "030s", "90", "10000s", "99999999s", "1min", "90 s", "1.5s", "infinity", "%n", "-5s", "s", "", "90s s"} {
+		content := "[Service]\nTimeoutStopSec=" + value + "\n"
+		if err := CheckDropInContent(content); !errors.Is(err, ErrDropInContent) {
+			t.Errorf("TimeoutStopSec=%s: err = %v, want it refused", value, err)
+		}
+	}
+	if err := CheckDropInContent("[Service]\nTimeoutStopSec=90s\nUser=root\n"); !errors.Is(err, ErrDropInContent) || !strings.Contains(err.Error(), "User=root") {
+		t.Errorf("a stop bound followed by User=root: err = %v, want the User= line refused", err)
+	}
+}
+
+// StopTimeoutDropIn writes whole seconds, rounding a part of a second up, so
+// the bound it gives is never shorter than asked for.
+func TestStopTimeoutDropInWritesWholeSecondsRoundedUp(t *testing.T) {
+	for timeout, want := range map[time.Duration]string{
+		30 * time.Second:         "[Service]\nTimeoutStopSec=30s\n",
+		105 * time.Second:        "[Service]\nTimeoutStopSec=105s\n",
+		66500 * time.Millisecond: "[Service]\nTimeoutStopSec=67s\n",
+		0:                        "[Service]\nTimeoutStopSec=30s\n",
+	} {
+		if got := StopTimeoutDropIn(timeout); got != want {
+			t.Errorf("StopTimeoutDropIn(%s) = %q, want %q", timeout, got, want)
+		}
+	}
+}

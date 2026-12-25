@@ -253,7 +253,7 @@ export default function ImageDetailDrawer({
                             repullVersion={repullVersion}
                           />
                           <p className="mt-2 text-label text-fg-muted">
-                            {t("nodeTable.autoNote")} <Link className="text-fg-brand underline" to="/settings">{t("nodeTable.autoNoteLink")}</Link>
+                            {t("nodeTable.autoNote")} <Link className="text-fg-brand underline" to="/settings#pull">{t("nodeTable.autoNoteLink")}</Link>
                           </p>
                         </>
                       )}

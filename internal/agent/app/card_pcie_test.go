@@ -76,8 +76,8 @@ func pcieCard() []proto.GPUInfo {
 
 func pcieNode(h *pcieHost, now *time.Time) *NodeRuntime {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, h.t.TempDir(), "none", nil, nil)
-	n.pcie.reader = pcilink.Reader{Root: h.root}
-	n.pcie.now = func() time.Time { return *now }
+	n.cards.pcie.reader = pcilink.Reader{Root: h.root}
+	n.cards.pcie.now = func() time.Time { return *now }
 	return n
 }
 
@@ -85,7 +85,7 @@ var cardIdent = accelerator.CardIdent("GPU-3f", "0000:3f:00.0")
 
 func report(n *NodeRuntime, busy bool, passed func(string, time.Time) bool) proto.GPUInfo {
 	cards := pcieCard()
-	n.applyPCIeFindings(cards, map[string]bool{cardIdent: busy}, passed)
+	n.cardWork().applyPCIeFindings(cards, map[string]bool{cardIdent: busy}, passed)
 	return cards[0]
 }
 
@@ -186,7 +186,7 @@ func TestPCIeFindingsYieldToMoreSevereOnes(t *testing.T) {
 	}
 	cards := pcieCard()
 	cards[0].HealthCode, cards[0].HealthStatus = accelerator.HealthResetRequired, accelerator.HealthError
-	n.applyPCIeFindings(cards, nil, nil)
+	n.cardWork().applyPCIeFindings(cards, nil, nil)
 	if cards[0].HealthCode != accelerator.HealthResetRequired {
 		t.Fatalf("code = %q", cards[0].HealthCode)
 	}
@@ -207,7 +207,7 @@ func TestDoctorSeesHeldHardwareFindingsWithoutMovingThem(t *testing.T) {
 	report(n, false, nil)
 	for i := 0; i < 5; i++ {
 		cards := pcieCard()
-		n.applyHeldHardwareFindings(cards)
+		n.cardWork().applyHeldHardwareFindings(cards)
 		if cards[0].HealthCode != accelerator.HealthPCIeLinkDegraded {
 			t.Fatalf("held = %q", cards[0].HealthCode)
 		}
@@ -216,7 +216,7 @@ func TestDoctorSeesHeldHardwareFindingsWithoutMovingThem(t *testing.T) {
 		t.Fatal("Doctor's reads counted as good reports")
 	}
 
-	ctx := withDoctorHeldFindings(context.Background(), n.applyHeldHardwareFindings)
+	ctx := withDoctorHeldFindings(context.Background(), n.cardWork().applyHeldHardwareFindings)
 	var r proto.DoctorReport
 	doctorAccelerators(ctx, &r, &gpu.FixedProber{VendorName: "nvidia", GPUs: pcieCard()})
 	if len(r.Accelerators.GPUs) != 1 || r.Accelerators.GPUs[0].HealthCode != accelerator.HealthPCIeLinkDegraded ||
@@ -236,7 +236,7 @@ func TestAnOnChipCardsNarrowLinkIsNotAFault(t *testing.T) {
 	onChip := func(busy bool) proto.GPUInfo {
 		cards := pcieCard()
 		cards[0].Name = "NVIDIA Thor"
-		n.applyPCIeFindings(cards, map[string]bool{cardIdent: busy}, nil)
+		n.cardWork().applyPCIeFindings(cards, map[string]bool{cardIdent: busy}, nil)
 		return cards[0]
 	}
 	h.link("16.0", "1")

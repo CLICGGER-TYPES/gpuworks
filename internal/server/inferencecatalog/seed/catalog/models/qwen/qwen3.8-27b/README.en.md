@@ -20,3 +20,34 @@ In the measurement, concurrency 1 submitted 5 and kept 5, concurrency 4 submitte
 Input and output token counts are from server `usage`, with an output budget of 128 tokens per request. TTFT measures request submission to the first stream event containing reasoning or answer content. concurrency 1 `ignore_eos=true`, finish reasons length × 5. concurrency 4 `ignore_eos=true`, finish reasons length × 8.
 
 TPOT is calculated per request as (last output-bearing stream event time - first output-bearing stream event time) / (server-reported completion_tokens - 1). The table reports the median of observable per-request TPOT values. Samples with fewer than 2 completion tokens or no positive interval between the first and last output-bearing events are excluded from TPOT. None were excluded at these points: 0/5 at concurrency 1 and 0/8 at concurrency 4.
+
+## V100 (1CatRT 2.0)
+
+Measured on 2026-12-21 through GPUWorks on 4 × Tesla V100-SXM2-32GB (full NVLink mesh, driver 580.178.04) with `cuda12.8-v100-onecat2.0.0-r1` (1CatRT 2.0.0, formerly 1Cat-vLLM). Single-stream decode is the range over chat / code / math prompts with 512 output tokens at temperature 0; 32 requests is the aggregate output at 256 tokens each; cold prefill is input tok/s (prompt tokens / time to first token) for ~6.6K / 26K-token prompts; GSM8K is the first 100 test questions with thinking off.
+
+| Cards | Single-stream decode (tok/s) | 32 requests (tok/s) | Cold prefill 8K / 32K (tok/s) | GSM8K | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 256–432 | 1,309 | 5,411 / 5,083 | 95/100 | `nvfp4-onecat-v100`; QUASAR QAT NVFP4, 256K context, KV of about 1.59M tokens |
+| 1 | 93–153 | 219 | 1,467 / 1,392 | 95/100 | `nvfp4-onecat-v100`; same, one card; aggregate output levels off at about 220 tok/s from 4 requests |
+
+## Radeon PRO W7900 / W7900D (gfx1100, 48 GB)
+
+Measured on 2026-12-21 through GPUWorks on one Radeon PRO W7900D 48 GB (RDNA3, `gfx1100`) with `gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2` (ROCm 10, vLLM 0.33.0), spec `int4-vllm-amd-gfx1100-w7900`. RDNA3 has no FP8 or FP4 matrix units, so the spec runs `RedHatAI/Qwen3.8-27B-INT4` (W4A16, 18.1 GiB) on the `RDNA3W4A16LinearKernel` with a 32K context. Playground, single request: TTFT 0.99 s, TPOT 54-55 ms (18.3 tok/s). The platform benchmark sweep used random fixed-length text (input 2048 / output 512 tokens, 3 rounds per concurrency, load generated from the target node); all 87 requests succeeded.
+
+| Concurrency | Output (tok/s) | Total (tok/s) | Per user (tok/s) | TTFT P99 | TPOT P99 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 12.2 | 63.8 | 12.9 | 2.23 s | 77.9 ms |
+| 4 | 36.7 | 191 | 10.0 | 9.21 s | 104.3 ms |
+| 8 | 50.1 | 261.4 | 6.7 | 18.8 s | 154.3 ms |
+| 16 | 75.7 | 394.9 | 5.0 | 38.38 s | 204.8 ms |
+
+## Radeon AI PRO R9700 (gfx1201, 32 GB)
+
+Measured on 2026-12-22 through GPUWorks on one Radeon AI PRO R9700 32 GB (RDNA4, `gfx1201`, 29.9 GiB usable with ECC on) with `gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2`, spec `int4-vllm-amd-gfx1201-r9700`. The weights are the W7900 spec's; on this card they run on `RDNAHybridW4A16LinearKernel`. The spec caps concurrent requests at 16: vLLM allocates a KV cache sized by that limit to profile graph memory, and the default of 256 needs 12.25 GiB, which does not fit on 32 GB and stops the engine from starting. The KV cache is 5.5 GiB (about 138K tokens) at a 32K context. Single chat request: 27–30 tok/s. Same benchmark load as on the W7900:
+
+| Concurrency | Output (tok/s) | Total (tok/s) | TTFT P99 | TPOT P99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 16.6 | 85.8 | 1.59 s | 57.5 ms |
+| 4 | 50.8 | 264.6 | 6.50 s | 75.3 ms |
+| 8 | 69.2 | 360.1 | 13.17 s | 111.7 ms |
+| 16 | 100.0 | 520.7 | 26.36 s | 154.1 ms |

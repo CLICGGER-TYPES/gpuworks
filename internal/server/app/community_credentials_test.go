@@ -35,7 +35,7 @@ func TestCommunityBrowseUsesStoredRegistryLogin(t *testing.T) {
 	application, _ := newTestApp(t, "gpuworks-test-password-2026")
 	t.Cleanup(func() { _ = application.Store().Close() })
 	host := strings.TrimPrefix(server.URL, "https://")
-	browser := outsideSources(application.Store(), func() []string { return []string{"127.0.0.1"} }, distribution.Profile{}).Community
+	browser := outsideSources(application.Store(), func() []string { return []string{"127.0.0.1"} }, distribution.Profile{}, nil).Community
 	if _, err := browser.Browse(context.Background(), host+"/team/runner", nil); err == nil {
 		t.Fatal("private repository allowed anonymous browse")
 	}

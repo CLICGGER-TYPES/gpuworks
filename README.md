@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/go-1.26-00ADD8.svg" alt="Go 1.26">
-  <img src="https://img.shields.io/badge/accelerators-NVIDIA%20%7C%20AMD%20%7C%20Ascend%20%7C%20PPU%20%7C%20Hygon%20%7C%20Apple%20Silicon-76B900.svg" alt="Accelerators">
+  <img src="https://img.shields.io/badge/accelerators-NVIDIA%20%7C%20AMD%20%7C%20Ascend%20%7C%20PPU%20%7C%20Hygon%20%7C%20Kunlunxin%20%7C%20MetaX%20%7C%20Moore%20Threads%20%7C%20Iluvatar%20%7C%20Apple%20Silicon-76B900.svg" alt="Accelerators">
 </p>
 
 <p align="center">
@@ -25,10 +25,10 @@
 
 GPUWorks is an ultra-lightweight GPU management and Model-as-a-Service (MaaS) platform. The whole control plane, web
 UI included, is a 40 MB download. Join your own GPU servers, rented cloud instances or containers, or a Mac
-with one command, pick a model, and GPUWorks estimates the memory it needs, picks the GPUs, starts vLLM, SGLang or any
-engine an inference template defines (Strata, ninfer, …), and serves it behind one OpenAI-compatible endpoint.
-NVIDIA, AMD Instinct and Ryzen AI Max, Huawei Ascend, T-Head PPU, Hygon DCU and Apple Silicon run side by side in the
-same cluster.
+with one command, pick a model, and GPUWorks estimates the memory it needs, picks the GPUs, starts vLLM, SGLang, or any
+other engine defined by an inference template, and serves it behind one OpenAI-compatible endpoint.
+NVIDIA, AMD Instinct and Ryzen AI Max, Huawei Ascend, T-Head PPU, Hygon DCU, Kunlunxin, MetaX, Moore Threads,
+Iluvatar CoreX, and Apple Silicon run side by side in the same cluster.
 
 The pool of capacity is the core: bare-metal servers, public cloud instances, private cloud VMs, and existing
 Kubernetes and Slurm clusters. On top of it, GPUWorks serves models now and will run fine-tuning and training jobs
@@ -36,23 +36,28 @@ on the same accelerators.
 
 ## Highlights
 
-- **Verified model × accelerator combinations deploy in one click.** The built-in catalog ships 1,295 launch specs
-  for 404 models: image, engine, flags and pinned weight revisions for each GPU type. The combinations we have run
-  on real NVIDIA, AMD, Ascend, PPU and Apple hardware come with launch settings that are known to work, so you pick a
+- **Verified model × accelerator combinations deploy in one click.** The built-in catalog ships 1,406 launch specs
+  for 422 models: image, engine, flags and pinned weight revisions for each GPU type. The combinations we have run
+  on real NVIDIA, AMD, Ascend, PPU, Hygon, Kunlunxin, Moore Threads and Apple hardware come with launch settings that are known to work, so you pick a
   model and press deploy instead of hunting for flags. Qwen, DeepSeek, GLM, Kimi, MiniMax, Llama, Gemma, gpt-oss,
   plus embedding, rerank, speech, image and video models.
-- **Heterogeneous accelerators, one scheduler.** NVIDIA, AMD, Ascend, PPU, Hygon, Kunlunxin and Apple Silicon nodes join
+- **Heterogeneous accelerators, one scheduler.** NVIDIA, AMD, Ascend, PPU, Hygon, Kunlunxin, MetaX, Moore Threads,
+  Iluvatar CoreX and Apple Silicon nodes join
   the same cluster; the scheduler matches each deployment to hardware its launch spec supports.
 - **Public and private cloud in one pool.** Sync instances from RunPod, CompShare, AutoDL, Vast.ai, DigitalOcean and
   Alibaba Cloud, or VMs from ZStack Cloud, install the agent in one click, and schedule them together with your own
   servers.
-- **Joins an existing Kubernetes cluster and coexists with its other workloads.** Apply one manifest to connect a
-  cluster; each node's accelerator is detected automatically, so one cluster entry can hold nodes of several vendors.
+- **Joins existing Kubernetes and Slurm clusters and coexists with their workloads.** Apply one manifest to connect a
+  Kubernetes cluster; each node's accelerator is detected automatically, so one cluster entry can hold nodes of several vendors.
   GPUWorks keeps the device plugin the cluster already runs and works with HAMi and ACK GPU sharing. It
   borrows only the cards it uses and returns them when idle, and the two schedulers see each other: Kubernetes does
   not hand a card GPUWorks holds to another Pod, and GPUWorks does not schedule onto a card another Pod holds.
+  On-premises Slurm and Alibaba Cloud E-HPC clusters join through a non-intrusive setup script and borrow NVIDIA cards
+  via Slurm placeholder jobs without taking over Slurm scheduling.
 - **Ultra-lightweight.** The server and the agent are each one static binary (`CGO_ENABLED=0`); the server embeds the
-  web UI (English / 中文) and the agents for every platform, and keeps its state in one SQLite file. The agent dials
+  web UI (English / 中文) and the agents for every platform, and stores all state and observability data in embedded
+  SQLite databases (`gpuworks.db`, plus dedicated `metrics.db`, `logs.db`, `ux.db` and `stats.db`) with zero external
+  database to run. The agent dials
   out over WebSocket, so nodes need no inbound ports (or the server dials in, for nodes that cannot reach out). In a
   drill on Alibaba Cloud, one server ran 1,003 rented GPU machines across 7 regions: over 500 replicas placed and
   running within 4 minutes, and 2,000 concurrent requests through the gateway with the server peaking at 9 CPU cores
@@ -65,14 +70,13 @@ on the same accelerators.
   Sleep/wake lets sleep-capable vLLM models take turns on the same GPUs; verified vendor and image combinations
   are listed in [choosing features](docs-en/explanation/choosing-features.md#sleepwake多个模型轮流用一张卡).
 - **Scale out.** Replicas across nodes, multi-node tensor/pipeline parallel, and prefill/decode disaggregation
-  (vLLM + NIXL on NVIDIA, vLLM-Ascend + Mooncake on Ascend, SGLang or vLLM + Mooncake on PPU, within one host or over RDMA, and vLLM + Mooncake on Hygon).
+  (vLLM or SGLang + NIXL on NVIDIA, vLLM + NIXL on AMD, vLLM-Ascend + Mooncake on Ascend, SGLang or vLLM + Mooncake on PPU, within one host or over RDMA, and vLLM + Mooncake on Hygon and Moore Threads).
 - **OpenAI-compatible gateway.** Chat, completions, embeddings, rerank, audio, images, video and realtime under
   `/v1`; `/v1/messages` and `/v1/responses` pass through. Least-request, prefix-affinity or failover routing, API
   keys, per-key token usage.
 - **See what is going on.** GPU and engine metrics, searchable logs, per-request traces with a timeline (OTLP export),
   a web terminal into hosts and containers, and a built-in benchmark that sweeps concurrency and finds the SLA limit.
-- **AI assistant and MCP.** Ask questions about the cluster in the UI, or connect Claude Code / any MCP client to the
-  read-only MCP endpoint.
+- **AI assistant and MCP.** Ask questions about the cluster in the UI—and optionally run policy-gated platform actions—or connect Claude Code / any MCP client to the platform MCP endpoint.
 - **Air-gapped ready.** Import images and models from archives or an HTTP file server, and sync models between nodes.
 
 ## Quick start
@@ -127,18 +131,21 @@ Install the GPUWorks control plane on this host and verify it.
 
 | Accelerator | Whole-GPU deploy | dGPU (shared GPU) | Sleep/wake | Multi-node | PD disaggregation |
 |---|---|---|---|---|---|
-| **NVIDIA** (CUDA) | ✅ Docker, containerd or runveil (built-in rootless runtime) | ✅ memory quota at MiB granularity | ✅ vLLM | ✅ | ✅ vLLM + NIXL |
-| **AMD** (ROCm: Instinct MI300 series, Ryzen AI Max) | ✅ Docker, containerd or runveil (built-in rootless runtime) | 🧪 rocm-slicing-shim memory quota; tested on MI300X under Docker/runveil | ✅ vLLM | ✅ vLLM | ✅ vLLM + NIXL |
-| **Huawei Ascend** (CANN) | ✅ Docker, containerd or runveil (built-in rootless runtime) | 🧪 vcann-rt memory quota; requires device-share permissions and a per-GPU probe | ✅ vLLM-Ascend | ✅ | ✅ vLLM-Ascend + Mooncake |
-| **T-Head PPU** (HGGC) | ✅ Docker, containerd or runveil (built-in rootless runtime) | 🧪 ppu-slicing-shim memory quota and weighted QoS; Docker or Kubernetes | ✅ vLLM | ✅ | ✅ SGLang + Mooncake (same node or over RDMA), vLLM + Mooncake (RDMA) |
-| **Hygon DCU** (DTK) | ✅ Docker, containerd or runveil (built-in rootless runtime) | 🧪 Z100 / K100_AI / BW native vdev; Docker or runveil | ✅ vLLM | ✅ | ✅ vLLM 0.21 + Mooncake |
-| **Kunlunxin** (XRE: P800 PCIe) | ✅ Docker or containerd | — | — | — | — |
-| **Apple Silicon** (M1–M5, macOS 15+) | ✅ vllm-metal, MLX, llama.cpp as native processes | — | — | — | — |
+| **NVIDIA** (CUDA) | ✅ Docker, containerd, runveil (built-in rootless runtime), Kubernetes or Slurm | ✅ memory quota at MiB granularity | ✅ vLLM | ✅ | ✅ vLLM + NIXL, SGLang + NIXL; 🧪 SGLang + Mooncake (RDMA) |
+| **AMD** (ROCm: Instinct MI300 series, Ryzen AI Max) | ✅ Docker, containerd, runveil or Kubernetes | 🧪 rocm-slicing-shim memory quota; tested on MI300X (Docker/runveil) and MI325X (Kubernetes) | ✅ vLLM | ✅ vLLM | ✅ vLLM + NIXL |
+| **Huawei Ascend** (CANN: 910B, 910C, 950PR/950DT) | ✅ Docker, containerd, runveil or Kubernetes | 🧪 vcann-rt memory quota; requires device-share permissions and a per-GPU probe | ✅ vLLM-Ascend | ✅ | ✅ vLLM-Ascend + Mooncake |
+| **T-Head PPU** (HGGC: ZW810E, M890P) | ✅ Docker, containerd, runveil or Kubernetes | 🧪 ppu-slicing-shim memory quota and weighted QoS; Docker or Kubernetes | ✅ vLLM | ✅ | ✅ SGLang + Mooncake (same node or over RDMA), vLLM + Mooncake (RDMA) |
+| **Hygon DCU** (DTK: Z100, K100_AI, BW/BW1000) | ✅ Docker, containerd, runveil or Kubernetes | 🧪 Z100 / K100_AI / BW native vdev; Docker or runveil | ✅ vLLM | ✅ | ✅ vLLM 0.21 + Mooncake; 🧪 SGLang + Mooncake (RDMA) |
+| **Kunlunxin** (XRE: P800 PCIe) | ✅ Docker, containerd or Kubernetes | — | — | — | — |
+| **MetaX** (MACA / cu-bridge: MXC550) | ✅ Docker (single-card) | — | — | — | — |
+| **Moore Threads** (MUSA: MTT S4000) | ✅ Docker, containerd or runveil | — | ✅ vLLM | — | ✅ vLLM + Mooncake |
+| **Iluvatar CoreX** (CoreX: MR-V100) | ✅ Docker | — | — | — | — |
+| **Apple Silicon** (Metal: M1–M5, macOS 15+) | ✅ vllm-metal, MLX, llama.cpp as native processes | — | — | — | — |
 
 ✅ verified on real hardware · 🧪 experimental · — not supported or not validated. Sleep/wake beyond NVIDIA is
-verified on Ascend 910C, PPU ZW810E, Hygon K100 and AMD MI300X; the tested versions and limits are in
+verified on Ascend 910C, PPU ZW810E, Hygon K100, AMD MI300X and Moore Threads MTT S4000; the tested versions and limits are in
 [choosing features](docs-en/explanation/choosing-features.md#sleepwake多个模型轮流用一张卡).
-GPUs are detected with the vendor CLIs (`nvidia-smi`, `npu-smi`, `ppu-smi`, `hy-smi`, `xpu-smi`) or, for AMD, amdgpu sysfs and KFD, so there is no NVML or cgo
+GPUs are detected with the vendor CLIs (`nvidia-smi`, `npu-smi`, `ppu-smi`, `hy-smi`, `xpu-smi`, `mx-smi`, `mthreads-gmi`, `ixsmi`), AMD's amdgpu sysfs and KFD, or macOS `sysctl` and `ioreg`, so there is no NVML or cgo
 dependency. Per-combination status lives in the [support matrix](docs-en/reference/support-matrix.md) and the
 [Ascend matrix](docs-en/reference/ascend-support-matrix.md).
 
@@ -153,14 +160,14 @@ engine and accelerator. The deploy page recommends the specs that match the mode
 
 | Type | Examples |
 |---|---|
-| Chat / reasoning / code | Qwen3 / 3.5 / 3.6 / 3.8, Qwen3-Coder, DeepSeek R1 / V3.2 / V4, GLM-4.5 – 5.3, Kimi K2 – K3, MiniMax M2 – M3, Llama 3.x / 4, Gemma 3 / 4, gpt-oss, Mistral Large 3, ERNIE 4.5, Step-3.5, MiMo, Seed-OSS, Nemotron |
+| Chat / reasoning / code | Qwen3 / 3.5 / 3.6 / 3.8 / 4, Qwen3-Coder, DeepSeek R1 / V3.2 / V4, GLM-4.5 – 5.3, Kimi K2 – K3, MiniMax M2 – M3, Llama 3.x / 4, Gemma 3 / 4, gpt-oss, Mistral Large 3, ERNIE 4.5, Step-3.5, MiMo, Seed-OSS, Nemotron |
 | Vision-language / OCR | Qwen3-VL, Qwen3-Omni, GLM-4.xV, Kimi-VL, DeepSeek-OCR, PaddleOCR-VL, GLM-OCR |
 | Embedding / rerank | Qwen3-Embedding, Qwen3-Reranker, bge-m3, bge-reranker-v2-m3, Jina v5, EmbeddingGemma |
 | Speech | Qwen3-ASR, Whisper large-v3, Qwen3-TTS, GLM-TTS, Voxtral, FishAudio S2-Pro |
 | Image / video | Qwen-Image, GLM-Image, Stable Diffusion 3.5, Wan 2.1 / 2.2, LTX-2.5, Cosmos3 |
 
-Catalog totals: 404 models from 80 organizations, 1,295 launch specs (780 NVIDIA, 218 Ascend, 217 PPU, 42 Hygon,
-18 AMD, 18 Apple, 2 Kunlunxin). Models outside the catalog can be registered from Hugging Face, ModelScope, a local
+Catalog totals: 422 models from 85 organizations, 1,406 launch specs (835 NVIDIA, 232 PPU, 230 Ascend, 60 Hygon,
+20 AMD, 18 Apple, 9 Moore Threads, 2 Kunlunxin). Models outside the catalog can be registered from Hugging Face, ModelScope, a local
 directory, NFS or an HTTP file server and deployed with your own arguments.
 
 ## Screenshots

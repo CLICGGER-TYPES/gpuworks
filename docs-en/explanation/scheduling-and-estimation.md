@@ -5,6 +5,16 @@ ability to serve traffic. The GPU planner then generates candidate GPU sets, and
 GPU memory fit (capacity closer to the requirement scores higher). Every retained and rejected candidate is included in schedule_explain,
 and the deployment page and API show the same explanation.
 
+```mermaid
+flowchart LR
+  Req["Deployment request (materialized LaunchConfig)"] --> Filter["Feasibility Filters (online / framework / image & model / dGPU / serving)"]
+  Filter --> Planner["GPU Planner (healthy GPUs first, then warning GPUs; GPU.UsableFor)"]
+  Planner --> Scorer["Scorer (interconnect topology / TP compactness / memory fit)"]
+  Scorer --> Explain["schedule_explain (unified explanation for kept & rejected candidates)"]
+  Filter -.->|"Rejection reason"| Explain
+  Planner -.->|"Rejection reason (least demanding candidate)"| Explain
+```
+
 Accelerators with fault-level health do not participate in scheduling. Accelerators with warning-level health, such as GPU memory rows pending reset or a Warning from vendor tools, are eligible, but the planner first plans using only healthy GPUs.
 It includes warning-level GPUs only when healthy GPUs cannot fit the workload. The selected plan then carries the `degraded_gpus_used` reason and lists the GPUs used.
 For health classification and evidence collection, see [Troubleshooting](../how-to/troubleshooting.md#加速卡待复位显存故障等健康状态).
@@ -29,7 +39,23 @@ specification count, and one node's rejection reason: the first node whose cards
 only when no node's cards meet the requirement is it the first node, refused because its cards do not, wherever the nodes whose cards do not meet it come in the list. Deployments that cannot fit only *right now* because GPUs are occupied, GPUs are temporarily unhealthy, disks are temporarily full, or nodes are offline are created normally and wait.
 If 1,000 nodes have only three specifications, only three trials are needed. Scaling up does not perform a separate check: the deployment shape and candidate pool were already validated at creation.
 
-The per-GPU memory requirement is estimated from the registered model's on-disk weight size by default, so an engine that offloads weights to host memory or quantizes at load time can be refused by the estimate. When the estimate itself is the refusal (`no_fit`, the template declares no memory, and the estimate does not fit even an empty card), `DEPLOYMENT_NEVER_FITS` and the evaluation's node reason carry `memory_contract_hint: true`, and the UI says that the template can declare the engine's real per-GPU memory with a placement resolver. See [When the Engine Really Uses Less Memory Than Estimated](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化). The refusal itself is unchanged.
+Multi-node and PD deployments already name the node of every rank. Creation reads only those nodes and runs the same unloaded trial for each rank. If any rank cannot fit, it returns 400 `DEPLOYMENT_RANK_NEVER_FITS` with the node, rank and reason, plus the role for PD. Otherwise the group could never start in full while the roles that did start kept holding their GPUs. Here too, a deployment that cannot fit only right now is created and waits.
+
+**Manually selected whole GPUs.** Only single-replica deployments currently allow startup above the estimated memory budget. When an operator selects every dedicated GPU needed for a candidate group, the only response to a startup estimate above budget is a `PLANNING_MANUAL_GPU_STARTUP` warning. **There is no upper limit, even when the estimate exceeds physical device memory.** Some engines keep weights in host memory in ways the server cannot estimate accurately. The operator decides whether to proceed. The engine may still run out of memory at startup. Evaluation and creation report the per-device estimate and the lowest admission budget in the group. The controller records one event per instance admitted this way. Restarts preserve the selection and launch arguments.
+
+Single-node and ordinary multi-node deployments use `placement.gpus`, with the same indexes on each node. PD deployments specify `gpus` separately for each role's units and their followers. Warnings identify the node and zero-based rank for distributed and PD launches and the role for PD. With explicit degrees, ordinary deployments need TP × PP × DP ÷ node count GPUs per node. PD uses each role's TP × PP divided by the number of nodes in the unit. EP adds no extra multiplier. SGLang DP attention partitions the TP group. When TP is unset, the scheduler checks the size of each candidate group it tries. Extra cards selected on one node form a pool. Subsets chosen by the scheduler must fit the budget. Selecting only a node or echoing `gpu_indexes` also keeps the estimate check in force.
+
+An explicit per-device memory requirement in a template placement contract is binding. Checks for dGPU quotas, memory sharing, health, allocation, sleeping residue and parallel topology still apply.
+
+For a whole GPU, `gpu_memory_utilization` sets the budget per card. On a 32 GiB card with 7.5 GiB of weights per GPU, 0.2 allows only 6.4 GiB. At 0.3 the weights fit within 9.6 GiB, but estimated startup still needs 11.9 GiB. When the scheduler chooses the GPUs, evaluation reports a failed `gpu_memory_utilization` check for this shortfall. Creating a deployment against a pool of one hardware shape returns `GPU_MEMORY_UTILIZATION_TOO_LOW`. The `weights_fit` parameter indicates whether the per-card weights fit the budget. Increase the fraction and evaluate again to see the new budget.
+
+vLLM's `cpu_offload_gb` (or `--cpu-offload-gb` in the arguments) is deducted from each GPU's weight shard, and the scheduler and the deploy form use the same result. vLLM offloads only decoder layers. The token embedding and output head always stay on the GPU, so the deducted figure never goes below their size, computed from the vocabulary and hidden dimensions. Nothing is deducted for a custom engine command, for a template that declares `runtime_weight_bytes`, or for a model whose config lacks those dimensions or has a vision or audio tower. The same applies when the arguments also contain `--cpu-offload-params`, which offloads only the named parameters, or select the prefetch backend (`--offload-backend prefetch`, `--offload-group-size`), under which vLLM ignores `--cpu-offload-gb`.
+
+When the Engram tables of DeepSeek V4.1 stay in host memory, their size is deducted from the weights as a whole, and the remaining weights are split by TP × PP. The size comes from `engram_num_embeddings` (rows per layer) and `engram_head_dim` (row width) in the model config: one byte per value plus one scale byte per 32 values. The tables of DeepSeek-V4.1-Flash take 188.8 GiB, about 40% of its weights. They are deducted only when the launch arguments state that they stay in host memory: `cpu_offload: true` in vLLM's `--engram-config`, or `placement: cpu` in SGLang's. Nothing is deducted for a custom engine command, for a template that declares `runtime_weight_bytes`, or for a model whose config lacks these two fields. vLLM rounds each TP rank's part of the expert width (`moe_intermediate_size` ÷ TP) up to a multiple of 128, and the estimate counts that padding whenever it deducts the tables. DeepSeek-V4.1-Flash has 2304-wide experts, so TP 2 needs no padding and TP 4 adds about 11% to each GPU's weights. A vLLM deployment whose config lacks `moe_intermediate_size` gets no deduction either.
+
+When a whole-GPU deployment keeps weights in host memory that were not deducted, the deploy form says the estimate may be high. On NVIDIA and AMD GPUs vLLM keeps Engram tables in host memory by default, so arguments that do not mention Engram get the same note.
+
+Otherwise the per-GPU memory requirement is estimated from the registered model's on-disk weight size, so an engine that keeps weights in host memory another way or quantizes at load time can be refused by the estimate. When the estimate itself is the refusal (`no_fit`, the template declares no memory, and the estimate does not fit even an empty card), `DEPLOYMENT_NEVER_FITS` and the evaluation's node reason carry `memory_contract_hint: true`, and the UI says that the template can declare the engine's real per-GPU memory with a placement resolver. See [When the Engine Really Uses Less Memory Than Estimated](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化).
 
 Changing node requirements, through Edit beside Node requirements in deployment details (`PUT /deployments/{id}/requirements`), performs the same check.
 The trial uses the deployment's saved configuration and the same code as the controller's candidate trials (`planning.DeploymentLaunch`). With the new requirements, the controller
@@ -111,6 +137,70 @@ otherwise it is the measured vLLM figure: with CUDA graphs on, 1330 MiB on Turin
 (Hopper, Blackwell, and architectures or vendors that have not been measured); with CUDA graphs off, 410 MiB and 1540 MiB respectively.
 The driver slice is memory a process cannot allocate, charged as 768 MiB × GPU memory utilization, including for engines that declare a `ReserveBase`.
 Apple Silicon has no driver slice: the declared reserve when there is one, otherwise 2560 MiB. The measurements and the harness are in scripts/estimate-calib/.
+
+Combining per-GPU startup estimation with dGPU physical-card ledger accounting (see [How Scheduling Accounts for a dGPU Instance](dgpu.md#调度怎么算一个-dgpu-实例)), the per-GPU memory budget formulas are:
+
+$$
+M_{\text{full}} = \frac{M_{\text{weights}} + M_{\text{mm}}}{\text{TP}} + M_{\text{KV}} + M_{\text{reserve}} + 768 \times u \quad (\text{MiB})
+$$
+
+$$
+M_{\text{dGPU,NVIDIA}} = Q_{\text{limit}} + 512\text{ MiB}, \qquad M_{\text{dGPU,other}} = Q_{\text{limit}} + M_{\text{reserve}} + 768 \times u \quad (\text{MiB})
+$$
+
+- **Full GPU (\(M_{\text{full}}\))**: weights and multimodal cache divided by \(\text{TP}\) + KV cache + engine fixed reserve base (`1330` or `4300 MiB`) + driver slice (`768 × util MiB`).
+- **NVIDIA dGPU (\(M_{\text{dGPU,NVIDIA}}\))**: physical card ledger = dGPU memory limit \(Q_{\text{limit}}\) (must cover weights, KV cache, and engine overhead inside the limit) + CUDA context reserve (`512 MiB`).
+- **Non-NVIDIA dGPU (\(M_{\text{dGPU,other}}\))** (Ascend, PPU, Hygon, AMD): physical card ledger = dGPU memory limit \(Q_{\text{limit}}\) + full engine fixed reserve base (`4300 MiB`) + driver slice (`768 × util MiB`).
+
+Using the `7.5 GiB` (`7680 MiB`) per-GPU weight example from above, together with an illustrative `2048 MiB` KV cache budget, `gpu_memory_utilization = 0.9` (driver slice `768 × 0.9 ≈ 691 MiB`), and CUDA graphs enabled, the chart below compares full-GPU, NVIDIA dGPU, and non-NVIDIA dGPU accounting:
+
+```echarts {height="340px"}
+title:
+  text: "Per-GPU Memory Composition & dGPU Accounting Illustration (MiB, CUDA Graphs On, util=0.9)"
+  left: center
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  left: 64
+  right: 24
+  top: 56
+  bottom: 56
+xAxis:
+  type: category
+  data:
+    - "Full GPU (Ampere/Ada)"
+    - "Full GPU (Hopper/Non-NVIDIA)"
+    - "NVIDIA dGPU"
+    - "Non-NVIDIA dGPU"
+yAxis:
+  type: value
+  name: "MiB"
+series:
+  - name: "Weights / TP (7.5 GiB example)"
+    type: bar
+    stack: mem
+    data: [7680, 7680, 7680, 7680]
+  - name: "KV Cache (illustrative)"
+    type: bar
+    stack: mem
+    data: [2048, 2048, 2048, 2048]
+  - name: "Engine Fixed Reserve (1330 / 4300)"
+    type: bar
+    stack: mem
+    data: [1330, 4300, 1330, 4300]
+  - name: "Driver Slice (768×0.9)"
+    type: bar
+    stack: mem
+    data: [691, 691, 0, 691]
+  - name: "CUDA Context (512)"
+    type: bar
+    stack: mem
+    data: [0, 0, 512, 0]
+```
 The server also checks bf16/fp8/fp4 support by accelerator arch family (the hardware dtype/quantization matrix).
 Available space on the model disk comes from models path usage reported by the agent, not total root disk capacity. Unknown or invalid data is treated as
 unknown/0 to avoid overcommitting.
@@ -123,6 +213,10 @@ When a template declares managed writable directories (`dirs`), the disk holding
 Parallelism is a runtime fact: ordinary specs derive tp from the number of allocated GPUs; multi-node or special topologies express it explicitly through args. This
 avoids duplicating tp/nodes in the catalog, where they could conflict with the actual GPU set, and lets the preview and actual controller share ResolveLaunch.
 
-<!-- translation-source-sha256: b85436aa827ce6f0a9fb89a47bbf49ed50011645add01224bc0dc3cc8afd8a52 # Scheduling and GPU Memory Estimation -->
+<!-- translation-source-sha256: bd38c0f0c20dc335237c3a9c317b65d7ba4e00f2131c6aae6b62379834184cd3 # Scheduling and GPU Memory Estimation -->
 
-<!-- translation-source-sha256: 421be92fe809added9b57e8829538be94ca83ce07272bb853646f03d58dbdf37 ## Node Placement for Single-Node Replicas -->
+<!-- translation-source-sha256: c362341f98c7611fcc5ac3a2f85d38f6d7c5147ab48328c4ea19c90578313f22 ## Node Placement for Single-Node Replicas -->
+
+<!-- translation-localized-code-block: 02b5119f0236da3c89904ff851966758f1db088ae44f4688419b8bca88f2b37a a923ff9fe97705574232a3f73b9b7448af6b8adb6203e3cf258b25527b88f4f0 -->
+
+<!-- translation-localized-code-block: 796a400052d4f3081a1790e1504b57d1f7a687eb2fc3cf984670b23c77638100 7e082452099420d193cde5c66e990f4e4d86542ab6f06b9256ce429e09eee9d8 -->

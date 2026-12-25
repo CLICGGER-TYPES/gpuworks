@@ -21,7 +21,7 @@ import (
 // through obsfan as the member route does.
 func usageMemberRequests(t *testing.T, rig *usageRig, name string, fromMS int64, n int) *obsfan.Reader {
 	t.Helper()
-	ux, err := uxstore.Open(filepath.Join(t.TempDir(), name+".db"), uxstore.Options{RowsPerSecond: 1 << 20, Now: func() time.Time { return rig.now }})
+	ux, err := uxstore.Open(filepath.Join(t.TempDir(), name+".db"), uxstore.Options{RowsPerSecond: 1 << 20, Now: func() time.Time { return rig.clock() }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestUsageReportDefersADayAMemberDidNotCountAndSendsItOnce(t *testing.T) {
 	if err := rig.store.SetUsageReportLastDay("2026-10-20"); err != nil {
 		t.Fatal(err)
 	}
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC) // the 21st is due
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)) // the 21st is due
 	day := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC).UnixMilli()
 	self := usageMemberRequests(t, rig, "self", day, 4)
 	other := usageMemberRequests(t, rig, "other", day, 3)
@@ -84,8 +84,8 @@ func TestUsageReportDefersADayAMemberDidNotCountAndSendsItOnce(t *testing.T) {
 	if day, _ := rig.store.UsageReportLastDay(); day != "2026-10-20" {
 		t.Fatalf("a deferred day was recorded as reported: %q", day)
 	}
-	if status.NextDueAt == nil || !status.NextDueAt.Equal(rig.now.Add(usageDeferRetry)) {
-		t.Fatalf("next due = %v, want the retry at %v", status.NextDueAt, rig.now.Add(usageDeferRetry))
+	if status.NextDueAt == nil || !status.NextDueAt.Equal(rig.clock().Add(usageDeferRetry)) {
+		t.Fatalf("next due = %v, want the retry at %v", status.NextDueAt, rig.clock().Add(usageDeferRetry))
 	}
 	// Before the retry nothing is built; the member is still silent at it.
 	if wait != time.Minute {
@@ -94,7 +94,7 @@ func TestUsageReportDefersADayAMemberDidNotCountAndSendsItOnce(t *testing.T) {
 	if wait := rig.usage.tick(context.Background()); wait != usageDeferRetry || len(rig.endpoint.sent()) != 0 {
 		t.Fatalf("before the retry: waited %v, sent %d", wait, len(rig.endpoint.sent()))
 	}
-	rig.now = rig.now.Add(usageDeferRetry)
+	rig.setNow(rig.clock().Add(usageDeferRetry))
 	rig.usage.tick(context.Background())
 	if len(rig.endpoint.sent()) != 0 {
 		t.Fatal("sent while the member was still silent")
@@ -102,9 +102,9 @@ func TestUsageReportDefersADayAMemberDidNotCountAndSendsItOnce(t *testing.T) {
 
 	// The member answers again: the day goes out once, counting both.
 	silent.Store(false)
-	rig.now = rig.now.Add(usageDeferRetry)
+	rig.setNow(rig.clock().Add(usageDeferRetry))
 	rig.usage.tick(context.Background())
-	rig.now = rig.now.Add(usageDeferRetry)
+	rig.setNow(rig.clock().Add(usageDeferRetry))
 	rig.usage.tick(context.Background())
 	sent := rig.endpoint.sent()
 	if len(sent) != 1 || sent[0].Day != "2026-10-21" || gatewayTotal(sent[0].Usage.GatewayRequests) != 7 {
@@ -123,7 +123,7 @@ func TestUsageReportADayTheOldLeaderDeferredIsSentByTheNewOnce(t *testing.T) {
 	if err := rig.store.SetUsageReportLastDay("2026-10-20"); err != nil {
 		t.Fatal(err)
 	}
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC))
 	day := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC).UnixMilli()
 	self := usageMemberRequests(t, rig, "self", day, 2)
 	self.Members = func(context.Context) ([]memberdata.Member, error) {
@@ -168,7 +168,7 @@ func TestUsageReportADeferredDayGivesWayToTheNextOne(t *testing.T) {
 	if err := rig.store.SetUsageReportLastDay("2026-10-20"); err != nil {
 		t.Fatal(err)
 	}
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC))
 	day21 := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC).UnixMilli()
 	day22 := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC).UnixMilli()
 	self := usageMemberRequests(t, rig, "self", day21, 4)
@@ -189,9 +189,9 @@ func TestUsageReportADeferredDayGivesWayToTheNextOne(t *testing.T) {
 	rig.usage.requests = self
 
 	// The member stays silent through the 22nd.
-	for rig.now.Before(time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC)) {
+	for rig.clock().Before(time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC)) {
 		rig.usage.tick(context.Background())
-		rig.now = rig.now.Add(usageDeferRetry)
+		rig.setNow(rig.clock().Add(usageDeferRetry))
 	}
 	if n := len(rig.endpoint.sent()); n != 0 {
 		t.Fatalf("sent %d reports while a member was silent", n)
@@ -199,7 +199,7 @@ func TestUsageReportADeferredDayGivesWayToTheNextOne(t *testing.T) {
 	// It answers again once the 22nd is due: the 22nd goes out, once, with
 	// both members' counts; the 21st never does.
 	silent.Store(false)
-	rig.now = time.Date(2026, 10, 23, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 23, 7, 0, 0, 0, time.UTC))
 	rig.usage.tick(context.Background())
 	rig.usage.tick(context.Background())
 	sent := rig.endpoint.sent()
@@ -216,9 +216,9 @@ func TestUsageReportADeferredDayGivesWayToTheNextOne(t *testing.T) {
 	// member still silent the attempt defers again, from now; nothing short
 	// is sent.
 	silent.Store(true)
-	rig.now = time.Date(2026, 10, 24, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 24, 7, 0, 0, 0, time.UTC))
 	rig.usage.tick(context.Background())
-	if s := rig.usage.Status(); s.NextDueAt == nil || !s.NextDueAt.Equal(rig.now.Add(usageDeferRetry)) {
+	if s := rig.usage.Status(); s.NextDueAt == nil || !s.NextDueAt.Equal(rig.clock().Add(usageDeferRetry)) {
 		t.Fatalf("deferred: next due %v", s.NextDueAt)
 	}
 	toggle := func() {
@@ -230,12 +230,12 @@ func TestUsageReportADeferredDayGivesWayToTheNextOne(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rig.now = rig.now.Add(time.Minute) // before the deferral's retry
+	rig.setNow(rig.clock().Add(time.Minute)) // before the deferral's retry
 	toggle()
 	rig.usage.tick(context.Background())
 	status = rig.usage.Status()
 	if len(rig.endpoint.sent()) != 1 || status.LastAttempt == nil || status.LastAttempt.OK || status.LastAttempt.Day != "2026-10-23" ||
-		status.NextDueAt == nil || !status.NextDueAt.Equal(rig.now.Add(usageDeferRetry)) {
+		status.NextDueAt == nil || !status.NextDueAt.Equal(rig.clock().Add(usageDeferRetry)) {
 		t.Fatalf("switched on with the member silent: sent %d, attempt %+v, next due %v", len(rig.endpoint.sent()), status.LastAttempt, status.NextDueAt)
 	}
 	if wait := rig.usage.tick(context.Background()); wait != usageDeferRetry || len(rig.endpoint.sent()) != 1 {
@@ -243,7 +243,7 @@ func TestUsageReportADeferredDayGivesWayToTheNextOne(t *testing.T) {
 	}
 	// The member answers by the new retry: the 23rd goes out once.
 	silent.Store(false)
-	rig.now = rig.now.Add(usageDeferRetry)
+	rig.setNow(rig.clock().Add(usageDeferRetry))
 	rig.usage.tick(context.Background())
 	rig.usage.tick(context.Background())
 	if sent := rig.endpoint.sent(); len(sent) != 2 || sent[1].Day != "2026-10-23" {

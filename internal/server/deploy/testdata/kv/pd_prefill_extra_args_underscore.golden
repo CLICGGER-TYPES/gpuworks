@@ -40,8 +40,6 @@
       "--enable-per-request-metrics",
       "--gpu-memory-utilization",
       "0.9",
-      "--kv-transfer-config",
-      "{\"kv_connector\":\"MultiConnector\",\"kv_connector_extra_config\":{\"connectors\":[{\"kv_connector\":\"NixlConnector\",\"kv_role\":\"kv_producer\"},{\"kv_connector\":\"OffloadingConnector\",\"kv_connector_extra_config\":{\"cpu_bytes_to_use\":8589934592},\"kv_role\":\"kv_both\"}]},\"kv_load_failure_policy\":\"fail\",\"kv_role\":\"kv_producer\"}",
       "--kv_transfer_config",
       "{\"kv_connector\":\"LMCacheConnectorV1\",\"kv_role\":\"kv_both\"}"
     ],
@@ -74,8 +72,6 @@
       "30000",
       "--tensor-parallel-size",
       "1",
-      "--kv-transfer-config",
-      "{\"kv_connector\":\"MultiConnector\",\"kv_connector_extra_config\":{\"connectors\":[{\"kv_connector\":\"NixlConnector\",\"kv_role\":\"kv_producer\"},{\"kv_connector\":\"OffloadingConnector\",\"kv_connector_extra_config\":{\"cpu_bytes_to_use\":8589934592},\"kv_role\":\"kv_both\"}]},\"kv_load_failure_policy\":\"fail\",\"kv_role\":\"kv_producer\"}",
       "--kv_transfer_config",
       "{\"kv_connector\":\"LMCacheConnectorV1\",\"kv_role\":\"kv_both\"}"
     ]
@@ -98,11 +94,6 @@
     {
       "source": "extra_args",
       "value": "{\"kv_connector\":\"LMCacheConnectorV1\",\"kv_role\":\"kv_both\"}",
-      "unsettable": false
-    },
-    {
-      "source": "argv",
-      "value": "{\"kv_connector\":\"MultiConnector\",\"kv_connector_extra_config\":{\"connectors\":[{\"kv_connector\":\"NixlConnector\",\"kv_role\":\"kv_producer\"},{\"kv_connector\":\"OffloadingConnector\",\"kv_connector_extra_config\":{\"cpu_bytes_to_use\":8589934592},\"kv_role\":\"kv_both\"}]},\"kv_load_failure_policy\":\"fail\",\"kv_role\":\"kv_producer\"}",
       "unsettable": false
     },
     {

@@ -36,6 +36,25 @@
 
 两个节点之间用哪张网由 server 按节点对选定，规则见[配置节点网络](configure-networks.md)：
 
+```mermaid
+flowchart LR
+    Pair["选定源节点与目标节点"] --> Net{"有共同的专用\n存储同步网络?"}
+    Net -->|是| DirectOnly["尝试专用网直连\nTLS 1.3 + 一次性指纹"]
+    Net -->|否| Mgmt{"两端都允许管理网\n承担存储同步?"}
+    Mgmt -->|否| NoPath["报错: NO_STORAGE_PATH\n（自动同步跳过并改走拉取）"]
+    Mgmt -->|是| DirectMgmt["尝试管理网直连\nTLS 1.3 + 一次性指纹"]
+    DirectOnly -->|TCP 不可达| RelayCheck{"允许管理网同步且\n独立数据通道可用?"}
+    DirectMgmt -->|TCP 不可达| RelayCheck
+    RelayCheck -->|是| Relay["管理服务器加密中继\n（不落盘 / 总预算 64 MiB/s）"]
+    RelayCheck -->|否| Fail["直连失败 -> 回退按规则拉取"]
+    DirectOnly -->|成功| Done["目标校验清单 / 导入镜像"]
+    DirectMgmt -->|成功| Done
+    Relay -->|成功| Done
+```
+
+> [!NOTE]
+> **中继限额与失败冷却**：Server 中继不落盘，默认单节点最多 1 个、单 Server 进程最多 2 个并发中继，总带宽预算 64 MiB/s；自动复制最终失败的节点对在内存冷却 **3 小时**（重启清空），中继排队繁忙本身不会触发冷却。
+
 - 两端共同的存储同步网络优先；否则两端都允许管理网承担存储同步时走管理网。
 - 目标只在该网络的地址上接收，源节点从本端在该网络的地址发起，并按一次性证书指纹校验。
 - 两端没有可用的共同网络时报 `NO_STORAGE_PATH`；自动复制会跳过该源，副本改为自己拉取或下载；手动指定该源时报该错误。镜像可先用**测试传输连接**检查；模型以复制任务的连接结果为准。
@@ -64,7 +83,7 @@ Docker、nerdctl 与 runveil 节点之间镜像可互为源和目标。runveil �
 
 ## 重试与恢复
 
-- 源节点离线或副本不完整时，任务会失败或停在 `download_required`，`transfer_error_code` 为 `PEER_SOURCE_UNAVAILABLE`。传输中源节点 agent 与 server 的会话断开（agent 停止、卡住或断网）时，`transfer_error_code` 为 `PEER_SOURCE_DISCONNECTED`。server 判定的结局都带码，页面按码显示原因，各个码的含义见 [API 参考](../reference/api.md)；目标节点上报的失败同样带码（例如空间不够是 `PEER_TARGET_DISK_FULL`，副本校验不过是 `PEER_COPY_INVALID`），节点的原文作为详情显示。恢复原源后可重试；要换源，重新选择完整副本发起复制。重试沿用失败记录里的源节点和上次限速，后台不会自动重试普通失败的手动选源任务；中继暂时繁忙时的排队等待除外。源或目标节点的存储正在重新挂载、在节点上等到时限仍没结束时，模型复制保持「同步中」（`transfer_error_code` 为 `STORAGE_REMOUNTING`）并从原源再试一次；紧接着的下一次又被重新挂载拒绝，就停在 `download_required`：源节点拒绝记 `PEER_SOURCE_UNAVAILABLE`，目标节点拒绝记 `PEER_TARGET_STORAGE_UNAVAILABLE`。
+- 源节点离线或副本不完整时，任务会失败或停在 `download_required`，`transfer_error_code` 为 `PEER_SOURCE_UNAVAILABLE`。传输中源节点 agent 与 server 的会话断开（agent 停止、卡住或断网）时，`transfer_error_code` 为 `PEER_SOURCE_DISCONNECTED`。server 判定的结局都带码，页面按码显示原因，各个码的含义见 [API 参考](../reference/api.md)；目标节点上报的失败同样带码（例如空间不够是 `PEER_TARGET_DISK_FULL`，副本校验不过是 `PEER_COPY_INVALID`），节点的原文作为详情显示。源节点发送中途读不出自己的副本时是 `PEER_SOURCE_READ_FAILED`，先检查源节点上的副本，或换一个源节点。源节点的这个原因和目标节点「归档没有完整到达」的上报哪个先到都一样：模型行停在 `download_required`、镜像行是 `failed`，记的是源节点的码和原文。模型复制被目标的上报取消之后，server 还会等源节点的应答 5 秒，等到的是源对自己副本的拒绝就补记；复制在让目标停掉接收端（最长 10 秒）之后才交回源的拒绝时同样补记。经 server 中继的复制在取消之后不再等，取消时源还没应答就只留目标的上报。目标也报了自己知道的原因（例如 `PEER_TARGET_DISK_FULL`）时，保留先处理到的那一方的码和原文。自动选源的模型复制以这种补记结束时停在 `download_required`，不会自动改走公共下载，需要手动重试或选择下载。恢复原源后可重试；要换源，重新选择完整副本发起复制。重试沿用失败记录里的源节点和上次限速，后台不会自动重试普通失败的手动选源任务；中继暂时繁忙时的排队等待除外。源或目标节点的存储正在重新挂载、在节点上等到时限仍没结束时，模型复制保持「同步中」（`transfer_error_code` 为 `STORAGE_REMOUNTING`）并从原源再试一次；紧接着的下一次又被重新挂载拒绝，就停在 `download_required`：源节点拒绝记 `PEER_SOURCE_UNAVAILABLE`，目标节点拒绝记 `PEER_TARGET_STORAGE_UNAVAILABLE`。
 - 模型同步可在目标节点行取消；取消请求会停止接收，若页面提示停止未确认，先处理该任务，不要把部分文件登记为完整副本。镜像取消停止的是目标接收与运行时导入（Docker 上为 `docker load`），不能将其等同于模型下载续传。
 - 节点间同步由发起它的 server 进程协调（控制面集群里是当时的 leader），传输本身由源和目标节点的 agent 进行，协调它的进程停止后仍可能继续。这个进程还在协调时，节点重连沿用原传输。协调它的进程已经停止（重启、被杀、数据库辅助程序退出、leader 任期结束）而传输没有结局时，目标节点所连的 server 接手：镜像在源或目标重新连上、或手动重试时接手，先问目标节点有没有这个镜像，有就记为已就绪；模型由新任期在启动、或有节点重新连上时接手。接手时目标节点上原传输的接收端若还在，就沿用它，只要它还在收到数据就继续等；它停止收数据超过确认等待时间仍没有结论时，停掉它并记为失败。接收端已经不在时，用原源节点和限速重新开始传输。源节点 1 分钟内没有重新连上时，任务记为失败（镜像）或 `download_required`（模型），`transfer_error_code` 为 `PEER_TRANSFER_INTERRUPTED`，可以重试。这种卡在「同步中」的任务，手动重试同样会接手。
 - 公网下载失败后，若有在线节点持有完整副本，仍可再手动走一次节点间同步，不会永久卡在失败状态。

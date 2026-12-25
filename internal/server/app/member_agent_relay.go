@@ -8,13 +8,21 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/coder/websocket"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/wsconn"
 )
+
+// memberLeaderHold is the base hold window (10 s, stretched by the storage
+// tier) for which a former leader that can no longer observe itself as leader
+// may keep holding agent sessions before releasing them (ADR 0109 decisions 1
+// and 2, ADR 0110, GWKS-830).
+const memberLeaderHold = 10 * time.Second
 
 // memberAgentRelay is a member's use of hub.AgentRelay: the agent connections
 // this member accepts stay here, each attached to the member that leads. When
@@ -73,7 +81,7 @@ func (f *memberForward) serveAgentConnect(w http.ResponseWriter, r *http.Request
 	if !agentConnect(r) {
 		return false
 	}
-	if f.readinessNodeLost() {
+	if f.sessionsUnheld() {
 		f.refusals.refuse(w, r, refusalNoKnownLeader)
 		return true
 	}
@@ -87,11 +95,93 @@ func (f *memberForward) serveAgentConnect(w http.ResponseWriter, r *http.Request
 	return true
 }
 
+// sessionHoldExpired reports whether this member last observed itself as
+// leader and has gone past memberLeaderHold (10 s stretched by the storage
+// tier, ADR 0109 decisions 1 and 2, GWKS-830) without a fresh self-leader
+// observation. Followers return false so their relayed connections remain
+// governed by probeLeaderRoute and memberReachDropAfter.
+func (f *memberForward) sessionHoldExpired() bool {
+	if f == nil {
+		return false
+	}
+	observation := f.observed.Load()
+	if observation == nil || observation.leader == 0 {
+		return false
+	}
+	id := f.memberID()
+	if id == 0 || observation.leader != id {
+		return false
+	}
+	return time.Since(observation.at) > cluster.ProcessStorageTier().Stretch(memberLeaderHold)
+}
+
+// sessionsUnheld reports whether this member must no longer hold or accept
+// agent sessions: its database node lost the majority or knew no leader past
+// NodeLeaderHold, or its self-leader observation aged past memberLeaderHold.
+func (f *memberForward) sessionsUnheld() bool {
+	return f.readinessNodeLost() || f.sessionHoldExpired()
+}
+
+// dropIfNodeLost drops this member's agent sessions when its database node has
+// lost the majority or known no leader past the hold, and reports whether it
+// was lost. Callers (observeLeaderOnce) short-circuit on this only for
+// database node loss, never for sessionHoldExpired, so a former leader whose
+// hold expired keeps polling f.leader and recovers once connectivity heals.
+func (f *memberForward) dropIfNodeLost() bool {
+	if !f.readinessNodeLost() {
+		return false
+	}
+	f.dropSessionsOnNodeLoss()
+	return true
+}
+
+// dropIfSessionHoldExpired drops this member's agent sessions once a former
+// leader's self-leader observation ages past memberLeaderHold (10 s * tier,
+// ADR 0109 decisions 1 and 2, GWKS-830), without blocking observeLeaderOnce
+// from polling f.leader and healing when the partition clears.
+func (f *memberForward) dropIfSessionHoldExpired() {
+	if !f.sessionHoldExpired() {
+		return
+	}
+	f.dropSessionsOnNodeLoss()
+}
+
+// dropSessionsOnNodeLoss ends the agent sessions this member still holds once
+// its database node has lost the majority or known no leader past the hold
+// (readyz answers no_known_leader, GWKS-921).
+//
+// Hub.DropSessions runs first so every live hub session ends as leader_changed
+// (keeping the node online in the store and retiring data lanes so in-flight
+// streams finish), before AgentRelay.DropAll closes the agent-facing control
+// sockets of a member that was leading. A follower's relayed connections stay
+// governed by probeLeaderRoute's route verdict and floor (memberReachDropAfter)
+// so a brief split-vote election does not drop them unnecessarily.
+func (f *memberForward) dropSessionsOnNodeLoss() {
+	closed := 0
+	if f.sessions != nil && f.drop != nil {
+		if closed = f.sessions(); closed > 0 {
+			f.drop()
+		}
+	}
+	id := f.memberID()
+	dropped := 0
+	if f.agents != nil && (closed > 0 || (id != 0 && f.lastObservedLeader() == id)) {
+		dropped = f.agents.relay.DropAll()
+	}
+	if f.log != nil && (closed > 0 || dropped > 0) {
+		f.log.Info("dropped agent sessions on a member whose database node knows no leader",
+			"this_member", id, "agent_sessions_closed", closed, "relayed_sessions_closed", dropped)
+	}
+}
+
 func (m *memberAgentRelay) serve(w http.ResponseWriter, r *http.Request) {
 	m.relay.ServeWS(w, r, m.remote(r))
 }
 
 func (m *memberAgentRelay) attach(ctx context.Context, lane, sessionID, remote string) (net.Conn, uint64, bool, error) {
+	if m.forward.sessionsUnheld() {
+		return nil, 0, false, nil
+	}
 	leader, known := m.forward.observedLeader()
 	if !known {
 		return nil, 0, false, nil
@@ -124,5 +214,5 @@ func (m *memberAgentRelay) attach(ctx context.Context, lane, sessionID, remote s
 	if err != nil {
 		return nil, 0, false, errors.Join(errors.New("leader did not accept the relayed agent session"), err)
 	}
-	return wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary)), leader, true, nil
+	return wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow), leader, true, nil
 }

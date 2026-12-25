@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Collapse, Descriptions, Space, Switch, Typography, message } from "antd";
+import { Alert, Button, Collapse, Descriptions, Space, Switch, Typography, message } from "antd";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, type MCPStatus } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { useIsAdmin } from "../../components/useIsAdmin";
+import { useDefaultAddress } from "../../extensions/featureAccess";
+import SettingsSection from "./SettingsSection";
 
 const { Paragraph, Text } = Typography;
 
@@ -38,13 +40,14 @@ export default function MCPCard() {
     }
   };
 
-  const endpoint = `${window.location.origin}${status?.path ?? "/api/v1/mcp"}`;
+  const consoleOrigin = useDefaultAddress("console");
+  const endpoint = `${consoleOrigin}${status?.path ?? "/api/v1/mcp"}`;
   const claudeCode = `claude mcp add --transport http gpuworks ${endpoint} \\
   --header "Authorization: Bearer <gwp_token>"`;
   const generic = JSON.stringify({ mcpServers: { gpuworks: { type: "http", url: endpoint, headers: { Authorization: "Bearer <gwp_token>" } } } }, null, 2);
 
   return (
-    <Card
+    <SettingsSection
       title={t("mcp.title")}
       extra={
         <Space>
@@ -98,6 +101,6 @@ export default function MCPCard() {
         }]}
       />
       <Alert type="info" showIcon message={t("mcp.dataNotice")} />
-    </Card>
+    </SettingsSection>
   );
 }

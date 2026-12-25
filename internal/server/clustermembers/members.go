@@ -20,8 +20,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
-	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // The steps a removal or a replacement reports, in the order they are
@@ -44,6 +44,10 @@ const (
 	ReasonReplacementNotJoined = "replacement_not_joined"
 	ReasonNotAVoter            = "not_a_voter"
 	ReasonSameMember           = "same_member"
+	ReasonTargetBound          = "target_bound"
+	ReasonTargetNotMember      = "target_not_member"
+	ReasonTargetIsJoiner       = "target_is_joiner"
+	ReasonSameAddress          = "same_address"
 )
 
 // ErrRemovalBreaksQuorum means the voters that would remain and answer now
@@ -61,11 +65,16 @@ var ErrRemovalLeavesTooFewMembers = errors.New("removing this member would leave
 const answerBound = 2 * time.Second
 
 // Admission is what this package reads of an admission row: the key it
-// admits, the address it was admitted at, and when it was revoked.
+// admits, the address it was admitted at, its recorded Raft MemberID, read
+// window, optional one-shot replacement target, and when it was revoked.
 type Admission struct {
-	KeyFingerprint string
-	Address        string
-	RevokedAt      *time.Time
+	KeyFingerprint         string
+	Address                string
+	MemberID               uint64
+	AdmittedAt             time.Time
+	ReadWindowEndsAt       *time.Time
+	ReplacesKeyFingerprint string
+	RevokedAt              *time.Time
 }
 
 // Node is this member's database node (cluster.MembershipNode is one).
@@ -140,11 +149,12 @@ func confirmUntil(ctx context.Context, revision uint64, ask func(context.Context
 
 // Service answers the management routes.
 type Service struct {
-	clusterID  string
-	node       Node
-	admissions func(context.Context) ([]Admission, error)
-	change     Change
-	deliver    Delivery
+	clusterID     string
+	node          Node
+	admissions    func(context.Context) ([]Admission, error)
+	change        Change
+	deliver       Delivery
+	replacementMu sync.Mutex
 }
 
 // New binds the routes to this member's node, the cluster's admissions,
@@ -160,88 +170,6 @@ func Answers(ctx context.Context, node Node, member cluster.Member) bool {
 	ctx, cancel := context.WithTimeout(ctx, answerBound)
 	defer cancel()
 	return node.Answers(ctx, member.Address) == nil
-}
-
-// state is one read of the membership and the admissions.
-type state struct {
-	members    []cluster.Member
-	admissions []Admission
-}
-
-func (s *Service) read(ctx context.Context) (state, error) {
-	if s == nil || s.node == nil || s.admissions == nil || s.change == nil {
-		return state{}, unavailable(errors.New("this member has no database node for membership changes"))
-	}
-	members, err := s.node.Members(ctx)
-	if err != nil {
-		return state{}, unavailable(err)
-	}
-	admissions, err := s.admissions(ctx)
-	if err != nil {
-		return state{}, unavailable(err)
-	}
-	return state{members: members, admissions: admissions}, nil
-}
-
-// target is where the member admitted with one key is now.
-type target struct {
-	admission Admission
-	member    cluster.Member
-	// in reports that member is the database member at the admission's
-	// address. A revoked admission's address may since belong to a member
-	// admitted with another key; that member is not this one.
-	in bool
-}
-
-func (t target) revoked() bool { return t.admission.RevokedAt != nil }
-
-func memberAddress(member cluster.Member) string {
-	if address, err := identity.NormalizeMemberAddress(member.Address); err == nil {
-		return address
-	}
-	return member.Address
-}
-
-func (st state) locate(key string) (target, bool) {
-	i := slices.IndexFunc(st.admissions, func(a Admission) bool { return a.KeyFingerprint == key })
-	if i < 0 {
-		return target{}, false
-	}
-	t := target{admission: st.admissions[i]}
-	if t.revoked() && slices.ContainsFunc(st.admissions, func(a Admission) bool {
-		return a.RevokedAt == nil && a.Address == t.admission.Address
-	}) {
-		return t, true
-	}
-	for _, member := range st.members {
-		if memberAddress(member) == t.admission.Address {
-			t.member, t.in = member, true
-			break
-		}
-	}
-	return t, true
-}
-
-// admissionAt is the admission a member's address holds: the one that is
-// not revoked, else the latest revoked one.
-func (st state) admissionAt(address string) (Admission, string) {
-	var latest *Admission
-	for i := range st.admissions {
-		a := &st.admissions[i]
-		if a.Address != address {
-			continue
-		}
-		if a.RevokedAt == nil {
-			return *a, AdmissionActive
-		}
-		if latest == nil || a.RevokedAt.After(*latest.RevokedAt) {
-			latest = a
-		}
-	}
-	if latest != nil {
-		return *latest, AdmissionRevoked
-	}
-	return Admission{}, AdmissionNone
 }
 
 // Members is GET /api/v1/cluster/members.
@@ -266,14 +194,41 @@ func (s *Service) view(ctx context.Context, st state) dto.ClusterMembersResponse
 		}()
 	}
 	wg.Wait()
-	out := dto.ClusterMembersResponse{ClusterID: s.clusterID, Members: make([]dto.ClusterMember, 0, len(members))}
+	out := dto.ClusterMembersResponse{
+		ClusterID:                   s.clusterID,
+		Members:                     make([]dto.ClusterMember, 0, len(members)),
+		AdmissionsOutsideMembership: []dto.ClusterAdmissionOutsideMembership{},
+	}
 	if leader, err := s.node.Leader(ctx); err == nil && leader.ID != 0 {
 		out.Leader = strconv.FormatUint(leader.ID, 10)
 	}
+	boundKeys := make(map[string]bool, len(st.binding.Bound))
 	for i, member := range members {
-		admission, held := st.admissionAt(memberAddress(member))
-		out.Members = append(out.Members, dto.ClusterMember{ID: strconv.FormatUint(member.ID, 10), Address: member.Address, Role: member.Role,
-			Answers: answers[i], KeyFingerprint: admission.KeyFingerprint, Admission: held})
+		keyFP, held, replaces := "", AdmissionNone, ""
+		if b, ok := st.activeBoundForMember(member.ID); ok {
+			keyFP, held = b.KeyFingerprint, AdmissionActive
+			boundKeys[keyFP] = true
+			if a, ok := st.admissionByKey(keyFP); ok {
+				replaces = st.activeReplacementTarget(a)
+			}
+		} else if r, ok := st.revokedBoundForMember(member.ID); ok {
+			keyFP, held = r.KeyFingerprint, AdmissionRevoked
+		} else if !slices.ContainsFunc(st.admissions, func(a Admission) bool {
+			return a.RevokedAt == nil && a.Address == memberAddress(member)
+		}) {
+			if rev, ok := st.latestRevokedUnwrittenAt(memberAddress(member)); ok {
+				keyFP, held = rev.KeyFingerprint, AdmissionRevoked
+			}
+		}
+		out.Members = append(out.Members, dto.ClusterMember{
+			ID:                     strconv.FormatUint(member.ID, 10),
+			Address:                member.Address,
+			Role:                   member.Role,
+			Answers:                answers[i],
+			KeyFingerprint:         keyFP,
+			Admission:              held,
+			ReplacesKeyFingerprint: replaces,
+		})
 		if member.Role == "voter" {
 			out.Voters++
 			if answers[i] {
@@ -281,12 +236,38 @@ func (s *Service) view(ctx context.Context, st state) dto.ClusterMembersResponse
 			}
 		}
 	}
+	outside := make([]Admission, 0)
+	for _, a := range st.admissions {
+		if a.RevokedAt != nil || boundKeys[a.KeyFingerprint] {
+			continue
+		}
+		outside = append(outside, a)
+	}
+	slices.SortFunc(outside, func(a, b Admission) int {
+		if c := a.AdmittedAt.Compare(b.AdmittedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.KeyFingerprint, b.KeyFingerprint)
+	})
+	for _, a := range outside {
+		out.AdmissionsOutsideMembership = append(out.AdmissionsOutsideMembership, dto.ClusterAdmissionOutsideMembership{
+			KeyFingerprint:         a.KeyFingerprint,
+			Address:                a.Address,
+			ReplacesKeyFingerprint: st.activeReplacementTarget(a),
+			ReadWindowEndsAt:       a.ReadWindowEndsAt,
+		})
+	}
 	return out
 }
 
-// Remove is POST /api/v1/cluster/members/remove: the member admitted with
-// key leaves the database membership, then its admission is revoked.
+// Remove is POST /api/v1/cluster/members/remove: removes either by
+// key_fingerprint (leaves membership then revokes) or by member_id (only for
+// unbound or revoked-admission Raft members, never revoking any admission —
+// ADR 0137 decision 19).
 func (s *Service) Remove(ctx context.Context, req dto.ClusterMemberRemoveRequest) (dto.ClusterMembershipChangeResponse, error) {
+	if req.MemberID != "" && req.KeyFingerprint == "" {
+		return s.removeByMemberID(ctx, req)
+	}
 	before, err := s.read(ctx)
 	if err != nil {
 		return dto.ClusterMembershipChangeResponse{}, err
@@ -300,7 +281,7 @@ func (s *Service) Remove(ctx context.Context, req dto.ClusterMemberRemoveRequest
 	}
 	var changed error
 	if t.in || !t.revoked() {
-		changed = s.change.Remove(ctx, t.memberID(), req.KeyFingerprint, req.Force)
+		changed = s.remove(ctx, t.memberID(), req.KeyFingerprint, req.Force)
 	}
 	return s.finish(ctx, before, changed, req.KeyFingerprint, "", without(before.members, t.memberID()))
 }
@@ -340,11 +321,11 @@ func (s *Service) Replace(ctx context.Context, req dto.ClusterMemberReplaceReque
 		// The leader already promoted the replacement in place of a
 		// voter that stopped answering, and demoted that voter: only the
 		// removal is left.
-		changed = s.change.Remove(ctx, old.memberID(), req.KeyFingerprint, req.Force)
+		changed = s.remove(ctx, old.memberID(), req.KeyFingerprint, req.Force)
 	case old.in && old.member.Role != "voter":
 		return dto.ClusterMembershipChangeResponse{}, replacementRefused(ReasonNotAVoter, req.ReplacementKeyFingerprint)
 	case old.in || !old.revoked():
-		changed = s.change.Replace(ctx, old.memberID(), successor.member.ID, req.KeyFingerprint, req.Force)
+		changed = s.replace(ctx, old.memberID(), successor.member.ID, req.KeyFingerprint, req.Force)
 	}
 	after := without(before.members, old.memberID())
 	for i := range after {
@@ -353,6 +334,22 @@ func (s *Service) Replace(ctx context.Context, req dto.ClusterMemberReplaceReque
 		}
 	}
 	return s.finish(ctx, before, changed, req.KeyFingerprint, req.ReplacementKeyFingerprint, after)
+}
+
+// remove and replace send the membership change, marked first on the
+// request's write ledger as a call (it goes to the database membership,
+// not through a COMMIT) and counted like every other send: from here the
+// change may have taken effect, so a failure after it is not a refusal that
+// says nothing ran (ADR 0147 decision 3 B). The reads before it send
+// nothing.
+func (s *Service) remove(ctx context.Context, id uint64, key string, force bool) error {
+	rpccontext.Sending(ctx, rpccontext.CallSend)
+	return s.change.Remove(ctx, id, key, force)
+}
+
+func (s *Service) replace(ctx context.Context, oldID, newID uint64, key string, force bool) error {
+	rpccontext.Sending(ctx, rpccontext.CallSend)
+	return s.change.Replace(ctx, oldID, newID, key, force)
 }
 
 func (t target) memberID() uint64 {
@@ -381,7 +378,7 @@ func (s *Service) finish(ctx context.Context, before state, changed error, key, 
 		switch {
 		case !now.in && !now.revoked():
 			return dto.ClusterMembershipChangeResponse{}, messages.WrapProductError(messages.ErrorClusterMemberRevocationPending,
-				"the member left the database membership, but its admission is not revoked yet; send the same request again",
+				"the member left the database membership, but its admission is not revoked yet; it will complete automatically within about 30 seconds, or sending the same request again is safe",
 				map[string]any{"key_fingerprint": key}, changed)
 		case errors.Is(changed, ErrRemovalBreaksQuorum):
 			voters, answering := s.voters(ctx, remaining)
@@ -458,6 +455,11 @@ func (s *Service) voters(ctx context.Context, members []cluster.Member) (voters,
 func notFound(key string) error {
 	return messages.NewProductError(messages.ErrorClusterMemberNotFound, "no member of this cluster was admitted with this key",
 		map[string]any{"key_fingerprint": key})
+}
+
+func notFoundByID(memberID string) error {
+	return messages.NewProductError(messages.ErrorClusterMemberNotFound, "no member of this cluster has this member id",
+		map[string]any{"member_id": memberID})
 }
 
 func removesSelf() error {

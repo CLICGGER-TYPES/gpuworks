@@ -19,6 +19,8 @@ import (
 func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 4)
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	firstRelease, secondRelease := make(chan struct{}), make(chan struct{})
@@ -52,8 +54,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	firstWait, secondWait, nextWait := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	secondCheck, nextCheck, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var capture atomic.Int32
-	e.mu.Lock()
-	e.now = func() time.Time {
+	e.SetNow(func() time.Time {
 		switch capture.Swap(0) {
 		case 1:
 			close(firstWait)
@@ -63,8 +64,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 			close(nextWait)
 		}
 		return time.Now()
-	}
-	e.mu.Unlock()
+	})
 	var hooks, checks atomic.Int32
 	var exhausted atomic.Bool
 	var secondProof context.Context
@@ -101,7 +101,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 				if n <= 3 {
 					capture.Store(n)
 				}
-				err := e.waitForActiveProof(child, 5*time.Second)
+				err := e.WaitForActiveProof(child, 5*time.Second)
 				if n == 2 {
 					exhausted.Store(child.Err() == context.DeadlineExceeded)
 				}

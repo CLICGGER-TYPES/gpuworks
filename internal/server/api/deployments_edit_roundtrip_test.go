@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,8 +11,10 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -58,32 +61,41 @@ func ascendSleepingFixture(t *testing.T, name string) (*apiHandlers, *store.Stor
 	return h, st, created.ID
 }
 
-// An Ascend deployment created without naming its vendor is judged as
-// Ascend: priority scheduling, which is not verified there, is stored off
-// rather than on (GWKS-548).
-func TestCreateNamingANodeJudgesPrioritySchedulingByTheNodesVendor(t *testing.T) {
+// An Ascend deployment created without naming its vendor enables priority
+// scheduling by default, matching other supported vLLM targets.
+func TestCreateNamingANodeEnablesPrioritySchedulingOnAscend(t *testing.T) {
 	_, st, id := ascendSleepingFixture(t, "create_vendor")
 	dep, err := st.GetDeployment(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dep.PriorityScheduling {
-		t.Fatal("an Ascend deployment was stored with priority scheduling on")
+	if !dep.PriorityScheduling {
+		t.Fatal("an Ascend vLLM deployment should default priority scheduling on")
 	}
 }
 
 // The edit form reads the draft and sends it back: a sleeping deployment's
 // draft, sent back unchanged with its placement null, changes nothing and is
-// not refused - also when the deployment was stored with a priority switch
-// its launch never ran with (a deployment an earlier create stored on for
-// Ascend): startup stores that switch off (GWKS-596 P-6), so the stored
+// not refused - both when priority scheduling is on and when a deployment
+// stored with a switch its launch never ran with (conflicting scheduling
+// policy) has startup turn that switch off (GWKS-596 P-6), so the stored
 // switch, the draft's and the one the launch runs with are one value.
 func TestSleepingDeploymentDraftRoundTripsUnchanged(t *testing.T) {
-	for _, storedOn := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stored priority %v", storedOn), func(t *testing.T) {
-			h, st, id := ascendSleepingFixture(t, fmt.Sprintf("draft_%v", storedOn))
-			if storedOn {
-				if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Update("priority_scheduling", true).Error; err != nil {
+	for _, tc := range []struct {
+		name           string
+		conflictStored bool
+		wantPriority   bool
+	}{
+		{"default priority on", false, true},
+		{"stale priority on conflicting launch", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, st, id := ascendSleepingFixture(t, fmt.Sprintf("draft_%v", tc.conflictStored))
+			if tc.conflictStored {
+				if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Updates(map[string]any{
+					"priority_scheduling": true,
+					"extra_args":          "--scheduling-policy fcfs",
+				}).Error; err != nil {
 					t.Fatal(err)
 				}
 				// A database an earlier server wrote this row in: the
@@ -96,7 +108,8 @@ func TestSleepingDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 				}
 			}
 			draft, raw := getDraft(t, h, id)
-			for _, want := range []string{`"placement":null`, `"priority_scheduling":false`, `"sleepable":true`} {
+			wantPriorityJSON := fmt.Sprintf(`"priority_scheduling":%v`, tc.wantPriority)
+			for _, want := range []string{`"placement":null`, wantPriorityJSON, `"sleepable":true`} {
 				if !strings.Contains(raw, want) {
 					t.Fatalf("draft lacks %s\n%s", want, raw)
 				}
@@ -126,8 +139,8 @@ func TestSleepingDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if after.PriorityScheduling || after.DesiredSleep != 1 {
-				t.Fatalf("an unchanged edit moved priority=%v sleep=%d", after.PriorityScheduling, after.DesiredSleep)
+			if after.PriorityScheduling != tc.wantPriority || after.DesiredSleep != 1 {
+				t.Fatalf("an unchanged edit moved priority=%v (want %v) sleep=%d", after.PriorityScheduling, tc.wantPriority, after.DesiredSleep)
 			}
 			if slices.Contains(deploymentEventCodes(t, st, id), store.EventDeploymentEdited) {
 				t.Fatal("an edit that changed nothing was recorded")
@@ -151,7 +164,10 @@ func TestSleepingDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 // of what the edit says (GWKS-571's "read back true after setting false").
 func TestEditStoresThePrioritySwitchItStates(t *testing.T) {
 	h, st, id := ascendSleepingFixture(t, "priority_stated")
-	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Update("priority_scheduling", true).Error; err != nil {
+	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Updates(map[string]any{
+		"priority_scheduling": true,
+		"extra_args":          "--scheduling-policy fcfs",
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	draft, _ := getDraft(t, h, id)
@@ -164,6 +180,128 @@ func TestEditStoresThePrioritySwitchItStates(t *testing.T) {
 	}
 	if after, err := st.GetDeployment(id); err != nil || after.PriorityScheduling {
 		t.Fatalf("priority after an edit stating it off = %v err=%v", after.PriorityScheduling, err)
+	}
+}
+
+func TestLegacyPriorityDraftFollowsChangedNodeRequirement(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	dep := editableDeployment(t, h, automaticPlacementModel(t, st))
+	vendorNode(t, st, "new-ascend", "ascend", "cann", "910B4", 1, "192.0.2.73")
+	// Restore the old deployment's requirements, which did not record a vendor.
+	reqs := nodelabel.Requirements{nodelabel.KeyNode: {"auto-big"}}
+	if err := st.SetDeploymentRequirements(dep.ID, reqs, store.PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	status, answer := putRequirements(t, h, dep.ID, `{"node_requirements":{"gpuworks.ai/node":["new-ascend"]}}`)
+	if status != http.StatusOK {
+		t.Fatalf("changing the node requirement = %d %s", status, answer)
+	}
+	draft, _ := getDraft(t, h, dep.ID)
+	if draft.Deployment.NodeUUID != "new-ascend" || draft.Deployment.PriorityScheduling == nil || !*draft.Deployment.PriorityScheduling {
+		t.Fatal("the draft must keep priority on for the newly pinned Ascend node")
+	}
+	status, answer = putEdit(t, h, dep.ID, map[string]any{"deployment": draft.Deployment, "base_revision": draft.Revision}, true)
+	if status != http.StatusOK {
+		t.Fatalf("preview of the unchanged draft = %d %s", status, answer)
+	}
+	explicit := draft.Deployment
+	on := true
+	explicit.PriorityScheduling = &on
+	status, answer = putEdit(t, h, dep.ID, map[string]any{"deployment": explicit, "base_revision": draft.Revision, "apply": "none"}, false)
+	if status != http.StatusOK {
+		t.Fatalf("explicit priority on Ascend = %d %s", status, answer)
+	}
+	if after, err := st.GetDeployment(dep.ID); err != nil || !after.PriorityScheduling {
+		t.Fatalf("stored priority should be on: err=%v", err)
+	}
+}
+
+func TestLegacyStalePriorityCorrectionIsLive(t *testing.T) {
+	h, st, id := ascendSleepingFixture(t, "legacy_priority_live")
+	if err := st.SetDeploymentSleep(id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDeploymentRequirements(id, nodelabel.Requirements{nodelabel.KeyNode: {"npu-node"}}, store.PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Updates(map[string]any{
+		"priority_scheduling": true,
+		"extra_args":          "--scheduling-policy fcfs",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := getDraft(t, h, id)
+	status, answer := putEdit(t, h, id, map[string]any{"deployment": draft.Deployment, "base_revision": draft.Revision}, true)
+	if status != http.StatusOK || decodePlan(t, answer).Restart {
+		t.Fatalf("stale switch changed launch: %d %s", status, answer)
+	}
+}
+
+func TestLegacyConflictingDraftEnforcesPriorityEligibility(t *testing.T) {
+	h, st, id := ascendSleepingFixture(t, "legacy_priority_vendor")
+	reqs, err := st.DeploymentRequirements(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(reqs, nodelabel.KeyVendor)
+	if err := st.SetDeploymentRequirements(id, reqs, store.PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Updates(map[string]any{
+		"priority_scheduling": true,
+		"extra_args":          "--scheduling-policy fcfs",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := getDraft(t, h, id)
+	if draft.Deployment.PriorityScheduling == nil || *draft.Deployment.PriorityScheduling {
+		t.Fatal("the draft must show priority off when launch arguments conflict")
+	}
+	edit := map[string]any{"deployment": draft.Deployment, "base_revision": draft.Revision, "apply": "none"}
+	on := true
+	explicit := draft.Deployment
+	explicit.PriorityScheduling = &on
+	preview, err := json.Marshal(struct {
+		dto.DeployRequest
+		DeploymentID uint `json:"deployment_id"`
+	}{explicit, id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.evaluate(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", bytes.NewReader(preview))))
+	var evaluated dto.EvaluateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &evaluated); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || evaluated.PriorityScheduling == nil || evaluated.PriorityScheduling.OK ||
+		evaluated.PriorityScheduling.Refusal == nil || evaluated.PriorityScheduling.Refusal.Code != "PRIORITY_SCHEDULING_POLICY_CONFLICT" {
+		t.Fatalf("previewing priority on = %d %s", rec.Code, rec.Body)
+	}
+	status, answer := putEdit(t, h, id, map[string]any{"deployment": explicit, "base_revision": draft.Revision, "apply": "none"}, false)
+	if status != http.StatusBadRequest || !strings.Contains(answer, "PRIORITY_SCHEDULING_POLICY_CONFLICT") {
+		t.Fatalf("explicitly enabling priority = %d %s", status, answer)
+	}
+	status, answer = putEdit(t, h, id, edit, false)
+	if status != http.StatusOK {
+		t.Fatalf("resubmitting the draft = %d %s", status, answer)
+	}
+	after, err := st.GetDeployment(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PriorityScheduling {
+		t.Fatal("saving the draft left the unsupported switch on")
+	}
+	explicit.Name, explicit.ServedName = "npu-priority-new", "npu-priority-new"
+	create, err := json.Marshal(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", bytes.NewReader(create))))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "PRIORITY_SCHEDULING_POLICY_CONFLICT") {
+		t.Fatalf("creating with priority on = %d %s", rec.Code, rec.Body)
 	}
 }
 

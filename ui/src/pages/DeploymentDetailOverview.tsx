@@ -19,6 +19,7 @@ import DeploymentInfoField, { DeploymentInfoList } from "./DeploymentInfoField";
 import DeploymentPdPanel from "./DeploymentPdPanel";
 import { OutdatedConfigAlert, ReplicaRetryAlert } from "./DeploymentLifecycleActions";
 import { ImageSourcesOutdatedAlert } from "./DeploymentImageSourcesAlert";
+import DeploymentGPUSelection from "./DeploymentGPUSelection";
 import DeploymentSchedulingPolicy from "./DeploymentSchedulingPolicy";
 import SleepControls from "./DeploymentSleepControls";
 import PlacementModeControl from "./DeploymentPlacementMode";
@@ -67,6 +68,11 @@ export default function DeploymentDetailOverview(props: Props) {
                     </span>
                     {placementNotice}
                   </div>
+                </DeploymentInfoField>
+              )}
+              {!dep.pd && (
+                <DeploymentInfoField label={t("detail.placement.gpuSelection.label")}>
+                  <DeploymentGPUSelection dep={dep} />
                 </DeploymentInfoField>
               )}
             </DeploymentInfoList>
@@ -162,6 +168,15 @@ function modelIdentityFields(dep: Deployment, t: TFunction) {
 
 function DeploymentModelDetails({ dep }: Pick<Props, "dep">) {
   const { t } = useTranslation("deployments");
+  const selection = dep.catalog_selection_snapshot;
+  const spec = selection?.spec_name || dep.template_spec_name;
+  const source = selection?.spec_source || dep.template_spec_source;
+  const sourceLabel = source === "user" ? t("detail.savedTemplateSource")
+    : source === "upstream" ? t("detail.builtinTemplateSource") : source;
+  const version = selection?.catalog_version;
+  const origin = version && selection?.catalog_channel
+    ? t("detail.onlineOrigin", { model: selection?.model_id, spec, channel: selection.catalog_channel, version })
+    : [[selection?.model_id, spec].filter(Boolean).join(" / "), sourceLabel].filter(Boolean).join(" · ");
   return (
     <div role="group" aria-label={t("detail.modelAndEngine")} className="deployment-fields-column">
       <DeploymentInfoList>
@@ -177,6 +192,7 @@ function DeploymentModelDetails({ dep }: Pick<Props, "dep">) {
         {dep.template_id && (
           <DeploymentInfoField label={t("detail.inferenceTemplate")}>
             <Badge size="sm" status={dep.template_deviated ? "warning" : "success"}>{dep.template_deviated ? t("detail.deviated") : t("detail.notDeviated")}</Badge>
+            {spec && <span className="break-words">{origin}</span>}
             {dep.template_scenario && <span className="text-fg-subtle">{dep.template_scenario}</span>}
           </DeploymentInfoField>
         )}

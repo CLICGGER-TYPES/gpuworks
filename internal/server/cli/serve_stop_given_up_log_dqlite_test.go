@@ -15,9 +15,23 @@ import (
 // gave up, read by TestServeStopWithoutAMajorityExitsCleanly and its
 // slow-storage variant.
 
-// givenUpCalls is the stop's summary of the calls it gave up.
+// givenUpCalls is the stop's summary of the calls it gave up: the totals
+// over every class, and the metering writer's final token writes among them.
 type givenUpCalls struct {
-	writesNotSent, writesOutcomeUnknown, readsNotSent int
+	writesNotSent, writesOutcomeUnknown, readsNotSent       int
+	finalUsageWritesNotSent, finalUsageWritesOutcomeUnknown int
+}
+
+// otherWrites are the writes the stop gave up, not sent or of unknown
+// outcome, that are not the final token write.
+func (c givenUpCalls) otherWrites() int {
+	return c.writesNotSent - c.finalUsageWritesNotSent + c.writesOutcomeUnknown - c.finalUsageWritesOutcomeUnknown
+}
+
+// finalUsageWrites are the final token writes the stop gave up, not sent or
+// of unknown outcome.
+func (c givenUpCalls) finalUsageWrites() int {
+	return c.finalUsageWritesNotSent + c.finalUsageWritesOutcomeUnknown
 }
 
 // stopSummary reads the stop's summary line from logged, and whether there
@@ -30,7 +44,9 @@ func stopSummary(logged string) (givenUpCalls, bool) {
 		var calls givenUpCalls
 		for _, field := range strings.Fields(line) {
 			for prefix, count := range map[string]*int{"writes_not_sent=": &calls.writesNotSent,
-				"writes_outcome_unknown=": &calls.writesOutcomeUnknown, "reads_not_sent=": &calls.readsNotSent} {
+				"writes_outcome_unknown=": &calls.writesOutcomeUnknown, "reads_not_sent=": &calls.readsNotSent,
+				"final_usage_writes_not_sent=":        &calls.finalUsageWritesNotSent,
+				"final_usage_writes_outcome_unknown=": &calls.finalUsageWritesOutcomeUnknown} {
 				if v, ok := strings.CutPrefix(field, prefix); ok {
 					*count, _ = strconv.Atoi(v)
 				}
@@ -62,6 +78,31 @@ func firstGivenUp(logged string) (time.Time, bool) {
 		}
 	}
 	return first, found
+}
+
+// The summary's final token writes are read apart from its totals, and a
+// summary without them counts every write given up as another write, so a
+// binary that does not class its calls cannot pass for one that gives up no
+// term write.
+//
+//	go test -tags dqlite,nosqlite3 ./internal/server/cli -count=1 -run '^TestStopSummaryReadsTheFinalUsageWritesApart$'
+func TestStopSummaryReadsTheFinalUsageWritesApart(t *testing.T) {
+	const msg = `time=2026-12-10T14:00:08.001+08:00 level=WARN msg="the stopping member gave up database calls it could not complete without a database leader" `
+	for line, want := range map[string]givenUpCalls{
+		msg + "writes_not_sent=3 writes_outcome_unknown=1 reads_not_sent=5 final_usage_writes_not_sent=1 final_usage_writes_outcome_unknown=1": {3, 1, 5, 1, 1},
+		msg + "writes_not_sent=3 writes_outcome_unknown=0 reads_not_sent=5":                                                                    {3, 0, 5, 0, 0},
+	} {
+		got, ok := stopSummary("unrelated\n" + line + "\n")
+		if !ok || got != want {
+			t.Fatalf("stopSummary(%q) = %+v, %v; want %+v", line, got, ok, want)
+		}
+	}
+	if got := (givenUpCalls{3, 1, 5, 1, 1}).otherWrites(); got != 2 {
+		t.Fatalf("other writes %d, want 2", got)
+	}
+	if got := (givenUpCalls{3, 0, 5, 0, 0}).otherWrites(); got != 3 {
+		t.Fatalf("other writes of a summary without classes %d, want every write (3)", got)
+	}
 }
 
 // The first call given up is the earliest line that carries the stop's

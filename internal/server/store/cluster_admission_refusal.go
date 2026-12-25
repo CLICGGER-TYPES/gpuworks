@@ -1,20 +1,15 @@
 package store
 
-import "errors"
+import (
+	"errors"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
+)
 
 // ClusterAdmissionRefusal is ErrClusterAdmissionRejected that says whose
 // admission the database refused. One grant covers several members' keys,
 // and a refusal of one of them is a verdict on that member only.
-type ClusterAdmissionRefusal struct {
-	// Key is the fingerprint of the refused member key.
-	Key string
-}
-
-func (r *ClusterAdmissionRefusal) Error() string { return ErrClusterAdmissionRejected.Error() }
-
-// Is makes the refusal ErrClusterAdmissionRejected for every caller that
-// does not ask whose it is.
-func (r *ClusterAdmissionRefusal) Is(target error) bool { return target == ErrClusterAdmissionRejected }
+type ClusterAdmissionRefusal = materialmodel.ClusterAdmissionRefusal
 
 // refusedKey names key on an admission refusal that does not yet say whose
 // it is; any other error is returned as it is.

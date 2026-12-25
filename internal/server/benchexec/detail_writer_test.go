@@ -29,14 +29,16 @@ func TestBenchmarkDetailConcurrentAddsProduceValidJSONL(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	path, err := detail.Close()
+	name, err := detail.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Published under its content digest, after the staging file (ADR 0118).
+	// Published under its content digest, after the staging file (ADR 0118);
+	// Close answers the name the point references (decision 12).
+	path := filepath.Join(root, name)
 	digest, err := fileSHA256(path)
-	if err != nil || path != filepath.Join(root, "run-7-point-1-"+digest+".jsonl.gz") {
-		t.Fatalf("path=%q digest=%q err=%v", path, digest, err)
+	if err != nil || name != "run-7-point-1-"+digest+".jsonl.gz" {
+		t.Fatalf("name=%q digest=%q err=%v", name, digest, err)
 	}
 	if _, err := os.Stat(DetailStagingPath(root, 7, 1)); !os.IsNotExist(err) {
 		t.Fatalf("staging left after publishing: %v", err)
@@ -76,11 +78,11 @@ func TestBenchmarkDetailCapRetainsValidTruncatedGzip(t *testing.T) {
 	}
 	d.cw.max = 32
 	d.Add(loadgen.Result{Text: strings.Repeat("x", 4096)})
-	path, err := d.Close()
-	if err != nil || path == "" {
-		t.Fatalf("path=%q err=%v", path, err)
+	name, err := d.Close()
+	if err != nil || name == "" {
+		t.Fatalf("name=%q err=%v", name, err)
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		t.Fatal(err)
 	}

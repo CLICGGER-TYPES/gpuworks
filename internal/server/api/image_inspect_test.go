@@ -24,7 +24,7 @@ func TestInspectImageOnNodeErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apiHandlers{d: Deps{InspectImage: tc.inspect}}
-			resp := postJSON(t, h.inspectImageOnNode, "/api/v1/images/42/nodes/node-1/inspect", "", map[string]string{"id": "42", "uuid": "node-1"})
+			resp := postJSON(t, servedOn("POST /api/v1/images/{id}/nodes/{uuid}/inspect", h.inspectImageOnNode), "/api/v1/images/42/nodes/node-1/inspect", "", map[string]string{"id": "42", "uuid": "node-1"})
 			var got map[string]any
 			if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)

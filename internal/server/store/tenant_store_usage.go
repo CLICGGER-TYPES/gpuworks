@@ -21,8 +21,8 @@ func tenantUsageDays(db *gorm.DB, tenant TenantID) *gorm.DB {
 
 func (t *TenantStore) usageDayRows(db *gorm.DB) *gorm.DB { return tenantUsageDays(db, t.id) }
 
-// usageIn is db on the tenant's rows of r, by idx_usage_hourly_tenant_hour
-// or idx_usage_daily_tenant_day.
+// usageIn is db on the tenant's rows of r, by idx_usage_hourly_tenant_page
+// or idx_usage_daily_tenant_page.
 func (t *TenantStore) usageIn(db *gorm.DB, r usageRange) *gorm.DB {
 	return r.rows(db).Where("tenant_id = ?", t.id)
 }

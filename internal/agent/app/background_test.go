@@ -50,7 +50,7 @@ func TestStartBackgroundCollectsWithoutContainerEngine(t *testing.T) {
 	if n.engine != nil {
 		t.Fatal("test requires a node without a container engine")
 	}
-	if got := n.runningInstances(); len(got) != 0 {
+	if got := runningInstances(n.engine); len(got) != 0 {
 		t.Fatalf("runningInstances = %+v, want empty", got)
 	}
 	n.collectorRunner = func(ctx context.Context, col *collector.Collector) { col.RunOnce(ctx) }
@@ -62,8 +62,11 @@ func TestStartBackgroundCollectsWithoutContainerEngine(t *testing.T) {
 		}
 		return nil
 	})
-	n.journal = NoNodeLogs
-	n.StartBackground(t.Context(), "node-no-runtime")
+	n.logs.journal = NoNodeLogs
+	// The test's context ends before its cleanups run; the state directory
+	// (the TempDir) is removed only once the background work has let go of it.
+	stopped := n.StartBackground(t.Context(), "node-no-runtime")
+	t.Cleanup(func() { <-stopped })
 
 	select {
 	case batch := <-batches:
@@ -100,7 +103,7 @@ func TestRunningInstancesForwardsDeploymentID(t *testing.T) {
 		{UUID: "inst-2", DesiredState: "running", APIPort: 8001}, // no deployment
 	})
 
-	got := n.runningInstances()
+	got := runningInstances(n.engine)
 	byUUID := map[string]collector.RunningInstance{}
 	for _, ri := range got {
 		byUUID[ri.UUID] = ri
@@ -127,7 +130,7 @@ func TestFollowOneRetriesUntilRuntimeLogExists(t *testing.T) {
 		return nil
 	})
 
-	go n.followOne(t.Context(), "instance-with-delayed-log", nil)
+	go n.logWork().followOne(t.Context(), "instance-with-delayed-log", nil)
 	select {
 	case batch := <-batches:
 		if driver.calls.Load() < 2 {
@@ -167,11 +170,11 @@ func TestFollowOneReleasesWhenStreamEnds(t *testing.T) {
 		return nil
 	})
 
-	f := n.instanceLogs.start(t.Context(), "inst-eof")
+	f := n.logs.instanceLogs.start(t.Context(), "inst-eof")
 	released := make(chan string, 1)
 	release := f.release
 	f.release = func() { release(); released <- "inst-eof" }
-	go n.followOne(f.ctx, "inst-eof", f)
+	go n.logWork().followOne(f.ctx, "inst-eof", f)
 
 	select {
 	case batch := <-batches:
@@ -189,10 +192,10 @@ func TestFollowOneReleasesWhenStreamEnds(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("follower did not release its shipper slot when the stream ended")
 	}
-	if n.logFollowerRestarts.Load() != 1 {
-		t.Fatalf("logFollowerRestarts = %d, want 1", n.logFollowerRestarts.Load())
+	if n.logs.followerRestarts.Load() != 1 {
+		t.Fatalf("logFollowerRestarts = %d, want 1", n.logs.followerRestarts.Load())
 	}
-	if !n.instanceLogs.wantsFollower("inst-eof") {
+	if !n.logs.instanceLogs.wantsFollower("inst-eof") {
 		t.Fatal("the shipper slot is still held after the follower exited")
 	}
 }
@@ -225,10 +228,10 @@ func TestLogShipperRestartsFollowerWhoseStreamEnds(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go n.runLogShipper(ctx, 20*time.Millisecond, logShipperDeps{
+	go n.logWork().runLogShipper(ctx, 20*time.Millisecond, logShipperDeps{
 		running: func() []string { return []string{"inst-restart"} },
 		follow: func(uuid string, f *logFollower) {
-			go n.followOne(f.ctx, uuid, f)
+			go n.logWork().followOne(f.ctx, uuid, f)
 		},
 	})
 
@@ -282,14 +285,14 @@ func TestLogShipperStopsFollowerForStoppedInstance(t *testing.T) {
 	shipperDone := make(chan struct{})
 	go func() {
 		defer close(shipperDone)
-		n.runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
+		n.logWork().runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
 			running: runningSet,
 			follow: func(uuid string, f *logFollower) {
 				go func() {
 					<-f.ctx.Done()
 					cancelled <- uuid
 				}()
-				go n.followOne(f.ctx, uuid, f)
+				go n.logWork().followOne(f.ctx, uuid, f)
 			},
 		})
 	}()
@@ -352,7 +355,7 @@ func TestFollowOneDropsNoiseAndStampsLevels(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n.followOne(t.Context(), "inst-levels", nil)
+		n.logWork().followOne(t.Context(), "inst-levels", nil)
 	}()
 	select {
 	case batch := <-batches:
@@ -370,8 +373,8 @@ func TestFollowOneDropsNoiseAndStampsLevels(t *testing.T) {
 		t.Fatal("follower did not ship the mixed stream")
 	}
 	<-done
-	if n.logNoiseDropped.Load() != 1 {
-		t.Fatalf("logNoiseDropped = %d, want 1", n.logNoiseDropped.Load())
+	if n.logs.noiseDropped.Load() != 1 {
+		t.Fatalf("logNoiseDropped = %d, want 1", n.logs.noiseDropped.Load())
 	}
 }
 
@@ -394,7 +397,7 @@ func TestLogShipperWaitsForContainerToExist(t *testing.T) {
 	shippers.Add(1)
 	go func() {
 		defer shippers.Done()
-		n.runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
+		n.logWork().runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
 			running:         func() []string { return []string{"inst-pulling"} },
 			containerExists: func(_ context.Context, _ string) bool { return exists.Load() },
 			follow: func(uuid string, _ *logFollower) {
@@ -426,7 +429,7 @@ func TestLogShipperWaitsForContainerToExist(t *testing.T) {
 	shippers.Add(1)
 	go func() {
 		defer shippers.Done()
-		n.runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
+		n.logWork().runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
 			running:         func() []string { return []string{"inst-flaky"} },
 			containerExists: func(_ context.Context, _ string) bool { return true }, // optimistic path
 			follow:          func(uuid string, _ *logFollower) { failing <- uuid },

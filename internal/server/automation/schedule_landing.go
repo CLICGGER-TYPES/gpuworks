@@ -11,9 +11,12 @@ import (
 // the order holds that one back (SleepResult.HeldBack); the occurrence
 // waits for its wake to land, in sleepsAwaiting, and then puts it to sleep
 // too. A wake that does not land within the bound holds nothing back from
-// then on, so the wait ends with the sleep. It is this term's memory: a new
-// leadership term does not carry it on. An occurrence the wait outlasts past
-// the catch-up window is given up with a coded SCHEDULE_ACTION_SKIPPED.
+// then on, so the wait ends with the sleep. Across a leader change or restart
+// within the catch-up window, a new term reconstructs sleepsAwaiting once
+// from the claimed occurrences' AUTO_SLEEP events and the deployments'
+// current instances (restorePendingScheduledSleeps, GWKS-1041). An occurrence
+// the wait outlasts past the catch-up window is given up with a coded
+// SCHEDULE_ACTION_SKIPPED.
 
 // ReasonWakeLanding is the reason_code of a scheduled sleep given up because
 // a wake outlasted its window: the code of the refusal it kept meeting
@@ -29,6 +32,16 @@ type SleepResult struct {
 	HeldBack []string
 }
 
+// PendingScheduledSleep is a claimed sleep occurrence within the catch-up
+// window reconstructed by a new term from the event log: Instances are the
+// awake or waking instances still owed this occurrence (nil when no replica
+// of the deployment was slept yet).
+type PendingScheduledSleep struct {
+	ScheduleID uint
+	At         time.Time
+	Instances  []string
+}
+
 // awaitingSleep is a scheduled sleep carried out but for the instances held
 // back (nil: all of them).
 type awaitingSleep struct {
@@ -36,28 +49,44 @@ type awaitingSleep struct {
 	instances []string
 }
 
+// restorePendingScheduledSleeps reconstructs sleepsAwaiting once per term from
+// claimed sleep occurrences within the catch-up window whose replicas were not
+// all put to sleep before the previous term ended.
+func (e *Evaluator) restorePendingScheduledSleeps(now time.Time, schedules []Schedule) {
+	if e.sleepsRestored {
+		return
+	}
+	pending, err := e.source.PendingScheduledSleeps(schedules, now, e.catchUp)
+	if err != nil {
+		e.log.Warn("automation: restore pending scheduled sleeps", "err", err)
+		return
+	}
+	e.sleepsRestored = true
+	for _, p := range pending {
+		if _, ok := e.sleepsAwaiting[p.ScheduleID]; ok {
+			continue
+		}
+		if e.sleepsAwaiting == nil {
+			e.sleepsAwaiting = map[uint]awaitingSleep{}
+		}
+		e.sleepsAwaiting[p.ScheduleID] = awaitingSleep{at: p.At, instances: p.Instances}
+	}
+	if len(pending) > 0 {
+		e.log.Info("automation: restored pending scheduled sleeps from event log", "count", len(pending))
+	}
+}
+
 // sleepScheduled puts a schedule's deployment to sleep, or the named
-// instances of it, and records AUTO_SLEEP for what slept; what the order held
-// back waits for its wake to land. err is a failure to record.
+// instances of it, writing AUTO_SLEEP in the same transaction for what slept;
+// what the order held back waits for its wake to land.
 func (e *Evaluator) sleepScheduled(s Schedule, at time.Time, instances []string, params map[string]any) error {
-	result, err := e.actions.Sleep(s.DeploymentID, s.SleepLevel, true, instances)
+	result, err := e.actions.Sleep(s.DeploymentID, s.SleepLevel, true, instances, copyParams(params))
 	if errors.Is(err, ErrWakeLanding) {
 		e.awaitLanding(s, at, instances)
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	slept := result.Slept
-	if slept == nil {
-		slept = instances
-	}
-	if instances == nil || len(slept) > 0 {
-		recorded := copyParams(params)
-		if slept != nil {
-			recorded["instances"] = slept
-		}
-		e.actions.Record(s.DeploymentID, EventAutoSleep, recorded)
 	}
 	if len(result.HeldBack) > 0 {
 		e.awaitLanding(s, at, result.HeldBack)

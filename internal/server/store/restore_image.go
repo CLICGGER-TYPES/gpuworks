@@ -134,14 +134,18 @@ func imageMigrationMarkers(ctx context.Context, source *sql.DB) ([]markerKey, er
 // numbering order records the higher ones only (GWKS-940). Markers this
 // executable does not know, or knows under another name, are refused.
 func validateRestoreImageMigrations(ctx context.Context, source *sql.DB) error {
+	if err := checkSourceAuditMarker(ctx, source, false); err != nil {
+		return err
+	}
 	applied, err := imageMigrationMarkers(ctx, source)
 	if err != nil {
 		return err
 	}
-	if len(applied) == 0 || len(applied) > len(migrations) {
-		return fmt.Errorf("%w: %d markers, this executable knows %d", ErrRestoreImageSchema, len(applied), len(migrations))
+	known := coreMigrations(false)
+	if len(applied) == 0 || len(applied) > len(known) {
+		return fmt.Errorf("%w: %d markers, this executable knows %d", ErrRestoreImageSchema, len(applied), len(known))
 	}
-	if _, err := missingMarkers(applied, listMarkers(migrations)); err != nil {
+	if _, err := missingMarkers(applied, listMarkers(known)); err != nil {
 		return fmt.Errorf("%w: %w", ErrRestoreImageSchema, err)
 	}
 	return nil
@@ -269,6 +273,20 @@ func (s *Store) takeRestoredImage(ctx context.Context, clusterID, key string, ma
 		}
 		if kept == nil {
 			return fmt.Errorf("%w: the restoring member holds no admission in the image", ErrClusterAdmissionRejected)
+		}
+		// ADR 0137 decision 19: clear member_id on every revoked admission
+		// before writing the restored member's BootstrapID on the kept row, so
+		// restoring onto a non-seed member never collides with the old seed's
+		// unique partial index on member_id <> 0.
+		if tx.Migrator().HasColumn("cluster_admissions", "member_id") {
+			if err := tx.Model(&ClusterAdmission{}).Where("key_fingerprint <> ? AND member_id <> 0", kept.KeyFingerprint).UpdateColumn("member_id", int64(0)).Error; err != nil {
+				return err
+			}
+			if material != nil && material.MemberID != 0 {
+				if err := tx.Model(&ClusterAdmission{}).Where("key_fingerprint = ?", kept.KeyFingerprint).UpdateColumn("member_id", int64(material.MemberID)).Error; err != nil {
+					return err
+				}
+			}
 		}
 		seeded, err := takeClusterSeedAdmission(tx, *kept)
 		if err != nil {

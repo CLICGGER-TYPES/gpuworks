@@ -5,7 +5,6 @@ package api
 import (
 	"context"
 	"database/sql"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
 // interruptedReadPool returns, for the first n settings reads, the failure a
@@ -45,14 +45,7 @@ func TestNativeGetSettingsRetriesInterruptedReplicatedRead(t *testing.T) {
 		t.Run(failure.Error(), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			address := listener.Addr().String()
-			if err := listener.Close(); err != nil {
-				t.Fatal(err)
-			}
+			address := testport.Address(t)
 			db, err := cluster.OpenDatabase(ctx, cluster.DatabaseConfig{Dir: t.TempDir(), Name: "gpuworks.db", Address: address})
 			if err != nil {
 				t.Fatal(err)

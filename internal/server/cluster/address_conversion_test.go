@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"gpuworks.ai/gpuworks/internal/filelock"
+	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
 type conversionTestCA struct{ transport *testTransport }
@@ -30,14 +32,7 @@ func newConversionTestCA(t *testing.T) conversionTestCA {
 // config admits a new member of this authority on a free port of host.
 func (ca conversionTestCA) config(t *testing.T, dir, host string, _ int64) DatabaseConfig {
 	t.Helper()
-	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	address := net.JoinHostPort(host, strconv.Itoa(testport.Port(t, host)))
 	cfg := DatabaseConfig{Dir: dir, Address: address, Name: "gpuworks.db"}
 	ca.transport.admit(t, host).apply(&cfg)
 	return cfg

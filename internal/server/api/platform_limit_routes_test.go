@@ -21,6 +21,7 @@ change GET /kube/manifest.yaml
 change GET /slurm/setup.sh
 change OPTIONS /*
 read GET /api/v1/accelerator-vendors
+read GET /api/v1/access-address
 read GET /api/v1/agent-upgrades
 read GET /api/v1/agent-upgrades/summary
 read GET /api/v1/agent-upgrades/{id}
@@ -38,6 +39,7 @@ read GET /api/v1/analytics/key-usage
 read GET /api/v1/analytics/quality
 read GET /api/v1/analytics/usage
 read GET /api/v1/apikeys
+read GET /api/v1/auth/mfa
 read GET /api/v1/batches
 read GET /api/v1/batches/dictionary
 read GET /api/v1/batches/{id}
@@ -49,6 +51,9 @@ read GET /api/v1/benchmarks/{id}/curve
 read GET /api/v1/benchmarks/{id}/points/{seq}/detail
 read GET /api/v1/benchmarks/{id}/points/{seq}/timeline
 read GET /api/v1/benchmarks/{id}/report
+read GET /api/v1/community/copies
+read GET /api/v1/community/plans
+read GET /api/v1/community/plans/{plan_id}
 read GET /api/v1/dashboard/attention
 read GET /api/v1/dashboard/summary
 read GET /api/v1/data-retention
@@ -73,8 +78,12 @@ read GET /api/v1/images/nodes/{uuid}/runtime-images
 read GET /api/v1/images/versions
 read GET /api/v1/images/{id}
 read GET /api/v1/inference-templates
+read GET /api/v1/inference-templates/channels
+read GET /api/v1/inference-templates/channels/{channel}
+read GET /api/v1/inference-templates/channels/{channel}/spec
 read GET /api/v1/inference-templates/chips
 read GET /api/v1/inference-templates/chips/resolve
+read GET /api/v1/inference-templates/export
 read GET /api/v1/inference-templates/export/{digest}
 read GET /api/v1/inference-templates/index
 read GET /api/v1/inference-templates/model/*
@@ -158,6 +167,7 @@ read GET /api/v1/scheduling/yield-policies
 read GET /api/v1/security/settings
 read GET /api/v1/server/listen
 read GET /api/v1/server/outbound-policy
+read GET /api/v1/server/template-repository
 read GET /api/v1/settings
 read GET /api/v1/slurm/clusters
 read GET /api/v1/slurm/defaults
@@ -207,6 +217,7 @@ recovery GET /api/v1/diagnostics/bundles
 recovery GET /api/v1/diagnostics/bundles/{id}
 recovery GET /api/v1/diagnostics/bundles/{id}/download
 recovery GET /api/v1/diagnostics/debug-session
+recovery GET /api/v1/entry-proof
 recovery GET /api/v1/healthz
 recovery GET /api/v1/plugins
 recovery GET /api/v1/plugins/catalog
@@ -225,6 +236,7 @@ recovery GET /slurm/token-status
 recovery HEAD /*
 recovery POST /api/v1/auth/activity
 recovery POST /api/v1/auth/login
+recovery POST /api/v1/auth/login/mfa
 recovery POST /api/v1/auth/logout
 recovery POST /api/v1/auth/password
 recovery POST /api/v1/diagnostics/bundles

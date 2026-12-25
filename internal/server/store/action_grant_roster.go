@@ -96,10 +96,10 @@ func (s *Store) PublishActionGrantRoster(ctx context.Context, expected ClusterId
 	if err != nil {
 		return empty, err
 	}
-	if !slices.Equal(before, observed) {
+	if !slices.Equal(before.Authorized(), observed) {
 		return empty, errors.New("action grant roster membership changed before publication")
 	}
-	roster, err := s.writeActionGrantRoster(ctx, expected, before, certificates, trust, previousRevision, notAfter)
+	roster, err := s.writeActionGrantRoster(ctx, expected, before.Authorized(), certificates, trust, previousRevision, notAfter)
 	if err != nil {
 		return empty, err
 	}
@@ -107,7 +107,7 @@ func (s *Store) PublishActionGrantRoster(ctx context.Context, expected ClusterId
 	if err != nil {
 		return empty, err
 	}
-	if !slices.Equal(before, after) {
+	if !before.Equal(after) {
 		return empty, errors.New("action grant roster membership changed after publication")
 	}
 	return roster, nil

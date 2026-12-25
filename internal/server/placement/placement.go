@@ -32,8 +32,9 @@ const (
 	// budget turned into spurious "exceeded wall time limit" boot failures
 	// across unrelated tests. Any script that legitimately trips 30s of wall
 	// time would have blown the step limit long before in CPU terms.
-	MaxWallTime          = 30 * time.Second
-	MaxGPUs              = 4096
+	MaxWallTime = 30 * time.Second
+	MaxGPUs     = 4096
+	// MaxNodes bounds the node count accepted by the resolver input.
 	MaxNodes             = 4096
 	MaxGPUNameBytes      = 512
 	MaxResultVariables   = 64
@@ -50,6 +51,24 @@ const (
 
 var placementVariableName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
+// Contract is the topology policy carried by an inference spec. MaxNodes
+// limits the nodes in one engine launch. The resolver sees each node's GPUs.
+type Contract struct {
+	Language string    `yaml:"language" json:"language"`
+	Resolver string    `yaml:"resolver" json:"resolver"`
+	MaxNodes NodeLimit `yaml:"max_nodes,omitempty" json:"max_nodes,omitempty"`
+	// RequireSpecName excludes the placement from implicit spec selection
+	// when true. An explicit false survives projection and export: it lets
+	// older official catalog readers keep the last compatible spec when the
+	// revised resolver uses fields those readers do not provide.
+	RequireSpecName *bool `yaml:"require_spec_name,omitempty" json:"require_spec_name,omitempty"`
+	DockerBridge    bool  `yaml:"docker_bridge,omitempty" json:"docker_bridge,omitempty"`
+}
+
+func (c *Contract) RequiresSpecName() bool {
+	return c != nil && c.RequireSpecName != nil && *c.RequireSpecName
+}
+
 // GPU is what a resolver judges: the cards one node gives the instance. A
 // multi-node instance resolves once per rank, each seeing only its own node's
 // cards, so a contract about the whole instance ("runs on one GPU") has to read
@@ -64,6 +83,9 @@ type GPU struct {
 	Automatic    bool
 	// NNodes is how many nodes the instance spans. Below one reads as one.
 	NNodes int
+
+	// Requested topology. A zero tensor degree lets placement choose it.
+	TensorParallel, PipelineParallel, DataParallel int
 }
 
 type Result struct {
@@ -188,6 +210,13 @@ func validateProgram(source string) error {
 			return false
 		}
 		switch typed := node.(type) {
+		case *syntax.Ident:
+			// GPU field dependencies must remain visible to the planner,
+			// including when a builtin is assigned to a local name.
+			if typed.Name == "getattr" {
+				validationErr = errors.New("placement resolver requires direct attribute access")
+				return false
+			}
 		case *syntax.Comprehension:
 			validationErr = errors.New("placement resolver comprehensions are disabled by the memory limit")
 			return false
@@ -326,6 +355,13 @@ func acceptBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple,
 	}), nil
 }
 
+// numberFields are the fields of gpu that hold numbers and booleans, or lists
+// of them. A field that is not listed counts as text (NumbersOnly).
+var numberFields = []string{
+	"count", "memories_gib", "min_memory_gib", "indexes", "automatic", "nnodes",
+	"tensor_parallel", "pipeline_parallel", "data_parallel",
+}
+
 func gpuValue(gpu GPU) starlark.Value {
 	names := make([]starlark.Value, len(gpu.Names))
 	for index, name := range gpu.Names {
@@ -344,6 +380,10 @@ func gpuValue(gpu GPU) starlark.Value {
 		"names": starlark.NewList(names), "memories_gib": starlark.NewList(memories),
 		"min_memory_gib": starlark.Float(gpu.MinMemoryGiB), "indexes": starlark.NewList(indexes),
 		"automatic": starlark.Bool(gpu.Automatic), "nnodes": starlark.MakeInt(max(gpu.NNodes, 1)),
+
+		"tensor_parallel":   starlark.MakeInt(gpu.TensorParallel),
+		"pipeline_parallel": starlark.MakeInt(max(1, gpu.PipelineParallel)),
+		"data_parallel":     starlark.MakeInt(max(1, gpu.DataParallel)),
 	})
 }
 

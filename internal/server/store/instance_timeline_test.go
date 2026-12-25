@@ -232,7 +232,14 @@ func TestInstanceTimelineReadsAFloodedInstanceWithinBudget(t *testing.T) {
 	if len(events) != 21 {
 		t.Fatalf("folded %d entries from %d rows, want 21", len(events), rows)
 	}
-	t.Logf("folded %d rows into %d entries in %s", rows, len(events), elapsed)
+	t.Logf("folded %d rows into %d entries in %s; race=%v", rows, len(events), elapsed, raceDetectorEnabled)
+	// The budget is a page load on a normal build. The race detector's
+	// instrumentation takes this fold past it on its own, so a race build
+	// checks what was folded and logs the time, as the other budgeted tests
+	// of this package do.
+	if raceDetectorEnabled {
+		return
+	}
 	if elapsed > 10*time.Second {
 		t.Fatalf("folding %d rows took %s, which is not a usable page load", rows, elapsed)
 	}

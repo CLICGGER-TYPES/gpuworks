@@ -42,7 +42,7 @@ func TestDownloadRepoWaitsOutARateLimitedSource(t *testing.T) {
 	defer server.Close()
 
 	n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, config, weights)
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	got := lastModelFileStatus(t, statuses)
 	if got.State != proto.MFPresent {
@@ -113,7 +113,7 @@ func TestDownloadRepoWaitsOutARateLimitedListing(t *testing.T) {
 	defer server.Close()
 
 	n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, config, weights)
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 	if got := lastModelFileStatus(t, statuses); got.State != proto.MFPresent {
 		t.Fatalf("final status = %+v, want present after one rate-limited listing", got)
 	}

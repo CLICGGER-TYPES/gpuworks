@@ -128,6 +128,52 @@ func TestKunlunRealXMLInventoryAndMetrics(t *testing.T) {
 		t.Fatal(metrics, e)
 	}
 }
+func TestKunlunMetricsOmitFaultyIdleLoad(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/kunlun-p800-sensor-fault.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, raw := kunlunFixture(t)
+	*raw = string(fixture)
+
+	for _, test := range []struct {
+		name, xml string
+		wantLoad  bool
+	}{
+		{name: "fault", xml: *raw},
+		{name: "link readable", xml: strings.ReplaceAll(*raw, "<current_link_gen>Unknown Error</current_link_gen>", "<current_link_gen>3</current_link_gen>"), wantLoad: true},
+		{name: "process reported", xml: strings.ReplaceAll(*raw, "<processes />\n  </xpu>\n</xpu_smi_log>", "<processes><process_info><pid>42</pid></process_info></processes>\n  </xpu>\n</xpu_smi_log>"), wantLoad: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			*raw = test.xml
+			metrics, err := p.Metrics(t.Context())
+			if err != nil || len(metrics) != 2 {
+				t.Fatalf("metrics = %v, error = %v", metrics, err)
+			}
+			const utilization = "gpuworks_gpu_utilization"
+			const power = "gpuworks_gpu_power_watts"
+			const temperature = "gpuworks_gpu_temperature_celsius"
+			good := metrics[0].Values
+			if busy, ok := good[utilization]; !ok || busy != 0 || good[power] != 77 || good[temperature] != 46 {
+				t.Fatalf("healthy card metrics = %v", good)
+			}
+			fault := metrics[1].Values
+			used, hasUsed := fault["gpuworks_gpu_memory_used_bytes"]
+			if !hasUsed || used != 0 || fault["gpuworks_gpu_memory_total_bytes"] != 96<<30 {
+				t.Fatalf("memory metrics = %v", fault)
+			}
+			if _, ok := fault[temperature]; ok {
+				t.Fatalf("unexpected temperature: %v", fault)
+			}
+			busy, hasBusy := fault[utilization]
+			draw, hasDraw := fault[power]
+			if hasBusy != test.wantLoad || hasDraw != test.wantLoad || test.wantLoad && (busy != 100 || draw != 350) {
+				t.Fatalf("card 1 metrics = %v, want load metrics: %v", fault, test.wantLoad)
+			}
+		})
+	}
+}
+
 func TestKunlunRunningProcessXMLRepairsOnlyKnownTagTypos(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/kunlun-p800-running-process.xml")
 	if err != nil {
@@ -321,10 +367,11 @@ func TestKunlunSelectedDevicesIsolation(t *testing.T) {
 			}
 
 			want := []string{"--runtime", "runc", "--device", "/dev/xpu1:/dev/xpu1:rwm"}
-			wantEnv := map[string]string{"XPU_VISIBLE_DEVICES": "0"}
+			wantEnv := map[string]string{"XPU_VISIBLE_DEVICES": "0", "CUDA_VISIBLE_DEVICES": "0"}
 			if kind == "multi" {
 				want = append(want, "--device", "/dev/xpu0:/dev/xpu0:rwm")
 				wantEnv["XPU_VISIBLE_DEVICES"] = "0,1"
+				wantEnv["CUDA_VISIBLE_DEVICES"] = "0,1"
 			}
 			want = append(want, "--device", "/dev/xpuctrl:/dev/xpuctrl:rwm")
 			if !reflect.DeepEqual(got.Grant.DockerDeviceArgs(), want) || !reflect.DeepEqual(got.Env, wantEnv) {

@@ -13,6 +13,6 @@ build:
   commands:
     - test -n "${WEBSITE_REPO:-}" || { echo "WEBSITE_REPO is not set in the project environment" >&2; exit 1; }
     - mkdir -p "$HOME/bin"
-    - curl -fsSL --retry 5 "https://github.com/gohugoio/hugo/releases/download/v0.165.0/hugo_extended_0.165.0_linux-amd64.tar.gz" | tar -xz -C "$HOME/bin" hugo
+    - curl -fsSL --retry 5 "https://github.com/gohugoio/hugo/releases/download/v0.172.3/hugo_0.172.3_linux-amd64.tar.gz" | tar -xz -C "$HOME/bin" hugo
     # Read the Docs serves the site from the project root, not /docs/.
     - HUGO_BIN="$HOME/bin/hugo" DOCS_BASE_URL="$READTHEDOCS_CANONICAL_URL" HUGO_DEST="$READTHEDOCS_OUTPUT/html" bash docs-site/build.sh

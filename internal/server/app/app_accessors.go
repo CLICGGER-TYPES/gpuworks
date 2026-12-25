@@ -7,7 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/auth"
-
+	"gpuworks.ai/gpuworks/internal/server/controller"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -43,20 +43,20 @@ func (a *App) SetControllerRetryPolicy(backoff time.Duration, maxAttempts int) {
 // stay offline before its generation fails, for integration tests of a lost
 // node; normal applications keep the controller's default.
 func (a *App) SetControllerOfflineGrace(grace time.Duration) {
-	a.ctrl.SetOfflineGrace(grace)
+	a.ctrl.Configure(controller.WithOfflineGrace(grace))
 }
 
 // SetControllerStartTimeout shortens the agent health budget for integration
 // tests; normal applications retain the controller's production default.
 func (a *App) SetControllerStartTimeout(seconds int) {
-	a.ctrl.SetStartTimeout(seconds)
+	a.ctrl.Configure(controller.WithStartTimeout(seconds))
 }
 
 // SetControllerEnginePorts assigns the host-port range used for engine
 // instances. It is intended for hermetic test harnesses; production callers
 // should retain the controller's default range.
 func (a *App) SetControllerEnginePorts(start, end int) {
-	a.ctrl.SetEnginePorts(start, end)
+	a.ctrl.Configure(controller.WithEnginePorts(start, end))
 }
 
 // DialServerAgent establishes an authenticated server_dial session. It is

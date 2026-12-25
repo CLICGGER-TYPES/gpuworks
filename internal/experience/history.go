@@ -49,7 +49,7 @@ func seedHistory(ctx context.Context, app *serverapp.App, c *apiClient, members 
 			keyIDs[k.Name] = [2]uint{k.ID, k.UserID}
 		}
 	}
-	cards, err := app.StatisticsCards()
+	cards, err := app.StatisticsCards(ctx)
 	if err != nil {
 		log.Warn("history skipped", "err", err)
 		return

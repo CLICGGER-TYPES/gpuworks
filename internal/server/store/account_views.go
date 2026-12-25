@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/mfa"
+)
 
 // AccountActions are the state changes an administrator can make to an
 // account now (ADR 0100 decision 1), decided here so the console shows
@@ -14,6 +18,10 @@ import "time"
 type AccountActions struct {
 	Lock, Unlock, Disable, Enable, RevokeAPIKeys bool
 	GrantAdmin, RevokeAdmin                      bool
+	// ResetMFA: the account has second factors and is not a local
+	// administrator, whose factors only reset-password resets (ADR 0143
+	// decision 6).
+	ResetMFA bool
 }
 
 // AccountView is an account's state as the administration shows it: the
@@ -21,16 +29,28 @@ type AccountActions struct {
 type AccountView struct {
 	AccountStateView
 	APIKeysActive int
-	Actions       AccountActions
+	// MFAMethods are the methods of the account's second factors, in the
+	// order of mfa.Methods; empty for none.
+	MFAMethods []mfa.Method
+	Actions    AccountActions
 }
 
 // AccountViews is the view of each of users, accounts of the tenant, in
-// order, at one time: two queries whatever the number of accounts, one
-// grouped count of their unrevoked API keys by owner (activeAPIKeys) and,
+// order, at one time: three queries whatever the number of accounts, one
+// grouped count of their unrevoked API keys by owner (activeAPIKeys), one
+// read of their second factors (MFAMethodsOfUsers) and,
 // when one of them is on it, one count of the local administrators' floor.
 func (t *TenantStore) AccountViews(users []User) ([]AccountView, error) {
 	now := time.Now().UTC()
 	keys, err := t.activeAPIKeys(users)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uint, len(users))
+	for i := range users {
+		ids[i] = users[i].ID
+	}
+	factors, err := t.MFAMethodsOfUsers(ids)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +71,9 @@ func (t *TenantStore) AccountViews(users []User) ([]AccountView, error) {
 			keeps = floor > 1
 		}
 		state := AccountStateOf(u, now)
-		out[i] = AccountView{AccountStateView: state, APIKeysActive: keys[u.ID], Actions: AccountActions{
+		methods := mfa.Ordered(factors[u.ID])
+		out[i] = AccountView{AccountStateView: state, APIKeysActive: keys[u.ID], MFAMethods: methods, Actions: AccountActions{
+			ResetMFA:      len(methods) > 0 && !u.IsLocalAdmin(),
 			Lock:          keeps,
 			Unlock:        state.Lock != nil,
 			Disable:       state.DisabledSince == nil && keeps,

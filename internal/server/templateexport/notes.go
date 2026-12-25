@@ -28,6 +28,10 @@ const (
 	ReasonLaunchChanged    = "launch_changed"
 	ReasonLaunchMissing    = "launch_snapshot_missing"
 	ReasonMixedGPUs        = "heterogeneous_gpus"
+
+	ReasonTopologyIncomplete = "topology_incomplete"
+	ReasonRoleShape          = "role_shape_mismatch"
+
 	// ReasonCommandImageEntry: the deployment runs the image's own
 	// executable (image-entry mode, or a manual mode without a command),
 	// which no spec field states.

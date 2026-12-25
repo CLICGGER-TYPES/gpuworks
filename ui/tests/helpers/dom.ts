@@ -6,6 +6,7 @@ import { afterEach } from "node:test";
 import { JSDOM } from "jsdom";
 import { createInstance } from "i18next";
 import { initReactI18next } from "react-i18next";
+import "./consoleManifestCleanup.ts";
 
 export const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 const names = [

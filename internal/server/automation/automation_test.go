@@ -20,8 +20,10 @@ type fakeWorld struct {
 	wakeResult WakeResult
 	wakeErr    error
 	scaleErr   error
+	scaleErrs  []error           // the answers of the next replica orders, before scaleErr
 	fits       map[uint][]string // WakeWaiting answers these as woken
 	readErr    error
+	pendingErr error
 
 	orders []string
 	events []string
@@ -58,7 +60,69 @@ func (w *fakeWorld) Schedules() ([]Schedule, error) {
 	return out, nil
 }
 func (w *fakeWorld) WaitingWakes() ([]WaitingWake, error) { return w.waits, w.readErr }
-func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string) (SleepResult, error) {
+func (w *fakeWorld) PendingScheduledSleeps(schedules []Schedule, now time.Time, catchUp time.Duration) ([]PendingScheduledSleep, error) {
+	if w.pendingErr != nil {
+		return nil, w.pendingErr
+	}
+	if w.readErr != nil {
+		return nil, w.readErr
+	}
+	var out []PendingScheduledSleep
+	for _, s := range schedules {
+		if s.Action != "sleep" || s.LastFiredAt.IsZero() {
+			continue
+		}
+		latest, ok := s.LatestOccurrence(now)
+		if !ok || !s.LastFiredAt.Equal(latest) {
+			continue
+		}
+		if age := now.Sub(latest); age < 0 || age > catchUp {
+			continue
+		}
+		scheduledAt := latest.UTC().Format(time.RFC3339)
+		var sawAutoSleep, wholeSlept, terminated bool
+		slept := map[string]bool{}
+		for i, ev := range w.events {
+			p := w.params[i]
+			if p["trigger"] != TriggerSchedule || p["schedule_id"] != s.ID || p["scheduled_at"] != scheduledAt {
+				continue
+			}
+			code := strings.TrimPrefix(ev, fmt.Sprintf("%d ", s.DeploymentID))
+			switch code {
+			case EventScheduleActionSkipped, EventScheduleActionFailed:
+				terminated = true
+			case EventAutoSleep:
+				sawAutoSleep = true
+				insts, _ := p["instances"].([]string)
+				if len(insts) == 0 {
+					wholeSlept = true
+				} else {
+					for _, u := range insts {
+						slept[u] = true
+					}
+				}
+			}
+		}
+		if terminated || wholeSlept {
+			continue
+		}
+		if !sawAutoSleep {
+			out = append(out, PendingScheduledSleep{ScheduleID: s.ID, At: latest})
+			continue
+		}
+		var remaining []string
+		for _, u := range w.awakeInsts[s.DeploymentID] {
+			if !slept[u] {
+				remaining = append(remaining, u)
+			}
+		}
+		if len(remaining) > 0 {
+			out = append(out, PendingScheduledSleep{ScheduleID: s.ID, At: latest, Instances: remaining})
+		}
+	}
+	return out, nil
+}
+func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string, record map[string]any) (SleepResult, error) {
 	order := fmt.Sprintf("sleep %d L%d", id, level)
 	if instances != nil {
 		order += " " + strings.Join(instances, ",")
@@ -92,6 +156,13 @@ func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string) (Sl
 		result.Slept, result.HeldBack = slept, back
 	} else if instances != nil {
 		result.Slept = instances
+	}
+	if record != nil && (instances == nil || len(result.Slept) > 0) {
+		recorded := copyParams(record)
+		if result.Slept != nil {
+			recorded["instances"] = result.Slept
+		}
+		w.Record(id, EventAutoSleep, recorded)
 	}
 	return result, nil
 }
@@ -132,6 +203,11 @@ func (w *fakeWorld) ScaleReplicas(id uint, role string, n int) error {
 		w.orders = append(w.orders, fmt.Sprintf("replicas %d %s=%d", id, role, n))
 	} else {
 		w.orders = append(w.orders, fmt.Sprintf("replicas %d=%d", id, n))
+	}
+	if len(w.scaleErrs) > 0 {
+		err := w.scaleErrs[0]
+		w.scaleErrs = w.scaleErrs[1:]
+		return err
 	}
 	return w.scaleErr
 }

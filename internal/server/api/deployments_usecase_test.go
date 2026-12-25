@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -16,6 +17,12 @@ import (
 // code, a store failure a 500.
 func TestUseCaseRefusalsMapOntoStatuses(t *testing.T) {
 	inUse := deployment.CreateRowError(&store.ServedNameInUseError{ServedName: "taken", HolderID: 3, HolderName: "first"})
+	st, err := store.Open(":memory:", bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_, missing := deployment.NewSchedules(st.InTenant(store.DefaultTenantID), st).Of(999999)
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -23,6 +30,7 @@ func TestUseCaseRefusalsMapOntoStatuses(t *testing.T) {
 		body   string
 	}{
 		{"conflict", inUse, http.StatusConflict, `"code":"SERVED_NAME_IN_USE"`},
+		{"not found", missing, http.StatusNotFound, `"code":"NOT_FOUND"`},
 		{"store failure", deployment.CreateRowError(errors.New("disk I/O error")), http.StatusInternalServerError, `"error":"disk I/O error"`},
 		{"no kind", errors.New("plain"), http.StatusInternalServerError, `"error":"plain"`},
 	} {

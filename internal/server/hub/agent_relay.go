@@ -62,14 +62,15 @@ type AgentRelay struct {
 	attach RelayAttach
 	target RelayTarget
 
-	mu     sync.Mutex
-	closed bool
-	conns  map[*relayedAgent]struct{}
-	work   sync.WaitGroup
+	mu      sync.Mutex
+	closed  bool
+	closing chan struct{}
+	conns   map[*relayedAgent]struct{}
+	work    sync.WaitGroup
 }
 
 func NewAgentRelay(log *slog.Logger, attach RelayAttach, target RelayTarget) *AgentRelay {
-	return &AgentRelay{log: log, attach: attach, target: target, conns: map[*relayedAgent]struct{}{}}
+	return &AgentRelay{log: log, attach: attach, target: target, closing: make(chan struct{}), conns: map[*relayedAgent]struct{}{}}
 }
 
 type relayedSessionKey struct{}
@@ -110,7 +111,12 @@ func (r *AgentRelay) Count() int {
 // again. Later connections are refused.
 func (r *AgentRelay) Close() {
 	r.mu.Lock()
-	r.closed = true
+	if !r.closed {
+		r.closed = true
+		if r.closing != nil {
+			close(r.closing)
+		}
+	}
 	conns := make([]*relayedAgent, 0, len(r.conns))
 	for c := range r.conns {
 		conns = append(conns, c)
@@ -143,8 +149,20 @@ func (r *AgentRelay) ServeWS(w http.ResponseWriter, req *http.Request, remote st
 	if err != nil {
 		return
 	}
-	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), c, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(context.Background(), c, websocket.MessageBinary), c.CloseNow)
 	defer func() { _ = netConn.Close() }()
+	// Interrupt handshakes (AcceptStream / relayLine) before r.conns registers a.
+	if r.closing != nil {
+		handshakeDone := make(chan struct{})
+		defer close(handshakeDone)
+		go func() {
+			select {
+			case <-r.closing:
+				_ = netConn.Close()
+			case <-handshakeDone:
+			}
+		}()
+	}
 	profile := proto.LaneData
 	if lane == proto.LaneCtrl {
 		profile = proto.LaneCtrl
@@ -289,6 +307,9 @@ func (a *relayedAgent) run() {
 	a.mu.Unlock()
 	go a.agentLines()
 	go a.agentStreams()
+	if a.lane == proto.LaneCtrl && !a.once {
+		go a.watchAgentLiveness(ctx)
+	}
 	for ctx.Err() == nil {
 		end, verdict := a.attachOnce(ctx)
 		if verdict == relayRefused {
@@ -299,6 +320,9 @@ func (a *relayedAgent) run() {
 			return
 		}
 		if end == nil {
+			if verdict == relayRetryNow {
+				continue
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(relayAttachRetry):
@@ -316,90 +340,6 @@ func (a *relayedAgent) run() {
 			return
 		}
 	}
-}
-
-type relayVerdict int
-
-const (
-	relayRetry relayVerdict = iota
-	relayAttached
-	relayRefused
-)
-
-// attachOnce opens a session with the serving member and repeats the agent's
-// hello. The first time, the member's answer goes to the agent as it is. A
-// later time the agent is already registered: the member's confirmation is
-// read and kept from it, and a refusal ends the agent's connection.
-func (a *relayedAgent) attachOnce(ctx context.Context) (*relayEnd, relayVerdict) {
-	dial, cancel := context.WithTimeout(ctx, relayOpenTimeout)
-	defer cancel()
-	conn, target, ok, err := a.relay.attach(dial, a.lane, a.sessionID, a.remote)
-	if err != nil || !ok {
-		return nil, relayRetry
-	}
-	if a.gone() {
-		// The agent went while the session was being opened: repeating its
-		// hello would register a session for an agent that is gone.
-		_ = conn.Close()
-		return nil, relayRefused
-	}
-	profile := proto.LaneData
-	if a.lane == proto.LaneCtrl {
-		profile = proto.LaneCtrl
-	}
-	sess, err := yamux.Client(conn, laneYamuxConfig(profile, nil), nil)
-	if err != nil {
-		_ = conn.Close()
-		return nil, relayRetry
-	}
-	end := &relayEnd{target: target, conn: conn, sess: sess, gone: make(chan struct{})}
-	ctrl, err := sess.OpenStream(dial)
-	if err != nil {
-		end.close()
-		return nil, relayRetry
-	}
-	end.ctrl = ctrl
-	if _, err := ctrl.Write(append(append([]byte(nil), a.header...), a.hello...)); err != nil {
-		end.close()
-		return nil, relayRetry
-	}
-	in := bufio.NewReaderSize(ctrl, 64<<10)
-	// The handshake answer is `registered` then the member's own hello, or a
-	// single `reject`.
-	for answered := 0; answered < 2; answered++ {
-		line, err := relayLine(in)
-		if err != nil {
-			end.close()
-			if !a.attached || a.once {
-				return nil, relayRefused // the member closed a first handshake: so does the agent's connection
-			}
-			return nil, relayRetry
-		}
-		var env proto.Envelope
-		_ = json.Unmarshal(line, &env)
-		if !a.attached || env.T == proto.TReject {
-			if a.writeAgent(line) != nil || env.T == proto.TReject {
-				end.close()
-				return nil, relayRefused
-			}
-		}
-	}
-	a.attached = true
-	a.mu.Lock()
-	if a.gone() {
-		// close ran meanwhile and saw no session to end: end this one.
-		a.mu.Unlock()
-		end.close()
-		return nil, relayRefused
-	}
-	a.current = end
-	changed := a.changed
-	a.changed = make(chan struct{})
-	a.mu.Unlock()
-	close(changed)
-	go a.memberLines(end, in)
-	go a.memberStreams(end)
-	return end, relayAttached
 }
 
 // serveEnd holds one session until it ends or another member serves.
@@ -538,45 +478,6 @@ func (a *relayedAgent) memberStreams(end *relayEnd) {
 		}
 		go relaySplice(stream, func(ctx context.Context) (*yamux.Stream, error) { return a.agent.OpenStream(ctx) }, end.gone)
 	}
-}
-
-// relaySplice joins an accepted stream to one opened on the other side. Each
-// direction's end of data is passed on as a half close; an error, or the end
-// of the session the stream belongs to, resets both.
-func relaySplice(from *yamux.Stream, open func(context.Context) (*yamux.Stream, error), gone <-chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), relayOpenTimeout)
-	to, err := open(ctx)
-	cancel()
-	if err != nil {
-		_ = from.Reset()
-		return
-	}
-	finished := make(chan struct{})
-	go func() {
-		select {
-		case <-gone:
-			_ = from.Reset()
-			_ = to.Reset()
-		case <-finished:
-		}
-	}()
-	var both sync.WaitGroup
-	pass := func(dst, src *yamux.Stream) {
-		defer both.Done()
-		if _, err := io.Copy(dst, src); err != nil {
-			_ = dst.Reset()
-			_ = src.Reset()
-			return
-		}
-		_ = dst.CloseWrite()
-	}
-	both.Add(2)
-	go pass(to, from)
-	go pass(from, to)
-	both.Wait()
-	close(finished)
-	_ = from.Close()
-	_ = to.Close()
 }
 
 // DropAll ends every connection the relay holds now and returns how many.

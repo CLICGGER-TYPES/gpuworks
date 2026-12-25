@@ -8,7 +8,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/benchqueue"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 // Run with the tag that compiles the dynamic check in, as make test does:
@@ -56,7 +55,7 @@ func TestTenantBenchmarkRunsStayInTheirTenant(t *testing.T) {
 		own, other *BenchmarkRun
 	}{{first, mine, theirs}, {second, theirs, mine}} {
 		tenant := c.h.Tenant()
-		runs, err := c.h.ListBenchmarkRuns()
+		runs, _, err := c.h.BenchmarkRunPage(BenchmarkRunFilter{}, 0, 200)
 		if err != nil || len(runs) != 1 || runs[0].ID != c.own.ID {
 			t.Fatalf("tenant %d lists %+v (%v), want only run %d", tenant, runs, err, c.own.ID)
 		}
@@ -95,7 +94,7 @@ func TestTenantBenchmarkRunsStayInTheirTenant(t *testing.T) {
 	if err := st.ApplyBenchmarkStatus(0, proto.BenchmarkStatus{ID: theirs.ID, State: "running", Point: point}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AppendBenchmarkCurveSample(theirs.ID, 3, time.Now().UTC(), metrics.ProcessSample{}); err != nil {
+	if err := st.AppendBenchmarkCurveSample(theirs.ID, 3, time.Now().UTC(), BenchmarkCurveSample{}); err != nil {
 		t.Fatal(err)
 	}
 	if points, err := second.ListBenchmarkPoints(theirs.ID); err != nil || len(points) != 3 {

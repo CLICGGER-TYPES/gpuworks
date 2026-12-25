@@ -19,6 +19,20 @@
 2. 用这个文件创建批处理任务（`POST /v1/batches`），得到批处理任务 ID。
 3. 任务结束后，从输出文件和错误文件取结果。
 
+```mermaid
+stateDiagram-v2
+    [*] --> validating: POST /v1/batches
+    validating --> in_progress: 校验通过，开始并发调度请求
+    validating --> failed: 输入校验或任务初始化失败
+    validating --> cancelling: 取消任务
+    in_progress --> finalizing: 全部请求完成，写出输出/错误文件
+    in_progress --> cancelling: 取消任务（停发新请求）
+    in_progress --> expired: 超过完成时限（默认 24h）
+    finalizing --> completed: 结果文件就绪（不可取消）
+    finalizing --> failed: 写出结果失败
+    cancelling --> cancelled: 取消完成（已完成的请求仍写入输出文件）
+```
+
 支持三个接口：`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`；一个任务里的所有请求必须用同一个接口。不支持流式（`"stream": true`）。完成时限默认 `24h`，创建时可以改成 `1h` 到 `72h` 的整小时（见[完成时限](#完成时限)）：任务创建后超过时限还没有结果的请求，按过期处理。
 
 任务的请求走与客户端请求相同的网关路径：按 `model` 选副本、必要时唤醒休眠的部署、计入用量和请求记录，所以它们会出现在请求视图里，也会重置部署的闲置计时。
@@ -40,6 +54,9 @@
 {"custom_id":"q-001","method":"POST","url":"/v1/chat/completions","body":{"model":"qwen3-offline","messages":[{"role":"user","content":"Explain what a KV cache is in one sentence."}],"max_tokens":128}}
 {"custom_id":"q-002","method":"POST","url":"/v1/chat/completions","body":{"model":"qwen3-offline","messages":[{"role":"user","content":"Translate hello into French."}],"max_tokens":32}}
 ```
+
+> [!TIP]
+> **输入文件规格速查**：仅支持 `.jsonl` 后缀；单文件上限 **200 MB / 50,000 行**，单行上限 **16 MiB**；同一文件内所有 `url` 必须一致且禁止 `"stream": true`。上传时流式逐行校验，出错不落盘。
 
 文件上限：200 MB、50000 个请求（非空行），单行最长 16 MiB。上传时逐行校验，遇到第一处错误就拒绝，错误信息带行号，例如 `Line 2: custom_id must be a non-empty string`；被拒绝的上传不会留下任何文件。
 
@@ -150,6 +167,8 @@ if batch.error_file_id:
 ## 4. 在控制台运行
 
 左侧菜单**推理服务**组里的**批处理任务**页，不写代码也能跑一轮。页面顶部的**通过 API 调用**可展开，按当前地址给出上面 curl 与 SDK 的调用示例；**API 令牌**页的调用方式里也提示了这组接口。
+
+![批处理任务页面](../assets/screenshots/batches.png)
 
 1. 点**创建批处理任务**，选择 `.jsonl` 文件，提交。任务调用的端点取自文件各行的 `url`，不用另选；各行 `url` 不同时会指出第一处不同的行。文件在上传时同样逐行校验，错误会指出行号和原因。可以在**模型**下拉框指定所有请求使用的模型（见[指定模型](#指定模型)），在**完成时限**里改任务的时限（见[完成时限](#完成时限)）。对话框里的可选项都由 server 下发（`GET /api/v1/batches/dictionary`）：示例可选的端点、完成时限的范围与默认值、文件大小与请求数上限、状态筛选的顺序、输出保留天数，以及可选的模型和各自的状态；控制台不自己推断，所以对话框里能选的和创建时 server 的检查一致。没有现成文件时，在对话框的**示例文件**里选示例类型（对话、文本补全或向量嵌入）和一个部署：可选的只有支持这个端点的模型（字典里每个模型带它支持的端点），默认是其中排在最前的那个（状态最好）；选了**模型**且它支持这个端点时，示例直接用它，点**下载示例**得到 1000 个请求（向量嵌入为 10000 个，每条输入由两段提示词拼成）的 `.jsonl` 示例（数学推理、翻译、摘要、写作、代码等多种任务，中英混合，对话和文本补全的 `max_tokens` 为 4096，足以让 GPU 忙上一阵；部署的上下文长度要放得下它加上提示词，否则请求会被推理引擎拒绝；同一个模型每次下载内容相同），或点**使用示例**直接用它创建任务。
 2. 列表显示每个任务的 ID、状态、端点、模型（指定了才显示，否则“按文件每行”）、进度（已完成/总数，含失败数）、创建时间和过期时间，可用**按状态筛选**缩小范围。
@@ -294,7 +313,7 @@ curl -sS "$GPUWORKS_URL/v1/batches" \
 - 没有记录用户归属的历史令牌（`user_id=0`）只能看到原令牌创建的文件和任务，其他历史令牌或匿名调用均不可见。重新发放个人令牌不会自动转移旧数据；管理员仍可在控制台管理旧任务，并在切换后显式吊销旧令牌。
 - 同时执行：每个任务 8 个并发请求，所有任务合计 64 个在途请求。
 - 文件存放在 server 数据目录的 `batch-files/` 下，占用 server 磁盘；`GET /v1/files` 可以列出自己的文件，不再需要的输入文件请删除。
-- 控制面集群上，上传的文件先复制到多数成员（含接收上传的成员）才算上传成功，超时按文件大小每 MiB 1 秒、至少 60 秒；达不到多数时上传回 503 `BATCH_FILE_NOT_REPLICATED`、什么都不保存，可以重发。剩余空间低于存储预留的成员拒绝接收副本、不算在多数里。任务结束时的输出与错误文件同样先到多数成员再记下。任何成员上的执行器或下载缺文件时，从持有它的成员取回并按内容摘要核对；持有它的成员都不应答时，执行器保持任务不动（错误字段 `input_file_not_on_member`），下载回 503 `BATCH_FILE_MEMBER_UNAVAILABLE`。集群升级之前写下、没有记录内容摘要的文件，由持有它的成员在升级完成后接管；哪个成员都没有它时，下载回 404 `BATCH_FILE_LOST`。因此集群上每个文件至少占两个成员的磁盘。依据见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) 决策 1。
+- 控制面集群上，上传的文件先复制到多数成员（含接收上传的成员）才算上传成功，超时按文件大小每 MiB 1 秒、至少 60 秒；达不到多数时不记下这个文件（已经送到别的成员的副本没有引用，随后清理）：`POST /v1/files` 回 503 `BATCH_FILE_NOT_REPLICATED`，可以重发；控制台创建任务回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`（`params.refused_code` 为 `BATCH_FILE_NOT_REPLICATED`），刷新确认后重新上传。剩余空间低于存储预留的成员拒绝接收副本、不算在多数里。任务结束时的输出与错误文件同样先到多数成员再记下。任何成员上的执行器或下载缺文件时，从持有它的成员取回并按内容摘要核对；持有它的成员都不应答时，执行器保持任务不动（错误字段 `input_file_not_on_member`），下载回 503 `BATCH_FILE_MEMBER_UNAVAILABLE`。集群升级之前写下、没有记录内容摘要的文件，由持有它的成员在升级完成后接管；哪个成员都没有它时，下载回 404 `BATCH_FILE_LOST`。因此集群上每个文件至少占两个成员的磁盘。依据见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) 决策 1。
 - 完成时限是 `1h` 到 `72h` 的整小时，默认 `24h`。
 
 ## 排查
@@ -312,6 +331,7 @@ curl -sS "$GPUWORKS_URL/v1/batches" \
 | 任务停在 `in_progress`、计数不动 | 打开任务详情看“有请求在等待重试”：哪个模型、什么状态、网关最近的应答。部署失败就修复后重启，停止了就启动，手动休眠就唤醒或允许请求唤醒；在休眠或被让卡时看部署时间线和调度分析。请求在重试，不算失败 |
 | 全部请求进了错误文件，状态码 404 | `model` 与部署对外的模型名不一致 |
 | 读输出文件 404 | 任务已结束超过 30 天，文件已删除；或者没有成功的请求，输出文件本就不存在 |
-| 集群上上传回 503 `BATCH_FILE_NOT_REPLICATED` | 文件没能及时复制到多数成员：看各成员是否在线、磁盘剩余空间是否高于存储预留（server 日志 `a control-plane member did not take a copy of a file`），然后重新上传 |
+| 集群上 `POST /v1/files` 回 503 `BATCH_FILE_NOT_REPLICATED` | 文件没能及时复制到多数成员：看各成员是否在线、磁盘剩余空间是否高于存储预留（server 日志 `a control-plane member did not take a copy of a file`），然后重新上传 |
+| 集群上控制台创建任务回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，`refused_code` 为 `BATCH_FILE_NOT_REPLICATED` | 同上，文件没能及时复制到多数成员，没有记下：先排除上面的原因，刷新任务列表确认没有这个任务，再重新上传 |
 | 集群上读文件回 503 `BATCH_FILE_MEMBER_UNAVAILABLE`，或任务停在 `input_file_not_on_member` | 持有这个文件的成员都不应答（server 日志 `batch file is held by no reachable member` 列出尝试过的成员）；成员恢复后自动继续 |
 | 401 `invalid_api_key` | 检查 `Authorization: Bearer <key>` |

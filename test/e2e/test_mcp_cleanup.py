@@ -118,7 +118,7 @@ class CleanupTest(unittest.TestCase):
             context.cookies.return_value = []
             context.new_page.return_value = mock.MagicMock()
             page = context.new_page.return_value
-            page.url = server.base + "/settings#access"
+            page.url = server.base + "/settings#integrations"
             page.content.return_value = ""
             page.expect_response.return_value.__enter__.return_value.value.status = 200
             def get(url):

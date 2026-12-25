@@ -103,6 +103,12 @@ A connector name, `kv_connector_module_path`, extra config and environment varia
    - Existing deployments: an Ascend deployment that selected LMCache meets the same check at its next launch and is refused with the code. Such deployments could not start anyway.
 2. **Reopening needs an image and hardware evidence.** Ascend comes back only after an Ascend image actually ships LMCache with its NPU adaptation and it runs on hardware under the review rules of [Adding a new accelerator vendor](../dev/add-accelerator-vendor.md). If only some images ship it, the capability has to be declared per image, which first needs [ADR 0098](0098-kv-offload-capability-of-an-image.md) extended (it constrains only the native backend today, decision 3); putting Ascend back on the allow-list is not enough.
 
+## Amendment (2026-12-22) Image admission for native memory offload
+
+Decision 7 now permits a default row to list additional vendors in `ImageMemoryVendors`. They can use standalone native CPU offload outside PD only when the system image matches the target engine and framework and declares the [ADR 0098](0098-kv-offload-capability-of-an-image.md) memory tier `supported`. The form and launch check share this condition. The launch check reads the final command. Images without a declaration keep the previous vendor restrictions.
+
+The `vllm/native` row applies this rule to Ascend. The existing restrictions on disk, combinations with PD and external backends remain in force. A new support declaration still requires evidence from that image on real hardware.
+
 <!-- translation-source-sha256: 619163245628c62d35d453af5c79841b1fc23302a1c109a113b27f11365f7b22 # ADR 0069: KV offload backends are compiled-in, engine-scoped descriptor rows assembled at one point -->
 
 <!-- translation-source-sha256: 78a2a1e5f0d58f217c4eaf98157e00b72ca9950d0f440835fd25c3e66aa5a7fb ## Context -->
@@ -113,4 +119,6 @@ A connector name, `kv_connector_module_path`, extra config and environment varia
 
 <!-- translation-source-sha256: 67dc5b7d53588fc20192f8bb49cdb561f7fd3a1f2217f65e8a2924299b16ac63 ## Consequences -->
 
-<!-- translation-source-sha256: 17ae480c4446bcf9b2a47b6e5d23f02aa010248f40787bcd12f392ce7a6a9de8 ## Amendment (2026-12-07): LMCache No Longer Lists Ascend -->
+<!-- translation-source-sha256: 86ca0a0d549f02a4428fb09b6769c5a3c50afdecb07e949cea03d6d9ba032ed8 ## Amendment (2026-12-07): LMCache No Longer Lists Ascend -->
+
+<!-- translation-source-sha256: df5504f80cc6d7f757288ac440659d0f817dde00fd683065ff978e36d5a4bfab ## Amendment (2026-12-22) Image admission for native memory offload -->

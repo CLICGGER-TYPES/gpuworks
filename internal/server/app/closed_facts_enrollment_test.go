@@ -293,19 +293,24 @@ func TestClosedFactsEnrollmentSignedTLSWire(t *testing.T) {
 			if seen != f.session.expected || key != f.requesterKey || count != 1 {
 				t.Fatalf("actual requester/expected identity mismatch: %+v %q calls=%d", seen, key, count)
 			}
-			// This dedicated listener has one route, no grants/materials/business.
+			// Known peer enrollment routes deny temporarily (503) without granting
+			// membership or leaking secrets; unknown and business routes stay 404.
 			for _, probe := range []struct {
 				method, path string
 				status       int
 			}{
 				{http.MethodGet, enrollment.ClusterQuorumFactsPath, http.StatusMethodNotAllowed},
-				{http.MethodPost, "/_cluster/members", http.StatusNotFound},
-				{http.MethodPost, "/_cluster/bootstrap-secrets", http.StatusNotFound},
+				{http.MethodPost, enrollment.ClusterMembershipPath, http.StatusServiceUnavailable},
+				{http.MethodPost, enrollment.SecretsPath, http.StatusServiceUnavailable},
+				{http.MethodPost, "/_cluster/unknown", http.StatusNotFound},
 				{http.MethodGet, "/api/v1/nodes", http.StatusNotFound},
 			} {
 				r, body, err := closedFactsRouteRequest(t, client, server, probe.method, probe.path, closedFactsRouteBody)
 				if err != nil || r.StatusCode != probe.status {
 					t.Fatalf("route %s %s response=%v body=%s err=%v", probe.method, probe.path, r, body, err)
+				}
+				if strings.Contains(string(body), "PRIVATE KEY") {
+					t.Fatalf("route %s %s leaked private key", probe.method, probe.path)
 				}
 			}
 		})
@@ -432,7 +437,7 @@ func TestClosedFactsEnrollmentWithdrawalJoinsActualHandler(t *testing.T) {
 	withdrawn := make(chan error, 1)
 	withdrawCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	go func() { withdrawn <- server.materialRequests.withdraw(withdrawCtx) }()
+	go func() { withdrawn <- server.materialRequests.Withdraw(withdrawCtx) }()
 	select {
 	case <-canceled:
 	case <-time.After(time.Second):
@@ -526,7 +531,7 @@ func TestClosedFactsEnrollmentAnswersWhileBusinessRoutesAreInstalled(t *testing.
 	// Withdrawing the listener's request owner still closes the route.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := server.materialRequests.withdraw(ctx); err != nil {
+	if err := server.materialRequests.Withdraw(ctx); err != nil {
 		t.Fatal(err)
 	}
 	response, data, err = closedFactsRouteRequest(t, client, server, http.MethodPost, enrollment.ClusterQuorumFactsPath, closedFactsRouteBody)

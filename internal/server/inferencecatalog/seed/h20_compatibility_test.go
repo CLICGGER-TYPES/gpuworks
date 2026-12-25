@@ -22,16 +22,18 @@ var h20CatalogProfiles = []struct {
 	counts96       []int
 	counts141      []int
 	allowBlackwell bool
+	// Rejection on 96 GiB cards for a count admitted on 141 GiB cards.
+	capacityRefusal string
 }{
-	{"deepseek-ai/deepseek-v4.1-flash", "fp4-sglang-nvidia-h200-tp8", []int{8}, []int{8}, false},
-	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp8", []int{8}, []int{8}, false},
-	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp8-throughput", []int{8}, []int{8}, false},
-	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp4-engram-host", nil, []int{4}, false},
-	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp4-engram-host-dspark", nil, []int{4}, false},
-	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-vllm-nvidia-h200-tp4-engram-host", nil, []int{4}, false},
-	{"qwen/qwen3.8-flash-next", "fp8-sglang-nvidia-tp4", []int{4}, []int{4}, false},
-	{"zai-org/glm-5.3-flash", "fp8-sglang-nvidia-h200", []int{8}, []int{4, 8}, false},
-	{"zai-org/glm-5.3", "fp8-vllm-nvidia-tp8", nil, []int{8}, true},
+	{"deepseek-ai/deepseek-v4.1-flash", "fp4-sglang-nvidia-h200-tp8", []int{8}, []int{8}, false, ""},
+	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp8", []int{8}, []int{8}, false, ""},
+	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp8-throughput", []int{8}, []int{8}, false, ""},
+	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp4-engram-host", nil, []int{4}, false, scheduler.ReasonNoFit},
+	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-sglang-nvidia-h200-tp4-engram-host-dspark", nil, []int{4}, false, scheduler.ReasonNoFit},
+	{"deepseek-ai/deepseek-v4.1-flash-1017", "fp4-vllm-nvidia-h200-tp4-engram-host", nil, []int{4}, false, scheduler.ReasonNoFit},
+	{"qwen/qwen3.8-flash-next", "fp8-sglang-nvidia-tp4", []int{4}, []int{4}, false, ""},
+	{"zai-org/glm-5.3-flash", "fp8-sglang-nvidia-h200", []int{8}, []int{4, 8}, false, scheduler.ReasonGPUUtilizationTooLow},
+	{"zai-org/glm-5.3", "fp8-vllm-nvidia-tp8", nil, []int{8}, true, scheduler.ReasonGPUUtilizationTooLow},
 }
 
 func TestH20CatalogProfilesMatchSupportedNames(t *testing.T) {
@@ -129,7 +131,7 @@ func TestH20CatalogProfilesRespectCapacityAndCardCount(t *testing.T) {
 						}
 						wantReason := scheduler.ReasonPlacementRejected
 						if slices.Contains(profile.counts141, count) {
-							wantReason = scheduler.ReasonNoFit
+							wantReason = profile.capacityRefusal
 						}
 						if !slices.ContainsFunc(out.Result.Explain.Rejected, func(r scheduler.Rejected) bool { return r.Reason.Code == wantReason }) {
 							t.Fatalf("want %s rejection, got %+v", wantReason, out.Result)

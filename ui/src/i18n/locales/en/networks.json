@@ -15,11 +15,12 @@
     "host_ethernet": "Host Ethernet",
     "host_rdma": "Host RDMA",
     "accelerator_rdma": "Accelerator RDMA",
-    "accelerator_hccs": "Accelerator HCCS"
+    "accelerator_hccs": "Accelerator HCCS",
+    "accelerator_ub": "Accelerator UB"
   },
   "typeGroup": {
     "host": "$t(networks:type.host_ethernet) / $t(networks:type.host_rdma)",
-    "accelerator": "$t(networks:type.accelerator_rdma) / $t(networks:type.accelerator_hccs)",
+    "accelerator": "$t(networks:type.accelerator_rdma) / $t(networks:type.accelerator_hccs) / $t(networks:type.accelerator_ub)",
     "all": "$t(networks:typeGroup.host) / $t(networks:typeGroup.accelerator)"
   },
   "source": {
@@ -85,7 +86,7 @@
     "acceleratorInferred": "No selector is needed: once nodes are attached, each node's rails are the accelerator cards whose port is up and has an address, and you can add or remove cards in the node list. The handshake uses a host address (the management address by default); data moves on the cards' ports.",
     "acceleratorBootstrapCidrHint": "For the handshake only (HCCL rootInfo, MASTER_ADDR): it moves to the host interface inside this subnet. Data moves on the cards' ports, which are not in this subnet.",
     "roleNotOnType": "Accelerator networks ($t(networks:typeGroup.accelerator)) carry compute traffic only; storage sync and serving cannot use them.",
-    "typeHelp": "Sets transport and device injection. $t(type.host_ethernet): TCP. $t(type.host_rdma): IB/RoCE. $t(type.accelerator_rdma): on-card RoCE. $t(type.accelerator_hccs): A3/910C HCCS/HIXL with vNICs."
+    "typeHelp": "Sets transport and device injection. $t(type.host_ethernet): TCP. $t(type.host_rdma): IB/RoCE. $t(type.accelerator_rdma): on-card RoCE. $t(type.accelerator_hccs): A3/910C HCCS/HIXL with vNICs. $t(type.accelerator_ub) uses direct UB links in one SuperPod."
   },
   "detail": {
     "searchEthernetNodes": "Search by node name, IP, interface or label",
@@ -131,6 +132,7 @@
     "noResolvedIP": "No IP resolved",
     "bootstrapCards": "Bootstrap IP / accelerator cards",
     "cardAddresses": "Accelerator cards and {{fabric}} IPs",
+    "ubCards": "Direct UB cards",
     "bootstrapPorts": "Bootstrap IP / HCA",
     "portCount_one": "{{count}} HCA port",
     "portCount_other": "{{count}} HCA ports",
@@ -168,6 +170,10 @@
     "editBootstrapTitle": "Set bootstrap",
     "bootstrapOverride": "Bootstrap (empty: inferred)"
   },
+  "ubWarning": {
+    "rdma_no_hca": "No usable UB links. Check port state and topology.",
+    "hca_unusable": "Card {{value}} has no usable direct UB endpoint."
+  },
   "cardWarning": {
     "rdma_no_hca": "No usable accelerator card. Check the {{fabric}} link state and IPv4 address on each card.",
     "hca_unusable": "Card {{value}} is unavailable. Check its {{fabric}} link state and IPv4 address.",
@@ -194,7 +200,7 @@
     "interfaces": "Interfaces",
     "rdma": "RDMA ports",
     "accelerator": "Accelerator ports",
-    "acceleratorHint": "RoCE ports on the cards themselves; the host does not list them as interfaces",
+    "acceleratorHint": "On-card link status. UB ports are identified by fabric domain.",
     "iface": {
       "name": "Interface",
       "addrs": "Addresses",
@@ -394,6 +400,7 @@
         "matrix": {
           "full": "All cards",
           "diagonal": "Same-named only",
+          "incomplete": "Partly tested",
           "mixed": "Partly reachable",
           "none": "None",
           "untested": "Not tested"
@@ -401,6 +408,7 @@
         "ping": {
           "full": "All same-named",
           "diagonal": "All same-named",
+          "incomplete": "Partly tested",
           "mixed": "Partly reachable",
           "none": "None",
           "untested": "Not tested"
@@ -410,15 +418,17 @@
         "matrix": {
           "full": "Every card reaches every card: any combination of cards can be used.",
           "diagonal": "Cards reach their namesake only: a deployment must pick the same card numbers on both ends.",
+          "incomplete": "Some card pairs had no matching direct endpoints. The counts include only the pairs tested.",
           "mixed": "The wiring is irregular: open each node pair to see which cards reach which, and pick cards accordingly.",
-          "none": "No pair of cards is reachable: check the links and addresses of the accelerator ports.",
+          "none": "No tested card pair answered. Check the links and addresses of the accelerator ports.",
           "untested": "No pair of cards was tested: see the reason on each node pair below."
         },
         "ping": {
           "full": "All same-named cards reach each other.",
           "diagonal": "All same-named cards reach each other.",
+          "incomplete": "Some card pairs had no matching direct endpoints. The counts include only the pairs tested.",
           "mixed": "Some same-named cards do not reach each other: open each node pair to see which.",
-          "none": "No same-named cards reach each other: check the links and addresses of the accelerator ports, or run a full card matrix to see whether they are cross-wired.",
+          "none": "No tested pair of same-named cards answered. Check the links and addresses of the accelerator ports, or run a full card matrix to see whether they are cross-wired.",
           "untested": "No pair of cards was tested: see the reason on each node pair below."
         }
       },
@@ -430,6 +440,7 @@
         "unreachable": "No answer within the time limit",
         "no_card": "{{node}} does not have this card: {{detail}}",
         "tool_failed": "hccn_tool failed on {{node}}: {{detail}}",
+        "no_direct_link": "No matching direct endpoints were found in the two node inventories.",
         "no_peer_rail": "This card of {{node}} has no namesake on the other node",
         "rpc_failed": "The agent call on {{node}} failed: {{detail}}"
       },
@@ -439,6 +450,7 @@
     "cardEstimateFailed": "Cannot start: {{detail}}"
   },
   "management": {
+    "refreshFailed": "Could not refresh management network roles. Retry to see the latest settings.",
     "name": "Management network",
     "intro": {
       "title": "About the management network",
@@ -508,7 +520,8 @@
   "linkLayer": {
     "infiniband": "InfiniBand",
     "roce": "RoCE",
-    "hccs": "HCCS"
+    "hccs": "HCCS",
+    "ub": "UB"
   },
   "topology": {
     "guide": "Network guide",
@@ -650,6 +663,7 @@
   },
   "rail": {
     "gap": {
+      "ubUnknown": "No direct UB endpoint resolved",
       "inactive": "Port is not active",
       "no_ipv4": "Its interface has no IPv4 address, so no RoCE v2",
       "unknown": "The node did not report this port"

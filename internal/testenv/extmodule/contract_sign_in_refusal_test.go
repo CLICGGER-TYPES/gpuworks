@@ -43,7 +43,7 @@ func TestATakenUsernameIsRefusedWithTheName(t *testing.T) {
 			t.Fatalf("%s with a taken username = %v", name, err)
 		}
 	}
-	if _, _, err := e.Store().LinkedAccount("acme", "corp:8"); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", "corp:8"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a refused account left a link: %v", err)
 	}
 }

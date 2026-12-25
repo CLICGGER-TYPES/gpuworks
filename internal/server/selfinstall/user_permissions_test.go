@@ -46,8 +46,17 @@ func (r permissionRunner) Output(_ context.Context, cmd Command) (string, error)
 
 func TestChownTreeSharesExternalDirectories(t *testing.T) {
 	root := mustEvalSymlinks(t, t.TempDir())
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	layout := NewLayout(filepath.Join(root, "install"), filepath.Join(root, "data"), filepath.Join(root, "logs"))
-	for _, dir := range []string{layout.Dir, layout.DataDir, layout.LogsDir} {
+	if err := os.MkdirAll(layout.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(layout.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{layout.DataDir, layout.LogsDir} {
 		nested := filepath.Join(dir, "nested")
 		if err := os.MkdirAll(nested, 0700); err != nil {
 			t.Fatal(err)
@@ -66,7 +75,12 @@ func TestChownTreeSharesExternalDirectories(t *testing.T) {
 	if err := i.chownTree(context.Background(), "fixture-service"); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{layout.Dir, layout.DataDir, layout.LogsDir} {
+	if info, err := os.Stat(layout.Dir); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm()&0o022 != 0 || info.Mode()&os.ModeSetgid != 0 {
+		t.Errorf("install directory %s mode = %s, want root-owned non-writable without setgid", layout.Dir, info.Mode())
+	}
+	for _, dir := range []string{layout.DataDir, layout.LogsDir} {
 		for _, path := range []string{dir, filepath.Join(dir, "nested")} {
 			info, err := os.Stat(path)
 			if err != nil {
@@ -102,37 +116,47 @@ func TestChownTreeSharesExternalDirectories(t *testing.T) {
 func TestChownTreeDeduplicatesCoveredRoots(t *testing.T) {
 	for _, kind := range []string{"nested", "same", "external same", "external logs parent", "prefix siblings", "symlink escape", "data parent", "logs parent", "shared parent"} {
 		t.Run(kind, func(t *testing.T) {
-			root := t.TempDir()
+			root := mustEvalSymlinks(t, t.TempDir())
+			if err := os.Chmod(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			layout := NewLayout(filepath.Join(root, "install"), "", "")
-			want := []string{layout.Dir}
+			var want []string
+			wantRefuse := false
 			switch kind {
+			case "nested":
+				want = []string{layout.DataDir, layout.LogsDir}
 			case "same":
 				layout.DataDir = layout.Dir
 				layout.LogsDir = layout.Dir
+				wantRefuse = true
 			case "data parent":
 				layout.DataDir = root
-				want = []string{root}
+				wantRefuse = true
 			case "logs parent":
 				layout.LogsDir = root
-				want = []string{root}
+				wantRefuse = true
 			case "shared parent":
 				layout.DataDir, layout.LogsDir = root, root
-				want = []string{root}
+				wantRefuse = true
 			case "external same":
 				layout.DataDir = filepath.Join(root, "external")
 				layout.LogsDir = layout.DataDir
-				want = append(want, layout.DataDir)
+				want = []string{layout.DataDir}
 			case "external logs parent":
 				layout.LogsDir = filepath.Join(root, "external")
 				layout.DataDir = filepath.Join(layout.LogsDir, "data")
-				want = append(want, layout.LogsDir)
+				want = []string{layout.LogsDir}
 			case "prefix siblings":
 				layout.DataDir = filepath.Join(root, "data")
 				layout.LogsDir = filepath.Join(root, "data-old")
-				want = append(want, layout.DataDir, layout.LogsDir)
+				want = []string{layout.DataDir, layout.LogsDir}
 			case "symlink escape":
 				target := filepath.Join(root, "external")
-				if err := os.MkdirAll(layout.Dir, 0700); err != nil {
+				if err := os.MkdirAll(layout.Dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(layout.Dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.MkdirAll(target, 0700); err != nil {
@@ -141,16 +165,23 @@ func TestChownTreeDeduplicatesCoveredRoots(t *testing.T) {
 				if err := os.Symlink(target, layout.DataDir); err != nil {
 					t.Fatal(err)
 				}
-				want = append(want, target)
+				want = []string{target, layout.LogsDir}
 			}
 			h := newHarness(t, layout.Dir)
 			h.installer.layout = layout
-			if err := h.installer.chownTree(context.Background(), "gpuworks"); err != nil {
+			err := h.installer.chownTree(context.Background(), "gpuworks")
+			if wantRefuse {
+				if err == nil || !strings.Contains(err.Error(), "make the root-owned install directory") {
+					t.Fatalf("error = %v, want refusal to hand root-owned install dir to service account", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			var got []string
 			for _, cmd := range h.run.calls {
-				if cmd.Path == "chown" {
+				if cmd.Path == "chown" && len(cmd.Args) >= 3 && cmd.Args[0] == "-R" {
 					got = append(got, cmd.Args[2])
 				}
 			}
@@ -216,9 +247,18 @@ func TestChownTreeRejectsBroadExternalRootsBeforeMutation(t *testing.T) {
 
 func TestChownTreeSharesSymlinkedExternalData(t *testing.T) {
 	root := mustEvalSymlinks(t, t.TempDir())
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	layout := NewLayout(filepath.Join(root, "install"), "", "")
+	if err := os.MkdirAll(layout.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(layout.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	target := filepath.Join(root, "external-data")
-	for _, path := range []string{layout.Dir, layout.LogsDir, target} {
+	for _, path := range []string{layout.LogsDir, target} {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -370,10 +410,13 @@ func TestDedicatedDirectoryRejectsOtherUserHomes(t *testing.T) {
 	}
 }
 
-func TestInstallAllowsDedicatedParentDataOrLogs(t *testing.T) {
+func TestInstallRefusesDedicatedParentDataOrLogsForNonRootSystemd(t *testing.T) {
 	for _, parentField := range []string{"data", "logs", "both"} {
 		t.Run(parentField, func(t *testing.T) {
 			root := mustEvalSymlinks(t, t.TempDir())
+			if err := os.Chmod(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			appDir := filepath.Join(root, "gpuworks")
 			layout := NewLayout(filepath.Join(appDir, "server"), "", "")
 			if parentField != "logs" {
@@ -384,7 +427,10 @@ func TestInstallAllowsDedicatedParentDataOrLogs(t *testing.T) {
 			}
 			layout.UnitDir = filepath.Join(root, "units")
 			layout.LaunchdDir = filepath.Join(root, "launchd")
-			if err := os.MkdirAll(appDir, 0700); err != nil {
+			if err := os.MkdirAll(appDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(appDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			marker := filepath.Join(appDir, "existing-application-file")
@@ -392,62 +438,38 @@ func TestInstallAllowsDedicatedParentDataOrLogs(t *testing.T) {
 			outside := filepath.Join(root, "other-application-file")
 			writeFile(t, outside, "unrelated", 0600)
 
+			// Non-root systemd must refuse giving the service account ownership
+			// of an ancestor of the root-owned install directory.
 			h := newHarness(t, layout.Dir)
 			h.layout = layout
 			h.users["fixture-service"] = true
-			realPermissions := permissionRunner{root}
-			h.run.on = func(cmd Command) {
-				switch cmd.Path {
-				case "chown", "chmod", "find":
-					if err := realPermissions.Run(t.Context(), cmd); err != nil {
-						t.Fatal(err)
-					}
-				case "systemctl":
-					if len(cmd.Args) > 0 && cmd.Args[0] == "restart" {
-						for _, dir := range []string{layout.Dir, layout.DataDir, layout.LogsDir} {
-							info, err := os.Stat(dir)
-							if err != nil {
-								t.Fatal(err)
-							}
-							if info.Mode().Perm()&0070 != 0070 || info.Mode()&os.ModeSetgid == 0 {
-								t.Fatalf("service started before directory was shared: %s mode=%s", dir, info.Mode())
-							}
-						}
-					}
-				}
-			}
 			h.installer = New(h.layout, h.deps, h.io)
 			h.installSelf("installed fixture binary")
 			req := h.quiet()
 			req.ServiceUser = "fixture-service"
 			req.Password = "permission-regression-password-2026"
 			req.DataDirSet, req.LogsDirSet = true, true
-			report := h.mustInstall(req)
+			_, err := h.installer.Install(context.Background(), req)
+			if err == nil || !strings.Contains(err.Error(), "make the root-owned install directory") {
+				t.Fatalf("install err = %v, want refusal to make root-owned install dir writable", err)
+			}
+			if info, statErr := os.Stat(outside); statErr != nil || info.Mode().Perm() != 0600 {
+				t.Fatalf("unrelated file mode changed: %v %v", info, statErr)
+			}
+
+			// --no-systemd (nohup) runs as the caller without a root-owned
+			// boundary, so a parent data/logs directory still succeeds.
+			hNohup := newHarness(t, layout.Dir)
+			hNohup.layout = layout
+			hNohup.installer = New(hNohup.layout, hNohup.deps, hNohup.io)
+			hNohup.installSelf("installed fixture binary")
+			reqNohup := hNohup.quiet()
+			reqNohup.NoSystemd = true
+			reqNohup.Password = "permission-regression-password-2026"
+			reqNohup.DataDirSet, reqNohup.LogsDirSet = true, true
+			report := hNohup.mustInstall(reqNohup)
 			if report.Layout.DataDir != layout.DataDir || report.Layout.LogsDir != layout.LogsDir {
 				t.Fatalf("parent layout changed: %+v", report.Layout)
-			}
-			info, err := os.Stat(marker)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Mode().Perm()&0060 != 0060 || readFile(t, marker) != "keep existing data" {
-				t.Fatal("existing application file was not preserved and shared")
-			}
-			info, err = os.Stat(outside)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Mode().Perm() != 0600 || readFile(t, outside) != "unrelated" {
-				t.Fatal("permission changes escaped the selected application root")
-			}
-			var chownRoots []string
-			for _, cmd := range h.run.calls {
-				if cmd.Path == "chown" {
-					chownRoots = append(chownRoots, cmd.Args[2])
-				}
-			}
-			if !slices.Equal(chownRoots, []string{appDir, appDir}) {
-				t.Fatalf("permission roots = %v, want the selected parent before start and at completion", chownRoots)
 			}
 		})
 	}

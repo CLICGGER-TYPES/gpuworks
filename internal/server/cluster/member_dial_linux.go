@@ -66,21 +66,68 @@ func memberDialServerName(address string) (string, error) {
 // directoryMembers lists the addresses the driver may ask for the leader. The
 // database process keeps cluster.yaml current, so each lookup reads it again:
 // a list captured at startup would name only this member on a fresh seed.
+// Any explicit seeds not yet recorded in cluster.yaml are appended so a
+// restarted spare whose cache predates voter replacements can still reach
+// live voters.
 type directoryMembers struct {
-	dir  string
-	self client.NodeInfo
+	dir        string
+	self       client.NodeInfo
+	seeds      []string
+	leadership *nodeLeadership
 }
 
 func (m directoryMembers) Get(context.Context) ([]client.NodeInfo, error) {
-	raw, err := os.ReadFile(filepath.Join(m.dir, "cluster.yaml"))
-	if err != nil {
-		return []client.NodeInfo{m.self}, nil
+	members := []client.NodeInfo{m.self}
+	if raw, err := os.ReadFile(filepath.Join(m.dir, "cluster.yaml")); err == nil {
+		members = dialMembers(raw, m.self)
 	}
-	return dialMembers(raw, m.self), nil
+	members = appendSeedMembers(members, m.seeds)
+	if m.leadership != nil {
+		if _, leaderAddr := m.leadership.identityEpochState(); leaderAddr != "" {
+			members = prioritizeLeaderMember(members, leaderAddr)
+		}
+	}
+	return members, nil
+}
+
+func prioritizeLeaderMember(members []client.NodeInfo, leaderAddr string) []client.NodeInfo {
+	for i, node := range members {
+		if node.Address == leaderAddr {
+			if i == 0 {
+				return members
+			}
+			reordered := make([]client.NodeInfo, 0, len(members))
+			reordered = append(reordered, node)
+			reordered = append(reordered, members[:i]...)
+			reordered = append(reordered, members[i+1:]...)
+			return reordered
+		}
+	}
+	return append([]client.NodeInfo{{Address: leaderAddr, Role: client.Voter}}, members...)
 }
 
 // Set is ignored: the database process owns cluster.yaml.
 func (m directoryMembers) Set(context.Context, []client.NodeInfo) error { return nil }
+
+func appendSeedMembers(members []client.NodeInfo, seeds []string) []client.NodeInfo {
+	if len(seeds) == 0 {
+		return members
+	}
+	seen := make(map[string]bool, len(members)+len(seeds))
+	for _, node := range members {
+		if node.Address != "" {
+			seen[node.Address] = true
+		}
+	}
+	for _, addr := range seeds {
+		if addr == "" || seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		members = append(members, client.NodeInfo{Address: addr})
+	}
+	return members
+}
 
 func dialMembers(raw []byte, self client.NodeInfo) []client.NodeInfo {
 	var listed []client.NodeInfo

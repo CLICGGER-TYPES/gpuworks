@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 
 	"gorm.io/gorm"
@@ -51,8 +52,13 @@ func (t *TenantStore) ListDeployments() ([]Deployment, error) {
 // Deployment is the tenant's deployment id; ErrNotFound when there is none,
 // or it is another tenant's.
 func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
+	return t.DeploymentContext(context.Background(), id)
+}
+
+// DeploymentContext is Deployment bounded by ctx.
+func (t *TenantStore) DeploymentContext(ctx context.Context, id uint) (*Deployment, error) {
 	var d Deployment
-	if err := t.deployments(t.db()).Where("id = ?", id).First(&d).Error; err != nil {
+	if err := t.deployments(t.reader().WithContext(ctx)).Where("id = ?", id).First(&d).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -65,7 +71,7 @@ func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
 // name, newest first (Store.DeploymentsByServedName).
 func (t *TenantStore) DeploymentsByServedName(name string) ([]Deployment, error) {
 	var deployments []Deployment
-	err := t.deployments(t.db()).Where("served_name = ? AND desired_state = ?", name, DeployActive).Order("id desc").Find(&deployments).Error
+	err := t.deployments(t.reader()).Where("served_name = ? AND desired_state = ?", name, DeployActive).Order("id desc").Find(&deployments).Error
 	return deployments, err
 }
 
@@ -90,8 +96,13 @@ func (t *TenantStore) ListInstances() ([]Instance, error) {
 // InstancesForDeployment is the instances of the tenant's deployment
 // depID, newest first; none for another tenant's.
 func (t *TenantStore) InstancesForDeployment(depID uint) ([]Instance, error) {
+	return t.InstancesForDeploymentContext(context.Background(), depID)
+}
+
+// InstancesForDeploymentContext is InstancesForDeployment bounded by ctx.
+func (t *TenantStore) InstancesForDeploymentContext(ctx context.Context, depID uint) ([]Instance, error) {
 	var is []Instance
-	err := t.instances(t.db()).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
+	err := t.instances(t.reader().WithContext(ctx)).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
 	return is, err
 }
 
@@ -131,8 +142,13 @@ func (t *TenantStore) InstanceMemoryLimits(uuids []string) (map[string]int64, er
 // InstanceByUUID is the tenant's instance uuid; ErrNotFound when there is
 // none, or it is another tenant's.
 func (t *TenantStore) InstanceByUUID(uuid string) (*Instance, error) {
+	return t.InstanceByUUIDContext(context.Background(), uuid)
+}
+
+// InstanceByUUIDContext is InstanceByUUID bounded by ctx.
+func (t *TenantStore) InstanceByUUIDContext(ctx context.Context, uuid string) (*Instance, error) {
 	var i Instance
-	err := t.instances(t.reader()).Where("uuid = ?", uuid).First(&i).Error
+	err := t.instances(t.reader().WithContext(ctx)).Where("uuid = ?", uuid).First(&i).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -232,6 +248,10 @@ func (t *TenantStore) CreateDeploymentFromTemplate(d *Deployment, reqs nodelabel
 }
 
 func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirements, config *templateInferenceConfig) (*Deployment, error) {
+	var review *ReviewedLaunch
+	if config != nil {
+		review = config.review
+	}
 	normalized, err := nodelabel.NormalizeRequirements(reqs)
 	if err != nil {
 		return nil, err
@@ -244,11 +264,19 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 		d.PlacementStrategy = PlacementSpread
 	}
 	modelChanged := false
+	var cached *Deployment
 	err = t.s.db.Transaction(func(tx *gorm.DB) error {
 		// A disabled tenant makes no new deployment (ADR 0100 decision 5),
 		// read in the write's transaction.
 		if err := tenantRefusalTx(tx, t.id); err != nil {
 			return err
+		}
+		if review != nil {
+			var err error
+			cached, err = t.deploymentResult(tx, review.DeploymentAttempt)
+			if err != nil || cached != nil {
+				return err
+			}
 		}
 		if err := t.servedNameFree(t.mark(tx), d.ServedName); err != nil {
 			return err
@@ -278,6 +306,11 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 				return err
 			}
 		}
+		if review != nil {
+			if err := t.freezeLaunch(tx, d, review); err != nil {
+				return err
+			}
+		}
 		if config == nil || config.modelID == 0 {
 			return nil
 		}
@@ -288,10 +321,13 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 	if err != nil {
 		return nil, err
 	}
+	if cached != nil {
+		return cached, nil
+	}
 	if modelChanged {
 		t.s.Bus.PublishChange("model", uintKey(config.modelID), "inference_config")
 	}
-	t.s.Bus.PublishChange("deployment", uintKey(d.ID), "created")
+	t.s.publishOwned(t.id, "deployment", uintKey(d.ID), "created")
 	return d, nil
 }
 

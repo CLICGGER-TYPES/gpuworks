@@ -192,6 +192,9 @@ func TestRequestToAReconnectingNodeThatDoesNotComeBackGetsTheRetryable503(t *tes
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("the 503 carries no Retry-After")
 	}
+	if got := rec.Header().Get(proto.RefusalHeader); got != "data_lane_unavailable" {
+		t.Fatalf("%s = %q, want data_lane_unavailable", proto.RefusalHeader, got)
+	}
 	if opens, _ := hub.seen(); len(opens) != 1 {
 		t.Fatalf("tunnel opens = %v, want one wait, not a resend after the budget was spent", opens)
 	}
@@ -231,6 +234,9 @@ func TestANodeGoneLongerThanTheWaitIsStillRefusedAsOffline(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"MODEL_NODE_OFFLINE"`) {
 		t.Fatalf("status = %d body %s, want 503 MODEL_NODE_OFFLINE", rec.Code, rec.Body.String())
 	}
+	if rec.Header().Get("Retry-After") != "" || rec.Header().Get(proto.RefusalHeader) != "" {
+		t.Fatalf("offline node carried Retry-After=%q refusal=%q, want neither", rec.Header().Get("Retry-After"), rec.Header().Get(proto.RefusalHeader))
+	}
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("refused after %s, want at once", took)
 	}
@@ -245,7 +251,7 @@ func TestANodeGoneLongerThanTheWaitIsStillRefusedAsOffline(t *testing.T) {
 func TestRowsReadForTheRequestAlsoRouteToAReconnectingNode(t *testing.T) {
 	hub := &reconnectingHub{budget: 5 * time.Second, online: map[string]bool{}, reconnecting: map[string]bool{"solo": true}, registered: make(chan struct{})}
 	p, _, dep := reconnectFixtureStore(t, hub, "solo")
-	tgt, rejection, _ := p.selectDeploymentInstances(dep, "reconnect", "", admission{})
+	tgt, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 	if rejection != nil {
 		t.Fatalf("refused %d %q, want the reconnecting node as the target", rejection.status(), rejection.message())
 	}
@@ -261,7 +267,7 @@ func TestRowsReadForTheRequestAlsoRouteToAReconnectingNode(t *testing.T) {
 func TestRowsReadForTheRequestNeverAskWhileAConnectedReplicaServes(t *testing.T) {
 	hub := &reconnectingHub{budget: 5 * time.Second, online: map[string]bool{"live": true}, reconnecting: map[string]bool{"back": true}, registered: make(chan struct{})}
 	p, _, dep := reconnectFixtureStore(t, hub, "back", "live")
-	tgt, rejection, _ := p.selectDeploymentInstances(dep, "reconnect", "", admission{})
+	tgt, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 	if rejection != nil {
 		t.Fatalf("refused %d %q", rejection.status(), rejection.message())
 	}
@@ -310,6 +316,10 @@ func TestPDDeploymentDoesNotRouteToAReconnectingNode(t *testing.T) {
 			if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"MODEL_NODE_OFFLINE"`) {
 				t.Fatalf("status = %d body %s, want 503 MODEL_NODE_OFFLINE", rec.Code, rec.Body.String())
 			}
+			if rec.Header().Get("Retry-After") != "2" || rec.Header().Get(proto.RefusalHeader) != "model_node_reconnecting" {
+				t.Fatalf("PD reconnecting refusal headers: Retry-After=%q refusal=%q, want 2 and model_node_reconnecting",
+					rec.Header().Get("Retry-After"), rec.Header().Get(proto.RefusalHeader))
+			}
 			hub.mu.Lock()
 			opens := hub.opens
 			hub.mu.Unlock()
@@ -348,7 +358,7 @@ func TestReconnectingIsNeverAskedUnderTheBalancerLock(t *testing.T) {
 	probe := &lockProbeHub{reconnectingHub: inner}
 	q, _, dep := reconnectFixtureVia(t, inner, probe, "solo")
 	probe.p = q
-	tgt, rejection, _ := q.selectDeploymentInstances(dep, "reconnect", "", admission{})
+	tgt, rejection, _ := q.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 	if rejection != nil {
 		t.Fatalf("refused %d %q, want the reconnecting node", rejection.status(), rejection.message())
 	}
@@ -370,7 +380,7 @@ func TestADrainingReplicaOnAReconnectingNodeIsAnsweredAsDraining(t *testing.T) {
 		hub := &reconnectingHub{budget: 5 * time.Second, online: online, reconnecting: reconnecting, registered: make(chan struct{})}
 		p, _, dep := reconnectFixtureStore(t, hub, "solo")
 		p.SetDraining(dep.ID, []string{"solo-replica"}, true)
-		_, rejection, _ := p.selectDeploymentInstances(dep, "reconnect", "", admission{})
+		_, rejection, _ := p.selectDeploymentInstances(testPlaneDeployment(dep), "reconnect", "", admission{})
 		opens, _ := hub.seen()
 		if rejection == nil {
 			return 0, "", len(opens)
@@ -392,6 +402,164 @@ func TestADrainingReplicaOnAReconnectingNodeIsAnsweredAsDraining(t *testing.T) {
 		}
 		if opens != 0 {
 			t.Fatalf("opened %d tunnel(s) to a draining replica", opens)
+		}
+	})
+}
+
+// A pinned instance request (playground X-GPUWorks-Instance) on a reconnecting
+// node rides OpenTunnel's bounded wait instead of immediately refusing as
+// offline, while a genuinely offline node stays 503 INSTANCE_OFFLINE without
+// Retry-After (GWKS-988).
+func TestPinnedInstanceRidesReconnectAndOfflineStaysNonRetryable(t *testing.T) {
+	t.Run("reconnecting succeeds once agent returns", func(t *testing.T) {
+		hub := &reconnectingHub{budget: 5 * time.Second, online: map[string]bool{}, reconnecting: map[string]bool{"solo": true}, registered: make(chan struct{})}
+		p, _, dep := reconnectFixtureStore(t, hub, "solo")
+		if _, err := storeOf(p.store).SetModelInferenceConfig(dep.ModelID, `[{"type":"openai.chat"}]`, `["text"]`); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			hub.register("solo")
+		}()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/playground/v1/chat/completions", strings.NewReader(`{"model":"reconnect"}`))
+		req.Header.Set(instanceHeader, "solo-replica")
+		rec := httptest.NewRecorder()
+		p.PlaygroundHandler(nil)(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d body = %s, want 200 once agent reconnected", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("genuinely offline stays non-retryable INSTANCE_OFFLINE", func(t *testing.T) {
+		hub := &reconnectingHub{budget: 5 * time.Second, online: map[string]bool{}, reconnecting: map[string]bool{}, registered: make(chan struct{})}
+		p, _, _ := reconnectFixtureStore(t, hub, "gone")
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/playground/v1/chat/completions", strings.NewReader(`{"model":"reconnect"}`))
+		req.Header.Set(instanceHeader, "gone-replica")
+		rec := httptest.NewRecorder()
+		p.PlaygroundHandler(nil)(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"INSTANCE_OFFLINE"`) {
+			t.Fatalf("status = %d body = %s, want 503 INSTANCE_OFFLINE", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") != "" || rec.Header().Get(proto.RefusalHeader) != "" {
+			t.Fatalf("offline instance carried Retry-After=%q refusal=%q, want neither", rec.Header().Get("Retry-After"), rec.Header().Get(proto.RefusalHeader))
+		}
+	})
+}
+
+// A distributed deployment whose running rank's node is still reconnecting
+// answers retryable 503 DISTRIBUTED_NOT_READY with Retry-After and refusal
+// header, whereas a genuinely offline rank answers without Retry-After (GWKS-988).
+func TestDistributedReconnectingRankAnswersRetryableRefusal(t *testing.T) {
+	for _, reconnecting := range []bool{true, false} {
+		name := "offline"
+		if reconnecting {
+			name = "reconnecting"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, err := store.Open(memdb.DSN(t, "proxy_dist_reconnect_"+name), bus.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/dist", Revision: "main", Name: "dist"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n1, err := st.RegisterNode("dist-1", store.HashToken("dist-1"), "dist-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n2, err := st.RegisterNode("dist-2", store.HashToken("dist-2"), "dist-2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: n1.ID, ServedName: "dist-model", Engine: "vllm", State: "active", NNodes: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.CreateInstance(&store.Instance{UUID: "leader", DeploymentID: dep.ID, NodeID: n1.ID, State: proto.InstRunning, APIPort: 30001, NNodes: 2, DistGroup: "g1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.CreateInstance(&store.Instance{UUID: "follower", DeploymentID: dep.ID, NodeID: n2.ID, State: proto.InstRunning, Headless: true, NNodes: 2, DistGroup: "g1"}); err != nil {
+				t.Fatal(err)
+			}
+			key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("dist", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hub := &reconnectingHub{
+				budget:       time.Second,
+				online:       map[string]bool{"dist-1": true},
+				reconnecting: map[string]bool{"dist-2": reconnecting},
+				registered:   make(chan struct{}),
+			}
+			p := New(storeplane.New(st), storeNetworks(st), storeplane.Tunnels(hub), slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
+			t.Cleanup(p.Close)
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"dist-model"}`))
+			req.Header.Set("Authorization", "Bearer "+key)
+			rec := httptest.NewRecorder()
+			p.Handler()(rec, req)
+			if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"DISTRIBUTED_NOT_READY"`) {
+				t.Fatalf("status = %d body = %s, want 503 DISTRIBUTED_NOT_READY", rec.Code, rec.Body.String())
+			}
+			if reconnecting {
+				if rec.Header().Get("Retry-After") != "2" || rec.Header().Get(proto.RefusalHeader) != "model_node_reconnecting" {
+					t.Fatalf("reconnecting headers: Retry-After=%q refusal=%q", rec.Header().Get("Retry-After"), rec.Header().Get(proto.RefusalHeader))
+				}
+			} else if rec.Header().Get("Retry-After") != "" || rec.Header().Get(proto.RefusalHeader) != "" {
+				t.Fatalf("offline headers: Retry-After=%q refusal=%q, want neither", rec.Header().Get("Retry-After"), rec.Header().Get(proto.RefusalHeader))
+			}
+		})
+	}
+	t.Run("incomplete generation stays non-retryable even when rank node is reconnecting", func(t *testing.T) {
+		st, err := store.Open(memdb.DSN(t, "proxy_dist_incomplete_reconnect"), bus.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/dist-inc", Revision: "main", Name: "dist-inc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n1, err := st.RegisterNode("dist-inc-1", store.HashToken("dist-inc-1"), "dist-inc-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n2, err := st.RegisterNode("dist-inc-2", store.HashToken("dist-inc-2"), "dist-inc-2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: n1.ID, ServedName: "dist-inc-model", Engine: "vllm", State: "active", NNodes: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateInstance(&store.Instance{UUID: "leader-inc", DeploymentID: dep.ID, NodeID: n1.ID, State: proto.InstRunning, APIPort: 30001, NNodes: 2, DistGroup: "g1"}); err != nil {
+			t.Fatal(err)
+		}
+		// Follower is still starting, so the generation is incomplete even if leader's node is reconnecting.
+		if _, err := st.CreateInstance(&store.Instance{UUID: "follower-inc", DeploymentID: dep.ID, NodeID: n2.ID, State: proto.InstStarting, Headless: true, NNodes: 2, DistGroup: "g1"}); err != nil {
+			t.Fatal(err)
+		}
+		key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("dist-inc", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hub := &reconnectingHub{
+			budget:       time.Second,
+			online:       map[string]bool{},
+			reconnecting: map[string]bool{"dist-inc-1": true, "dist-inc-2": true},
+			registered:   make(chan struct{}),
+		}
+		p := New(storeplane.New(st), storeNetworks(st), storeplane.Tunnels(hub), slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
+		t.Cleanup(p.Close)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"dist-inc-model"}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		p.Handler()(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"DISTRIBUTED_NOT_READY"`) {
+			t.Fatalf("status = %d body = %s, want 503 DISTRIBUTED_NOT_READY", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") != "" || rec.Header().Get(proto.RefusalHeader) != "" {
+			t.Fatalf("incomplete generation headers: Retry-After=%q refusal=%q, want neither", rec.Header().Get("Retry-After"), rec.Header().Get(proto.RefusalHeader))
 		}
 	})
 }

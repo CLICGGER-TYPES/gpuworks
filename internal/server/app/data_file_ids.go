@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/sqliteutil"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
-// dataFile is a standalone data file (ux.db, stats.db): it has a tenancy
-// record and its rows name main-database ids.
+// dataFile is a standalone data file (ux.db, stats.db, or a restored
+// obs-replicas/<origin>/ux.db): it has a tenancy record and its rows name
+// main-database ids.
 type dataFile struct {
 	name string
 	file interface {
@@ -18,6 +20,49 @@ type dataFile struct {
 		RaiseTenancy(version int) error
 		NamedIDs(ctx context.Context) (sqliteutil.NamedIDs, error)
 	}
+}
+
+// dataFileGroup bundles zero or more dataFiles behind a single dataFile slot
+// so callers can append dynamic replica files without altering readyDataFiles.
+type dataFileGroup []dataFile
+
+func (dataFileGroup) Tenancy() (int, error)  { return 0, nil }
+func (dataFileGroup) RaiseTenancy(int) error { return nil }
+func (dataFileGroup) NamedIDs(context.Context) (sqliteutil.NamedIDs, error) {
+	return sqliteutil.NamedIDs{}, nil
+}
+
+// replicaUXDataFiles collects every restored or replicated shadow ux.db under
+// obs-replicas/ so readyDataFiles checks their tenancy records and includes
+// their highest deployment, API-key, and user IDs in the sequence floor
+// (ADR 0155 decision 3).
+func replicaUXDataFiles(pool *obsreplica.Pool) (dataFile, error) {
+	if pool == nil {
+		return dataFile{}, nil
+	}
+	uxFiles, err := pool.UXFiles()
+	if err != nil {
+		return dataFile{}, err
+	}
+	group := make(dataFileGroup, 0, len(uxFiles))
+	for _, f := range uxFiles {
+		group = append(group, dataFile{name: f.Name, file: f})
+	}
+	return dataFile{file: group}, nil
+}
+
+func expandDataFiles(files []dataFile) []dataFile {
+	out := make([]dataFile, 0, len(files))
+	for _, f := range files {
+		if g, ok := f.file.(dataFileGroup); ok {
+			out = append(out, expandDataFiles(g)...)
+			continue
+		}
+		if f.file != nil {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // dataFileDatabase is what readyDataFiles needs of the main database.
@@ -40,11 +85,12 @@ type dataFileDatabase interface {
 // It answers the function that raises the files' tenancy records later, as
 // creating a tenant does before it answers (decision 11.6).
 func readyDataFiles(ctx context.Context, db dataFileDatabase, log *slog.Logger, files ...dataFile) (func(version int) error, error) {
-	if err := readyDataFileIDs(ctx, db, log, files); err != nil {
+	flat := expandDataFiles(files)
+	if err := readyDataFileIDs(ctx, db, log, flat); err != nil {
 		return nil, err
 	}
 	return func(version int) error {
-		for _, f := range files {
+		for _, f := range flat {
 			if err := f.file.RaiseTenancy(version); err != nil {
 				return fmt.Errorf("record the tenancy of %s: %w", f.name, err)
 			}

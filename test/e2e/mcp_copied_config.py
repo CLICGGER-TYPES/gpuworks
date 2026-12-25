@@ -65,7 +65,7 @@ def copied_request(url, headers, body):
         return response.status, json.loads(raw) if raw else None
 
 
-def toggle(page, switch, base, initial, enabled, evidence):
+def toggle(page, access, switch, base, initial, enabled, evidence):
     switch.scroll_into_view_if_needed()
     expect(switch).to_be_in_viewport(ratio=1)
     with page.expect_response(lambda r: urlsplit(r.url).path == SETTINGS and r.request.method == "PUT") as saved:
@@ -78,8 +78,8 @@ def toggle(page, switch, base, initial, enabled, evidence):
     independent = page.request.get(base + STATUS)
     check(independent.status == 200 and independent.json() == expected, "MCP switch not persisted")
     page.reload()
-    expect(page).to_have_url(re.compile(r"/settings#access$"))
-    expect(page.get_by_role("tab", selected=True)).to_have_count(1)
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    expect(access).to_have_attribute("aria-current", "page")
     expect(switch).to_be_enabled()
     expect(switch).to_be_checked(checked=enabled)
     evidence.append({"layer": "persistence", "status": expected, "independent_get": 200, "reload_checked": enabled})
@@ -106,14 +106,15 @@ def test_mcp_copied_config(page, context, server, artifacts, report, locale, sel
         artifacts.remember(cookie["value"])
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
     report["last_step"] = "login-and-settings-heading"
-    # The MCP card lives on the Security & access tab; entering through the real tab
-    # also puts its key in the URL fragment, so every reload below reopens that tab.
-    access = page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True)
+    # The MCP card lives in the Integrations category; entering through the real menu entry
+    # also puts its key in the URL fragment, so every reload below reopens that category.
+    menu = page.get_by_role("navigation", name=settings["page"]["nav"], exact=True)
+    access = menu.get_by_role("link", name=settings["page"]["tabs"]["integrations"], exact=True)
     access.click()
-    expect(access).to_have_attribute("aria-selected", "true")
-    expect(page).to_have_url(re.compile(r"/settings#access$"))
-    evidence.append({"layer": "ui", "tab": "access", "selected": True, "url": page.url})
-    report["last_step"] = "access-tab-selected"
+    expect(access).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    evidence.append({"layer": "ui", "category": "integrations", "current": True, "url": page.url})
+    report["last_step"] = "integrations-category-current"
     report["preflight"] = "PASS"
     status = page.request.get(server.base + STATUS)
     check(status.status == 200, "MCP status failed")
@@ -217,7 +218,7 @@ def test_mcp_copied_config(page, context, server, artifacts, report, locale, sel
     headers = {key: value.replace("<gwp_token>", token) for key, value in copied_headers.items()}
     report["last_step"] = "copied-config-validated"
     # Only the declared credential placeholder is substituted, never the URL.
-    toggle(page, switch, server.base, initial, True, evidence)
+    toggle(page, access, switch, server.base, initial, True, evidence)
     init = {"jsonrpc": "2.0", "id": "initialize", "method": "initialize", "params": {
         "protocolVersion": initial["protocol_version"], "capabilities": {},
         "clientInfo": {"name": report["run_id"], "version": "1"}}}
@@ -249,18 +250,18 @@ def test_mcp_copied_config(page, context, server, artifacts, report, locale, sel
         evidence.append({"layer": "runtime", "phase": phase, "url": copied_url, "auth": "read bearer; no cookies",
                          "request": request, "status": code, "response": reply, "canonical_network": expected_network})
         if phase == "initial":
-            toggle(page, switch, server.base, initial, False, evidence)
+            toggle(page, access, switch, server.base, initial, False, evidence)
             code, denied = copied_request(copied_url, headers, request)
             check(code == 403 and denied == {"code": "MCP_DISABLED", "error": "the MCP service is turned off"}, "disabled copied client still reads")
             evidence.append({"layer": "runtime", "phase": "disabled", "status": code, "body": denied})
-            toggle(page, switch, server.base, initial, True, evidence)
+            toggle(page, access, switch, server.base, initial, True, evidence)
     deleted = page.request.delete(server.base + TOKENS + f"/{token_id}")
     check(deleted.status == 204 and all(t["id"] != token_id for t in collection(page.request.get(server.base + TOKENS))), "token revoke not persisted")
     del report["owned_resources"]["platform_token_id"]
     code, denied = copied_request(copied_url, headers, request)
     check(code == 401 and denied.get("code") == "AUTHENTICATION_REQUIRED", "revoked copied client remains authenticated")
     evidence.append({"layer": "runtime", "phase": "revoked", "status": code, "body": denied})
-    toggle(page, switch, server.base, initial, False, evidence)
+    toggle(page, access, switch, server.base, initial, False, evidence)
     link = page.get_by_role("link", name=m["createToken"], exact=True)
     check(link.get_attribute("href") == "/apikeys", "token link points elsewhere")
     link.click()
@@ -269,11 +270,11 @@ def test_mcp_copied_config(page, context, server, artifacts, report, locale, sel
     expect(page.get_by_role("heading", name=api_strings["title"], exact=True)).to_be_visible()
     page.go_back()
     # Back returns to the tab the user left, which the fragment records.
-    expect(page).to_have_url(server.base + "/settings#access")
-    expect(page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True)).to_have_attribute("aria-selected", "true")
+    expect(page).to_have_url(server.base + "/settings#integrations")
+    expect(access).to_have_attribute("aria-current", "page")
     expect(switch).not_to_be_checked()
     expect(switch).to_be_enabled()
-    evidence.append({"layer": "ui", "navigation": "/settings#access -> /apikeys -> browser back /settings#access", "restored_enabled": False})
+    evidence.append({"layer": "ui", "navigation": "/settings#integrations -> /apikeys -> browser back /settings#integrations", "restored_enabled": False})
     report["last_step"] = "browser-back-restored-access-tab"
     removed = page.request.delete(server.base + NETWORKS + f"/{network_id}")
     read_after_delete = page.request.get(server.base + NETWORKS)

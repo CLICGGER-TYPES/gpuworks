@@ -22,7 +22,7 @@ var ErrExtensionSchemaNotApplied = errors.New("extension schema is not applied t
 // guard the directory that holds the runtime database, and the extension
 // schemas run after the core migrations.
 func OpenRuntimeWith(ctx context.Context, path string, b *bus.Bus, o OpenOptions) (*Store, error) {
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := o.ValidateRuntime(); err != nil {
 		return nil, err
 	}
 	return openRuntimeWith(ctx, path, b, false, func(ctx context.Context, path string, b *bus.Bus, _ bool) (*Store, error) {
@@ -34,7 +34,7 @@ func OpenRuntimeWith(ctx context.Context, path string, b *bus.Bus, o OpenOptions
 // extensions. It applies nothing: the extension schemas must already be in
 // the replicated database, or the open is refused.
 func OpenExpandedRuntimeWith(ctx context.Context, path string, b *bus.Bus, o OpenOptions) (*Store, error) {
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := o.ValidateRuntime(); err != nil {
 		return nil, err
 	}
 	if err := checkRuntimeDirectoryPolicy(path, o.Policies...); err != nil {
@@ -82,24 +82,16 @@ func checkNamespacesApplied(db *gorm.DB, sets []MigrationSet) error {
 		if err := db.Where("namespace = ?", set.Namespace).Order("version").Find(&rows).Error; err != nil {
 			return err
 		}
-		recorded := make(map[int]string, len(rows))
-		for _, row := range rows {
-			recorded[row.Version] = row.Name
+		resolved, err := resolveNamespaceMarkers(rows, set)
+		if err != nil {
+			return fmt.Errorf("namespace %s: %w", set.Namespace, err)
 		}
-		highest := 0
+		if len(resolved.remaps) > 0 {
+			return fmt.Errorf("%w: namespace %s has %d renumbered migration(s) awaiting rewrite", ErrExtensionSchemaNotApplied, set.Namespace, len(resolved.remaps))
+		}
 		for _, m := range set.Migrations {
-			highest = m.Version
-			name, ok := recorded[m.Version]
-			if !ok {
+			if !resolved.applied[m.Version] {
 				return fmt.Errorf("%w: namespace %s migration %d (%s)", ErrExtensionSchemaNotApplied, set.Namespace, m.Version, m.Name)
-			}
-			if name != m.Name {
-				return fmt.Errorf("namespace %s: migration %d is recorded as %q, this binary names it %q", set.Namespace, m.Version, name, m.Name)
-			}
-		}
-		for _, row := range rows {
-			if row.Version > highest {
-				return fmt.Errorf("namespace %s: %w: migration %d (%s) recorded, this binary knows up to %d", set.Namespace, ErrNamespaceTooNew, row.Version, row.Name, highest)
 			}
 		}
 	}

@@ -94,17 +94,35 @@ type EvidenceTiming struct {
 	CompletedSessionLatency MetricSummary `json:"completed_session_latency"`
 }
 type EvidenceExecution struct {
-	Seed                  int64  `json:"seed,string"`
-	SeedDerivation        string `json:"seed_derivation"`
-	CachePolicy           string `json:"cache_policy"`
-	CacheState            string `json:"cache_state"`
-	RetryPolicy           string `json:"retry_policy"`
-	TokenizerSource       string `json:"tokenizer_source"`
+	Seed           int64  `json:"seed,string"`
+	SeedDerivation string `json:"seed_derivation"`
+	CachePolicy    string `json:"cache_policy"`
+	CacheState     string `json:"cache_state"`
+	RetryPolicy    string `json:"retry_policy"`
+	// TokenizerSource is the tokenizer reference the run was configured
+	// with: the plan. An engine reference that names a fallback reads the
+	// same whichever of the two counted the tokens.
+	TokenizerSource string `json:"tokenizer_source"`
+	// TokenizerLoaded is the tokenizer the executor loaded and counted
+	// with: the observation. TokenizerLoadedEngine is the target's own,
+	// TokenizerLoadedNone a run without one (character estimates), anything
+	// else the reference that was loaded: the configured one, or the
+	// fallback an engine reference names when the target could not be
+	// asked. Empty is unknown: evidence from an executor that did not
+	// record it, which is not to be read as either.
+	TokenizerLoaded       string `json:"tokenizer_loaded,omitempty"`
 	LocalTokenCountMethod string `json:"local_token_count_method"`
 	DetailPolicy          string `json:"detail_policy"`
 	WarmupRequests        int    `json:"warmup_requests"`
 	WarmupSucceeded       int    `json:"warmup_succeeded"`
 }
+
+// What EvidenceExecution.TokenizerLoaded says when it is not a reference.
+const (
+	TokenizerLoadedEngine = "engine"
+	TokenizerLoadedNone   = "none"
+)
+
 type SessionEvidence struct {
 	SessionID    string     `json:"session_id"`
 	PlannedTurns int        `json:"planned_turns"`

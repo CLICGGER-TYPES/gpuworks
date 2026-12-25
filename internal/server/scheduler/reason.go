@@ -100,10 +100,42 @@ func reasonMemoryShortfall(req Request, gpus []GPU, tp int, need int64, estimate
 			params["foreign_headroom_bytes"], params["foreign_headroom_gib"] = headroom, gib(headroom)
 		}
 	}
+	if estimated && req.UtilizationIsShare && req.PerGPULimitBytes == 0 && !binding.SharedByMemory &&
+		available < required && higherUtilizationCanFit(req, binding, required) {
+		// The weight-derived startup estimate already includes sharded model and encoder weights.
+		weights := required - reserveFor(req)
+		params["card_bytes"], params["card_gib"] = binding.MemoryTotal, gib(binding.MemoryTotal)
+		params["weights_bytes"], params["weights_gib"] = weights, gib(weights)
+		weightsFit := weights <= available
+		params["weights_fit"] = weightsFit
+		cause := "Weights exceed the budget"
+		if weightsFit {
+			cause = "Weights fit but startup overhead exceeds the remaining budget"
+		}
+		return Reason{Code: ReasonGPUUtilizationTooLow, Params: params,
+			Message: fmt.Sprintf("gpu_memory_utilization=%g allows %s GiB per GPU on a %s GiB card. Weights require %s GiB per GPU and total estimated startup requires %s GiB. %s. Increase gpu_memory_utilization and re-evaluate.", req.GPUMemUtil, gib(available), gib(binding.MemoryTotal), gib(weights), gib(required), cause)}
+	}
 	if estimated && memoryContractHint(req, binding, required) {
 		params[ParamMemoryContractHint] = true
 	}
 	return Reason{Code: ReasonNoFit, Params: params}
+}
+
+func higherUtilizationCanFit(req Request, binding GPU, required int64) bool {
+	ceiling := req.MaxGPUMemUtil
+	if ceiling <= 0 {
+		ceiling = 1
+	}
+	if req.GPUMemUtil >= ceiling {
+		return false
+	}
+	current := reserveFor(req)
+	req.GPUMemUtil = ceiling
+	reserve := req.ReserveAtMax
+	if reserve == 0 {
+		reserve = reserveFor(req)
+	}
+	return required-current+reserve <= int64(float64(binding.MemoryTotal)*ceiling)
 }
 
 // ParamMemoryContractHint marks a no_fit reason whose figure is the
@@ -135,8 +167,8 @@ func memoryContractHint(req Request, binding GPU, required int64) bool {
 // reasonSleepResidueBlocksStartup explains the distinct whole-GPU failure
 // where the request itself fits the utilization capacity, but the engine cannot
 // reserve that capacity while a sleeping instance still owns its residue.
-func reasonSleepResidueBlocksStartup(req Request, g GPU) Reason {
-	startup := int64(float64(g.MemoryTotal) * req.GPUMemUtil)
+func reasonSleepResidueBlocksStartup(req Request, g GPU, need int64) Reason {
+	startup := g.startupReservation(req, need)
 	available := g.MemoryTotal - g.SleepingBytes
 	return Reason{Code: ReasonSleepResidueBlocksStartup, Params: map[string]any{
 		"startup_bytes":          startup,
@@ -162,8 +194,7 @@ func sleepResidueBlock(req Request, gpus []GPU, tp int, need int64) (Reason, boo
 		if !g.QualifiesFor(req) || g.SleepingBytes <= 0 || g.CapacityFor(req) < need {
 			continue
 		}
-		startup := int64(float64(g.MemoryTotal) * req.GPUMemUtil)
-		if startup <= g.MemoryTotal-g.SleepingBytes {
+		if g.startupReservation(req, need) <= g.MemoryTotal-g.SleepingBytes {
 			continue
 		}
 		if blocked == 0 {
@@ -174,7 +205,7 @@ func sleepResidueBlock(req Request, gpus []GPU, tp int, need int64) (Reason, boo
 	if blocked < tp {
 		return Reason{}, false
 	}
-	return reasonSleepResidueBlocksStartup(req, first), true
+	return reasonSleepResidueBlocksStartup(req, first, need), true
 }
 
 // reasonPlacementRejected rejects a GPU group because the catalog's placement
@@ -187,6 +218,13 @@ func reasonPlacementRejected(detail string) Reason {
 // range [start, end] is held by an instance or a reported host listener.
 func EnginePortsExhausted(node string, start, end int) Reason {
 	return Reason{Code: ReasonEnginePortsExhausted, Params: map[string]any{"node": node, "start": start, "end": end}}
+}
+
+// EnginePortTaken rejects a node on which the API port the deployment's own
+// command states is held by an instance or a reported host listener: the
+// deployment runs on that port or not at all (deploy.RequestedAPIPort).
+func EnginePortTaken(node string, port int) Reason {
+	return Reason{Code: ReasonEnginePortTaken, Params: map[string]any{"node": node, "port": port}}
 }
 
 // ImageSourceForbidden is a node the pull source rules leave nothing to pull
@@ -247,41 +285,36 @@ func qualifyingByCapacity(req Request, gpus []GPU) []GPU {
 	return qualifying
 }
 
-// blockingReason explains why no candidate could be placed. The planner records
-// one rejection per tensor-parallel option in the order it considered them, so
-// the least demanding option — the one that needs the fewest GPUs per card and
-// therefore the easiest to satisfy — carries the binding constraint. Reporting
-// that rejection, instead of a separately derived verdict, is what keeps the
-// message consistent with the decision that was actually made.
-//
-// An option the template's placement resolver refused is not a smaller version
-// of the deployment but one the recipe never runs: on an eight-card node a
-// recipe for exactly eight cards refuses two and four. When the resolver
-// accepted some option, the binding constraint is among those it accepted
-// (an eight-card set whose cards are too small, say), so they are reported
-// first; the resolver's own refusal only when it accepted none.
+// SizingGroup returns the device count and indexes used to size the chosen
+// plan or the candidate that explains a refusal. A filter can reject the node
+// before the planner has considered any group.
+func (r Result) SizingGroup() (int, []int) {
+	if r.Plan != nil {
+		return r.Plan.TP, r.Plan.GPUIndexes
+	}
+	blocked := blockingRejection(r.Explain.Rejected)
+	return blocked.TP, blocked.GPUIndexes
+}
+
 func blockingReason(rejected []Rejected) Reason {
+	return blockingRejection(rejected).Reason
+}
+
+// Prefer shapes accepted by the placement resolver. Among equally eligible
+// shapes, explain the smallest group, preserving the first rejection on ties.
+func blockingRejection(rejected []Rejected) Rejected {
 	if len(rejected) == 0 {
-		// Unreachable while allowedTPs always yields at least one option; a bare
-		// code beats inventing numbers for a verdict nobody computed.
-		return Reason{Code: ReasonNoFit}
+		return Rejected{Reason: Reason{Code: ReasonNoFit}}
 	}
-	considered := make([]Rejected, 0, len(rejected))
-	for _, r := range rejected {
-		if r.Reason.Code != ReasonPlacementRejected {
-			considered = append(considered, r)
-		}
-	}
-	if len(considered) == 0 {
-		considered = rejected
-	}
-	least := considered[0]
-	for _, r := range considered[1:] {
-		if r.TP < least.TP {
+	least := rejected[0]
+	for _, r := range rejected[1:] {
+		refused := r.Reason.Code == ReasonPlacementRejected
+		leastRefused := least.Reason.Code == ReasonPlacementRejected
+		if (!refused && leastRefused) || (refused == leastRefused && r.TP < least.TP) {
 			least = r
 		}
 	}
-	return least.Reason
+	return least
 }
 
 // TargetLaunchRefusal converts a structured target capability error into the
@@ -298,6 +331,12 @@ func TargetLaunchRefusal(err error) (*Reason, bool) {
 	if product.Code() == messages.ErrorAcceleratorDeviceSelectionRequired {
 		reason := Reason{Code: ReasonAcceleratorDeviceSelectionRequired, Params: product.Params()}
 		return &reason, true
+	}
+	if product.Code() == messages.ErrorPDImageUnsupported {
+		return &Reason{Code: ReasonPDImageUnsupported, Params: product.Params()}, true
+	}
+	if product.Code() == messages.ErrorPDMooncakeImageUnsupported {
+		return &Reason{Code: ReasonPDMooncakeImageUnsupported, Params: product.Params()}, true
 	}
 	if product.Code() == messages.ErrorDGPUQuotaImageUnsupported {
 		return &Reason{Code: ReasonDGPUQuotaImageUnsupported, Params: product.Params()}, true

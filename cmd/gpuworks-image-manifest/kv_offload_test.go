@@ -8,8 +8,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/manifest"
 )
 
-// The KV offload declarations ADR 0098 starts from reach the catalog from
-// the matrix, and no other version declares anything.
+// The hardware-backed KV offload declarations reach the catalog from the
+// matrix, and no other version declares anything (ADR 0098).
 func TestGenerateCarriesKVOffloadDeclarations(t *testing.T) {
 	matrix, err := os.ReadFile(matrixPath)
 	if err != nil {
@@ -24,9 +24,11 @@ func TestGenerateCarriesKVOffloadDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]manifest.KVOffload{
-		"dtk26.04-vllm0.21.0-r4": {MemoryTier: "unsupported", DiskTier: "unsupported"},
-		"dtk26.04-vllm0.18.1-r2": {MemoryTier: "supported", DiskTier: "unsupported", NeedsHMAOff: true},
-		"hggc13.0-vllm0.23.0-r2": {DiskMinKernel: "5.14"},
+		"cann9.3-910b-vllm0.35.0.dev1-r1": {MemoryTier: "supported"},
+		"dtk26.04-vllm0.21.0-r4":          {MemoryTier: "unsupported", DiskTier: "unsupported"},
+		"dtk26.04-vllm0.18.1-r2":          {MemoryTier: "supported", DiskTier: "unsupported", NeedsHMAOff: true},
+		"hggc13.0-vllm0.23.0-r2":          {DiskMinKernel: "5.14"},
+		"xre5.0.21.46-vllm0.25.1-r1":      {MemoryTier: "unsupported", DiskTier: "unsupported"},
 	}
 	for _, series := range m.Series {
 		for _, version := range series.Versions {

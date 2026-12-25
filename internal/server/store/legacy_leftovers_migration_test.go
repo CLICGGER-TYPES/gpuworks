@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -84,15 +83,7 @@ func assertSchemaMatches(t *testing.T, got, want map[string]string) {
 
 func openSQLiteFile(t *testing.T, path string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	return db
 }
 
@@ -124,13 +115,13 @@ func TestLineageV40UpgradeMatchesFreshSchema(t *testing.T) {
 				t.Fatalf("model=%+v err=%v", model, err)
 			}
 			markers := markerNames(t, st.db)
-			for _, m := range migrations {
+			for _, m := range plainMigrations {
 				if markers[m.Version] != m.Name {
 					t.Fatalf("marker %d = %q, want %q", m.Version, markers[m.Version], m.Name)
 				}
 			}
-			if len(markers) != len(migrations) {
-				t.Fatalf("%d markers, want %d", len(markers), len(migrations))
+			if len(markers) != len(plainMigrations) {
+				t.Fatalf("%d markers, want %d", len(markers), len(plainMigrations))
 			}
 			var applied []SchemaMigration
 			if err := st.db.Order("version").Find(&applied).Error; err != nil {
@@ -176,12 +167,12 @@ func TestLegacyLeftoversMigrationRollsBackAndRetries(t *testing.T) {
 		}
 	}
 	index := -1
-	for i, candidate := range migrations {
+	for i, candidate := range plainMigrations {
 		if candidate.Version == m.Version {
 			index = i
 		}
 	}
-	earlier := migrations[:index]
+	earlier := plainMigrations[:index]
 	failures := map[string]func(*testing.T, *gorm.DB) migration{
 		"change": func(t *testing.T, db *gorm.DB) migration {
 			failing := m

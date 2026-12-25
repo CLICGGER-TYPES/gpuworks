@@ -268,3 +268,234 @@ func TestManualServerDialReconnectRejectsWrongTokenAndBacksOff(t *testing.T) {
 		t.Fatal("automatic retry bypassed the failed manual attempt's backoff")
 	}
 }
+
+// On a cluster member, RunServerDialReconnect caps retry delays during the
+// term-start handover window and wakes on the backoff deadline rather than
+// waiting out the 10 s interval, so a server_dial node temporarily held by the
+// isolated former leader connects promptly once released instead of escalating
+// to 10 s -> 30 s -> 90 s (GWKS-830). Once the handover window expires, an
+// unreachable node climbs normal exponential backoff.
+func TestClusterServerDialHandoverCapsRetryDelayAndWakesOnSchedule(t *testing.T) {
+	prevWin := serverDialHandoverWindow.Swap(int64(3 * time.Second))
+	prevMax := serverDialHandoverMaxDelay.Swap(int64(150 * time.Millisecond))
+	t.Cleanup(func() {
+		serverDialHandoverWindow.Store(prevWin)
+		serverDialHandoverMaxDelay.Store(prevMax)
+	})
+
+	t.Run("retries within handover cap and connects once old leader releases", func(t *testing.T) {
+		h, node, token := newServerDialReconnectNode(t)
+		h.SetClusterMember()
+		oldHub := New(h.store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		t.Cleanup(oldHub.waitSessionWork)
+		t.Cleanup(oldHub.StopSessions)
+		t.Cleanup(h.StopSessions)
+
+		ln := listenForReconnect(t, h, node)
+		agentCtx, cancelAgent := context.WithCancel(context.Background())
+		agentDone := make(chan struct{})
+		go func() {
+			defer close(agentDone)
+			_ = agentconn.ServeServerDial(agentCtx, ln, func() *agentconn.Conn {
+				return agentconn.New(agentconn.Credentials{
+					NodeUUID: node.UUID, NodeToken: token, ConnectMode: agentconf.ServerDial,
+				}, nil, noopHandlers{}, emptyProber{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			}, nil)
+		}()
+		t.Cleanup(func() { cancelAgent(); _ = ln.Close(); <-agentDone })
+
+		// Old leader holds the server_dial session first.
+		if err := oldHub.ReconnectServerDial(context.Background(), node.UUID); err != nil {
+			t.Fatalf("old leader dial: %v", err)
+		}
+		if !oldHub.Online(node.UUID) {
+			t.Fatal("old leader did not establish server_dial session")
+		}
+
+		// New leader starts RunServerDialReconnect with the production 10 s
+		// interval while the old leader still holds the agent.
+		runCtx, cancelRun := context.WithCancel(context.Background())
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			h.RunServerDialReconnect(runCtx, 10*time.Second, h.store.ServerDialNodesContext)
+		}()
+		t.Cleanup(func() { cancelRun(); <-runDone })
+
+		// Wait until at least one handover retry has been scheduled (failures
+		// must stay 0 during the handover window and next must be within cap).
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			h.reconnectMu.Lock()
+			state, ok := h.reconnect[node.UUID]
+			h.reconnectMu.Unlock()
+			if ok && !state.next.IsZero() {
+				if state.failures != 0 {
+					t.Fatalf("handover failure escalated backoff to failures=%d, want 0", state.failures)
+				}
+				if d := time.Until(state.next); d > 2*time.Duration(serverDialHandoverMaxDelay.Load()) {
+					t.Fatalf("handover retry delay = %v, want <= %v", d, time.Duration(serverDialHandoverMaxDelay.Load()))
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("new leader never recorded a handover retry while old leader held the node")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// Old leader drops its session; new leader must reconnect promptly
+		// (well under the 10 s interval).
+		releasedAt := time.Now()
+		oldHub.DropSessions()
+		connectDeadline := releasedAt.Add(3 * time.Second)
+		for !h.Online(node.UUID) {
+			if time.Now().After(connectDeadline) {
+				t.Fatalf("new leader did not reconnect server_dial node within 3 s of release (old online=%v)", oldHub.Online(node.UUID))
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	})
+
+	t.Run("past handover window climbs normal exponential backoff", func(t *testing.T) {
+		h, node, _ := newServerDialReconnectNode(t)
+		h.SetClusterMember()
+		// Bind and immediately close a listener so TCP dials fail quickly.
+		ln := listenForReconnect(t, h, node)
+		_ = ln.Close()
+
+		now := time.Now()
+		h.now = func() time.Time { return now }
+		handoverUntil := now.Add(time.Second)
+
+		// Inside handover: failures stay 0, next = now + handoverMaxDelay.
+		_ = h.reconnectServerDialNode(context.Background(), node, false, handoverUntil)
+		h.reconnectMu.Lock()
+		st1 := h.reconnect[node.UUID]
+		h.reconnectMu.Unlock()
+		if st1.failures != 0 || st1.next.Sub(now) != time.Duration(serverDialHandoverMaxDelay.Load()) {
+			t.Fatalf("inside handover = %+v (delta %v), want failures=0 delta=%v", st1, st1.next.Sub(now), time.Duration(serverDialHandoverMaxDelay.Load()))
+		}
+
+		// Past handover: failures increment and follow 10 s -> 30 s backoff.
+		now = handoverUntil.Add(time.Second)
+		_ = h.reconnectServerDialNode(context.Background(), node, false, handoverUntil)
+		h.reconnectMu.Lock()
+		st2 := h.reconnect[node.UUID]
+		h.reconnectMu.Unlock()
+		if st2.failures != 1 || st2.next.Sub(now) != 10*time.Second {
+			t.Fatalf("first post-handover failure = %+v (delta %v), want failures=1 delta=10s", st2, st2.next.Sub(now))
+		}
+		now = st2.next
+		_ = h.reconnectServerDialNode(context.Background(), node, false, handoverUntil)
+		h.reconnectMu.Lock()
+		st3 := h.reconnect[node.UUID]
+		h.reconnectMu.Unlock()
+		if st3.failures != 2 || st3.next.Sub(now) != 30*time.Second {
+			t.Fatalf("second post-handover failure = %+v (delta %v), want failures=2 delta=30s", st3, st3.next.Sub(now))
+		}
+	})
+
+	t.Run("overdue retry wakes on small floor rather than slipping a full interval", func(t *testing.T) {
+		h, node, _ := newServerDialReconnectNode(t)
+		now := time.Now()
+		h.now = func() time.Time { return now }
+		h.reconnectMu.Lock()
+		h.reconnect[node.UUID] = reconnectState{failures: 1, next: now.Add(-500 * time.Millisecond)}
+		h.reconnectMu.Unlock()
+		if got := h.nextServerDialWait(10 * time.Second); got != serverDialOverdueWake {
+			t.Fatalf("nextServerDialWait(10s) for overdue retry = %v, want %v", got, serverDialOverdueWake)
+		}
+		if got := h.nextServerDialWait(20 * time.Millisecond); got != 20*time.Millisecond {
+			t.Fatalf("nextServerDialWait(20ms) for overdue retry = %v, want 20ms (bounded by interval)", got)
+		}
+	})
+}
+
+// Once a cluster member loses leadership, reverse server_dial must neither
+// start a new redial nor finish an in-flight dial and register an agent on the
+// non-leader before leader-only workers finish stopping (GWKS-818).
+func TestServerDialStopsAndNeverRegistersAfterLeadershipLost(t *testing.T) {
+	t.Run("stepped-down member does not redial before worker stops and wakes when leadership returns", func(t *testing.T) {
+		h, node, secret := newServerDialReconnectNode(t)
+		h.SetClusterMember()
+		var leads atomic.Bool
+		leads.Store(false)
+		h.SetServerDialAllowed(leads.Load)
+
+		ln := listenForReconnect(t, h, node)
+		accepted := serveReconnectAgent(t, ln, node, secret, nil, nil)
+
+		// RunServerDialReconnect is still running (simulating the gap before
+		// the leader supervisor cancels it), with a fast interval so it would
+		// dial repeatedly if not gated.
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			h.RunServerDialReconnect(runCtx, 20*time.Millisecond, h.store.ServerDialNodesContext)
+		}()
+		t.Cleanup(func() { cancelRun(); <-runDone })
+
+		time.Sleep(120 * time.Millisecond)
+		if got := accepted.Load(); got != 0 || h.Online(node.UUID) {
+			t.Fatalf("stepped-down member dialed %d times (online=%v), want 0 dials and offline", got, h.Online(node.UUID))
+		}
+
+		// Regaining leadership + WakeServerDialReconnect dials immediately.
+		leads.Store(true)
+		h.WakeServerDialReconnect()
+		deadline := time.Now().Add(3 * time.Second)
+		for !h.Online(node.UUID) {
+			if time.Now().After(deadline) {
+				t.Fatal("leader did not reconnect server_dial node after WakeServerDialReconnect")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+
+	t.Run("in-flight dial cancelled on step-down never registers agent", func(t *testing.T) {
+		h, node, secret := newServerDialReconnectNode(t)
+		var leads atomic.Bool
+		leads.Store(true)
+		h.SetServerDialAllowed(leads.Load)
+
+		ln := listenForReconnect(t, h, node)
+		dialEntered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		serveReconnectAgent(t, ln, node, secret, release, dialEntered)
+
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- h.reconnectServerDialNode(t.Context(), node, false, time.Time{})
+		}()
+
+		select {
+		case <-dialEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("in-flight dial never reached agent listener")
+		}
+		// Member steps down while the dial is waiting on the challenge/auth.
+		leads.Store(false)
+		h.DropSessions()
+		close(release)
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, errServerDialNotLeader) {
+				t.Fatalf("in-flight server_dial err = %v, want %v", err, errServerDialNotLeader)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("in-flight server_dial did not abort after DropSessions")
+		}
+		if h.Online(node.UUID) || h.SessionCount() != 0 {
+			t.Fatalf("stepped-down member registered agent session: online=%v sessions=%d", h.Online(node.UUID), h.SessionCount())
+		}
+		h.reconnectMu.Lock()
+		_, hasBackoff := h.reconnect[node.UUID]
+		h.reconnectMu.Unlock()
+		if hasBackoff {
+			t.Fatal("step-down cancellation recorded spurious server_dial backoff")
+		}
+	})
+}

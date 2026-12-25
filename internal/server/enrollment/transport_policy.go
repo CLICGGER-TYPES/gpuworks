@@ -3,9 +3,13 @@ package enrollment
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -73,6 +77,47 @@ func (c *Client) FetchTransportPolicy(ctx context.Context, certificate, key []by
 		return TransportPolicySnapshot{}, err
 	}
 	return result, nil
+}
+
+// FetchTransportPolicyRejectingPeers authenticates both members against the
+// pinned cluster CA and refuses any peer whose public-key fingerprint is in
+// rejectedPeers (for example, locally known revoked keys) before sending HTTP.
+func (c *Client) FetchTransportPolicyRejectingPeers(ctx context.Context, certificate, key []byte, rejectedPeers []string) (TransportPolicySnapshot, error) {
+	if len(rejectedPeers) == 0 {
+		return c.FetchTransportPolicy(ctx, certificate, key)
+	}
+	rejected := make(map[string]struct{}, len(rejectedPeers))
+	for _, fp := range rejectedPeers {
+		if !validCatalogDigest(fp) {
+			return TransportPolicySnapshot{}, errors.New("rejected peer key must be a lowercase SHA256 fingerprint")
+		}
+		rejected[fp] = struct{}{}
+	}
+	transport := c.http.Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig = transport.TLSClientConfig.Clone()
+	verify := transport.TLSClientConfig.VerifyConnection
+	if verify == nil {
+		return TransportPolicySnapshot{}, errors.New("peer rejection requires pinned endpoint verification")
+	}
+	transport.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
+		if err := verify(state); err != nil {
+			return err
+		}
+		if len(state.PeerCertificates) == 0 {
+			return errors.New("transport policy peer omitted its certificate")
+		}
+		sum := sha256.Sum256(state.PeerCertificates[0].RawSubjectPublicKeyInfo)
+		if _, banned := rejected[hex.EncodeToString(sum[:])]; banned {
+			return errors.New("transport policy peer key is revoked")
+		}
+		return nil
+	}
+	defer transport.CloseIdleConnections()
+	httpClient := *c.http
+	httpClient.Transport = transport
+	contact := *c
+	contact.http = &httpClient
+	return contact.FetchTransportPolicy(ctx, certificate, key)
 }
 
 func decodeTransportPolicySnapshot(data []byte) (TransportPolicySnapshot, error) {

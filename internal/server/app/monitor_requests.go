@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/monitorapi"
 	"gpuworks.ai/gpuworks/internal/server/obsfan"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 	"gpuworks.ai/gpuworks/internal/server/uxstore"
@@ -147,7 +149,7 @@ func (s *requestSource) KeyNames() map[uint]string {
 // the databases and fixed adapters available for another Run.
 func (a *App) flushRequestSinks() {
 	if a.ops != nil {
-		a.ops.finalFlush()
+		a.ops.FinalFlush()
 	}
 	if a.obs != nil && a.obs.UX() != nil {
 		if err := a.obs.UX().Sync(); err != nil {
@@ -164,19 +166,36 @@ func (a *App) openRequestSinks(readPrivateHosts func() []string) error {
 		return err
 	}
 	a.proxy.SetTraceSampler(a.telemetry.exporter.Sample)
-	a.ops, err = newOpsStats(a.replicated, a.cfg.DataDir, a.cfg.MetricsRetention, a.cfg.statisticsSince(), a.store, a.termStore, a.obs, a.log)
+	a.ops, err = opsstats.New(opsstats.Config{
+		Settings:         a.replicated,
+		DataDir:          a.cfg.DataDir,
+		MetricsRetention: a.cfg.MetricsRetention,
+		Since:            a.cfg.statisticsSince(),
+		Member:           a.store.OpsStatsRepo(),
+		Term:             a.termStore.OpsStatsRepo(),
+		Tokens:           a.store.OpsStatsRepo(),
+		Obs:              a.obs,
+		TermFinalWrite:   func() time.Duration { return termFinalWriteFor(cluster.ProcessStorageTier()) },
+		Log:              a.log,
+	})
 	if err != nil {
 		return err
 	}
+	a.sched = newSchedulingActivity(a.store, a.termStore, a.ops)
+	a.ops.SetScheduling(a.sched)
 	// Each member readies its own files (ADR 0136, 后果); the architecture
 	// check exempts this one ux.db argument from
 	// member_local_reads_outside_fanout (scripts/arch-constraints.md).
 	ctx := context.Background()
-	raise, err := readyDataFiles(ctx, a.store, a.log, dataFile{"ux.db", a.obs.UX()}, dataFile{"stats.db", a.ops.stats})
+	replicaUX, err := replicaUXDataFiles(a.obs.replicas)
+	if err != nil {
+		return err
+	}
+	raise, err := readyDataFiles(ctx, a.store, a.log, dataFile{"ux.db", a.obs.UX()}, dataFile{"stats.db", a.ops.Stats()}, replicaUX)
 	if err != nil {
 		return err
 	}
 	a.dataFileTenancy = raise
-	a.proxy.SetRequestSink(requestSink(a.obs.UX().Observe, a.ops.observeRequest, a.telemetry.exporter))
+	a.proxy.SetRequestSink(requestSink(a.obs.UX().Observe, a.ops.ObserveRequest, a.telemetry.exporter))
 	return nil
 }

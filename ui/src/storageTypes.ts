@@ -345,6 +345,7 @@ export interface ModelStoragePresence {
  * per node holding the model.
  */
 export interface StorageModelFile {
+  delete_root?: string;
   id: number;
   model_id: number;
   model_name: string;
@@ -377,6 +378,8 @@ export interface ModelLocationRef {
 // region helpers only to say why something is not.
 
 /** One entry of a storage directory (GET /storages/{id}/files), read without following links. */
+export type StorageDirectoryModelAction = { file_id: number; register_path?: never } | { file_id?: never; register_path: string };
+
 export interface StorageFileItem {
   name: string;
   /** Storage-relative slash path. */
@@ -388,6 +391,7 @@ export interface StorageFileItem {
   mtime: string;
   /** Whether it can be renamed or deleted now. */
   writable: boolean;
+  model_action?: StorageDirectoryModelAction;
 }
 
 /** One page of a storage directory. */
@@ -401,6 +405,7 @@ export interface StorageFileList {
   items: StorageFileItem[];
   /** The cursor of the next page; empty on the last one. */
   next_cursor?: string;
+  model_action?: StorageDirectoryModelAction;
 }
 
 /** What one upload put into place: the file, or the directory an archive was unpacked into. */

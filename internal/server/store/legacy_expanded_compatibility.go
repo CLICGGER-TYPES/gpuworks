@@ -45,6 +45,10 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 	if !validClusterDigest(expected.ClusterID, 16) || !validClusterDigest(expected.CAFingerprint, 32) || expected.Protocol != ClusterProtocolVersion {
 		return 0, ErrClusterIdentityConflict
 	}
+	// A cluster keeps no audit events yet, so no member opens with them.
+	if err := checkAuditMarker(tx, false); err != nil {
+		return 0, err
+	}
 	class := joinedSchemaCurrent
 	if err := checkLegacyExpandedSchema(tx); err == nil {
 		class = joinedSchemaLegacy
@@ -52,7 +56,7 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 		if retryableClassificationRead(err) {
 			return 0, err
 		}
-		if currentErr := checkCurrentSchema(tx); currentErr != nil {
+		if currentErr := checkCurrentSchema(tx, false); currentErr != nil {
 			if retryableClassificationRead(currentErr) {
 				return 0, currentErr
 			}
@@ -89,21 +93,22 @@ func retryableClassificationRead(err error) bool {
 
 func checkLegacyExpandedSchema(db *gorm.DB) error {
 	const legacyVersion = 114
+	known := coreMigrations(false)
 	var applied []SchemaMigration
-	if err := db.Select("version", "name").Order("version").Limit(len(migrations) + 1).Find(&applied).Error; err != nil {
+	if err := db.Select("version", "name").Order("version").Limit(len(known) + 1).Find(&applied).Error; err != nil {
 		return fmt.Errorf("%w: read migration markers: %w", ErrSchemaIncompatible, err)
 	}
 	legacyCount := 0
-	for _, migration := range migrations {
+	for _, migration := range known {
 		if migration.Version > legacyVersion {
 			break
 		}
 		legacyCount++
 	}
-	if legacyCount == 0 || migrations[legacyCount-1].Version != legacyVersion || len(applied) != legacyCount {
+	if legacyCount == 0 || known[legacyCount-1].Version != legacyVersion || len(applied) != legacyCount {
 		return fmt.Errorf("%w: legacy expanded runtime requires exactly v114 markers", ErrSchemaIncompatible)
 	}
-	for i, migration := range migrations[:legacyCount] {
+	for i, migration := range known[:legacyCount] {
 		if applied[i].Version != migration.Version || applied[i].Name != migration.Name {
 			return fmt.Errorf("%w: migration %d differs from v114", ErrSchemaIncompatible, migration.Version)
 		}

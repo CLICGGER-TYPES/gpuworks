@@ -10,17 +10,24 @@ export function consolePath(link: string | undefined): string | undefined {
   return link && link.startsWith("/") && !link.startsWith("//") ? link : undefined;
 }
 
-/** opensPage reports whether a console link (query and fragment aside) is the page at pathname. */
-export function opensPage(link: string | undefined, pathname: string): boolean {
+/**
+ * opensPage reports whether a console link (its query aside) is the page at
+ * pathname. Given the address's fragment too, a link that names a fragment
+ * opens the page only at that fragment: /settings#acme is one category of
+ * the settings page, not every one.
+ */
+export function opensPage(link: string | undefined, pathname: string, hash?: string): boolean {
   const path = consolePath(link);
-  return path !== undefined && trimSlash(path.replace(/[?#].*$/, "")) === trimSlash(pathname);
+  if (path === undefined || trimSlash(path.replace(/[?#].*$/, "")) !== trimSlash(pathname)) return false;
+  const fragment = path.includes("#") ? path.slice(path.indexOf("#")) : "";
+  return hash === undefined || fragment === "" || fragment === hash;
 }
 
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 
 /** platformNoticeShown reports whether the limit is stated above the page at pathname: on every page but the one that lifts it. */
-export function platformNoticeShown(platform: ConsolePlatform | undefined, pathname: string): platform is ConsolePlatform {
-  return platform !== undefined && !opensPage(platform.link, pathname);
+export function platformNoticeShown(platform: ConsolePlatform | undefined, pathname: string, hash?: string): platform is ConsolePlatform {
+  return platform !== undefined && !opensPage(platform.link, pathname, hash);
 }
 
 /**
@@ -34,9 +41,9 @@ export function platformNoticeShown(platform: ConsolePlatform | undefined, pathn
  */
 export default function PlatformNotice() {
   const { t } = useTranslation();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const { platform } = useConsolePlatform();
-  if (!platformNoticeShown(platform, pathname)) return null;
+  if (!platformNoticeShown(platform, pathname, hash)) return null;
   const path = consolePath(platform.link);
   const label = platform.action ? productMessageText(t, platform.action) : t("consoleBanners.details");
   const control = "text-label font-medium underline underline-offset-2";

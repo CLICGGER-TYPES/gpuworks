@@ -2,11 +2,14 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"slices"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/automation"
@@ -80,14 +83,22 @@ func TestAnOverlapOnACardIsCorrectedWithNoOneWaiting(t *testing.T) {
 	if desired.SleepMode != proto.SleepModeWait || mustInstance(t, st, "batch-1").SleepHeld {
 		t.Fatalf("batch's sleep mode %q held %v, want wait and not held", desired.SleepMode, mustInstance(t, st, "batch-1").SleepHeld)
 	}
-	if !slices.Equal(rec.codes, []string{automation.EventResidencyOverlap, automation.EventAutoSleep}) {
+	if !slices.Equal(rec.codes, []string{automation.EventResidencyOverlap}) {
 		t.Fatalf("recorded %v", rec.codes)
 	}
 	if p := rec.params[0]; p["for_deployment"] != dep.ID || p["gpu"] != 0 {
 		t.Fatalf("overlap params = %v", p)
 	}
-	if p := rec.params[1]; p["overlap"] != true || p["for_deployment"] != dep.ID || p["reason"] != string(yieldpolicy.ReasonRank) {
-		t.Fatalf("sleep params = %v", p)
+	sleepRows, err := st.DeploymentEventsByCode(batch.ID, []string{store.EventAutoSleep}, 10)
+	if err != nil || len(sleepRows) != 1 {
+		t.Fatalf("AUTO_SLEEP rows = %+v err=%v, want 1", sleepRows, err)
+	}
+	var sleepParams map[string]any
+	if err := json.Unmarshal([]byte(sleepRows[0].Data), &sleepParams); err != nil {
+		t.Fatal(err)
+	}
+	if sleepParams["overlap"] != true || sleepParams["for_deployment"] != float64(dep.ID) || sleepParams["reason"] != string(yieldpolicy.ReasonRank) {
+		t.Fatalf("sleep params = %v", sleepParams)
 	}
 	// Its sleep is ordered: the card is no longer read as an overlap,
 	// landed or not.
@@ -162,5 +173,81 @@ func TestAnOverlapTellsAWakeNotLanded(t *testing.T) {
 	overlaps, err := res.Overlaps(nil)
 	if err != nil || len(overlaps) != 1 || len(overlaps[0].Holders) != 2 || !overlaps[0].Holders[1].Waking || overlaps[0].Holders[0].Waking {
 		t.Fatalf("overlaps with batch's wake in flight = %+v err=%v, want batch waking", overlaps, err)
+	}
+}
+
+// A tick's look keeps the instances it read (planning.OverlapLook) and still sees
+// what was written since the last one: with batch asleep the card is not
+// shared; batch is woken behind the look's back and the next look finds the
+// card; batch is put to sleep and the look after that finds none; and a
+// deployment that stops sharing cards takes its instance out of the look.
+func TestATicksLookSeesWhatWasWrittenSinceTheLastOne(t *testing.T) {
+	res, _, st, dep, batch := bothAwake(t, 16<<30)
+	look := func(want int, what string) []automation.Overlap {
+		t.Helper()
+		// A tick comes after the kept sharing deployments have aged out.
+		st.Bus.PublishChange("deployment", "0", "tick")
+		overlaps, err := res.Overlaps(nil)
+		if err != nil || len(overlaps) != want {
+			t.Fatalf("%s: overlaps = %+v err=%v, want %d", what, overlaps, err, want)
+		}
+		return overlaps
+	}
+	look(1, "both awake")
+	look(1, "nothing written")
+	if err := st.OrderInstancesSleep(batch.ID, []string{"batch-1"}, 2, proto.SleepModeWait); err != nil {
+		t.Fatal(err)
+	}
+	look(0, "batch ordered asleep")
+	report(t, st, "batch-1", 2)
+	look(0, "batch asleep")
+	// Ordered awake again, its engine still reporting the sleep level.
+	if err := st.OrderInstancesSleep(batch.ID, []string{"batch-1"}, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if o := look(1, "batch's wake ordered"); len(o[0].Holders) != 2 || o[0].Holders[0].DeploymentID != dep.ID || o[0].Holders[1].DeploymentID != batch.ID {
+		t.Fatalf("overlap = %+v", o[0])
+	}
+	report(t, st, "batch-1", 0)
+	look(1, "batch awake")
+	never, _ := yieldpolicy.Parse(yieldpolicy.Never, yieldpolicy.Overrides{})
+	if err := st.SetDeploymentYieldPolicy(batch.ID, never); err != nil {
+		t.Fatal(err)
+	}
+	look(0, "batch no longer shares cards")
+	anytime, _ := yieldpolicy.Parse(yieldpolicy.Anytime, yieldpolicy.Overrides{})
+	if err := st.SetDeploymentYieldPolicy(batch.ID, anytime); err != nil {
+		t.Fatal(err)
+	}
+	look(1, "batch shares cards again")
+	// A look in between, at the known card only, reads apart from what the
+	// tick keeps and leaves it as it was.
+	if narrow, err := res.Overlaps(look(1, "before the narrow look")); err != nil || len(narrow) != 1 {
+		t.Fatalf("narrow look = %+v err=%v", narrow, err)
+	}
+	look(1, "after the narrow look")
+}
+
+// A tick's look that cannot read says so and keeps nothing half-read: the
+// next one answers from the database again.
+func TestATicksLookThatFailsIsTriedAgain(t *testing.T) {
+	res, _, st, _, _ := bothAwake(t, 16<<30)
+	if overlaps, err := res.Overlaps(nil); err != nil || len(overlaps) != 1 {
+		t.Fatalf("overlaps = %+v err=%v", overlaps, err)
+	}
+	report(t, st, "batch-1", 1)
+	broken := errors.New("the database is failing")
+	if err := st.DB().Callback().Row().Before("gorm:row").Register("look:fail", func(tx *gorm.DB) { _ = tx.AddError(broken) }); err != nil {
+		t.Fatal(err)
+	}
+	st.Bus.PublishChange("deployment", "0", "tick")
+	if overlaps, err := res.Overlaps(nil); !errors.Is(err, broken) || overlaps != nil {
+		t.Fatalf("a look over a failing database = %+v, %v", overlaps, err)
+	}
+	if err := st.DB().Callback().Row().Remove("look:fail"); err != nil {
+		t.Fatal(err)
+	}
+	if overlaps, err := res.Overlaps(nil); err != nil || len(overlaps) != 1 {
+		t.Fatalf("the look after = %+v err=%v", overlaps, err)
 	}
 }

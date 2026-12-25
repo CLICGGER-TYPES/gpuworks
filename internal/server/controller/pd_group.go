@@ -60,12 +60,16 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 	if sideSize > 0 {
 		blocks = append(blocks, sideSize)
 	}
-	if slot.Unit.MultiNode() {
-		blocks = append(blocks, 1)
+	masterSize := pd.mode.MasterPorts(role, pd.placement.TP(role), slot.Unit.MultiNode())
+	if masterSize > 0 {
+		blocks = append(blocks, masterSize)
 	}
 	ports, rejected := c.pickPorts(nodes[0], blocks...)
 	if rejected != nil {
-		c.recordRankRefusal(dep, rejected, rank, nodes[0])
+		if !deployment.refused {
+			c.recordRankRefusal(dep, rejected, rank, nodes[0])
+			deployment.refused = true
+		}
 		return false, nil
 	}
 	next := 1
@@ -80,9 +84,9 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 		leader.ports.SideChannel = ports[next]
 		leader.held = append(leader.held, portBlock(ports[next], sideSize)...)
 	}
-	if slot.Unit.MultiNode() {
+	if masterSize > 0 {
 		leader.ports.Master = ports[len(ports)-1]
-		leader.held = append(leader.held, leader.ports.Master)
+		leader.held = append(leader.held, portBlock(leader.ports.Master, masterSize)...)
 	}
 	// The whole generation is planned before any rank is written; see
 	// launchGeneration.
@@ -91,7 +95,10 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 		return false, err
 	}
 	if launch == nil {
-		c.recordPinnedRankRefusal(dep, refusal, &rankPlace{Rank: leader.rank.Rank, Node: nodes[0], Unit: &slot.Unit})
+		if !deployment.refused {
+			c.recordPinnedRankRefusal(dep, refusal, &rankPlace{Rank: leader.rank.Rank, Node: nodes[0], Unit: &slot.Unit})
+			deployment.refused = true
+		}
 		return false, nil
 	}
 	launches := []rankLaunch{*launch}
@@ -102,7 +109,10 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 		if sideSize > 0 {
 			ports, rejected := c.pickPorts(node, sideSize)
 			if rejected != nil {
-				c.recordRankRefusal(dep, rejected, follower.rank, node)
+				if !deployment.refused {
+					c.recordRankRefusal(dep, rejected, follower.rank, node)
+					deployment.refused = true
+				}
 				return false, nil
 			}
 			follower.ports.SideChannel = ports[0]
@@ -113,7 +123,10 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 			return false, err
 		}
 		if launch == nil {
-			c.recordPinnedRankRefusal(dep, refusal, &rankPlace{Rank: follower.rank.Rank, Node: node, Unit: &slot.Unit})
+			if !deployment.refused {
+				c.recordPinnedRankRefusal(dep, refusal, &rankPlace{Rank: follower.rank.Rank, Node: node, Unit: &slot.Unit})
+				deployment.refused = true
+			}
 			return false, nil
 		}
 		launches = append(launches, *launch)

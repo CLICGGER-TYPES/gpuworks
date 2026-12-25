@@ -431,7 +431,7 @@ mux.Handle("POST /r/jobs", pluginsdk.RequirePrincipal("acme_backup.jobs_create",
 | `reason` | 与码无关的处理分类，主版本 1 内封闭：`invalid_argument`、`permission_denied`、`not_found`、`failed_precondition`、`conflict`、`busy`、`unavailable`、`unsupported`、`cancelled`、`deadline_exceeded`、`internal` |
 | `retry_after_ms` | 建议的重试间隔，0–86400000，只用于 `busy` 与 `unavailable` |
 
-错误响应的 HTTP 状态由 `reason` 决定（`extapi.StatusForReason`）：`invalid_argument` 400、`permission_denied` 403、`not_found` 404、`conflict` 409、`failed_precondition` 412、`busy` 429、`cancelled` 499、`unsupported` 501、`unavailable` 503、`deadline_exceeded` 504、`internal` 500。读者以响应体为准，状态只让通用的 HTTP 客户端分清成败与能否重试。
+错误响应的 HTTP 状态由 `reason` 决定（`extapi.StatusForReason`）：`invalid_argument` 400、`permission_denied` 403、`not_found` 404、`conflict` 409、`failed_precondition` 412、`busy` 429、`cancelled` 499、`unsupported` 501、`unavailable` 503、`deadline_exceeded` 504、`internal` 500。读者以响应体为准，状态只让通用的 HTTP 客户端分清成败与能否重试。server 把插件路由的错误按这个状态原样转给客户端，`unavailable` 的 503 也是：它是插件声明请求没有运行（见[扩展](../dev/extensions.md)）。
 
 插件在握手时发现 server 的 `offer` 里没有它离不开的能力（或版本不在它支持的范围内），以 `PLUGIN_CAPABILITY_MISSING` 拒绝 `initialize`：
 

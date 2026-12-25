@@ -1,7 +1,6 @@
 package deployment
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -118,14 +117,11 @@ func RequestContainerOverrides(raw map[string]any) (deploy.ContainerOverrides, e
 }
 
 func decodeRequestContainerOverrides(raw map[string]any) (deploy.ContainerOverrides, error) {
-	if raw == nil {
-		return deploy.ContainerOverrides{}, nil
-	}
-	encoded, err := json.Marshal(raw)
+	overrides, err := readRequestContainerOverrides(raw, "")
 	if err != nil {
-		return deploy.ContainerOverrides{}, fmt.Errorf("invalid container overrides: %w", err)
+		return deploy.ContainerOverrides{}, err
 	}
-	return deploy.DecodeContainerOverrides(encoded)
+	return overrides, overrides.Validate()
 }
 
 func containerEnvErrors(overrides deploy.ContainerOverrides) []error {

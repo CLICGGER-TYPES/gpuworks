@@ -11,22 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-// memberHTTPShutdownTimeout is how long a stopping member's public listener
-// waits for its requests before it closes their connections.
-const memberHTTPShutdownTimeout = 5 * time.Second
-
-// memberBusinessStopTimeout bounds the business generation's drain when Run
-// ends. The drain starts together with the listener's shutdown, and a request
-// still running then ends only when the listener closes its connection, so
-// the bound covers that shutdown and then enrollmentShutdownTimeout for the
-// generation to finish. A stop that still cannot drain within it makes Run
-// return an error; the service then ends failed, which is reported, not
-// hidden (ADR 0112, decision 4).
-const memberBusinessStopTimeout = memberHTTPShutdownTimeout + enrollmentShutdownTimeout
 
 // memberStopWriteBudget is how long after a requested stop begins a call
 // of the stopping member may wait for a database leader: a leader search or
@@ -43,18 +32,31 @@ const memberStopWriteBudget = enrollmentShutdownTimeout
 // cluster.StopDeadline included. Each of those is a whole election timer,
 // seconds on a slow tier, and the drain makes its writes one after another,
 // so without this end a stop without a majority waits one timer per write
-// and runs out of the generation's bound. memberStopDrainReserve of that
-// bound is left for the drain's steps after the last wait (ADR 0112,
-// decision 9), so that bound is not what ends a stop without a majority.
-const memberStopLeaderWaitEnd = memberBusinessStopTimeout - memberStopDrainReserve
+// and runs out of the generation's bound. It is the standard tier's bound
+// less memberStopStandardDrainReserve, on every tier: without a majority a
+// later end would only make such a stop longer, since no leader comes
+// however long a call waits (ADR 0112, decision 9).
+const memberStopLeaderWaitEnd = memberHTTPShutdownTimeout + memberStopStepBound - memberStopStandardDrainReserve
 
-// memberStopDrainReserve is the part of the generation's stop bound kept for
-// what the drain does after the end: per pool, at most one search that asks
-// for cluster.StopEndProbe (none was cut by the end), each wait returning
-// within cluster.StopCutLateness of its cut; calls that then fail at once;
-// and the steps that do not wait for a leader (accounting and metrics stop
-// on this member's own databases, the generation closes its own resources).
-const memberStopDrainReserve = 2 * time.Second
+// memberStopStandardDrainReserve is the drain reserve on the standard and
+// the slow-storage tier: per pool, at most one search that asks for
+// cluster.StopEndProbe (none was cut by the end), each wait returning within
+// cluster.StopCutLateness of its cut; calls that then fail at once; and the
+// steps that do not wait for a leader (accounting and metrics stop on this
+// member's own databases, the generation closes its own resources).
+const memberStopStandardDrainReserve = 2 * time.Second
+
+// memberStopDrainReserve is the part of the generation's stop bound on tier
+// kept for what the drain does after memberStopLeaderWaitEnd. The end does
+// not follow the tier, so a slower tier's longer bound all goes here: what
+// slows with storage are the commits already on a connection to a leader,
+// which the end never cuts, and the steps after the end (ADR 0112,
+// decision 10). It is a different quantity from the generation's wind-down
+// (memberStopStep): that one counts from the listener's shutdown, this one
+// from the end.
+func memberStopDrainReserve(tier storagetier.Tier) time.Duration {
+	return memberBusinessStopTimeoutFor(tier) - memberStopLeaderWaitEnd
+}
 
 // MemberStopTiming is what a stopping cluster member on tier gives its last
 // database calls: stopDeadline, how long after the stop begins a wait for a
@@ -85,12 +87,15 @@ func (a *App) runClosedJoinedWithMaterialInterval(ctx context.Context, materialI
 	// proof's worker, the generation's drain and this Run's own select all
 	// follow ctx, which ends only once the hub of the business generation is
 	// marked (markServerStopping).
-	ctx, cancel := cancelAfter(ctx, a.markServerStopping)
+	ctx, cancel := cancelAfter(ctx, func() {
+		if runtime, ok := a.ha.(*memberRuntime); ok {
+			// Not in the mark: a member that fails did not stop as planned.
+			runtime.changes.Load().AnnounceStop()
+		}
+		a.markServerStopping()
+	})
 	defer cancel()
-	log := a.log
-	if log == nil {
-		log = slog.Default()
-	}
+	log := a.logger()
 	tlsConfig, err := a.cfg.listenerTLS()
 	if err != nil {
 		return err
@@ -181,58 +186,70 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	initial := a.enrollment
 	if initial != nil {
 		if err := initial.Start(ctx); err != nil {
-			if ctx.Err() != nil && err == ctx.Err() {
+			if materialsync.OnlyCancellation(err, ctx.Err()) {
 				return nil
 			}
 			return err
 		}
 		defer func() {
-			shutdown, done := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
-			defer done()
-			if err := initial.Close(shutdown); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("close initial joined enrollment: %w", err))
-			}
+			resultErr = errors.Join(resultErr, closeJoinedEnrollment(a.log, initial, "initial"))
 		}()
 	}
 	err := a.prepareJoinedMaterialRuntime(ctx)
-	// Classification hands the store over even when the stop interrupts
-	// what follows it.
+	// Classification hands the store over even when the stop interrupts what follows it.
 	stop.bind(a.store)
 	if err != nil {
-		if ctx.Err() != nil && err == ctx.Err() {
+		if materialsync.OnlyCancellation(err, ctx.Err()) {
 			return nil
 		}
 		return err
 	}
 	if prepared := a.enrollment; prepared != nil && prepared != initial {
 		if err := prepared.Start(ctx); err != nil {
-			if ctx.Err() != nil && err == ctx.Err() {
+			if materialsync.OnlyCancellation(err, ctx.Err()) {
 				return nil
 			}
 			return err
 		}
 		defer func() {
-			shutdown, done := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
-			defer done()
-			if err := prepared.Close(shutdown); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("close prepared joined enrollment: %w", err))
+			resultErr = errors.Join(resultErr, closeJoinedEnrollment(a.log, prepared, "prepared"))
+		}()
+	}
+	if !a.legacyClosed && a.store != nil {
+		memberLabel := a.cfg.DataDir
+		if route, ok := a.store.ClusterSessionRoute(); ok && route.ID != 0 {
+			memberLabel = fmt.Sprintf("%d", route.ID)
+		}
+		adminSock, sockErr := startAdminSessionServer(a.cfg.DataDir, a.store, memberLabel, a.managementClosure, a.log)
+		if sockErr != nil {
+			return sockErr
+		}
+		defer func() {
+			if err := adminSock.Close(); err != nil {
+				resultErr = errors.Join(resultErr, memberStopError(a.log, "close_admin_session_socket", "", "close admin session socket", err))
 			}
 		}()
 	}
+	var backfiller interface{ Run(context.Context) }
 	if !a.legacyClosed {
+		// Run the first synchronous MemberID backfill round before material
+		// eligibility starts so the first proof and GrantClusterMembership see
+		// this member's written ID (ADR 0137 decision 19).
+		if bf := a.buildMemberIDBackfiller(); bf != nil {
+			bf.RunFirstRound(ctx)
+			backfiller = bf
+		}
 		if err := a.startClosedMaterialEligibility(ctx); err != nil {
 			return err
 		}
-		defer func() {
-			shutdown, done := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
-			defer done()
-			if err := a.stopClosedMaterialEligibility(shutdown); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("stop joined material eligibility: %w", err))
-			}
-		}()
+		defer func() { resultErr = errors.Join(resultErr, a.stopJoinedMaterialEligibility()) }()
 	}
 	var control sync.WaitGroup
+	if backfiller != nil {
+		control.Go(func() { backfiller.Run(ctx) })
+	}
 	if !a.legacyClosed && a.store.TransportAuthorizationEnabled() {
+		a.store.SetTransportAdmissionsObserver(newPeerOriginsPersister(a.cfg.DataDir, a.log))
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.closedTransportAuthorizationRefresh(a.store.RefreshTransportAuthorization), a.log, time.Second, 5*time.Second)
 		})
@@ -242,6 +259,10 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		// A leader that stalls past the election timeout hands over
 		// (ADR 0125 decision 9); the stop waits for an attempt under way.
 		defer runtime.startStallHandover(ctx, a)()
+		// Sample member data directory headroom every 10 s, poll peers every
+		// 30 s while leading, and hand off leadership proactively on critical
+		// headroom (ADR 0109 decision 7).
+		defer runtime.startStorageHeadroom(ctx, a)()
 	}
 	if !a.legacyClosed {
 		// Each complete material iteration belongs to enrollment's tracker.
@@ -251,15 +272,18 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	}
 	defer func() {
 		// The member's Run ends with this, however the lifecycle got here
-		// (a failed enrollment server too): mark before cancel, which ends
-		// the proof's worker and so starts the generation's drain.
+		// (a failed enrollment server too): mark before cancel, then close
+		// business admission right away so route withdrawal and the
+		// generation's drain begin immediately instead of waiting for an
+		// in-flight material proof or control loop to exit first.
 		a.markServerStopping()
 		cancel()
+		a.closeBusinessAdmission(closeMemberStopping)
 		control.Wait()
-		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeout)
+		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		defer done()
 		if err := a.stopClosedBusiness(shutdown); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("stop joined business generation: %w", err))
+			resultErr = errors.Join(resultErr, memberStopError(a.log, "stop_joined_business_generation", a.closedBusinessDrainStep(), "stop joined business generation", err))
 		}
 	}()
 	if a.enrollment == nil {
@@ -284,6 +308,34 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		stop.begin()
 		return err
 	}
+}
+
+// closeJoinedEnrollment closes an access listener of a stopping member. It
+// waits for the peers' material requests the listener admitted (file reads
+// and hashes, receipts written to disk and their grant commits) as long as
+// the member's other stop steps that wait for storage: memberStopStep of the
+// process's tier (ADR 0112, decision 10). which names the listener in the
+// error.
+func closeJoinedEnrollment(log *slog.Logger, server *enrollmentServer, which string) error {
+	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
+	defer done()
+	if err := server.Close(shutdown); err != nil {
+		return memberStopError(log, "close_"+which+"_joined_enrollment", "", fmt.Sprintf("close %s joined enrollment", which), err)
+	}
+	return nil
+}
+
+// stopJoinedMaterialEligibility stops a stopping member's material
+// confirmation. A renewal under way returns after its local hashes and its
+// membership grant's commit, so the wait is memberStopStep of the process's
+// tier (ADR 0112, decision 10).
+func (a *App) stopJoinedMaterialEligibility() error {
+	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
+	defer done()
+	if err := a.stopClosedMaterialEligibility(shutdown); err != nil {
+		return memberStopError(a.log, "stop_joined_material_eligibility", "", "stop joined material eligibility", err)
+	}
+	return nil
 }
 
 // cancelAfter is a context that ends when parent does, but only once first

@@ -3,30 +3,35 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net"
 	"net/http"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
-
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/logredact"
+	"gpuworks.ai/gpuworks/internal/server/requestid"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
 const maxAccessLogBody = 64 << 10
 
-var accessLogSensitiveFields = map[string]struct{}{
-	"authorization": {}, "cookie": {}, "credentials": {}, "env": {},
-	"extra_args": {}, "docker_args": {}, "pre_start_script": {},
-}
+// statusClientClosed is the status the access log records for a request
+// whose client went away before anything was answered.
+const statusClientClosed = 499
+
+// slowHTTPRequestThreshold is the non-streaming request duration above which
+// access logging emits an additional Warn record outside the Info bucket
+// (GWKS-927). Tests may shorten it.
+var slowHTTPRequestThreshold = rpccontext.AdmissionWaitBudget
 
 // accessLogHandler emits one completion record for ordinary requests. Long
 // lived SSE and WebSocket requests additionally get an opening record so an
@@ -47,7 +52,7 @@ func accessLogHandlerFor(log *slog.Logger, dataDir string, next http.Handler) ht
 func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		requestID := "r" + strconv.FormatUint(middleware.NextRequestID(), 10)
+		requestID := requestid.Next()
 		r.Header.Set("X-Request-ID", requestID)
 		w.Header().Set("X-Request-ID", requestID)
 		params := accessLogParams(r)
@@ -63,8 +68,22 @@ func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust,
 			if stream {
 				message = "http stream closed"
 			}
+			status := rw.statusCode()
+			clientClosed := errors.Is(r.Context().Err(), context.Canceled) && !rw.readEnded
+			if clientClosed && !rw.written {
+				// Nothing was answered: the client went away first. 499 is
+				// the status logs conventionally give such a request.
+				status = statusClientClosed
+			}
+			elapsed := time.Since(started)
 			attrs := []any{"request_id", requestID, "method", r.Method, "path", r.URL.Path,
-				"status", rw.statusCode(), "bytes", rw.bytes, "duration_ms", time.Since(started).Seconds() * 1000}
+				"status", status, "bytes", rw.bytes, "duration_ms", elapsed.Seconds() * 1000}
+			if clientClosed {
+				// The request's own context was canceled: its failure, if
+				// any, is neither a refusal nor an unknown outcome (ADR
+				// 0147 decision 3 B).
+				attrs = append(attrs, "outcome", "client_closed")
+			}
 			if params != "" {
 				attrs = append(attrs, "params", params)
 			}
@@ -82,6 +101,12 @@ func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust,
 				}
 			}
 			log.Info(message, attrs...)
+			if !stream && !isInferenceRequest(r) && !rw.hijacked && !isStreamingResponse(rw.Header()) && elapsed > slowHTTPRequestThreshold {
+				// Non-streaming requests held past W get their own Warn kind so
+				// ordinary Info "http request" log throttling never hides them
+				// during a stall or failover (GWKS-927).
+				log.Warn("slow http request", attrs...)
+			}
 		}()
 		next.ServeHTTP(rw, r)
 	})
@@ -147,102 +172,12 @@ func accessLogParams(r *http.Request) string {
 	if json.Unmarshal(prefix, &value) != nil {
 		return ""
 	}
-	redactAccessLogValue(value)
+	logredact.JSON(value)
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return ""
 	}
 	return string(encoded)
-}
-
-func redactAccessLogValue(value any) {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, child := range typed {
-			switch text, isText := child.(string); {
-			case sensitiveAccessLogField(key):
-				typed[key] = "[REDACTED]"
-			case accessLogHeadersField(key):
-				typed[key] = redactAccessLogHeaders(child)
-			case isText:
-				typed[key] = redactAccessLogUserinfo(text)
-			default:
-				redactAccessLogValue(child)
-			}
-		}
-	case []any:
-		for i, child := range typed {
-			if text, ok := child.(string); ok {
-				typed[i] = redactAccessLogUserinfo(text)
-				continue
-			}
-			redactAccessLogValue(child)
-		}
-	}
-}
-
-// accessLogHeadersField names a set of HTTP headers the server is told to
-// send (the telemetry collector's): the names say what is configured, the
-// values are credentials more often than not.
-func accessLogHeadersField(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	return normalized == "headers" || strings.HasSuffix(normalized, "_headers")
-}
-
-// redactAccessLogHeaders keeps the header names and drops every value,
-// whether the headers are a list of {name, value} or a map of name to value.
-// Headers in any other shape are dropped whole: where the names end and the
-// values begin is not known.
-func redactAccessLogHeaders(headers any) any {
-	switch typed := headers.(type) {
-	case nil:
-		return nil
-	case map[string]any:
-		for name := range typed {
-			typed[name] = "[REDACTED]"
-		}
-		return typed
-	case []any:
-		for i, header := range typed {
-			entry, ok := header.(map[string]any)
-			if !ok {
-				typed[i] = "[REDACTED]"
-				continue
-			}
-			for key, value := range entry {
-				if strings.ToLower(key) != "name" && value != nil {
-					entry[key] = "[REDACTED]"
-				}
-			}
-		}
-		return typed
-	}
-	return "[REDACTED]"
-}
-
-// accessLogUserinfo is the user and password of a URL: what stands between
-// the scheme and the last @ before the path, query or fragment begins (a
-// password may itself hold an @).
-var accessLogUserinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s]*@`)
-
-func redactAccessLogUserinfo(text string) string {
-	return accessLogUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
-}
-
-func sensitiveAccessLogField(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	if _, ok := accessLogSensitiveFields[normalized]; ok {
-		return true
-	}
-	return strings.Contains(normalized, "password") ||
-		strings.Contains(normalized, "secret") ||
-		strings.Contains(normalized, "private_key") ||
-		// An SSH key given to install an agent is a private key under
-		// another name (ssh_key_pem).
-		strings.Contains(normalized, "ssh_key") ||
-		strings.Contains(normalized, "api_key") ||
-		strings.Contains(normalized, "credential") ||
-		normalized == "token" || strings.HasSuffix(normalized, "_token")
 }
 
 func isStreamingRequest(r *http.Request) bool {
@@ -269,6 +204,19 @@ func isStorageFileTransfer(r *http.Request) bool {
 		(strings.HasSuffix(p, "/files/upload") || strings.HasSuffix(p, "/files/download"))
 }
 
+// isStreamingResponse reports response shapes whose duration is legitimately
+// unbounded (SSE responses initiated without an Accept: text/event-stream
+// request header, or attachment downloads).
+func isStreamingResponse(h http.Header) bool {
+	if mediaType, _, err := mime.ParseMediaType(h.Get("Content-Type")); err == nil && strings.EqualFold(mediaType, "text/event-stream") {
+		return true
+	}
+	if disp, _, err := mime.ParseMediaType(h.Get("Content-Disposition")); err == nil && strings.EqualFold(disp, "attachment") {
+		return true
+	}
+	return false
+}
+
 type accessResponseWriter struct {
 	http.ResponseWriter
 	status  int
@@ -285,6 +233,12 @@ type accessResponseWriter struct {
 	// (api.noteCredential).
 	credential string
 	signIn     bool
+	// readEnded marks a request whose body the server stopped reading
+	// itself (api.noteServerEndedRead): net/http canceled its context with
+	// that read, and the client did not go away.
+	readEnded bool
+	// hijacked marks a connection handed off via http.Hijacker (e.g. WebSocket).
+	hijacked bool
 }
 
 // NoteCredential records the credential the request used; signIn marks a
@@ -299,6 +253,10 @@ func (w *accessResponseWriter) NoteEvaluationOutcome(ok, skipped bool) {
 
 // ServerDataDir is the data directory of the server answering.
 func (w *accessResponseWriter) ServerDataDir() string { return w.dataDir }
+
+// NoteServerEndedRead records that the server ended the request body's
+// read itself.
+func (w *accessResponseWriter) NoteServerEndedRead() { w.readEnded = true }
 
 // NoteProductError records the product error the response carries.
 func (w *accessResponseWriter) NoteProductError(code string, params map[string]any) {
@@ -343,7 +301,11 @@ func (w *accessResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("http hijacking is not supported")
 	}
-	return h.Hijack()
+	conn, rw, err := h.Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+	return conn, rw, err
 }
 
 func (w *accessResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

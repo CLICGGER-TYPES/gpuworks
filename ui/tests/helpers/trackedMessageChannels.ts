@@ -1,3 +1,6 @@
+// Pages that install their own JSDOM also open the manifest's broadcast channel.
+import "./consoleManifestCleanup.ts";
+
 // rc-overflow schedules through MessageChannel and leaves its ports open.
 // Close only channels created by this test process after all assertions.
 export function trackMessageChannels() {

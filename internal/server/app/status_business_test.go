@@ -273,7 +273,7 @@ func TestStatusRequiresExactBusinessReadinessResponse(t *testing.T) {
 		{"ready", 200, `{"status":"ready"}` + "\n", "application/json", "no-store", true},
 		{"unauthorized", 401, `{"status":"ready"}`, "application/json", "no-store", false},
 		{"forbidden", 403, `{"status":"ready"}`, "application/json", "no-store", false},
-		{"closed", 503, "member business service is not ready", "text/plain", "no-store", false},
+		{"closed", 503, memberNotReadyWire + "\n", "application/json", "no-store", false},
 		{"SQL failure", 503, "business service is not ready", "text/plain", "no-store", false},
 		{"oversized", 200, `{"status":"ready"}` + strings.Repeat(" ", 513), "application/json", "no-store", false},
 		{"malformed", 200, `{"status":`, "application/json", "no-store", false},

@@ -69,6 +69,33 @@ func tenantPlatformTokens(db *gorm.DB, tenant TenantID) *gorm.DB {
 	return db.Model(&PlatformToken{}).Where("tenant_id = ?", tenant)
 }
 
+// tenantMFAFactors is db limited to the second factors of tenant.
+func tenantMFAFactors(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&MFAFactor{}).Where("tenant_id = ?", tenant)
+}
+
+// tenantTOTPFactors is db limited to what the TOTP factors of tenant keep.
+func tenantTOTPFactors(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&TOTPFactor{}).Where("tenant_id = ?", tenant)
+}
+
+// tenantMFAChallenges is db limited to the sign-ins of tenant waiting for
+// their second factor.
+func tenantMFAChallenges(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&MFAChallenge{}).Where("tenant_id = ?", tenant)
+}
+
+// tenantAuditEvents is db limited to the audit events of tenant.
+func tenantAuditEvents(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&AuditEvent{}).Where("tenant_id = ?", tenant)
+}
+
+func (t *TenantStore) auditEvents(db *gorm.DB) *gorm.DB { return tenantAuditEvents(db, t.id) }
+
+func (t *TenantStore) mfaChallenges(db *gorm.DB) *gorm.DB { return tenantMFAChallenges(db, t.id) }
+func (t *TenantStore) mfaFactors(db *gorm.DB) *gorm.DB    { return tenantMFAFactors(db, t.id) }
+func (t *TenantStore) totpFactors(db *gorm.DB) *gorm.DB   { return tenantTOTPFactors(db, t.id) }
+
 func (t *TenantStore) users(db *gorm.DB) *gorm.DB          { return tenantUsers(db, t.id) }
 func (t *TenantStore) identities(db *gorm.DB) *gorm.DB     { return tenantIdentities(db, t.id) }
 func (t *TenantStore) sessions(db *gorm.DB) *gorm.DB       { return tenantSessions(db, t.id) }

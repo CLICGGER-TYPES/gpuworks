@@ -44,7 +44,16 @@ func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := account.AuthenticateUser(claims.Username, req.CurrentPassword)
-	finish(store.PasswordCheckOutcome(err), time.Now().UTC())
+	// A wrong password is a failure now. A right one clears the account's
+	// failures only with the change made, which ends every session, this
+	// one included: a refused change (policy, unchanged) judges nothing,
+	// else a session holder who knows the password could clear at will the
+	// failures that wrong codes of a second factor built up.
+	outcome := store.PasswordCheckOutcome(err)
+	if outcome == store.CheckAccepted {
+		outcome = store.CheckUnchecked
+	}
+	defer func() { finish(outcome, time.Now().UTC()) }()
 	if errors.Is(err, store.ErrNotFound) {
 		var params map[string]any
 		if policyErr != nil {
@@ -76,6 +85,7 @@ func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
 		a.writeManagementAuthError(w, err)
 		return
 	}
+	outcome = store.CheckAccepted
 	// The install-time record now holds a password that no longer works. It
 	// names an account of the default tenant only.
 	if a.d.ForgetInitialCredentials != nil && claims.InDefaultTenant() {

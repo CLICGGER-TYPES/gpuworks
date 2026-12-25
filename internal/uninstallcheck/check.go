@@ -24,10 +24,13 @@ type Item struct {
 	// others with the same ID and status, such as an unknown database: an
 	// UPPER_SNAKE code with client text, which scripts read instead of
 	// Summary. Empty for the others.
-	Code    string   `json:"code,omitempty"`
-	Summary string   `json:"summary"`
-	Details []string `json:"details,omitempty"`
-	Action  string   `json:"action,omitempty"`
+	Code string `json:"code,omitempty"`
+	// Params are the values the code's client text interpolates (a limit, a
+	// count), by name; only an item with a Code has any.
+	Params  map[string]any `json:"params,omitempty"`
+	Summary string         `json:"summary"`
+	Details []string       `json:"details,omitempty"`
+	Action  string         `json:"action,omitempty"`
 }
 
 // Blocking reports whether a resource observation requires operator action.
@@ -43,7 +46,12 @@ func Blocking(items []Item) bool {
 // Print writes a checklist without including authentication or connection secrets.
 func Print(w io.Writer, items []Item) error {
 	for _, item := range items {
-		if _, err := fmt.Fprintf(w, "[%s] %s: %s\n", strings.ToUpper(item.Status), item.ID, item.Summary); err != nil {
+		id := item.ID
+		if item.Code != "" {
+			// The reason's code, as --json gives it, for a log or a ticket.
+			id += " (" + item.Code + ")"
+		}
+		if _, err := fmt.Fprintf(w, "[%s] %s: %s\n", strings.ToUpper(item.Status), id, item.Summary); err != nil {
 			return err
 		}
 		for _, detail := range item.Details {

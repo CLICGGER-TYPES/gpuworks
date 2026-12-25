@@ -23,18 +23,19 @@
   ],
   "fields": [
     {
-      "field_id": "settings.tab.access",
-      "component": "Tabs",
-      "request": "URL fragment #access (client navigation)",
-      "persistence": "URL fragment; refresh restores tab",
+      "field_id": "settings.category.integrations",
+      "component": "NavMenu",
+      "request": "URL fragment #integrations (client navigation)",
+      "persistence": "URL fragment; refresh restores category",
       "covered": [
-        "real Security & access tab click sets aria-selected=true and /settings#access",
-        "each toggle reload preserves #access and MCP switch state"
+        "real Integrations menu entry click sets aria-current=page and /settings#integrations",
+        "a deep link to #integrations makes the Integrations entry the only aria-current=page entry",
+        "every other category entry, clicked, becomes the only current entry and puts a fragment in the URL",
+        "each toggle reload preserves #integrations, the current Integrations entry and MCP switch state"
       ],
       "missing": [
-        "all other tabs",
-        "direct access deep link before login",
-        "keyboard tab navigation",
+        "direct integrations deep link before login",
+        "keyboard menu navigation",
         "browser forward"
       ]
     },
@@ -132,7 +133,7 @@
       "6.3": "MCP uses a boolean, no tri-state",
       "6.4": "No conditional form fields"
     },
-    "22.2": "covered: the settings page addresses its tab in the URL fragment and the selection is required to follow it in both directions. A deep link straight to #access is required to select the access tab and to leave no second top-level tab claiming selection; the other top-level tabs are then clicked one by one and each is required to select itself, to put its own key in the fragment and to keep exactly one tab selected, so a strip that rendered a tab without claiming the URL - or a URL that moved while the selection stayed behind - fails rather than only the access tab being checked. Nested tab strips inside the cards are excluded from those counts, because a card's own tabs share the same role and would otherwise look like a second selected page tab. Reloads after each toggle are required to reopen #access with the MCP state the server holds, which is what keeps the content and the selection consistent across a navigation. This page replaces history rather than pushing it when a tab is clicked, so browser back and forward move between pages and are not asserted as a tab-level history: requiring a fragment back-step would be asserting behaviour the page does not have, and the invariant that matters - that the fragment and the selection never disagree - is asserted on the deep link, on every tab click and on reload."
+    "22.2": "covered: the settings page addresses its category in the URL fragment and the side menu is required to follow it in both directions. A deep link straight to #integrations is required to make the Integrations entry the only aria-current=page entry of the settings navigation; every other category entry is then clicked one by one and each is required to become current, to be the only current entry and to put a fragment in the URL, so a menu that opened a category without claiming the URL - or a URL that moved while the menu stayed behind - fails rather than only the integrations entry being checked. Only the settings navigation landmark is counted, so links or tabs inside the cards cannot be taken for a second current entry. Reloads after each toggle are required to reopen #integrations with the Integrations entry current and the MCP state the server holds, which is what keeps the content and the menu consistent across a navigation. This page replaces history rather than pushing it when a category is opened, so browser back and forward move between pages and are not asserted as a category-level history: requiring a fragment back-step would be asserting behaviour the page does not have, and the invariant that matters - that the fragment and the current entry never disagree - is asserted on the deep link, on every category click and on reload."
   },
   "execution_evidence": {
     "status": "N/A",

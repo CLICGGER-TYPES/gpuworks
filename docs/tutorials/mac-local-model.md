@@ -15,6 +15,9 @@
 
 ## 1. 下载发布包并安装控制台
 
+> [!TIP] 推荐：一行脚本快速安装正式版
+> 如果只需要安装最新正式版，可以直接在终端执行 `bash <(curl -fsSL https://dl.gpuworks.ai/get.sh) -- --addr 127.0.0.1:8800 --quiet`，脚本会自动挑选最快下载源并校验安装。下面给出手动下载校验的完整步骤（以 nightly 为例）。
+
 1. 在这台 Mac 的终端中创建下载目录，取得 nightly 当前版本的 Apple silicon 发布包与校验文件。
 
    ```bash
@@ -70,7 +73,8 @@
 
 ![本机节点 mac-local 在线，GPU 为 1× M5，系统内存为 32 GiB](../assets/screenshots/tutorial-mac-node-ready.png)
 
-系统的 `32 GiB` 是统一内存总量，不能全部视为可供模型使用的显存。本例平台探测到的 GPU 工作集约为 `21.3 GiB`，后续部署评估以 GPU 工作集及所选资源参数为依据。
+> [!NOTE] 统一内存与可用 GPU 工作集
+> 系统的 `32 GiB` 是统一内存总量，不能全部视为可供模型使用的显存。本例平台探测到的 GPU 工作集约为 `21.3 GiB`，后续部署评估以 GPU 工作集及所选资源参数为依据。
 
 ### 出现 LaunchAgents 目录权限错误时
 

@@ -8,15 +8,13 @@
 //	install         install the server as a system service
 //	upgrade         replace the installed server with the published release
 //	restart         restart the installed server so server.yaml takes effect
-//	reset-password  change an admin password
+//	reset-password  change an admin password and remove its second factors
 //	support-bundle  collect diagnostics without the server running
 //	migrate         apply database migrations and exit
 //	plugin          install, verify, enable and uninstall plugin packages; import trust
 //	expose          publish this server through a Cloudflare quick tunnel
 //	version         print version
 //	edition         print the edition this binary was built as
-//
-// Running the binary without a subcommand prints the usage.
 package cli
 
 import (
@@ -62,7 +60,7 @@ func Main(args []string, opt Options) int {
 var builtinCommands = []string{
 	"serve", "version", "-v", "--version", "database-migration", databaseMigrationsCommand, selfinstall.EditionCommand, selfinstall.ConsoleUpgradeProtocolCommand,
 	"install", "upgrade", "uninstall", "restart", "stop", "support-bundle",
-	"reset-password", "migrate", "plugin", "expose", experiencelaunch.Command, pluginexec.Command,
+	"reset-password", "admin-session", "migrate", "plugin", "community", "expose", experiencelaunch.Command, pluginexec.Command,
 	"help", "-h", "--help",
 }
 
@@ -93,7 +91,7 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		// The highest version only, as earlier releases print it; it does
 		// not change when a build adds a migration numbered below one it
 		// already had. database-migrations tells the schemas apart.
-		fmt.Println(store.LatestMigration())
+		fmt.Println(store.LatestMigration(app.AuditEnabled(opt.Extensions)))
 	case databaseMigrationsCommand:
 		if err := printSchemaInventory(os.Stdout, opt.Extensions); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -139,6 +137,11 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 			opt.logFailure(log, "reset password failed", err)
 			return 1
 		}
+	case "admin-session":
+		if err := opt.adminSession(cmdContext(), rest, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+			opt.logFailure(log, "admin session failed", err)
+			return 1
+		}
 	case "migrate":
 		if err := opt.migrate(log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
 			opt.logFailure(log, "migration failed", err)
@@ -152,6 +155,11 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 				return 2
 			}
 			log.Error("plugin failed", "err", err, "code", codeText(opt.coded(err)))
+			return 1
+		}
+	case "community":
+		if err := communityCommand(cmdContext(), rest, stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+			log.Error("community export failed", "err", err)
 			return 1
 		}
 	case "expose":
@@ -417,20 +425,8 @@ func (o Options) migrate(log *slog.Logger, args []string) error {
 		return fmt.Errorf("open migration database %s: %w; use the installed gpuworks binary or run it with the service owner's privileges (sudo when required)", cfg.DBPath, err)
 	}
 	defer st.Close()
-	applyEmbedded, build, err := app.EmbeddedCatalogsDue(st, log)
-	if err != nil {
+	if err := runMigratePostSteps(st, log); err != nil {
 		return err
-	}
-	if applyEmbedded {
-		if err := app.SyncInferenceCatalog(st); err != nil {
-			return err
-		}
-		if err := app.SyncImageCatalog(st, log); err != nil {
-			return err
-		}
-		if err := st.RecordEmbeddedCatalogsApplied(build); err != nil {
-			return err
-		}
 	}
 	version, err := st.CurrentMigration()
 	if err != nil {
@@ -553,6 +549,8 @@ usage:
                  [--log-file PATH] [--log-max-size 10MB] [--log-keep 20]
                  [--log-level info] [--stall-report-after 3s] [--supervise]
   gpuworks reset-password [--user admin] [--password NEW_PASSWORD] [--data DIR] [--db PATH]
+  gpuworks admin-session [--user admin] [--data DIR]
+  gpuworks community export --server URL --copy-id ID --token-file PATH --out PATH
   gpuworks migrate [--data ./data] [--db PATH]
   gpuworks support-bundle [--data DIR] [--since 1h | --from T --to T]
                           [--deployments IDS] [--instances UUIDS] [--out PATH]

@@ -26,10 +26,14 @@ type InferenceDetectedWarning struct {
 // The delete transaction still checks live references when the action runs.
 type InferenceTemplateDetail struct {
 	InferenceTemplate
-	CanDelete bool `json:"can_delete"`
+	CanDelete     bool `json:"can_delete"`
+	CanDeleteSpec bool `json:"can_delete_spec,omitempty"`
 }
 
 type InferenceTemplate struct {
+	CanExport        bool `json:"can_export,omitempty"`
+	ExportSingleOnly bool `json:"export_single_only,omitempty"`
+
 	DetectedSupport   *InferenceDetectedSupport `json:"detected_support,omitempty"`
 	ID                uint                      `json:"id"`
 	ModelID           string                    `json:"model_id"`
@@ -76,7 +80,24 @@ type InferencePDRoleShape struct {
 	Units       int `json:"units"`
 }
 
+type InferencePDPolicy struct {
+	Fallback      string `json:"fallback,omitempty"`
+	KVLoadFailure string `json:"kv_load_failure,omitempty"`
+}
+
+type InferenceMultiNode struct {
+	Nodes    int `json:"nodes"`
+	TP       int `json:"tp"`
+	PP       int `json:"pp,omitempty"`
+	Replicas int `json:"replicas,omitempty"`
+}
+
 type InferenceSpecDTO struct {
+	CatalogChannel string `json:"catalog_channel,omitempty"`
+	CatalogVersion string `json:"catalog_version,omitempty"`
+
+	PDPolicy  *InferencePDPolicy  `json:"pd_policy,omitempty"`
+	MultiNode *InferenceMultiNode `json:"multi_node,omitempty"`
 	// PDMode is set on a spec deployed only as PD in that mode.
 	PDMode string `json:"pd_mode,omitempty"`
 	// PDRoles is the layout a PD-only spec is written for, by role: the
@@ -148,17 +169,31 @@ type InferenceAsset struct {
 }
 
 type Placement struct {
-	Language string `json:"language"`
-	Resolver string `json:"resolver"`
+	Language     string `json:"language"`
+	Resolver     string `json:"resolver"`
+	MaxNodes     int    `json:"max_nodes,omitempty"`
+	DockerBridge bool   `json:"docker_bridge,omitempty"`
 }
 
 type APIContract struct {
-	HealthEndpoint string         `json:"health_endpoint,omitempty"`
-	Operations     []APIOperation `json:"operations"`
-	Metrics        *APIMetrics    `json:"metrics,omitempty"`
+	ChatContinuousUsageStats *bool          `json:"chat_continuous_usage_stats,omitempty"`
+	HealthEndpoint           string         `json:"health_endpoint,omitempty"`
+	HealthProbe              string         `json:"health_probe,omitempty"`
+	Operations               []APIOperation `json:"operations"`
+	Routes                   []APIRoute     `json:"routes,omitempty"`
+	Metrics                  *APIMetrics    `json:"metrics,omitempty"`
 	// RequestStats is api.request_stats: reply field path to request stat
 	// name, or {"to": name, "scale": factor} when it scales.
 	RequestStats inferenceapi.MetricMap `json:"request_stats,omitempty"`
+}
+
+// APIRoute is one custom HTTP route declared by a callable spec (ADR 0139).
+type APIRoute struct {
+	Name     string                `json:"name"`
+	Path     string                `json:"path"`
+	Upstream string                `json:"upstream,omitempty"`
+	Methods  []string              `json:"methods"`
+	Example  *inferenceapi.Example `json:"example,omitempty"`
 }
 
 // APIMetrics is a spec's api.metrics: the engine's Prometheus endpoint and how
@@ -221,6 +256,8 @@ type InferenceUnsupported struct {
 }
 
 type InferenceTemplateIndex struct {
+	// Only a related_to lookup carries the resolved original key.
+	ModelKey string                       `json:"model_key,omitempty"`
 	Hardware []DetectedTemplateChip       `json:"hardware,omitempty"`
 	Items    []InferenceTemplateIndexItem `json:"items"`
 }
@@ -238,18 +275,20 @@ type InferenceTemplateIndexItem struct {
 // InferenceProfileSummary is the compact, hardware-filterable representation
 // used by the deployment wizard before a full template detail is selected.
 type InferenceProfileSummary struct {
-	DetectedCompatible *bool        `json:"detected_compatible,omitempty"`
-	Source             string       `json:"source"`
-	Name               string       `json:"name"`
-	DisplayNameZHCN    string       `json:"display_name_zh_cn,omitempty"`
-	DisplayNameEN      string       `json:"display_name_en,omitempty"`
-	Scenario           string       `json:"scenario,omitempty"`
-	Engine             string       `json:"engine"`
-	Image              string       `json:"image,omitempty"`
-	Quantization       string       `json:"quantization,omitempty"`
-	WeightBytes        int64        `json:"weight_bytes,omitempty"`
-	WeightRepoIDs      []string     `json:"weight_repo_ids,omitempty"`
-	GPUs               GPUPredicate `json:"gpus"`
+	ContextLength      int64          `json:"context_length,omitempty"`
+	WeightSources      []WeightSource `json:"weight_sources,omitempty"`
+	DetectedCompatible *bool          `json:"detected_compatible,omitempty"`
+	Source             string         `json:"source"`
+	Name               string         `json:"name"`
+	DisplayNameZHCN    string         `json:"display_name_zh_cn,omitempty"`
+	DisplayNameEN      string         `json:"display_name_en,omitempty"`
+	Scenario           string         `json:"scenario,omitempty"`
+	Engine             string         `json:"engine"`
+	Image              string         `json:"image,omitempty"`
+	Quantization       string         `json:"quantization,omitempty"`
+	WeightBytes        int64          `json:"weight_bytes,omitempty"`
+	WeightRepoIDs      []string       `json:"weight_repo_ids,omitempty"`
+	GPUs               GPUPredicate   `json:"gpus"`
 }
 
 type InferenceTemplateOrganizations struct {
@@ -332,7 +371,39 @@ type InferenceTemplateEvaluation struct {
 // Warnings is the same list evaluate returns for the imported models and is
 // left out when empty.
 type InferenceTemplateImportResult struct {
+	ModelID       string           `json:"model_id,omitempty"`
 	Models        int              `json:"models"`
 	PackageDigest string           `json:"package_digest"`
 	Warnings      []messages.Issue `json:"warnings,omitempty"`
+}
+
+type TemplateChannels struct {
+	Channels       []string `json:"channels"`
+	DefaultChannel string   `json:"default_channel"`
+}
+
+type OnlineTemplateList = List[OnlineTemplateSpec]
+
+// OnlineTemplates lists the compatible specs in the signed publication.
+type OnlineTemplates struct {
+	Channel string `json:"channel"`
+	OnlineTemplateList
+	CanImport     bool   `json:"can_import"`
+	Version       string `json:"version"`
+	PackageDigest string `json:"package_digest"`
+}
+
+type OnlineTemplateSpec struct {
+	ModelID         string `json:"model_id"`
+	SpecName        string `json:"spec_name"`
+	DisplayNameZHCN string `json:"display_name_zh_cn,omitempty"`
+	DisplayNameEN   string `json:"display_name_en,omitempty"`
+	Engine          string `json:"engine"`
+}
+
+type OnlineTemplateImported struct {
+	Channel    string `json:"channel"`
+	TemplateID uint   `json:"template_id"`
+	SpecName   string `json:"spec_name"`
+	Version    string `json:"version"`
 }

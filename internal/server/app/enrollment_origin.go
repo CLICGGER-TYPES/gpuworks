@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,7 +24,7 @@ func registerEnrollmentOrigin(router chi.Router, bundle *enrollmentBundle, st *s
 	registerEnrollmentOriginWithChange(router, bundle, st, nil)
 }
 
-func registerEnrollmentOriginWithChange(router chi.Router, bundle *enrollmentBundle, st *store.Store, onChange func()) {
+func registerEnrollmentOriginWithChange(router chi.Router, bundle *enrollmentBundle, st *store.Store, onChange func(ctx context.Context, key string)) {
 	router.Post(enrollment.ClusterEnrollmentOriginPath, authorizeEnrollmentMember(bundle, st, false, func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Origin string `json:"origin"`
@@ -62,7 +63,7 @@ func registerEnrollmentOriginWithChange(router chi.Router, bundle *enrollmentBun
 			return
 		}
 		if changed && onChange != nil {
-			onChange()
+			onChange(r.Context(), key)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))

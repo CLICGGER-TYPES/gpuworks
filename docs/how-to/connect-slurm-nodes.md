@@ -8,9 +8,32 @@
 
 一个集群对应「外部平台」页里的一个条目，一个接入令牌。在集群的 Slurm 管控节点（运行 slurmctld 的那台，E-HPC 里叫「管控节点」；不是 gpuworks 的管理节点）上以 root 执行一次接入命令，它把一个健康检查程序（`HealthCheckProgram`）写进 `slurm.conf`；之后每台 GPU 计算节点上的 slurmd 按健康检查周期运行它，它在本机装好 agent，agent 用条目的令牌换取自己的节点 token，与普通节点一样出现在「计算节点」页。以后扩容出来的 GPU 节点自己加入，不用再操作。
 
+```mermaid
+sequenceDiagram
+    participant C as Slurm 管控节点 (slurmctld)
+    participant N as GPU 计算节点 (slurmd)
+    participant A as GPUWorks Agent
+    participant S as GPUWorks Server
+    Note over C: 1. 一次接入: setup.sh 写入 check.sh 并配置 HealthCheckProgram
+    C->>N: 健康检查周期触发 check.sh（串接原有健康检查）
+    N->>A: 检测到 NVIDIA GPU 且未运行 -> 后台安装并启动 agent
+    A->>S: 使用集群令牌换取独立节点 token 并上线
+    Note over S,A: 2. 按需借卡与归还
+    S->>A: 下发部署请求（需要 N 张 GPU）
+    A->>C: sbatch 提交占位作业借用 GPU（自动避开外部作业）
+    C-->>A: 分配 GPU -> 启动推理容器并对外服务
+    Note over A,C: 最后一个实例停止且超过「空闲归还」时间
+    A->>C: scancel 释放占位作业，GPU 归还 Slurm
+```
+
 卡仍然归 Slurm 分配：其他作业占着的卡显示为平台外占用、不调度；部署要用卡时，agent 提交一个占位作业把卡借过来，部署停止后再还给 Slurm。设计见 [ADR 0075](../adr/0075-slurm-allocates-node-cards.md)。
 
 ## 要求
+
+> [!WARNING]
+> **两个最常见的目录与地址陷阱**
+> - **脚本目录放共享存储，安装目录放本地盘**：`/opt/gpuworks-slurm`（脚本目录）建议放在共享存储以便新扩容节点自动获得 `check.sh`；`/var/lib/gpuworks`（agent 安装与状态目录）必须放在**本地盘**，否则多台节点会互相覆盖 agent 状态。
+> - **不要填 `gpuworks expose` 临时地址（`*.trycloudflare.com`）**：连接器重建后域名会变化，导致已接入的 Slurm 节点失联。
 
 - Slurm 用 GRES 分配 GPU（`scontrol show node <节点>` 的 `Gres` 含 `gpu`），NVIDIA 卡。没有 NVIDIA GPU 的节点（CPU 队列）不会装 agent，也不会出现在平台。
 - 节点有 Docker（或其他 agent 支持的运行时）与 NVIDIA Container Toolkit，同普通节点。
@@ -56,6 +79,9 @@
 6. **`scontrol reconfigure` 并核对**：集群是 configless（`SlurmctldParameters` 含 `enable_configless`）时，节点自己取到新配置。不是 configless 的集群每个节点各有一份 `slurm.conf`，命令会提示把更新后的 `slurm.conf` 按你们惯常的办法分发到计算节点，否则健康检查在那些节点上不生效，这时命令以「有要手工处理的」收尾。reconfigure 之后命令再问一次 slurmctld 正在用的 `HealthCheckProgram`，不是我们的 `check.sh`（例如被 `Include` 的文件覆盖）就以「有要手工处理的」收尾并写出 slurmctld 实际在用的程序。
 
 ### 先检查，再应用
+
+> [!TIP]
+> **推荐始终先跑只读检查**：`--check`（线下）或「检查并应用」预检（E-HPC）会使用与实际应用完全相同的逻辑输出改动计划、串接的健康检查以及每台 GPU 节点对 server `/healthz` 的连通性，且**不修改任何文件或 `slurm.conf`**。
 
 接入命令会改 `slurm.conf`、写脚本、复制到各节点，所以先看它会做什么再动手。和 Kubernetes 条目一样，创建条目和应用是两件事，应用前先有一次不改动任何东西的检查：
 

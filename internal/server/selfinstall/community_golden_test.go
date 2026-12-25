@@ -158,14 +158,18 @@ func (goldenHelperHook) Uninstall(context.Context, Runner, Layout) error { retur
 const goldenOperator = "operator"
 
 // The recordings hold the fixed operator, never the account the suite runs
-// as: the CI runner, a developer and nobody all record the same bytes (the
-// comparison above was also run as nobody, through `sudo -u nobody env -u
+// as: the CI runner, a developer, root, and nobody all record the same bytes
+// (the comparison above was also run as nobody, through `sudo -u nobody env -u
 // SUDO_USER` on the test binary).
 func TestCommunityRecordingIgnoresTheInvokingAccount(t *testing.T) {
 	accounts := []string{"runner"}
-	if u, err := user.Current(); err == nil && u.Username != goldenOperator {
+	// When the suite runs as root, "root" legitimately appears in LayoutChecks
+	// prose ("owned by root (0755)", "root-owned (0755)"); check root only in
+	// operator-account positions below rather than banning the word outright.
+	if u, err := user.Current(); err == nil && u.Username != goldenOperator && u.Username != "root" {
 		accounts = append(accounts, u.Username)
 	}
+	rootAsOperator := regexp.MustCompile(`(GroupHint:root\b|id -nG root\b|usermod[^\n]*\broot\b|\broot was added to the\b|"by":"root")`)
 	matches, err := filepath.Glob(filepath.Join("testdata", "community", "*.golden"))
 	if err != nil || len(matches) == 0 {
 		t.Fatalf("goldens = %v, %v", matches, err)
@@ -179,6 +183,9 @@ func TestCommunityRecordingIgnoresTheInvokingAccount(t *testing.T) {
 			if regexp.MustCompile(`(^|[^A-Za-z0-9_.-])` + regexp.QuoteMeta(account) + `([^A-Za-z0-9_.-]|$)`).Match(raw) {
 				t.Errorf("%s names the account %q the suite runs as", golden, account)
 			}
+		}
+		if rootAsOperator.Match(raw) {
+			t.Errorf("%s names root as the invoking operator account", golden)
 		}
 	}
 }
@@ -263,6 +270,7 @@ func (h *harness) normalize(s string) string {
 	}
 	s = strings.NewReplacer(replacements...).Replace(s)
 	s = regexp.MustCompile(`/[^ \n"]*/gpuworks-v2\.0\.0-linux-amd64\.tar\.gz`).ReplaceAllString(s, "<archive>")
+	s = archiveProbeRe.ReplaceAllString(s, "<archive-probe>/")
 	s = strings.ReplaceAll(s, `"by":"`+currentUserName()+`"`, `"by":"<user>"`)
 	return loopbackAddr.ReplaceAllString(s, "<addr>")
 }

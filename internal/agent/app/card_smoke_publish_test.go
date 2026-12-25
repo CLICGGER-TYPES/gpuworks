@@ -17,19 +17,19 @@ import (
 //	go test -race -count=20 -run '^TestAFailedStartReportedWhileTheCardCheckStartsDoesNotRace$' ./internal/agent/app/
 func TestAFailedStartReportedWhileTheCardCheckStartsDoesNotRace(t *testing.T) {
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none", metricsOnlyProber{}, nil)
-	n.instanceCardIdents = func(string) ([]string, engine.HeldCards) { return nil, engine.HeldCards{} }
+	n.cards.instanceCardIdents = func(string) ([]string, engine.HeldCards) { return nil, engine.HeldCards{} }
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	reported := make(chan struct{})
 	go func() {
 		defer close(reported)
-		n.recheckCardsAfterStartFailure("failed-instance")
+		n.cardWork().recheckCardsAfterStartFailure("failed-instance")
 	}()
-	n.startCardSmoke(ctx)
+	n.cardWork().startCardSmoke(ctx)
 	<-reported
 
-	smoke := n.cardSmoke.Load()
+	smoke := n.cards.smoke.Load()
 	if smoke == nil {
 		t.Fatal("the runtime check never started on a node with a host runtime check: the race was not exercised")
 	}

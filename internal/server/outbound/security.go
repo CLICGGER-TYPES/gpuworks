@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // ErrTargetDenied deliberately reveals neither DNS answers nor network errors.
@@ -27,6 +29,7 @@ var ErrTargetNeedsAllow = fmt.Errorf("%w: private host is not allowed", ErrTarge
 // policy applies only to user-configurable HTTP sources, never node RPC/SSH.
 // Exceptions are administrator configuration, not fields accepted by the API.
 type policy struct {
+	privateOnly bool
 	allowed     []string
 	readAllowed func() []string
 	lookup      func(context.Context, string, string) ([]netip.Addr, error)
@@ -68,7 +71,7 @@ func (p policy) addresses(ctx context.Context, host string) ([]netip.Addr, error
 	// answers must not allow a public first address to hide a private fallback.
 	for _, address := range addresses {
 		address = address.Unmap()
-		if addressUnallowable(address) {
+		if addressUnallowable(address) || p.privateOnly && !address.IsPrivate() && !address.IsLoopback() {
 			return nil, ErrTargetDenied
 		}
 	}
@@ -149,6 +152,19 @@ type SafeTransport struct {
 	mu             sync.Mutex
 	transports     map[string]*http.Transport
 	transportOrder []string
+	// proxyNames remembers the HTTP proxies that refuse CONNECT to an IP.
+	proxyNames hostnameProxies
+}
+
+// PrivateOnly returns a direct transport for isolated repositories. Every
+// answer is checked at dial time, including after DNS changes. A machine's
+// public proxy must never resolve the repository on the controller's behalf.
+func (t *SafeTransport) PrivateOnly() *SafeTransport {
+	tr := t.Transport.Clone()
+	tr.Proxy = nil
+	p := t.policy
+	p.privateOnly = true
+	return &SafeTransport{Transport: tr, policy: p}
 }
 
 // requestFailure preserves retry/cancellation classification without exposing
@@ -187,6 +203,9 @@ func (t *SafeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrTargetDenied
 	}
 	transport := t.requestTransport(proxy, pinned)
+	// A request that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := transport.RoundTrip(clone)
 	if resp != nil && resp.Body != nil {
 		resp.Body = &closeTransportBody{ReadCloser: resp.Body, transport: transport, owner: t}

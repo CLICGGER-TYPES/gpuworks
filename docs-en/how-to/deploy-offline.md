@@ -24,15 +24,34 @@ By default, nodes use local storage named `default`, with models stored under `/
 First determine which images you need: under “System Images” on the Images page, find the version for your engine (vLLM, SGLang, and so on) and accelerator, and note its tag, such as
 `cuda13.0-sglang0.5.21-r2` (the full reference is `gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2`).
 
-Then download the corresponding archive from Aliyun Drive. You do not need Docker, and on poor networks this is more reliable than pulling from Docker Hub:
+> [!TIP]
+> **Prefer downloading offline archives directly from Aliyun Drive**: the online machine does not need Docker, downloads are more reliable than pulling from Docker Hub on poor networks, and each archive already carries its canonical image reference so no retagging is needed after import.
+>
+> Download link: <https://bj20013.apps.aliyunfile.com/disk/s/pweW8krgZfw?domainId=bj20013>
 
-<https://bj20013.apps.aliyunfile.com/disk/s/pweW8krgZfw?domainId=bj20013>
+Archives are organized by engine and framework, with filenames formatted as `gpuworks-runner_<tag>_linux-<architecture>.tar.gz` (choose `amd64` or `arm64` to match the compute node's CPU architecture; most Ascend servers use `arm64`, and `910b`, `a3`, `310p`, and `950` identify chip models):
 
-- Directories are organized by engine and framework: `vllm-cuda/`, `sglang-cuda/`, `vllm-omni-cuda/`, `vllm-cann/`, `sglang-cann/`, `vllm-omni-cann/`,
-  `vllm-dtk/`, `sglang-dtk/`, `vllm-hggc/`, `sglang-hggc/`, and `vllm-rocm/`; the System One decision model image is in `systemone-cuda/`.
-- Filenames use `gpuworks-runner_<tag>_linux-<architecture>.tar.gz`. Select `amd64` or `arm64` for the compute node's CPU architecture (most Ascend servers use `arm64`).
-  In Ascend filenames, `910b`, `a3`, `310p`, and `950` identify chip models.
-- Archives already contain canonical image references, so no retagging is needed after import. Aliyun Drive usually contains only the current version of each series. For other versions, see [Export Images with Docker](#用-docker-自己导出镜像).
+```filetree {title="Aliyun Drive Offline Image Archive Layout"}
+offline-images/
+├── vllm-cuda/          # NVIDIA CUDA · vLLM image archives
+├── sglang-cuda/        # NVIDIA CUDA · SGLang image archives
+├── vllm-omni-cuda/     # NVIDIA CUDA · vLLM-Omni multimodal archives
+├── systemone-cuda/     # System One decision model image archive
+├── maya-cuda/          # Project Maya (DeepSeek 1214 on consumer GPUs) image archive
+├── onecat-cuda/        # 1CatRT (V100 / SM70) image archive
+├── vllm-cann/          # Ascend CANN · vLLM archives (910b / a3 / 310p / 950)
+├── sglang-cann/        # Ascend CANN · SGLang archives
+├── vllm-omni-cann/     # Ascend CANN · vLLM-Omni archives
+├── vllm-dtk/           # Hygon DTK · vLLM archives
+├── sglang-dtk/         # Hygon DTK · SGLang archives
+├── vllm-hggc/          # PPU HGGC · vLLM archives
+├── sglang-hggc/        # PPU HGGC · SGLang archives
+├── vllm-rocm/          # AMD ROCm · vLLM archives
+├── llama.cpp-rocm/     # AMD ROCm · llama.cpp archives (GGUF)
+└── gpuworks-agent/     # Agent runtime image archives for Kubernetes DaemonSet
+```
+
+Aliyun Drive usually contains only the current version of each series. For other versions, see [Export Images with Docker](#用-docker-自己导出镜像).
 
 ### 4. Download Models on the Online Machine
 
@@ -57,24 +76,37 @@ For Kubernetes nodes, enter the file path on the worker host, such as `/data/run
 
 An administrator can expand a present node in Node Distribution, select **Replace from node file**, enter the new archive’s absolute path, and confirm. You can enter a new target tag when all reported tags resolve to the same image ID. If the archive contains different images, choose an existing tag. A transfer already active for that image on the node continues.
 
-For a new image, open **Custom → Add Custom Image** with **Load from a compute node file** selected by default. Select the online node that holds the archive and enter its absolute path. Click **Resolve** next to the path to read the tagged image reference from the archive on that node. The form also fills in the inference engine, engine version, framework, framework version, and host architecture when the image configuration declares them. Fill in any missing fields. Select a reference if there are several, or enter one manually if there are no tags. For a Docker archive containing a single untagged image, the node tags the image ID returned by this load with the reference you entered. Choosing **Replace from node file** moves the existing tag to the newly loaded image. The node verifies the ID before reporting **Present**. For an uncompressed tar, the node skips the image layers to reach the metadata. A gzip tar is read sequentially. If the one-minute preview times out, enter the reference manually. Confirm the reference, engine, framework, and framework version, then submit. The console registers the image and opens its **Node distribution** tab. If the catalog already records the image as present on that node, the console tells you the node already has it. Choose **Replace from node file** to overwrite it. Otherwise, follow the load progress in the tab. The path applies only to this import. If loading fails, you can retry from the registered version’s node distribution.
+**Add a custom image for the first time (load from a compute node file)**:
 
-**Register an image already on a node.** In **Custom → Add Custom Image**, choose **Import an existing image from a compute node** and select an online node. Pick a tagged image from the runtime inventory, review its engine, framework, versions and architecture, complete any required fields, and click **Add Image**. Docker registers the selected local image directly. With nerdctl, select the source namespace. Standalone nodes deploy from `gpuworks` and Kubernetes nodes deploy from kubelet’s `k8s.io`. An identical image in the target namespace can be registered immediately. When a copy is needed, the platform registers the version and the node copies its platform image in the background. Open **Node distribution** to see bytes copied or cancel the transfer. Closing the page leaves the task running. The node reports **Present** once it verifies the image. Select the node image again to retry after failure or cancellation. If the same tag already identifies a different image in the deployment namespace, the import reports a conflict and preserves the existing image.
+1. Open **Custom → Add Custom Image**, keep the default **Load from a compute node file**, select the online node holding the archive, and enter the file's absolute path.
+2. Click **Resolve** next to the path: the compute node reads the tagged image reference along with declared inference engine, engine version, framework, framework version, and host architecture from the archive and pre-fills the form. Uncompressed tar archives skip layers to read metadata; gzip tar archives are read sequentially (one-minute preview timeout; enter fields manually if it times out or fields are missing).
+3. Select a reference if the archive contains several; for a Docker archive containing a single untagged image, the node tags the loaded image ID with the reference you entered. Review the reference, engine, framework, and framework version, then submit.
+4. The console registers the image and opens its **Node distribution** tab to track load progress; the node reports **Present** after verifying the image ID. If the catalog already records the image as present on that node, the console informs you; choose **Replace from node file** to move the existing tag to the newly loaded image. The path applies only to this import, and if loading fails you can retry from **Node distribution**.
+
+**Register an image already on a node (import an existing image from a compute node)**:
+
+1. In **Custom → Add Custom Image**, select **Import an existing image from a compute node** and pick an online node.
+2. Select a tagged image from the runtime inventory to auto-fill its engine, framework, versions, and architecture; complete any required fields and click **Add Image**.
+3. Runtime behavior:
+   - **Docker nodes**: registers the selected local image directly.
+   - **nerdctl nodes**: choose the source namespace; standalone nodes deploy from `gpuworks` and Kubernetes nodes deploy from kubelet's `k8s.io`. An identical image already in the target namespace is registered immediately; when a cross-namespace copy is required, the platform registers the version and copies the platform image in the background—track copied bytes or cancel in **Node distribution** (closing the page leaves the task running), and wait for **Present** after verification. If the same tag already identifies a different image in the deployment namespace, the import reports a conflict and preserves the existing image.
+   - After failure or cancellation, select the node image again to retry.
 
 While a transfer for an image version and target node is active, concurrent node-file imports, URL imports, automatic pulls, or peer copies do not start duplicate transfers. You can submit a new request after cancellation; a late failure from an older attempt cannot overwrite the new one.
 
-Alternatively, log in to the node and import the archive into its container runtime:
+Alternatively, log in to the node and import the archive manually for your container runtime; after about one minute, the corresponding node on the Images page shows “Present”:
 
-```bash
-# Docker nodes
+```bash {tab="Docker" group="runtime" value="docker"}
 docker load -i gpuworks-runner_<tag>_linux-amd64.tar.gz
-# nerdctl nodes (common on Ascend): decompress first and use the gpuworks namespace so the platform can find the image
+```
+
+```bash {tab="nerdctl (common on Ascend)" value="nerdctl"}
+# Decompress first and specify -n gpuworks so the platform can find the image
 gunzip -c gpuworks-runner_<tag>_linux-arm64.tar.gz | nerdctl -n gpuworks load
 ```
 
-After about one minute, the corresponding node on the Images page shows “Present.” On udocker (runveil) nodes, import with the agent's own command, with `<image-ref>` set to the full image reference shown on the Images page:
-
-```bash
+```bash {tab="runveil (udocker)" value="runveil"}
+# Set <image-ref> to the full image reference shown on the Images page
 sudo gpuworks-agent runveil load -i gpuworks-runner_<tag>_linux-amd64.tar.gz <image-ref>
 ```
 
@@ -124,7 +156,7 @@ If the archive contains only the replica address tag, the platform does not reco
 
 For udocker (runveil) nodes, or when logging in to a node is inconvenient, import through the console. The node must remain connected to the server. Even if the node cannot access the archive source, the server can relay it.
 
-Before starting, confirm that the server can read the archive. Ordinary private sources and the local loopback address below need no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can authorize the source under **Settings → Security & access → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next request after saving, without restarting the server. See [HTTP Import Prerequisites](import-from-http.md).
+Before starting, confirm that the server can read the archive. Ordinary private sources and the local loopback address below need no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can authorize the source under **Settings → Network & security → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next request after saving, without restarting the server. See [HTTP Import Prerequisites](import-from-http.md).
 
 1. Place the archive at an HTTP URL accessible to the control plane node. The simplest approach is to copy it to that node and start a temporary file server there:
 
@@ -143,7 +175,7 @@ Docker and udocker nodes can use `.tar.gz` directly. For nerdctl nodes, extract 
 For many nodes, long-term offline operation, or frequent image updates, sync images into a private registry (such as Harbor). After a one-time configuration, deployments pull automatically just as they do online:
 
 1. Keep the original repository path when syncing images, for example, `registry.corp.example/gpuworks/gpuworks-runner:<tag>`.
-2. Under Settings → Image & model pulls → Source rules, add a rule from `gpuworks/` to `registry.corp.example/gpuworks/` and disable “Allow upstream” so nodes no longer pull from the public internet.
+2. Under Settings → Online pulls → Source rules, add a rule from `gpuworks/` to `registry.corp.example/gpuworks/` and disable “Allow upstream” so nodes no longer pull from the public internet.
    If the registry requires authentication, configure [Credentials](configure-pull-settings.md#凭据). For rule syntax, see [Source Rules](configure-pull-settings.md#来源规则).
 
 ### Agent Image for Kubernetes Clusters
@@ -191,9 +223,49 @@ For images, the equivalent is a source rule with “Allow upstream” disabled.
 
 ### Update the Image Catalog and Inference Templates
 
-To use system image and inference template catalogs newer than those embedded in the server, download the file at `image_catalog_v7.path` in the signed index (use `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` for a server of v26.12.0 or earlier, and `<channel>/manifest.json` for an older one)
-and the `catalog/templates/<sha256>.tar.gz` listed in `<channel>/index.json` from any release source (such as `https://dl.gpuworks.ai`) on the online machine. Under “Version and updates” on the Settings page, click “Upload manifest” and “Upload catalog package.”
-For the rules, see [Image Catalog](../reference/image-families.md#更新目录). In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_UNAVAILABLE` because release sources cannot be reached; the database is unchanged.
+On a computer with internet access, obtain the signed index `<channel>/index.json` for the Release or Nightly channel from your distribution source (such as `https://dl.gpuworks.ai`).
+
+**Inference templates** Download the `catalog/templates/<sha256>.tar.gz` archive at `template_catalog.path` from the same source. Verify it against `template_catalog.sha256` before transferring it to the offline system.
+
+Administrators can select **Upload package** under **Settings → Version and updates** to replace the built-in catalog while retaining user specs. For a model or spec exported separately by another cluster, choose **Import Templates → Import local template** under Inference Templates.
+
+**System image catalog** Download the file listed in the signed index at `image_catalog_v10.path` (use `image_catalog_v9.path` for schema 9, `image_catalog_v8.path` for schema 8, `image_catalog_v7.path` for schema 7, `image_catalog_v6.path` for schema 6, `image_catalog_v5.path` for schema 5, `image_catalog_v4.path` if the server supports up to schema 4, such as v26.12.0, and `<channel>/manifest.json` if it supports up to schema 3, such as v26.11.4). Transfer the file to the offline system and select **Upload manifest** under **Settings → Version and updates**. See [Image Catalog](../reference/image-families.md#更新目录) for details.
+
+In an offline environment, “Check for updates” returns 502 `UPDATE_SOURCES_UNAVAILABLE` because release sources cannot be reached; the database is unchanged.
+
+### Configure the template market repository
+
+A new standalone controller uses the [FlitAI template market](https://flitai.io/marketplace) by default. The first online browse or preview reads public keys from `/api/v1/catalog/trust.json` on the same site. The controller verifies the key list, revocations and index before saving the keys. Connection or verification failures never switch sites.
+
+After an upgrade from a version without the template market, the public market stays off. The controller does not contact FlitAI until an administrator turns it on. To do so, read `revision` with `GET /api/v1/server/template-repository`, then send `{"revision":"<revision>","mode":"flitai","enabled":true}` in a `PUT` to the same path. The choice is saved and survives restarts.
+
+Settings currently hides the source selector. After installing an offline catalog, administrators can choose **Change market source** under **Inference templates → Marketplace** or on the import page. Existing private and offline selections remain in effect. High availability members are read-only.
+
+**Private installations** can create an empty `marketplace/private-only` file in the data directory before first startup. The controller checks this marker at every startup and blocks the public market even if FlitAI was previously enabled. For machine-wide isolation, also set `auto_check_updates: false` in `server.yaml`, turn off usage reports and external telemetry, configure model and image sources and restrict network egress.
+
+- **Internal market**. Administrators can use the [repository API](../reference/api.md#市场签名方案的离线预览) to supply the HTTPS origin or `/marketplace` page of a compatible distribution server. The controller must trust the TLS certificate and its outbound policy must allow the host. No manual trust file is needed. The first save verifies the signed catalog and pins the site, publisher ID and public keys. Failed saves leave settings unchanged. An internal mirror that claims the FlitAI ID requires FlitAI public keys that are already pinned, because an address alone does not prove that identity. Subsequent requests connect directly to the repository and reject public addresses, redirects and identity changes. They bypass proxies and send no import receipts. A marked, previously verified local catalog remains available during outages.
+- **Offline installations**. Use the marker above and disable any previously active internal source. If the installed catalog has expired or fails verification when you switch to offline mode, the controller still disconnects the online source and removes that catalog. Install a fresh one. Import individual signed files or install a complete catalog to browse and import under **Inference templates → Template market**.
+
+**First offline import**. If no keys are pinned, obtain `trust.json` through an independent trusted channel. It contains the publisher ID `hub_id` and the catalog root key `root`. Official releases also require a separate `official` key. Each includes a `key_id` and an Ed25519 `public_key` in unpadded Base64url. Distribute only public keys and keep private keys off the controller.
+
+**Catalog packaging**. Export the three signed streams, signed release details and unmodified originals from the same snapshot in your publishing environment. Include exactly one original per release using the format specified by the index. Run the script from the source tree.
+
+```text
+snapshot/
+  keys.json
+  revocations.json
+  index.json
+  releases/<release_id>/manifest.json
+  releases/<release_id>/template.yaml
+  releases/<other_release_id>/manifest.json
+  releases/<other_release_id>/template.tar.gz
+```
+
+```bash
+python3 scripts/pack_template_repository.py snapshot catalog.zip
+```
+
+Transfer `catalog.zip` through an approved channel. Choose the ZIP under **Inference templates → Import templates → Import offline package**. If trust has not been provisioned, select `trust.json` separately. Choose **Install offline catalog** to stop network sync and switch to the snapshot. To go back online, choose **Change market source** and select FlitAI or enter the internal repository URL again. The offline catalog is kept. Both the ZIP and its expanded contents are limited to 128 MiB. The server replaces the previous catalog only after verifying signatures, expiration, revocations, revisions and original file digests. Install a fresh snapshot before expiration. Prepare model weights and container images separately before deploying.
 
 ## Offline Boundaries
 
@@ -213,11 +285,11 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 479cebd2adf6224f7b3ef765f14f5c36e50e01ec8142e85e196bea49078b19c0 ### 2. Add Compute Nodes -->
 
-<!-- translation-source-sha256: d5a507dc03a999b52b01f6a0f5e67d339550bc4e740e6c33c044e58e0567a7a0 ### 3. Download Images on the Online Machine -->
+<!-- translation-source-sha256: 815a71d40f7a3681dde6dfc55ad72e110abb14594b989c2fab5671effac8ede2 ### 3. Download Images on the Online Machine -->
 
 <!-- translation-source-sha256: f5911ccb32c4812b04dce043ce7a574f4831e5dc771f26458f47a49fbb5dca82 ### 4. Download Models on the Online Machine -->
 
-<!-- translation-source-sha256: fc3e04d244b9b9fe161e824f6780977fd455d35e628d4e08ab84d6229df6b4ba ### 5. Import Images and Models -->
+<!-- translation-source-sha256: f35ffab753283be94877b37196b3fc677d52bcef90b549485a0f4eeef118bc44 ### 5. Import Images and Models -->
 
 <!-- translation-source-sha256: a99d6cc4a2377156c262eb7133b43c5a6e04ab8e4d1161c8f328a229e6dc240a ### 6. Deploy and Verify -->
 
@@ -227,9 +299,9 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 1b90763075bd7d71d68f40040f66f17faada339096386b4d1535817ba22c32d4 ### Export Images with Docker -->
 
-<!-- translation-source-sha256: 44985efd079b7649b659276a3dcad6347ce8699f4b9892f629fd087f30b11638 ### Import Images Through the Control Plane Node -->
+<!-- translation-source-sha256: f601286d83f9667a1ca072a4f996fccabffb2a8bf61bc9dc0b8d8450e9e58c97 ### Import Images Through the Control Plane Node -->
 
-<!-- translation-source-sha256: 01c2500d06faeca3f771e63b3c6d219a45a3970c388302c1c419ceb3798f6497 ### Use a Private Registry -->
+<!-- translation-source-sha256: f870e232b9112b9912781212bbf6d88bb593ff952676eda1f5e93de412ec4649 ### Use a Private Registry -->
 
 <!-- translation-source-sha256: cfc41378f115c732b9e67007f3b56c6af9a83e5d12b84b399e6a59ae976fc753 ### Agent Image for Kubernetes Clusters -->
 
@@ -239,14 +311,20 @@ Configuring offline sources does not disconnect the operating system from the ne
 
 <!-- translation-source-sha256: 2b52ee21896a93065c94e0d039ec0f784fb9abc4ba4a9d37c828086bfd5e0aa9 ### Immediately Report Why an Image or Model Is Missing -->
 
-<!-- translation-source-sha256: 71633aae75314f88b052808289e2ab720cb07b49d246c9419b458490e5ba64c5 ### Update the Image Catalog and Inference Templates -->
+<!-- translation-source-sha256: 44b16ba2188263c6ec68a54430c3af681afbf41e8211aa0a0c5eeeda3a9735d4 ### Update the Image Catalog and Inference Templates -->
+
+<!-- translation-source-sha256: edee2f1966d634c977b9c9ed0027b987e7986a799c1d153a6ea76778ca05dfcc ### Configure the template market repository -->
 
 <!-- translation-source-sha256: a3a925dcbbad8133b709314d36a4cc3ba4a8464bfa8cd5a3e7664bc959ffb4d4 ## Offline Boundaries -->
 
 <!-- translation-source-sha256: 98465786e340902f4386309b8d140a002538e2be6f7cd40ac285d8992d70a38d ## Related Guides -->
 
+<!-- translation-localized-code-block: fadddf99ac4c240a6a55629b295cf233ac8de6c034048cbf470c423639765391 fccae9746138b89dd9772b44b885f5277cfbf7b212d3e67c5e21be89b1a358a9 -->
+
 <!-- translation-localized-code-block: c717c0459f55443287bf882bfa1df2c29a02f63e677ed105a6b9f0cfa648769b fb1f692b5059c1a518bf7610bc04b414fbac8c14c412eb611037ff1567010f7c Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
 
-<!-- translation-localized-code-block: 02989a499c64fa46ffdb61c1d644c92435ac76da6d226fe734a210745b3e8a0a 0f5116535f0bd45f3e3eff27d33b8cf064e261a7dab15ef84c529acd212a8ccf Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
+<!-- translation-localized-code-block: 5fdd4da6fc8e6c20c3aba724918cf09c9d3174a08d217a6920313d92952d0336 e56b8d5f1b6c294441fc4e467df4aecfdcdaf66d278c2203ed5f7f93a2951d18 -->
+
+<!-- translation-localized-code-block: 877839443b506cf92121820b82008afb0e4791902b967e2b49624c897f2cd22d e3bd0dc787aa688794918e34c84d0afb2e187d18b38638b472396b803c368ab7 -->
 
 <!-- translation-localized-code-block: e0baf1bbf17d7510b11d7a5aa8e9e820fbea43761101fa63db5b2afc691e9ac2 053400b1c9f5dbf83f869d2d57b5498e3a982ac5ffa9457381f740b0c01dd791 Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->

@@ -209,8 +209,9 @@ func TestOperationsUsageMigration(t *testing.T) {
 }
 
 // The card-time sampler's read: awake running or starting instances with
-// their cards and their deployment's dGPU limit, and every card of an online
-// node.
+// their cards, their deployment's dGPU limit and its tenant and owner
+// account (no tenant once the deployment is gone), and every card of an
+// online node.
 func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 	st := newTestStore(t)
 	online, err := st.RegisterNode("n-online", HashToken("a"), "online")
@@ -241,7 +242,21 @@ func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dgpu, err := st.CreateDeployment(&Deployment{Name: "dgpu", ServedName: "dgpu", State: DeployActive, VRAMLimitBytes: 21 << 30})
+	// The fixture gives a deployment account 1 as its owner; the dGPU
+	// deployment is another account's.
+	var owner *User
+	for _, name := range []string{"dora", "erin"} {
+		u, _, err := st.InTenant(DefaultTenantID).CreateExternalUser(name, "acme", "corp:"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner = u
+	}
+	dgpu, err := st.CreateDeployment(&Deployment{Name: "dgpu", ServedName: "dgpu", State: DeployActive, VRAMLimitBytes: 21 << 30, OwnerAccountID: owner.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := st.CreateDeployment(&Deployment{Name: "gone", ServedName: "gone", State: DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +266,7 @@ func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 		{UUID: "i-sleep", DeploymentID: whole.ID, NodeID: online.ID, State: proto.InstRunning, GPUIndexes: "[0]", GPUIdents: `["GPU-a"]`, SleepLevel: 1},
 		{UUID: "i-stopped", DeploymentID: whole.ID, NodeID: online.ID, State: proto.InstStopped, GPUIndexes: "[0]", GPUIdents: `["GPU-a"]`},
 		{UUID: "i-cpu", DeploymentID: whole.ID, NodeID: online.ID, State: proto.InstRunning},
+		{UUID: "i-gone", DeploymentID: gone.ID, NodeID: online.ID, State: proto.InstRunning, GPUIndexes: "[0]", GPUIdents: `["GPU-a"]`},
 	} {
 		in := in
 		if _, err := st.CreateInstance(&in); err != nil {
@@ -262,7 +278,12 @@ func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 			}
 		}
 	}
-	snap, err := st.GPUTimeSnapshot()
+	// The deployment row is gone between the instance read and the
+	// deployment read, as a delete racing the sample leaves it.
+	if err := acrossTenants(st.db).db.Exec(`DELETE FROM deployments WHERE id = ?`, gone.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	snap, err := st.GPUTimeSnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,8 +294,24 @@ func TestGPUTimeSnapshotReadsTheHeldCards(t *testing.T) {
 	for _, h := range snap.Holdings {
 		byDep[h.DeploymentID] = h
 	}
-	if len(snap.Holdings) != 2 || byDep[whole.ID].VRAMLimitBytes != 0 || byDep[dgpu.ID].VRAMLimitBytes != 21<<30 ||
+	if len(snap.Holdings) != 3 || byDep[whole.ID].VRAMLimitBytes != 0 || byDep[dgpu.ID].VRAMLimitBytes != 21<<30 ||
 		len(byDep[whole.ID].Idents) != 1 || byDep[whole.ID].Idents[0] != "GPU-a" || byDep[whole.ID].NodeID != online.ID {
 		t.Fatalf("holdings = %+v", snap.Holdings)
+	}
+	if w, d := byDep[whole.ID], byDep[dgpu.ID]; w.TenantID != DefaultTenantID || w.OwnerAccountID != whole.OwnerAccountID || w.OwnerAccountID == 0 ||
+		d.TenantID != DefaultTenantID || d.OwnerAccountID != owner.ID || d.OwnerAccountID == w.OwnerAccountID {
+		t.Fatalf("owners: whole %+v (want owner %d), dgpu %+v (want owner %d)", w, whole.OwnerAccountID, d, owner.ID)
+	}
+	if g := byDep[gone.ID]; g.TenantID != 0 || g.OwnerAccountID != 0 || g.VRAMLimitBytes != 0 {
+		t.Fatalf("the holding of a deployment gone = %+v, want no tenant", g)
+	}
+}
+
+func TestGPUTimeSnapshotHonorsCanceledContext(t *testing.T) {
+	st := newTestStore(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := st.GPUTimeSnapshot(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GPUTimeSnapshot with canceled ctx = %v, want context.Canceled", err)
 	}
 }

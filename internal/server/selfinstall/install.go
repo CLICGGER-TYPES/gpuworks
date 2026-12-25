@@ -84,6 +84,7 @@ type InstallReport struct {
 	GroupHint      string
 	ReleaseID      string
 	Listen         serverconfig.Listen
+	LayoutChecks   []LayoutCheckResult
 }
 
 // Install copies this binary into place, writes server.yaml and the service
@@ -125,11 +126,18 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	if err != nil {
 		return InstallReport{}, err
 	}
+	rootOwned := i.requiresRootOwnedLayout(pf.Mode, pf.ServiceUser)
+	if rootOwned && !i.layout.InSharedRoot() {
+		if err := i.migrateLegacyInstallRoot(ctx, pf.Mode, pf.ServiceUser, previous.ServiceUser); err != nil {
+			return InstallReport{}, err
+		}
+		i.recordLayoutChanges(ctx, previous.Mode)
+	}
 	// Reject deterministic permission-policy errors before replacing a working
 	// installation's binary, configuration or service definition. chownTree
 	// validates again before applying permissions and starting the service.
 	if pf.ServiceUser != "" && pf.ServiceUser != "root" {
-		roots, err := i.permissionRoots()
+		roots, err := i.permissionRootsFor(rootOwned)
 		if err != nil {
 			return InstallReport{}, err
 		}
@@ -240,7 +248,7 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 			}
 		}()
 	}
-	if err := i.prepareDirs(ctx); err != nil {
+	if err := i.prepareDirs(ctx, rootOwned); err != nil {
 		return InstallReport{}, err
 	}
 	if err := i.preflightGroupSharing(pf); err != nil {
@@ -250,11 +258,11 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	if err != nil {
 		return InstallReport{}, err
 	}
-	payload, err := i.installConfigPayload(config)
+	payload, err := i.installConfigPayload(config, rootOwned)
 	if err != nil {
 		return InstallReport{}, err
 	}
-	if moved, err := i.isolateSharedConfig(ctx, payload); err != nil {
+	if moved, err := i.isolateSharedConfig(ctx, payload, rootOwned); err != nil {
 		return InstallReport{}, err
 	} else if moved {
 		i.noteSharedConfigMove()
@@ -281,7 +289,7 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	// 0664 and the service group: the server edits its listen addresses here
 	// when the operator changes them in the console.
 	mode := os.FileMode(0o664)
-	if i.layout.InSharedRoot() {
+	if rootOwned {
 		if info, err := os.Stat(i.layout.ConfigPath()); err == nil {
 			mode = info.Mode().Perm()
 		}
@@ -391,6 +399,7 @@ func (i *Installer) finishInstall(ctx context.Context, config serverconfig.File,
 	if err := i.chownTree(ctx, pf.ServiceUser); err != nil {
 		return InstallReport{}, fmt.Errorf("protect completed installation: %w", err)
 	}
+	i.recordLayoutChanges(ctx, pf.Mode)
 	if err := i.appendInstalled(ctx, i.layout.HistoryPath(), HistoryEntry{
 		Action: ActionInstall, Result: "ok", ReleaseID: version.Version,
 		Mode: pf.Mode, By: currentUserName(), At: stampNow(i.deps.now()),
@@ -411,6 +420,7 @@ func (i *Installer) finishInstall(ctx context.Context, config serverconfig.File,
 		ReleaseID:      version.Version,
 		URL:            strings.TrimSuffix(probe, "/healthz"),
 		Listen:         config.Listen,
+		LayoutChecks:   i.copyLayoutChecks(),
 	}
 	if base := consoleURL(config.Listen); base != "" {
 		report.URL = base
@@ -439,14 +449,15 @@ func consoleURL(l serverconfig.Listen) string {
 // /opt/gpuworks) goes through sudo — the one time the path itself needs root.
 // The modes are permissive on purpose: the tree is shared between the service
 // account and whoever operates on it.
-func (i *Installer) prepareDirs(ctx context.Context) error {
+func (i *Installer) prepareDirs(ctx context.Context, rootOwned bool) error {
+	rootOwned = rootOwned || i.layout.InSharedRoot()
 	dirs := []string{i.layout.Dir, i.layout.DataDir, i.layout.LogsDir, i.layout.BackupsDir, i.layout.TmpDir()}
-	if i.layout.InSharedRoot() {
+	if rootOwned {
 		dirs = append(dirs, i.layout.sharedConfigDir())
 	}
 	for _, dir := range dirs {
 		mode := os.FileMode(dirMode)
-		if dir == i.layout.Dir && i.layout.InSharedRoot() {
+		if dir == i.layout.Dir && rootOwned {
 			mode = 0o755
 		}
 		err := mkdirAll(dir, mode)

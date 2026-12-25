@@ -11,17 +11,17 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func HealthThresholdError(seconds int) error {
+func healthThresholdError(seconds int) error {
 	return productError(messages.ErrorFieldInvalid, "health_check_threshold_sec is out of range", map[string]any{
 		"field":  "health_check_threshold_sec",
 		"detail": fmt.Sprintf("health_check_threshold_sec must be between %d and %d seconds (got %d)", store.HealthCheckThresholdSecLo, store.HealthCheckThresholdSecHi, seconds),
 	})
 }
 
-func HealthUncheckableError() error {
-	return productError(messages.ErrorFieldInvalid, "the model serves neither chat nor embeddings", map[string]any{
+func healthUncheckableError() error {
+	return productError(messages.ErrorFieldInvalid, "the model has no operation supported by health checks", map[string]any{
 		"field":  "health_check",
-		"detail": "the health check sends a chat or an embedding request; this model serves neither",
+		"detail": "health checks require chat, text completion, embeddings, reranking or System One decisions",
 	})
 }
 
@@ -31,11 +31,10 @@ func ValidateHealthCheckThreshold(req *dto.DeployRequest) error {
 	if req.HealthCheckThresholdSec == 0 || store.ValidHealthCheckThresholdSec(req.HealthCheckThresholdSec) {
 		return nil
 	}
-	return HealthThresholdError(req.HealthCheckThresholdSec)
+	return healthThresholdError(req.HealthCheckThresholdSec)
 }
 
-// HealthCheckable reports whether a deployment of model can be checked: it
-// serves chat or embeddings.
+// HealthCheckable reports whether the checker can probe this model.
 func HealthCheckable(model *store.Model) bool {
 	if model == nil {
 		return false
@@ -44,9 +43,7 @@ func HealthCheckable(model *store.Model) bool {
 	return ok
 }
 
-// CreateHealthCheck is the health check a new deployment starts with: as
-// the request says, and on when it says nothing and the model serves chat
-// or embeddings.
+// CreateHealthCheck defaults the check to on for a model the checker can probe.
 func CreateHealthCheck(req *dto.DeployRequest, model *store.Model) (bool, int, error) {
 	threshold := req.HealthCheckThresholdSec
 	if threshold == 0 {
@@ -57,7 +54,7 @@ func CreateHealthCheck(req *dto.DeployRequest, model *store.Model) (bool, int, e
 		return checkable, threshold, nil
 	}
 	if *req.HealthCheck && !checkable {
-		return false, threshold, HealthUncheckableError()
+		return false, threshold, healthUncheckableError()
 	}
 	return *req.HealthCheck, threshold, nil
 }

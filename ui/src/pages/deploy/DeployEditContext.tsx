@@ -13,6 +13,8 @@ export interface DeployEdit {
   deploymentID?: number;
   /** The form controls the draft locks (see deployEditLocks). */
   locked: ReadonlySet<string>;
+  /** Why the server lets nobody clone the deployment; absent when it can be. */
+  cloneRefusal?: string;
 }
 
 export const DeployEditContext = createContext<DeployEdit>({
@@ -28,18 +30,18 @@ export function useControlLocked(...controls: string[]): boolean {
 
 /**
  * LockedHint says a locked control cannot change in an edit, and that cloning
- * is how to change it. It renders nothing while the controls are editable.
+ * is how to change it, or why it cannot be cloned either. It renders nothing while the controls are editable.
  */
 export function LockedHint({ controls }: { controls: string[] }) {
   const { t } = useTranslation("deploy");
-  const { deploymentID } = useContext(DeployEditContext);
+  const { deploymentID, cloneRefusal } = useContext(DeployEditContext);
   const locked = useControlLocked(...controls);
   if (!locked) return null;
   return (
     <div className="deploy-locked-hint">
       <LockOutlined aria-hidden />
-      <span>{t("edit.locked")}</span>
-      <Link to={`/deploy?from=${deploymentID}`}>{t("edit.lockedClone")}</Link>
+      <span>{cloneRefusal ?? t("edit.locked")}</span>
+      {!cloneRefusal && <Link to={`/deploy?from=${deploymentID}`}>{t("edit.lockedClone")}</Link>}
     </div>
   );
 }

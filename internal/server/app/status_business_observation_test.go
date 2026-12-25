@@ -13,6 +13,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 )
 
 func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
@@ -21,8 +22,8 @@ func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
 	root := writeStatusRaft(t, statusIdentity(7, database, 0), statusMembers(statusIdentity(7, database, 0)), map[string]string{"metadata1": "m", "0000000000000001-0000000000000001": "s"})
 	// A member whose clock verdict is closed answers readyz as in service.
 	skewed := clockSkewedForward(t).wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	superseded := &materialEligibility{refusal: refusalDataSuperseded, superseded: &clustergeneration.SupersededError{Supersession: clustergeneration.Supersession{
-		ClusterID: strings.Repeat("a", 32), Generation: 4, SupersedingGeneration: 1765000000000, Peer: "127.0.0.1:9443"}}}
+	superseded := materials.NewEligibilityRefusal(refusalDataSuperseded, &clustergeneration.SupersededError{Supersession: clustergeneration.Supersession{
+		ClusterID: strings.Repeat("a", 32), Generation: 4, SupersedingGeneration: 1765000000000, Peer: "127.0.0.1:9443"}})
 	for _, tc := range []struct {
 		name, business, reason string
 	}{
@@ -34,6 +35,9 @@ func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
 		{"oversize", "not observed", "readyz response body exceeds 512 bytes"},
 		{"malformed", "invalid readiness response", "readyz response does not match the readiness contract"},
 		{"rejected", "member business service is not ready", ""},
+		// The plain-text body of a build before the coded refusal is not
+		// read for its words (ADR 0147: HA was never released with it).
+		{"plain-text-rejection", "HTTP 503", ""},
 		{"clock-skew", "closed: clock differs from the leader's", ""},
 		{"data-superseded", "closed: data superseded by a restore of the cluster", ""},
 		// Another product's clock code is not the cluster's.
@@ -58,6 +62,10 @@ func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
 					_ = conn.Close()
 					return
 				case "rejected":
+					w.Header().Set(businessRefusalHeader, refusalNoGeneration)
+					answerNotReady(w)
+					return
+				case "plain-text-rejection":
 					http.Error(w, "member business service is not ready", http.StatusServiceUnavailable)
 					return
 				case "clock-skew":

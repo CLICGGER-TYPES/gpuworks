@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -244,7 +243,7 @@ func TestSleepByRole(t *testing.T) {
 		}
 	}
 	// The client's text for an unknown role names the mode too.
-	if got := req("?role=encode", h.sleepDeployment); !strings.Contains(got.Body.String(), `"params":{"mode":"vllm-nixl","role":"encode"}`) {
+	if got := req("?role=encode", h.sleepDeployment); !strings.Contains(got.Body.String(), `"params":{"mode":"vllm-nixl-ucx","role":"encode"}`) {
 		t.Fatalf("unknown role params = %s", got.Body.String())
 	}
 	if rec := instanceRequest(h.sleepInstance, "decode-0", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"`+ErrorSleepRoleCannotEmpty+`"`) {
@@ -410,19 +409,4 @@ func sleepCallByID(handler http.HandlerFunc, id uint) *httptest.ResponseRecorder
 	rec := httptest.NewRecorder()
 	handler(rec, r)
 	return rec
-}
-
-// An order whose replica lost a member between the read and the write is the
-// replicas changing under the request: 409 REPLICAS_CHANGED, not a 500.
-func TestAnOrderForAReplicaThatChangedIsAConflict(t *testing.T) {
-	rec := httptest.NewRecorder()
-	writeReplicaOrderErr(rec, store.ErrNotFound)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"`+ErrorReplicasChanged+`"`) {
-		t.Fatalf("member gone = %d %s", rec.Code, rec.Body.String())
-	}
-	rec = httptest.NewRecorder()
-	writeReplicaOrderErr(rec, errors.New("disk full"))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("store failure = %d %s", rec.Code, rec.Body.String())
-	}
 }

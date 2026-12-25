@@ -90,8 +90,10 @@ func HostNVIDIALibDirs(ldconfigOutput, ldLibraryPath string) []string {
 // ICD files and utilities, and a marker records completion.
 //
 // Like udocker it never fails a launch: a host without the driver, a guest
-// without a library directory, or a guest that already ships any of these
-// files is reported in the returned note and skipped. Unlike udocker, a
+// without a library directory, or a guest that already ships NVIDIA driver
+// files is reported in the returned note and skipped. A guest's generic
+// Khronos OpenCL ICD loader does not count as a driver file: it is kept and
+// the rest of the driver is installed. Unlike udocker, a
 // container that already has the marker is a no-op instead of printing an
 // "installation already exists" error on every start.
 func SetupNVIDIA(containerDir string, hostLibDirs []string) (string, error) {
@@ -132,13 +134,24 @@ func SetupNVIDIA(containerDir string, hostLibDirs []string) (string, error) {
 		items = append(items, copyItem{filepath.Join(hostBinDir, name), filepath.Join(root, "usr", "bin", name)})
 	}
 	// udocker refuses the whole setup when any destination already exists.
+	// The Khronos OpenCL ICD loader (libOpenCL.so*) is the exception: Debian
+	// and Ubuntu base images ship it without NVIDIA's driver, so an existing
+	// guest copy must neither suppress the injection nor be overwritten.
 	for _, item := range items {
+		if strings.HasPrefix(filepath.Base(item.dst), "libOpenCL.") {
+			continue
+		}
 		if _, err := os.Lstat(item.dst); err == nil {
 			return fmt.Sprintf("guest already provides %s; nvidia setup skipped", strings.TrimPrefix(item.dst, root)), nil
 		}
 	}
 	copied := 0
 	for _, item := range items {
+		// The check above admitted an existing destination here only for the
+		// generic OpenCL loader; keep the guest's copy instead of replacing it.
+		if _, err := os.Lstat(item.dst); err == nil {
+			continue
+		}
 		ok, err := copyDriverFile(item.src, item.dst)
 		if err != nil {
 			return "", fmt.Errorf("install %s: %w", strings.TrimPrefix(item.dst, root), err)

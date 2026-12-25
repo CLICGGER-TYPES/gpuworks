@@ -62,9 +62,7 @@ func (t *TenantStore) RevokeUserAPIKeys(id uint) (*User, int, error) {
 	}
 	for _, prefix := range prefixes {
 		t.s.apiKeys.forget(prefix)
-		if t.s.Bus != nil {
-			t.s.Bus.PublishChange("apikey", prefix, "revoked")
-		}
+		t.s.publishOwned(t.id, "apikey", prefix, "revoked")
 	}
 	return &out, len(prefixes), nil
 }

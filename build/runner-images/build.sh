@@ -47,8 +47,10 @@ done
 
 command -v python3 >/dev/null || { echo "python3 required (pyyaml)"; exit 1; }
 
-# matrix.yaml → 每行一项：id \t revision \t backend \t engine \t platforms \t base \t requires \t args(JSON)
-readarray -t ITEMS < <(python3 - "$HERE/matrix.yaml" <<'PY'
+# matrix.yaml → 每行一项，字段以 \x1f 分隔（tab 属于 IFS 空白字符，空的 requires 会被合并、后面的字段错位）：
+# id, revision, backend, engine, platforms, base, requires, args(JSON), base_requires_clean_history
+# 先收进变量再拆行：进程替换 < <(...) 会吞掉 python 的退出码，matrix.yaml 解析失败时会拿空列表继续跑。
+items="$(python3 - "$HERE/matrix.yaml" <<'PY'
 import sys, json, yaml
 m = yaml.safe_load(open(sys.argv[1]))
 default_platforms = (m.get("defaults") or {}).get("platforms") or ["linux/amd64"]
@@ -59,7 +61,7 @@ for it in m["items"]:
         print("prebuilt %s: pinned artifact; see %s/README.md" % (it["id"], it["backend"]), file=sys.stderr)
         continue
     platforms = it.get("platforms") or default_platforms
-    print("\t".join([
+    print("\x1f".join([
         it["id"], it.get("revision", "r1"), it["backend"], it["engine"],
         ",".join(platforms), it["base"],
         " ".join(it.get("requires") or []),
@@ -67,12 +69,13 @@ for it in m["items"]:
         "1" if it.get("base_requires_clean_history") else "0",
     ]))
 PY
-)
+)" || { echo "ERROR: cannot read $HERE/matrix.yaml (see the error above)" >&2; exit 1; }
+readarray -t ITEMS <<<"$items"
 
 if [[ $LIST -eq 1 ]]; then
   printf '%-34s %-4s %-6s %-7s %-24s %-34s %s\n' ID REV BACKEND ENGINE PLATFORMS BASE REQUIRES
   for line in "${ITEMS[@]}"; do
-    IFS=$'\t' read -r id rev be eng plat base req args needclean <<<"$line"
+    IFS=$'\x1f' read -r id rev be eng plat base req args needclean <<<"$line"
     printf '%-34s %-4s %-6s %-7s %-24s %-34s %s\n' "$id" "$rev" "$be" "$eng" "$plat" "${base:0:34}" "$req"
   done
   exit 0
@@ -113,12 +116,13 @@ mirror_base() {
   echo "$base"
 }
 
-built=0; skipped=0
+matched=0; built=0; skipped=0
 for line in "${ITEMS[@]}"; do
-  IFS=$'\t' read -r id rev be eng plat base req args needclean <<<"$line"
+  IFS=$'\x1f' read -r id rev be eng plat base req args needclean <<<"$line"
   [[ -n "$ONLY" && "$id" != "$ONLY" ]] && continue
   [[ -n "$BACKEND" && "$be" != "$BACKEND" ]] && continue
   [[ -n "$REVISION_ONLY" && "$rev" != "$REVISION_ONLY" ]] && continue
+  matched=$((matched+1))
 
   [[ -n "$PLATFORM_OVERRIDE" ]] && plat="$PLATFORM_OVERRIDE"
   dockerfile="$HERE/$be/Dockerfile.$eng"
@@ -140,6 +144,12 @@ for line in "${ITEMS[@]}"; do
   [[ -n "${PIP_INDEX_URL:-}" ]] && build_args+=(--build-arg "PIP_INDEX_URL=$PIP_INDEX_URL")
   # 同理 apt 源：构建机在境外时（默认的阿里云镜像很慢）用 APT_MIRROR=archive.ubuntu.com 换回官方源。
   [[ -n "${APT_MIRROR:-}" ]] && build_args+=(--build-arg "APT_MIRROR=$APT_MIRROR")
+  # buildkit 不读 dockerd 的代理配置。要从 GitHub 取源码的档（rocm llama.cpp）在只能经代理出网的
+  # 构建机上设 BUILD_PROXY；它作为 docker 预定义的代理参数传入，不进镜像 history 与缓存键。
+  if [[ -n "${BUILD_PROXY:-}" ]]; then
+    build_args+=(--build-arg "https_proxy=$BUILD_PROXY" --build-arg "http_proxy=$BUILD_PROXY")
+    [[ -n "${BUILD_NO_PROXY:-}" ]] && build_args+=(--build-arg "no_proxy=$BUILD_NO_PROXY")
+  fi
   while IFS= read -r kv; do
     [[ -n "$kv" ]] && build_args+=(--build-arg "$kv")
   done < <(python3 -c "
@@ -199,3 +209,12 @@ for k, v in json.loads(sys.argv[1]).items():
   echo "==> done $id -> $immutable"
 done
 echo "built=$built skipped=$skipped"
+if [[ $matched -eq 0 ]]; then
+  echo "ERROR: no buildable matrix item matches --only '$ONLY' --backend '$BACKEND' --revision-only '$REVISION_ONLY'." >&2
+  echo "       --list shows the buildable items; prebuilt items are pinned artifacts and are not built here." >&2
+  exit 1
+fi
+if [[ -n "$ONLY" && $skipped -gt 0 ]]; then
+  echo "ERROR: $ONLY was skipped, nothing was built." >&2
+  exit 1
+fi

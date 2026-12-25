@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/hostsim"
 	"gpuworks.ai/gpuworks/internal/agent/kubeboot"
-	"gpuworks.ai/gpuworks/internal/agent/netinfo"
 	"gpuworks.ai/gpuworks/internal/agent/sysinfo"
 	"gpuworks.ai/gpuworks/internal/agent/terminal"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -175,6 +175,8 @@ type Conn struct {
 	tel        telemetry
 	// redialWait waits before the next data-lane attempt; nil waits on a timer.
 	redialWait func(context.Context, time.Duration) bool
+	// redialNow returns the current time for data-lane redial windows; nil uses time.Now.
+	redialNow func() time.Time
 
 	// localMu guards the local end of the connection to the server and whether
 	// it goes through an HTTP proxy; they decide the management address.
@@ -183,9 +185,13 @@ type Conn struct {
 	viaProxy bool
 
 	// trace records smoke stage timings. It is nil for a normal connection.
-	trace             *smokeTrace
-	observation       connectionObservation
-	diagnosticRunning atomic.Bool
+	trace              *smokeTrace
+	observation        connectionObservation
+	diagnosticRunning  atomic.Bool
+	accessAddr         *AccessAddressMigration
+	regAccessAddr      *proto.AccessAddress
+	serverCtrlLiveness bool
+	smokeClient        *http.Client
 }
 
 // discoverProber is the accelerator probe a normal connection runs when the
@@ -278,7 +284,7 @@ func helloCapabilitiesForRuntime(prober gpu.Prober, runtimeDriver string) []stri
 		// name; the handler must provide the concrete PTY implementation.
 	}
 	caps = append(caps, proto.CapNetworkUpdate, proto.CapBench, proto.CapBenchWarmup, proto.CapBenchArrival, proto.CapBenchInteractivity, proto.CapBenchEvidence, proto.CapBenchRequestTimeout, proto.CapImagePullCandidates,
-		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds)
+		proto.CapStorageFiles, proto.CapStorageRemoveConfirmed, proto.CapStorageRemovalTarget, proto.CapNodeFileRemovalPrepare, proto.CapNodeFileRemovalMount, proto.CapNodeFileRemovalBoundRetry, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds, proto.CapAccessAddress, proto.CapSleepOrderGen)
 	if upgradeSupported() {
 		caps = append(caps, proto.CapUpgradePush)
 		if kubeboot.Running() {
@@ -490,34 +496,7 @@ func (c *Conn) reportStatus(ctx context.Context) {
 		// optional callback uses the runtime's current catalog snapshot.
 		images, pathUsage = h.StatusSnapshot(ctx, nil)
 	}
-	// Hermetic agents simulate node addresses, so they may supply their own
-	// network inventory instead of the test host's.
-	var network proto.NetInventory
-	if h, ok := c.handlers.(interface{ NetworkInventory() proto.NetInventory }); ok {
-		network = h.NetworkInventory()
-		if c.creds.Simulated.Simulated() {
-			network.EnginePortListeners = c.enginePortListeners()
-		}
-		// The range is the agent's own configuration (--engine-ports), not a
-		// fact of the host, so a supplied inventory carries it too.
-		network.EnginePortRange = c.creds.EnginePorts
-	} else {
-		network = netinfo.Collect()
-		// A simulated inventory brings its own management address; the
-		// test host's route must not leak into it.
-		network.Management = c.management(network)
-		// The runtime knows about the ib_write_bw embedded in the agent,
-		// which a PATH lookup cannot see. Only a node with RDMA ports needs
-		// it, so others never extract or probe it.
-		if h, ok := c.handlers.(interface{ NetworkTools() []string }); ok && len(network.RDMAPorts) > 0 {
-			network.Tools = h.NetworkTools()
-		}
-		network.EnginePortListeners = c.enginePortListeners()
-		network.EnginePortRange = c.creds.EnginePorts
-		if p, ok := c.prober.(gpu.AcceleratorPortProber); ok && cliAnswered {
-			network.AcceleratorPorts = p.AcceleratorPorts(ctx)
-		}
-	}
+	network := c.statusNetwork(ctx, cliAnswered)
 	st := proto.NodeStatus{Sys: sys, GPUs: gpus, GPUProbeOK: &probeOK, GPUProbeError: probeError, Images: images, PathUsage: pathUsage, Network: &network}
 	st.GPUProbeTimedOut = !probeOK && gpu.IsCLIUnresponsive(probeErr)
 	if cliAnswered {
@@ -542,6 +521,9 @@ func (c *Conn) reportStatus(ctx context.Context) {
 func (c *Conn) handleInbound(env proto.Envelope) {
 	if env.T == proto.TDataLaneLost { // the connection's own, with or without handlers
 		c.handleDataLaneLost(env)
+		return
+	}
+	if c.handleAccessAddressInbound(env) {
 		return
 	}
 	if c.handlers == nil {

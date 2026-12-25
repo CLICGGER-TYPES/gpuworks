@@ -27,34 +27,20 @@ func scanEntries(rows *sql.Rows, err error) ([]Entry, error) {
 	return out, rows.Err()
 }
 
-// partQuery is the per-partition SQL for one compiled filter.
+// partQuery is the per-partition SQL for one compiled filter: the terms a
+// text search's page, a count and a histogram share. A page without a text
+// query has its own statement (pageSQL).
 type partQuery struct {
 	from    string // meta table clause: "logs_YYYYMMDD m"
 	ftsName string // set when a MATCH is compiled
 	where   []string
 	args    []any
-	// tailWhere, when set, is where for a page read (selectSQL) with the
-	// unselective terms kept off their indexes; see streamsFromTail.
-	tailWhere []string
 }
 
-// streamsFromTail reports whether a filter's newest-first page is best read
-// by walking the partition from its newest row. With nothing narrowing it but
-// the source most lines carry and an open-ended time range, nearly every row
-// matches, yet SQLite would otherwise pick the (source, ts) index for those
-// terms and sort the whole day's match set by id before taking a page: the
-// console's default first screen cost a sort of every line logged that day
-// (hundreds of milliseconds at fleet scale, growing all day). An instance or
-// node filter, a rare source or a closed time range is selective, so those
-// keep their indexes.
-func streamsFromTail(f Filter) bool {
-	return f.Query == "" && f.Instance == "" && len(f.Instances) == 0 && f.Node == "" &&
-		f.ToMS == 0 && (f.Source == "" || f.Source == SourceInstance)
+// levelTerm is the minimum-severity predicate.
+func levelTerm(level string) string {
+	return fmt.Sprintf(`(CASE m.level WHEN 'debug' THEN 0 WHEN 'info' THEN 1 WHEN 'warn' THEN 2 WHEN 'error' THEN 3 WHEN 'fatal' THEN 4 ELSE -1 END) >= %d`, rankOf(level))
 }
-
-// tailTerm keeps a term off any index: SQLite does not use an index for a
-// column under a unary plus.
-func tailTerm(term string) string { return "+" + term }
 
 // compile builds the per-partition query for the filter. The FTS5 match
 // argument leads the args (it feeds the table-valued function).
@@ -66,19 +52,15 @@ func compile(day string, f Filter) partQuery {
 		q.args = append(q.args, f.Query)
 	}
 	if f.Instance != "" {
-		// Prefix match on purpose: the UI only ever shows 8-char short IDs, so
-		// a short ID typed into a filter must find the instance. The escape
-		// keeps user % and _ literal; the (instance, ts, id) index still serves
-		// the prefix.
-		q.where = append(q.where, `m.instance LIKE ? ESCAPE '\'`)
-		q.args = append(q.args, likeEscape(f.Instance)+"%")
+		term, arg := instanceTerm(f.Instance)
+		q.where = append(q.where, term)
+		q.args = append(q.args, arg)
 	} else if len(f.Instances) > 0 {
 		// Exact match against the full set - unlike Instance, callers here
 		// (the service page's merged replica stream) always pass complete
-		// UUIDs, so a prefix LIKE per entry would be both slower and looser
-		// than it needs to be. Filter.validate has already rejected this
-		// combined with Instance and capped its length, so the placeholder
-		// count below is bounded by MaxInstances.
+		// UUIDs. Filter.validate has already rejected this combined with
+		// Instance and capped its length, so the placeholder count below is
+		// bounded by MaxInstances.
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(f.Instances)), ",")
 		q.where = append(q.where, "m.instance IN ("+placeholders+")")
 		for _, inst := range f.Instances {
@@ -94,8 +76,7 @@ func compile(day string, f Filter) partQuery {
 		q.args = append(q.args, f.Source)
 	}
 	if f.Level != "" {
-		q.where = append(q.where,
-			fmt.Sprintf(`(CASE m.level WHEN 'debug' THEN 0 WHEN 'info' THEN 1 WHEN 'warn' THEN 2 WHEN 'error' THEN 3 WHEN 'fatal' THEN 4 ELSE -1 END) >= %d`, rankOf(f.Level)))
+		q.where = append(q.where, levelTerm(f.Level))
 	}
 	if f.FromMS > 0 {
 		q.where = append(q.where, "m.ts >= ?")
@@ -105,54 +86,42 @@ func compile(day string, f Filter) partQuery {
 		q.where = append(q.where, "m.ts <= ?")
 		q.args = append(q.args, f.ToMS)
 	}
-	if f.CursorTS > 0 {
-		// Day-aware keyset in arrival order: the cursor's own partition keeps
-		// only rows inserted before it (id < cursor), older partitions are
-		// taken whole (their day start precedes the cursor's day).
+	switch {
+	case f.CursorTS <= 0:
+	case f.Query != "":
+		// A text search pages in the order its index gives, by row within a
+		// day (matchSQL): the cursor's own partition keeps only rows
+		// inserted before it (id < cursor), older partitions are taken whole
+		// (their day start precedes the cursor's day).
 		dayStart, err := partitionStartMS(partitionDay(f.CursorTS))
 		if err != nil {
 			dayStart = f.CursorTS
 		}
 		q.where = append(q.where, "(m.ts < ? OR m.id < ?)")
 		q.args = append(q.args, dayStart, f.CursorID)
-	}
-	if streamsFromTail(f) {
-		q.tailWhere = make([]string, len(q.where))
-		for i, term := range q.where {
-			if term == "m.source = ?" || term == "m.ts >= ?" {
-				term = tailTerm(term)
-			}
-			q.tailWhere[i] = term
-		}
+	default:
+		// Every other page is in (ts, id) order: what a count or a histogram
+		// takes with a cursor is what the pages after it hold.
+		q.where = append(q.where, "(m.ts < ? OR (m.ts = ? AND m.id < ?))")
+		q.args = append(q.args, f.CursorTS, f.CursorTS, f.CursorID)
 	}
 	return q
 }
 
-func (q partQuery) selectSQL(limit int, orderNewestFirst bool) string {
-	order := "ASC"
-	if orderNewestFirst {
-		order = "DESC"
-	}
-	// Arrival order: the rowid is the insert sequence, so newest-first pages
-	// stream from the tail of each partition instead of sorting the whole
-	// match set by ts. Wall-clock ts stays a display/filter column;
-	// same-second interleaving follows arrival.
-	orderColumn := "m.id"
-	if q.ftsName != "" {
-		// FTS5 consumes this rowid order directly. Keep ORDER BY on the
-		// outer SELECT: SQLite may discard a subquery's order during JOIN
-		// flattening, breaking newest-first pagination as well as latency.
-		orderColumn = "f.rowid"
-	}
-	where := q.where
-	if q.tailWhere != nil {
-		where = q.tailWhere
-	}
+// matchSQL is a text search's page for one day, newest row first. The
+// full-text index gives its matches by rowid, which is the order lines were
+// stored in, and FTS5 consumes that order directly: ordering the matches by
+// time instead would read every match of the window on every page. So a text
+// search alone pages by arrival within a day (days still run newest first);
+// every other page is by time (pageSQL). Keep ORDER BY on the outer SELECT:
+// SQLite may discard a subquery's order during JOIN flattening, breaking
+// newest-first pagination as well as latency.
+func (q partQuery) matchSQL(limit int) string {
 	sqlStr := "SELECT " + rowSelect + " FROM " + q.matchedFrom()
-	if len(where) > 0 {
-		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	if len(q.where) > 0 {
+		sqlStr += " WHERE " + strings.Join(q.where, " AND ")
 	}
-	return fmt.Sprintf("%s ORDER BY %s %s LIMIT %d", sqlStr, orderColumn, order, limit)
+	return fmt.Sprintf("%s ORDER BY f.rowid DESC LIMIT %d", sqlStr, limit)
 }
 
 // matchedFrom keeps FTS as the outer loop. An ordinary JOIN lets SQLite
@@ -204,9 +173,14 @@ func ftsQueryError(err error) error {
 	return err
 }
 
-// Search returns the newest-arrival-first page for the filter, walking
-// partitions from the newest day backwards and stopping as soon as the page
-// is full.
+// Search returns the newest-first page for the filter, walking partitions
+// from the newest day backwards and stopping as soon as the page is full.
+// Lines are ordered by the time stamped on them, (ts, id) descending: a line
+// an agent sends late (after a reconnect) stands at its own time, not at the
+// top, and a node whose clock is off sorts by the time it stamped. A text
+// search (Filter.Query) is the one exception, see matchSQL. A partition
+// holds exactly the lines of its day, so newest day first is newest time
+// first across days as well.
 //
 // Missing time bounds include all retained partitions, for both keyword
 // searches and tails. Search, totals and Histogram use the caller's range;
@@ -221,6 +195,15 @@ func (s *sqliteStore) Search(filter Filter) (Result, error) {
 		return s.searchOnce(filter)
 	}
 	return res, err
+}
+
+// dayPageSQL is the one statement a page runs against a day.
+func dayPageSQL(day string, f Filter, limit int) (query string, args []any, ok bool, err error) {
+	if f.Query != "" {
+		pq := compile(day, f)
+		return pq.matchSQL(limit), pq.args, true, nil
+	}
+	return pageSQL(day, f, limit)
 }
 
 func (s *sqliteStore) searchOnce(filter Filter) (_ Result, err error) {
@@ -246,8 +229,14 @@ func (s *sqliteStore) searchOnce(filter Filter) (_ Result, err error) {
 	probeLimit := filter.Limit + 1
 	res := Result{Entries: make([]Entry, 0, filter.Limit)}
 	for _, day := range days {
-		pq := compile(day, filter)
-		page, err := scanEntries(s.reader.Query(pq.selectSQL(probeLimit-len(res.Entries), true), pq.args...))
+		query, args, ok, err := dayPageSQL(day, filter, probeLimit-len(res.Entries))
+		if err != nil {
+			return Result{}, err
+		}
+		if !ok {
+			continue
+		}
+		page, err := scanEntries(s.reader.Query(query, args...))
 		if err != nil {
 			return Result{}, err
 		}

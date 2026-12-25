@@ -77,6 +77,11 @@ func (a *apiHandlers) listDeployments(w http.ResponseWriter, r *http.Request) {
 		for _, d := range matched {
 			out = append(out, a.deploymentDTOFrom(pageRows, d, false))
 		}
+		if !a.readsLaunchSecrets(r) {
+			for i := range out {
+				maskDeployment(&out[i], matched[i])
+			}
+		}
 		writeJSON(w, http.StatusOK, dto.NewList(out))
 		return
 	}
@@ -170,6 +175,6 @@ func deploymentListItem(d dto.Deployment, preparation *dto.ModelNodePresence) dt
 		DesiredState: d.DesiredState, RuntimeState: d.RuntimeState, State: d.State,
 		AsleepReplicas: d.AsleepReplicas, SleepLevel: d.SleepLevel, Sleepable: d.Sleepable, Replicas: d.Replicas,
 		ReadyReplicas: d.ReadyReplicas, Health: d.Health,
-		Operations: d.Operations, CreatedAt: d.CreatedAt,
+		Operations: d.Operations, CreatedAt: d.CreatedAt, CloneEligible: d.CloneEligible,
 	}
 }

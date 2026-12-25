@@ -90,6 +90,8 @@ type FailureCause struct {
 	Device      *int  `json:"device,omitempty"`
 	NeededBytes int64 `json:"needed_bytes,omitempty"`
 	LimitBytes  int64 `json:"limit_bytes,omitempty"`
+	// RequestedBytes is the single allocation reported by the Ascend quota ledger.
+	RequestedBytes int64 `json:"requested_bytes,omitempty"`
 
 	// NativeCode accompanies NeededBytes when the engine failed to allocate pinned host memory.
 	NativeCode string `json:"native_code,omitempty"`

@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func qualityFigures(q rollup.Quality) dto.QualityFigures {
@@ -30,8 +31,9 @@ func qualityFigures(q rollup.Quality) dto.QualityFigures {
 	return out
 }
 
-// statsParts are the reads a span takes from stats.db: the whole range of
-// one table, or the rolled-up days plus each unrolled day's hours.
+// statsParts are the reads a span takes from stats.db (analytics card time):
+// the whole range of one table, or the rolled-up days plus each unrolled
+// day's hours.
 func (s *Service) statsParts(ctx context.Context, sp *span) ([]statsdb.Range, []int64, error) {
 	if !sp.daily {
 		return []statsdb.Range{{From: sp.fromMS, To: sp.toMS}}, []int64{-1}, nil
@@ -52,6 +54,26 @@ func (s *Service) statsParts(ctx context.Context, sp *span) ([]statsdb.Range, []
 	return parts, buckets, nil
 }
 
+// replicatedStatsParts are the reads a span takes from the replicated main
+// database (service quality and GPU utilization).
+func (s *Service) replicatedStatsParts(ctx context.Context, sp *span) ([]store.StatsRange, []int64, error) {
+	if !sp.daily {
+		return []store.StatsRange{{From: sp.fromMS, To: sp.toMS}}, []int64{-1}, nil
+	}
+	parts := []store.StatsRange{{Daily: true, From: int64(sp.days[0]), To: int64(sp.lastDay())}}
+	buckets := []int64{-1}
+	rolled, err := s.replicatedStatsRolled(ctx, sp)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range sp.unrolled(rolled, s.now()) {
+		from, to := sp.hoursOf(d)
+		parts = append(parts, store.StatsRange{From: from, To: to})
+		buckets = append(buckets, int64(d))
+	}
+	return parts, buckets, nil
+}
+
 // Quality answers the service quality over a range, of one deployment when
 // deploymentID is not 0.
 func (s *Service) Quality(ctx context.Context, q Query, deploymentID uint) (dto.QualityAnalytics, error) {
@@ -59,7 +81,7 @@ func (s *Service) Quality(ctx context.Context, q Query, deploymentID uint) (dto.
 	if err != nil {
 		return dto.QualityAnalytics{}, err
 	}
-	parts, keys, err := s.statsParts(ctx, sp)
+	parts, keys, err := s.replicatedStatsParts(ctx, sp)
 	if err != nil {
 		return dto.QualityAnalytics{}, err
 	}
@@ -68,7 +90,7 @@ func (s *Service) Quality(ctx context.Context, q Query, deploymentID uint) (dto.
 	byClass := map[string]*rollup.Quality{}
 	var total rollup.Quality
 	for i, part := range parts {
-		rows, err := s.Stats.QualityAcrossTenants(ctx, part, deploymentID)
+		rows, err := s.Store.QualityAcrossTenants(ctx, part, deploymentID)
 		if err != nil {
 			return dto.QualityAnalytics{}, err
 		}
@@ -129,7 +151,7 @@ func (s *Service) Quality(ctx context.Context, q Query, deploymentID uint) (dto.
 		}
 		return out.Rows[i].DeploymentID < out.Rows[j].DeploymentID
 	})
-	earliest, err := s.earliest(ctx, sp, statsdb.KindQuality)
+	earliest, err := s.replicatedEarliest(ctx, sp, store.StatsKindQuality)
 	if err != nil {
 		return out, err
 	}

@@ -22,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/recording"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // Keep each fixture's temporary model root while using the production RPC,
@@ -364,5 +365,100 @@ func TestPeerRelayIntegrationFailureNeverReturnsSuccess(t *testing.T) {
 				t.Fatalf("relay resources leaked: pending=%d slots=%d", pending, relays)
 			}
 		})
+	}
+}
+
+// A relayed send the source refused for its own copy returns that refusal
+// although the copy was cancelled while the relay waited for the target to
+// release its receiver: the account arrived before the cancel, and it is
+// what the hub records (ADR 0127 decision 5, GWKS-1060). Real agents on both
+// ends; the source's model has a shard whose file is gone.
+//
+// go test ./internal/server/hub -run '^TestARelayedSendReturnsTheSourcesRefusalOverALaterCancel$' -count=1
+func TestARelayedSendReturnsTheSourcesRefusalOverALaterCancel(t *testing.T) {
+	r := newPeerRelayRig(t, recording.New(filepath.Join(t.TempDir(), "source.json")))
+	method, params := r.prepare(t, "model", "source-refuses")
+	if err := os.Symlink(filepath.Join(r.sourceRoot, "blobs", "gone"), filepath.Join(r.sourceRoot, "source", "model-2.safetensors")); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the hub's wait for the target to release its receiver, the
+	// round trip after the source's answer, until the test lets it go.
+	waiting, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.target.sendFn = func(kind string, id uint64, value any) error {
+		if request, ok := value.(rpcRequest); ok && request.Method == proto.RPCPeerRelayWaitClosed {
+			once.Do(func() { close(waiting) })
+			<-release
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		line, err := json.Marshal(proto.Envelope{T: kind, ID: id, D: raw})
+		if err != nil {
+			return err
+		}
+		return r.target.writeCtrl(append(line, '\n'))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := r.h.archiveRelayFor(r.source.NodeUUID, r.target.NodeUUID, "model")(ctx, method, "source-refuses", params)
+		result <- err
+	}()
+	select {
+	case <-waiting:
+	case err := <-result:
+		t.Fatalf("the relay returned before waiting for the target's release: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay did not reach the wait for the target's release")
+	}
+	// The target's report was applied and the controller cancelled.
+	cancel()
+	close(release)
+	select {
+	case err := <-result:
+		if code := messages.PeerSourceRefusalCode(err); code != proto.ErrorPeerSourceReadFailed {
+			t.Fatalf("relay returned %v (source code %q), want the source's PEER_SOURCE_READ_FAILED refusal", err, code)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the relay did not return")
+	}
+}
+
+// A cancelled relay whose source gave no account of its own copy still
+// returns the cancel, as before.
+//
+// go test ./internal/server/hub -run '^TestRelayOutcomePrefersOnlyTheSourcesAccountToTheCancel$' -count=1
+func TestRelayOutcomePrefersOnlyTheSourcesAccountToTheCancel(t *testing.T) {
+	live := context.Background()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	refusal := func(code string) error {
+		agent := &proto.RPCError{Code: code, Message: "agent text"}
+		return messages.WrapProductError(code, agent.Message, nil, agent)
+	}
+	plain := errors.New("write tcp: broken pipe")
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want error
+	}{
+		{"source's account, cancelled", cancelled, refusal(proto.ErrorPeerSourceReadFailed), nil},
+		{"source has no copy, cancelled", cancelled, refusal(proto.ErrorPeerSourceUnavailable), nil},
+		{"source's fallback, cancelled", cancelled, refusal(proto.ErrorPeerTransferFailed), context.Canceled},
+		{"plain error, cancelled", cancelled, plain, context.Canceled},
+		{"plain error, live", live, plain, plain},
+	} {
+		got := relaySendFailure(c.ctx, c.err)
+		want := c.want
+		if want == nil {
+			want = c.err
+		}
+		if got != want {
+			t.Errorf("%s: relaySendFailure = %v, want %v", c.name, got, want)
+		}
 	}
 }

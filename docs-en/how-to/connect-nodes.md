@@ -25,6 +25,20 @@ Cloud hosts can also use the manual command or SSH wizard. When installation sta
 
 ### agent_dial and server_dial
 
+```mermaid
+flowchart LR
+    subgraph A["agent_dial (Default · Agent-Initiated)"]
+        direction LR
+        NA["Compute Node Agent<br/>(Works behind NAT, no inbound port)"] -->|"?lane=ctrl (Control / Terminal)"| SA["Control Plane Server<br/>:8800"]
+        NA -->|"?lane=data (Tunnel / Logs / Sync)"| SA
+    end
+
+    subgraph B["server_dial (Server-Initiated)"]
+        direction LR
+        SB["Control Plane Server"] -->|"HMAC auth · ctrl + data dual lanes"| NB["Compute Node Agent<br/>:18800 (Allow inbound TCP)"]
+    end
+```
+
 Under **Add node → Connection direction**, choose according to your network:
 
 | Connection direction | Network requirements | What to enter |
@@ -51,7 +65,7 @@ To change parameters such as the driver or state directory, see [Installation Sc
 4. Under **Advanced**, check **Installation directory** and **Start via systemd**, then click **Start precheck**. Resolve network, directory, and device permission issues according to the report, then click **Install Agent**.
 5. Review the installation results. If prompted to confirm replacement of an existing agent, first check which node is affected. **Installation command executed** does not mean the node is online; continue to [verify the connection](#确认接入结果).
 
-You can also view the platform public key under **SSH Key** on the Settings page. Replace `<platform-public-key>` in the authorization command with the full public key shown on the page:
+You can also view the platform public key on the **SSH Key** card under **Settings → Network & security**. Replace `<platform-public-key>` in the authorization command with the full public key shown on the page:
 
 ```sh
 mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '<platform-public-key>' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
@@ -78,6 +92,8 @@ The offline package contains the Linux / Mac agents embedded in the server and t
 ### Verify the Connection
 
 Return to **Compute Nodes**, confirm that the node changes from **Connecting** to **Online**, and open its details to check the accelerator model, count, and runtime. If the node is still disconnected, check the installation report, its `agent.log`, and the [network requirements](#节点与-server-网络不通). Do not repeatedly create nodes.
+
+![Node details drawer showing online status, accelerators, runtime, and network info (Chinese UI)](../assets/screenshots/node-detail.png)
 
 **Online** means the current server process has authenticated the node token and holds its control connection. After a server restart, a node whose last saved state was online shows **Connecting** until it authenticates again; it does not count as online yet. A known disconnected node remains **Offline**, while an ongoing out-of-band recovery retains its recovery indication. The existing heartbeat expiry check eventually marks an unreconnected old online record offline.
 
@@ -144,9 +160,12 @@ There are five statuses: **Passed**, **Warning**, **Failed**, **Not checked** (t
 
 ### Why udocker (runveil) Nodes Cannot Use a Network Volume for Installation
 
-runveil stores image layers and unpacked files under the installation directory. Network volumes that do not support colons in filenames, such as RunPod `/workspace`, cannot store image files such as `sha256:<hex>` and return `Invalid argument`. Do not place the runtime there simply because the volume is persistent.
+> [!WARNING]
+> **The runveil installation directory must reside on a local filesystem that permits colons (`:`) in filenames.** Network volumes such as RunPod `/workspace` reject filenames like `sha256:<hex>` with `Invalid argument`. Conversely, placing the runtime on the default container disk (such as `/opt/gpuworks`) means recreating the container wipes the agent and cache, requiring reconnection and re-downloading.
 
-Without a compatible persistent volume, use a local container disk with sufficient capacity, such as the default `/opt/gpuworks`. Unpacking images typically requires tens of GiB, plus room for model weights. **Recreating the container loses the agent and cache, requiring reconnection and new downloads.** When usable Docker is available, dockerd stores the images, so these image filename restrictions on the installation directory do not apply.
+runveil stores image layers and unpacked files under the installation directory. Do not place the runtime on an incompatible network volume simply because the volume is persistent.
+
+Without a compatible persistent volume, use a local container disk with sufficient capacity, such as the default `/opt/gpuworks`. Unpacking images typically requires tens of GiB, plus room for model weights. When usable Docker is available, dockerd stores the images, so these image filename restrictions on the installation directory do not apply.
 
 ### Accelerator Device Permissions (Non-root Installation)
 
@@ -173,7 +192,10 @@ First determine whether you are updating the original node or adding another nod
 - **Update the original node**: Reuse its token, installation directory, and state directory. Linux systemd installation uses the same `gpuworks-agent` service; using another node's token replaces the original agent and takes the original node offline.
 - **Add an independent node**: On Linux, choose a different installation directory and disable **Start via systemd** (use `--no-systemd` on the command line), with a separate state directory and token. Agents in other directories and the existing systemd service continue running. The SSH wizard can record the custom directory to simplify later recovery.
 
-`Existing agent` and `Existing node` in the precheck identify existing agents or nodes at the same address. SSH installation asks for confirmation when replacement is needed; nohup mode asks only about conflicts in the same installation directory. **Manual installation commands and offline packages do not wait for confirmation**: replacing another server's agent only prints a `WARNING`. Check carefully before running them.
+> [!WARNING]
+> **Manual installation commands and offline packages do not wait for confirmation**: if the host already runs an older `gpuworks-agent` systemd service or one belonging to another server, running a manual command or offline package prints only a `WARNING` and overwrites it directly, taking the original node offline. Verify the target host and installation directory before running.
+
+`Existing agent` and `Existing node` in the precheck identify existing agents or nodes at the same address. SSH installation asks for confirmation when replacement is needed; nohup mode asks only about conflicts in the same installation directory.
 
 After replacement, the node on the other server goes offline. Its out-of-band recovery reports `AGENT_INSTALL_FOREIGN_SERVER` and does not automatically reclaim the host. For handling this, see [Troubleshooting](troubleshooting.md).
 
@@ -272,15 +294,15 @@ On Linux, the command stops the corresponding systemd service or nohup process, 
 
 <!-- translation-source-sha256: ac1a190aca7b147f110e70b49bf3cc798264f3697e4cac4d507661bfbe86b6d6 ## Choose a Connection Method -->
 
-<!-- translation-source-sha256: b43736ea9f85eed49fae1fb0b9d2fa7e4d5b441b6591ebcd90153eb8982a1e25 ### agent_dial and server_dial -->
+<!-- translation-source-sha256: dc7355223f25dafa5530b4a88a8d6f805b501dedc53cbb63ef9a30917783d8ac ### agent_dial and server_dial -->
 
 <!-- translation-source-sha256: 7feb95596185afa128ca6aa21740e694e34aa0f732ccc5cd0e5c45c7f5a97147 ### Connect with a Manual Command -->
 
-<!-- translation-source-sha256: 2440d77e8f80e4bbb1ee0918b81667f5c2cbc59661bd74c8b8b122abf98be52b ### Connect with the SSH Wizard -->
+<!-- translation-source-sha256: 1b2051b9d590e80585d8fdb2e25e9ac01d0aaf0a7cab4653ae17f914bf9d62c1 ### Connect with the SSH Wizard -->
 
 <!-- translation-source-sha256: 46dacbe94ec794df78a1d102e2a306ae195d54987418a103bc76b1163e7cf2c8 ### Offline Package -->
 
-<!-- translation-source-sha256: a392e2f31edb9415ad88765cd79585c98d34a77738acf5e0cd6bd82b96814298 ### Verify the Connection -->
+<!-- translation-source-sha256: 8610b03db977d61530f8c96aa94835ea138b67bda3ff8074bc41d9c6470072de ### Verify the Connection -->
 
 <!-- translation-source-sha256: 897342eb2f3e69c1998a6ece8c28b90dedb0eb1707bb03e2e0a6e7777d709efa ### Startup Methods and Subsequent Restarts -->
 
@@ -290,13 +312,13 @@ On Linux, the command stops the corresponding systemd service or nohup process, 
 
 <!-- translation-source-sha256: 50a7201f8fa91978d3cee460e0395777feb7eb60cec746f2680d976b6fc50729 ## Installation Directory Checks -->
 
-<!-- translation-source-sha256: f62e40814332340c6f41970d5b1330f971877ad84091c8450283ec4fa7f95331 ### Why udocker (runveil) Nodes Cannot Use a Network Volume for Installation -->
+<!-- translation-source-sha256: 72fbb65dde9965b13dd2cf4ea85dd7144c8019ac37f922dbb9b3dee9624a12d8 ### Why udocker (runveil) Nodes Cannot Use a Network Volume for Installation -->
 
 <!-- translation-source-sha256: b94c4443274e6c7ee94a4bf831d1d3eccc476787f75dc79ad0b302895ff14ae7 ### Accelerator Device Permissions (Non-root Installation) -->
 
 <!-- translation-source-sha256: ee9fe1fc6a84207b5c3ceddf8853cf71295551a3019db3f074f5753c6f970cde ## Multiple Accelerator Vendors on One Host -->
 
-<!-- translation-source-sha256: 32317f522ffd7f03daa22e3af19c18a6a508eba94e32184e3e863ce8449c9a9b ## Connect the Same Host Again -->
+<!-- translation-source-sha256: 991cde54281c541ca97c6bbbaf38edeb46904d09ef83b4febcf76e09bb5a3430 ## Connect the Same Host Again -->
 
 <!-- translation-source-sha256: 893bc80691f2a99a74b4855d8271f84634da5f9fba2c71873ecd6277375dc0ad ## No Network Connectivity Between Node and Server -->
 
@@ -307,6 +329,8 @@ On Linux, the command stops the corresponding systemd service or nohup process, 
 <!-- translation-source-sha256: 464c3fcebce334672d28375b1c31dde5d5c7e7c1ea825d7a3ccf108bbed8ecb4 ## Maintain Nodes: Cordon and Drain -->
 
 <!-- translation-source-sha256: f6b289f75bac457265c7c4182609b9c6fb220f353dd8f6d11740fdb33f6d0198 ## Uninstall -->
+
+<!-- translation-localized-code-block: f99bcab5b9f11e8e6d5dc9a2e959fca430d12d4808e27835526979a7634f667c abcab2813da339239f9d581122cbfb8282429dc64654bb6ca37cc3e38fd98122 -->
 
 <!-- translation-localized-code-block: 88ddeff56766d61d95f726b03c19bcdd484f3058933f20151101f2aa86b3e2d8 3013982f8f2cf42b34ce49ffcfebbdb4df071d024665d8b213ed9e002ba2b8dc Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 

@@ -17,13 +17,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// materializeDeployRequest turns a deploy request into the one launch
-// configuration everything downstream reads: the estimator, the argv the engine
-// receives, what the form shows back and what a create stores. Evaluate and
-// create both go through it, so a preview cannot describe a different launch
-// from the one it previews. engineVersion is the release of the image the
-// request runs (requestEngineVersion): a flag that release may refuse gets no
-// default.
+// materializeDeployRequest builds the launch configuration shared by the
+// estimator, command preview and stored deployment. For a deployment
+// without a template, the command and stored launch include task defaults
+// derived for the current image. The editable extra_args field omits those
+// defaults so the next image can select its own task.
+// engineVersion comes from requestEngineVersion and rules out defaults
+// for flags the selected image may reject.
 func materializeDeployRequest(engine string, req *dto.DeployRequest, selection templateSelection, cards []deploy.CardFacts, engineVersion string) (deploy.Materialized, error) {
 	return materializeDeployRequestWithBase(engine, req, selection, cards, engineVersion, nil)
 }
@@ -32,13 +32,14 @@ func materializeDeployRequest(engine string, req *dto.DeployRequest, selection t
 // below newly stated extra_args, and only the changed fields are validated as
 // new choices, just as in editedDeployment.
 func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, selection templateSelection, cards []deploy.CardFacts, engineVersion string, base *editLaunchBase) (deploy.Materialized, error) {
-	if err := ValidateRequestedMountFields(req.ContainerOverrides, ""); err != nil {
+	if err := ValidateRequestContainerOverrides(req.ContainerOverrides, ""); err != nil {
 		return deploy.Materialized{}, err
 	}
+	var fieldRoot string
 	var quickBase *deploy.LaunchConfig
 	var stored *deploy.StoredLaunchConfig
 	if base != nil {
-		quickBase, stored = &base.Quick, &base.Args
+		quickBase, stored, fieldRoot = &base.Quick, &base.Args, base.FieldRoot
 	}
 	extra, err := deploy.ParseArgsText(req.ExtraArgs)
 	if err != nil {
@@ -55,23 +56,14 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 		return deploy.Materialized{}, err
 	}
 	templateArgs := selection.ExtraArgs
-	// Task intent comes from the current explicit API contract, never a model
-	// name or an architecture guess. A full command/entrypoint remains owned
-	// by its author; only the ordinary engine-generated command gets defaults.
-	cmdDisplay, _ := req.ContainerOverrides["cmd_display"].(string)
-	if command.InterpretEngineDialect && len(command.Entrypoint) == 0 && strings.TrimSpace(cmdDisplay) == "" {
-		defaults := deploy.PoolingTaskArgs(engine, engineVersion, selection.APIContract, templateArgs, extra)
-		if selection.Spec != nil {
-			templateArgs = append(append([]string(nil), templateArgs...), defaults...)
-		} else {
-			// Raw-model deployments have no catalog snapshot: keep the derived
-			// tokens in their existing persisted extra_args launch column.
-			extra = append(extra, defaults...)
-		}
+	task, warnings := requestPoolingTask(engine, engineVersion, req, selection, command, extra, base)
+	if selection.Spec != nil && len(task) > 0 {
+		templateArgs = append(slices.Clone(templateArgs), task...)
+		task = nil // The template's residual belongs to the snapshot.
 	}
 	out, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
-		EngineVersion: engineVersion, Base: quickBase,
+		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
+		EngineVersion: engineVersion, Base: quickBase, FieldRoot: fieldRoot,
 	})
 	if err != nil {
 		return deploy.Materialized{}, err
@@ -84,6 +76,9 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 	if err != nil {
 		return deploy.Materialized{}, err
 	}
+	// Keep generated tokens outside the user dictionary and its validation.
+	out.GeneratedTaskArgs, out.TaskWarnings = task, warnings
+	out.UserResidual = append(out.UserResidual, task...)
 	return out, nil
 }
 
@@ -128,7 +123,7 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 // dictionary cannot decode is rejected; making a curated recipe fail at deploy
 // time would only move that report to the worst possible moment.
 func validateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
-	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, ExtraArgs: extra})
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
@@ -145,7 +140,20 @@ func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []s
 	if err != nil {
 		return err
 	}
-	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, ExtraArgs: extra})
+	// removed holds only keys cleared from before; keys owned by a composite
+	// flag in extra_args were already validated against before in the primary
+	// Materialize call so a single-edit migration from quick_params to
+	// extra_args does not trip an unset conflict on Base=nil.
+	if shared, err := deploy.SharedFlagParamKeys(engine, extra); err == nil && len(shared) > 0 && len(removed) > 0 {
+		filtered := make([]string, 0, len(removed))
+		for _, key := range removed {
+			if !slices.Contains(shared, key) {
+				filtered = append(filtered, key)
+			}
+		}
+		removed = filtered
+	}
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, NoInherit: req.QuickParamsNoInherit, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
@@ -278,7 +286,7 @@ func (s *Service) requestEngineVersion(engine string, req *dto.DeployRequest, se
 	target := deploymentImageTarget(engine, targetVendor, node)
 	target.Override = req.Image
 	target.TrustedOverride = templateOwnsImage(selection, req.Image)
-	return s.imageEngineVersion(engine, imagecatalog.Resolve(s.d.Store, target).Image)
+	return s.imageEngineVersion(engine, imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), target).Image)
 }
 
 // DeployTargetCards are the accelerators a request's card-dependent defaults
@@ -309,7 +317,7 @@ func DeployTargetCards(node *store.Node, placement any) []deploy.CardFacts {
 	owned := node.OwnedGPUs()
 	cards := make([]deploy.CardFacts, 0, len(owned))
 	for _, gpu := range owned {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			cards = append(cards, deploy.CardFacts{Name: gpu.Name, MemoryTotalBytes: gpu.MemoryTotal})
 		}
 	}
@@ -322,6 +330,9 @@ func DeployTargetCards(node *store.Node, placement any) []deploy.CardFacts {
 type editLaunchBase struct {
 	Quick deploy.LaunchConfig
 	Args  deploy.StoredLaunchConfig
+
+	Generated []string
+	FieldRoot string
 	// Stored is the row the edit starts from, which the rules an edit judges
 	// only when it changes their inputs compare against
 	// (CheckEditPinnedParallelism, CheckEditSleepHostBacking).
@@ -354,7 +365,7 @@ func (s *Service) evaluationLaunchBase(id uint) (*editLaunchBase, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &editLaunchBase{Quick: quick, Args: deploy.StoredLaunchConfig{Engine: stored.Engine, ExtraArgsText: stored.ExtraArgs}, Stored: stored}, nil
+	return newEditLaunchBase(stored, quick), nil
 }
 
 // StoredLaunchConfig decodes the typed configuration used by both the edit

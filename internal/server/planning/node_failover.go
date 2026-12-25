@@ -64,7 +64,7 @@ type ListedRank struct {
 //
 // It reads the nodes as they are now: an operator's choice (a scale, a
 // suggestion, a create) answers on the report the agent just sent.
-func LoadUnitSuggestFacts(st *store.Store, resolve func([]store.Node) (netplan.Resolution, error), dep *store.Deployment, reqs nodelabel.Requirements, listed []ListedRank, online func(string) bool, ucxHang UCXNetlinkHangOf, ranks, perRank int) (UnitSuggestFacts, error) {
+func LoadUnitSuggestFacts(st UnitSuggestListReader, resolve func([]store.Node) (netplan.Resolution, error), dep *store.Deployment, reqs nodelabel.Requirements, listed []ListedRank, online func(string) bool, ucxHang UCXNetlinkHangOf, ranks, perRank int) (UnitSuggestFacts, error) {
 	nodes, err := st.ListNodes()
 	if err != nil {
 		return UnitSuggestFacts{}, err
@@ -77,7 +77,7 @@ func LoadUnitSuggestFacts(st *store.Store, resolve func([]store.Node) (netplan.R
 // reconcile a status batch enqueued plans on that batch (the controller
 // refreshes the snapshot before enqueueing), and a round of reconciles reads
 // the fleet once rather than once each.
-func LoadUnitSuggestFactsFromSnapshot(st *store.Store, resolve func([]store.Node) (netplan.Resolution, error), dep *store.Deployment, reqs nodelabel.Requirements, listed []ListedRank, online func(string) bool, ucxHang UCXNetlinkHangOf, ranks, perRank int) (UnitSuggestFacts, error) {
+func LoadUnitSuggestFactsFromSnapshot(st UnitSuggestSnapshotReader, resolve func([]store.Node) (netplan.Resolution, error), dep *store.Deployment, reqs nodelabel.Requirements, listed []ListedRank, online func(string) bool, ucxHang UCXNetlinkHangOf, ranks, perRank int) (UnitSuggestFacts, error) {
 	nodes, err := st.FleetNodes()
 	if err != nil {
 		return UnitSuggestFacts{}, err
@@ -86,7 +86,7 @@ func LoadUnitSuggestFactsFromSnapshot(st *store.Store, resolve func([]store.Node
 }
 
 // UnitSuggestFactsOn is LoadUnitSuggestFacts over nodes already read.
-func UnitSuggestFactsOn(st *store.Store, nodes []store.Node, resolve func([]store.Node) (netplan.Resolution, error), dep *store.Deployment, reqs nodelabel.Requirements, listed []ListedRank, online func(string) bool, ucxHang UCXNetlinkHangOf, ranks, perRank int) (UnitSuggestFacts, error) {
+func UnitSuggestFactsOn(st UnitSuggestReader, nodes []store.Node, resolve func([]store.Node) (netplan.Resolution, error), dep *store.Deployment, reqs nodelabel.Requirements, listed []ListedRank, online func(string) bool, ucxHang UCXNetlinkHangOf, ranks, perRank int) (UnitSuggestFacts, error) {
 	if online == nil {
 		online = StoredOnline(nodes)
 	}
@@ -145,9 +145,10 @@ func UnitSuggestFactsOn(st *store.Store, nodes []store.Node, resolve func([]stor
 		}
 		claimed[rank.NodeUUID] += rank.GPUs
 	}
+	mode, _ := pdModeOf(dep)
 	return UnitSuggestFacts{
 		Nodes: nodes, Held: held, Claimed: claimed, Leaders: leaders, Files: files, Facts: facts,
-		Online: online, Requirements: reqs, Ranks: ranks, PerRank: perRank, PeerMemory: needsPeerMemory(dep),
+		Online: online, Requirements: reqs, Ranks: ranks, PerRank: perRank, PeerMemory: mode.PeerMemory, RuntimeFeature: mode.RuntimeFeature,
 		UCXNetlinkAffects: ucxHang != nil && ucxNetlinkAffects(dep), UCXNetlinkHang: ucxHang, DriverFloor: floor,
 	}, nil
 }
@@ -183,23 +184,16 @@ func NodeArch(node *store.Node) string { return nodeArch(node) }
 // are dropped: they name cards of the node it leaves, and the scheduler picks
 // the new node's.
 func WithRankOn(unit PDUnit, rank int, node string) PDUnit {
-	out := PDUnit{NodeUUID: unit.NodeUUID, GPUIndexes: unit.GPUIndexes, Followers: append([]PDRank(nil), unit.Followers...)}
+	out := unit
+	out.Followers = append([]PDRank(nil), unit.Followers...)
 	if rank == 0 {
-		out.NodeUUID, out.GPUIndexes = node, nil
+		out.NodeUUID, out.GPUIndexes, out.EchoedGPUIndexes = node, nil, nil
 		return out
 	}
 	if rank-1 < len(out.Followers) {
 		out.Followers[rank-1] = PDRank{NodeUUID: node}
 	}
 	return out
-}
-
-// needsPeerMemory reports whether dep is a PD deployment in a mode that moves
-// the KV over RDMA, so its instances go only where the NICs can register the
-// cards' memory.
-func needsPeerMemory(dep *store.Deployment) bool {
-	mode, ok := pdModeOf(dep)
-	return ok && mode.PeerMemory
 }
 
 // StoredOnline is an online check from the nodes' stored state, for a server

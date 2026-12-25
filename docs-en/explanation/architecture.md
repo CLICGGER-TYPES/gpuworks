@@ -42,6 +42,37 @@ By default, the agent initiates connections to the server, so nodes do not need 
 
 All callers interact only with the server: the management plane accepts authenticated sessions (HttpOnly cookies for the web UI or session-bound JWTs for other clients) and platform API tokens, while the `/v1` data plane uses API keys. After selecting a replica, the gateway forwards requests to the instance on the node over an established connection.
 
+The interactive mind map below lays out the platform architecture by subsystem (click nodes to fold/expand and scroll to zoom):
+
+```markmap
+# GPUWorks Platform Map
+## Control Plane (server binary)
+- Web UI (Bilingual + Playground + AI Assistant)
+- REST API & MCP Endpoint
+- OpenAI-Compatible Gateway (/v1/* + routing & priority)
+- Scheduler (memory estimation + explained placement + yield policy)
+- Controller (desired-state reconciliation + scaling + failover)
+- Storage (SQLite · metrics · logs · request traces · OTLP)
+## Node Side (gpuworks-agent)
+- Hardware Probing (CLI / sysfs, no NVML cgo)
+- Runtimes (Docker / nerdctl / runveil / macOS host)
+- Dual-Lane Multiplexing (ctrl lane + data lane)
+- Model & Image Sync (direct peer sync + server relay)
+## Heterogeneous Accelerators
+- NVIDIA CUDA (Full / HAMi-core dGPU / Sleep / PD)
+- AMD ROCm (Instinct / Ryzen AI Max / dGPU / PD)
+- Huawei Ascend CANN (910B / 910C / 310P / dGPU / PD)
+- T-Head PPU (HGGC / dGPU / Sleep / PD)
+- Hygon DCU (DTK / native vdev / Sleep / PD)
+- Kunlunxin XRE · Moore Threads MUSA · Iluvatar CoreX
+- Apple Silicon (vllm-metal / MLX / llama.cpp)
+## Compute Pools & Ecosystem
+- Bare-metal servers with RDMA / HCCS fabrics
+- Public & private clouds (Alibaba Cloud / RunPod / Vast / DO / AutoDL / CompShare / ZStack)
+- Coexistence with existing Kubernetes & Slurm (incl. E-HPC) clusters
+- Built-in catalog (418 models, 1,337 launch specs) & benchmarking
+```
+
 ## Connections and Streams
 
 The agent initiates a connection to `wss://server/api/v1/agent/connect`, then uses yamux for multiplexing after the upgrade. By default, it uses **two** independent WebSocket + yamux lanes:
@@ -55,7 +86,7 @@ Stream types include:
 
 - `ctrl`: bidirectional JSON Lines control messages, with an envelope of `{"t":"...","id":...,"d":{...}}`;
 - `telemetry`: opened by the agent on the data lane to ship metric and log batches, in the same format as ctrl messages; against an older server that does not support it, or with `--data-lane=false`, these batches stay on ctrl; if the data lane has not attached within 30 s of the handshake, that connection's batches go on ctrl until it does. See [ADR 0064](../adr/0064-telemetry-stream-on-the-data-lane.md);
-- `logtail`: live log tailing, the container's output line by line. When the server advertises `logtail.end` in its hello, the agent ends the stream with an end frame (`\x1e` followed by JSON `{"code", "runtime"?, "restarts"?}`) that says why the follow ended: `LOG_FOLLOW_CONTAINER_STOPPED` (the container is not running), `LOG_FOLLOW_BROKEN` (the container runs but the runtime's log reader keeps ending right after it starts), `LOG_FOLLOW_UNAVAILABLE` (the container's log could not be opened), `LOG_FOLLOW_NO_RUNTIME` (the node has no container runtime configured). A container line that begins with `\x1e` is sent with one more `\x1e` in front, which the reader removes, so container output never reads as an end frame. An older server that does not advertise the capability gets plain lines without a frame; the stream of an older agent has no end frame, and the server treats its end as one without a reason;
+- `logtail`: live log tailing, the container's output line by line. When the server advertises `logtail.end` in its hello, the agent ends the stream with an end frame (`\x1e` followed by JSON `{"code", "runtime"?, "restarts"?}`) that says why the follow ended: `LOG_FOLLOW_CONTAINER_STOPPED` (the container is not running), `LOG_FOLLOW_BROKEN` (the container runs but the runtime's log reader keeps ending right after it starts), `LOG_FOLLOW_UNAVAILABLE` (the container's log could not be opened), `LOG_FOLLOW_NO_RUNTIME` (the node has no container runtime configured). A container line that begins with `\x1e` is sent with one more `\x1e` in front, which the reader removes, so container output never reads as an end frame. An older server that does not advertise the capability gets plain lines without a frame; the stream of an older agent has no end frame, and the server treats its end as one without a reason. When the log shipper's follow ends as `LOG_FOLLOW_BROKEN`, the agent also sends one `status.instance_log_follow` (`{"uuid", "end"}`) on ctrl, once per break, and the server records it as an entry on that instance's timeline (kind `log`, with the same code and parameters), at most one per instance in an hour however many the agent sends;
 - `tunnel`: the data plane to instances;
 - `model.read`/`model.write`, `image.read`/`image.write`: model directories and docker save/load streams;
 - `terminal`: interactive pty on a host or in a container.
@@ -132,9 +163,9 @@ the sole entry point for adding dGPU backends. See the [ADR Index](../adr/README
 
 <!-- translation-source-sha256: 88d50ce8709c3c27b72ae4b404600e119fe80c10289495ae6f8e5ba775fae45f ## Two Binaries -->
 
-<!-- translation-source-sha256: a1f1235886671543731830a27556c39cbe553571d0e106201087599e437a410e ## Overview -->
+<!-- translation-source-sha256: d97612130109a053ef477e01b37ba77d313221ca310ca0310fde408c8a7c860e ## Overview -->
 
-<!-- translation-source-sha256: 670ce4beb35073e892fd25c233b5b0db74298644ded98608ddac564823aaa7e0 ## Connections and Streams -->
+<!-- translation-source-sha256: dab2870bd22a5dfed629c4869d67cdf828ef82484bae515150358408be094e8a ## Connections and Streams -->
 
 <!-- translation-source-sha256: 5a757a40072e7ba11430339d8a8cf9cb5e91a3150902d164cd2a8e4f24bb4cbf ## Server Resource and Run Lifetimes -->
 
@@ -149,5 +180,7 @@ the sole entry point for adding dGPU backends. See the [ADR Index](../adr/README
 <!-- translation-source-sha256: 0a1419157b6a2014df7f7f7c0622bef050fe566790a738364dab8c6971d76bd2 ## Extension Points -->
 
 <!-- translation-localized-code-block: 167d5e87ca7539da09ef0cc542067ff5dc3b07a9363c7ef5e316f2f81306eda7 7e010cf647f284e2567ec28a53a48d9decd79b9b10d63ce726a08d16b3c3ea31 根据同站security-model修正管理API认证标签，原JWT遗漏HttpOnly会话和平台API token -->
+
+<!-- translation-localized-code-block: c0f56acdfaf1aab54bd125d544d6ccfca8ba363fee6be5608bf50d52d3964119 e573c42f72753872177287737fa32136ae3f629120279711ed1fbda26661a483 -->
 
 <!-- translation-localized-code-block: 77869ca31e30f73fa69b7b1e7bd294c127c4a5ab1e2d5c77635e8b6d93feaa38 067be51fbe0918ef224453d2ab0dafbf7f688af4b3fcf3ca81cc3717bd301bc8 Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->

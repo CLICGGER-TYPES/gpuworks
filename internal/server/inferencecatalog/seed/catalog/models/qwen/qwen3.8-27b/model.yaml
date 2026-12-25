@@ -232,6 +232,86 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# 1CatRT 2.0 (V100 / SM70, build/onecat-runner): onecat serve through the callable
+# engine; the .1cw weight pack is built on the first start into the managed
+# onecat-cache directory and reused after.
+# QUASAR QAT NVFP4 with the native MTP-4 head and INT8 KV.
+- name: nvfp4-onecat-v100
+  display_name_zh_cn: V100 (Volta) · NVFP4 · 1CatRT
+  display_name_en: V100 (Volta) · NVFP4 · 1CatRT
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: QUASAR-QAT/Qwen3.8-27B-QUASAR-NVFP4
+        revision: d9354ceb3a72781fe3512805162b50d86e19e815
+    - modelscope:
+        repo_id: QUASAR-QAT/Qwen3.8-27B-QUASAR-NVFP4
+        revision: 3097ede6ab00a950b8d24ddb388c4cbbfd347099
+  weight_bytes: 20582485304
+  gpus:
+    vendor: nvidia
+    cc: '7.0'
+  entrypoint:
+  - /opt/1catrt/bin/onecat
+  args:
+  - serve
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --tp
+  - ${GPUWORKS_GPU_COUNT}
+  - --cache-dir
+  - /var/cache/onecat
+  - --kv-codec
+  - int8
+  - --mtp-steps
+  - '4'
+  dirs:
+  - name: onecat-cache
+    mount_path: /var/cache/onecat
+    limit_bytes: 51539607552
+    retain: deployment
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1:
+              return reject("1CatRT serves this model on one node")
+          if gpu.min_memory_gib >= 30:
+              if gpu.count not in [1, 4]:
+                  return reject("on 32 GB V100s this profile runs on 1 / 4 cards")
+              return accept(gpu_memory_mib_per_device=29184, prefer=gpu.count)
+          return reject("needs 1 / 4 x V100 32 GB")
+  api:
+    health_endpoint: /ready
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        onecat_requests_running: requests_running
+        onecat_requests_waiting: requests_waiting
+        onecat_prompt_tokens_total: prompt_tokens_total
+        onecat_generation_tokens_total: generation_tokens_total
+        onecat_kv_cache_utilization: gpu_cache_usage_percent
+        onecat_prefix_cache_cached_tokens_total: prompt_tokens_cache_hit_total
+        onecat_spec_decode_draft_tokens_total: spec_draft_tokens_total
+        onecat_spec_decode_draft_accepted_total: spec_accepted_tokens_total
 # The arguments are the vendor's published A2/A3 recipe, with one deliberate
 # omission: that recipe pins `--max-model-len 133120`, and pinning it here would
 # halve what this profile served before - without it the engine takes the
@@ -613,7 +693,7 @@ specs:
   weight_bytes: 55563006776
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --enable-auto-tool-choice
@@ -671,8 +751,8 @@ specs:
       endpoint: /v1/chat/completions
       mode: stream
 - name: bf16-vllm-kunlun-p800-xre502146
-  display_name_zh_cn: 昆仑 P800 · 单卡 · 纯文本 · BF16 权重 / FP16 计算
-  display_name_en: Kunlun P800 · Single GPU · Text · BF16 weights / FP16 compute
+  display_name_zh_cn: P800 PCIe · BF16 / FP16 · 单卡通用
+  display_name_en: P800 PCIe · BF16 / FP16 · Single GPU
   scenario: balanced
   engine: vllm
   image: gpuworks/gpuworks-runner:xre5.0.21.46-vllm0.25.1-r1
@@ -701,20 +781,14 @@ specs:
   - qwen3
   - --dtype
   - float16
-  - --max-model-len
-  - '8192'
-  - --max-num-seqs
-  - '1'
-  - --max-num-batched-tokens
-  - '256'
   - --gpu-memory-utilization
   - '0.7'
   - --enable-chunked-prefill
-  - --no-enable-prefix-caching
+  - --enable-prefix-caching
   - --language-model-only
   # Keep this runner's stateful Gated DeltaNet and KV updates outside graphs.
   # backend=eager is the torch.compile backend; it does not disable graph replay.
-  # Capture batch 1 matches the single-sequence default above.
+  # Replay single-stream decode; let the engine size its scheduler for the card.
   - --compilation-config
   - |-
     {
@@ -757,7 +831,7 @@ specs:
     resolver: |
       def resolve(gpu):
           if gpu.min_memory_gib < 90: return reject("requires 96 GiB P800 cards")
-          if gpu.count != 1: return reject("this profile requires one whole P800 GPU")
+          if gpu.nnodes != 1 or gpu.count != 1: return reject("this profile requires one whole P800 GPU")
           return {"LOCAL_VISIBLE_DEVICES": "0"}
   api:
     health_endpoint: /health
@@ -799,6 +873,98 @@ specs:
   - data
   - --compilation-config
   - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8]}'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Radeon PRO W7900 / W7900D (RDNA3 gfx1100, 48 GB, one card), measured 2026-12-21 on a
+# W7900D through GPUWorks: RDNA3 has no FP8/FP4 matrix units, so the weights are INT4
+# (compressed-tensors W4A16, RDNA3W4A16LinearKernel). 32K context; random 2048/512 sweep:
+# 12.2 output tok/s at C=1 (TPOT P99 78 ms), 75.7 tok/s at C=16 (TTFT P99 38 s).
+- name: int4-vllm-amd-gfx1100-w7900
+  display_name_zh_cn: W7900 系列 · INT4 W4A16 · 单卡 48 GB · 32K
+  display_name_en: W7900 series · INT4 W4A16 · 1x 48 GB · 32K
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2
+  weights:
+    quantization: int4
+    sources:
+    - modelscope:
+        repo_id: RedHatAI/Qwen3.8-27B-INT4
+        revision: 0b8083a0cd2d2506af72929839908813157229dd
+    - huggingface:
+        repo_id: RedHatAI/Qwen3.8-27B-INT4
+        revision: 23af0959d2c3a48290e57392f450dfcdce98246f
+  weight_bytes: 19475895517
+  gpus:
+    vendor: amd
+    arch_id: gfx1100
+  args:
+  - --max-model-len
+  - '32768'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 44:
+              return reject("one gfx1100 GPU with 48 GB is required")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Radeon AI PRO R9700 (RDNA4 gfx1201, 32 GB, one card; 29.9 GiB usable with ECC on),
+# measured 2026-12-22 through GPUWorks. Same W4A16 weights as the W7900 spec, but vLLM runs
+# them on RDNAHybridW4A16LinearKernel. 5.5 GiB KV cache (138K tokens); random 2048/512
+# sweep: 16.6 output tok/s at C=1 (TPOT P99 58 ms), 100.0 tok/s at C=16 (TTFT P99 26 s).
+- name: int4-vllm-amd-gfx1201-r9700
+  display_name_zh_cn: R9700 · INT4 W4A16 · 单卡 32 GB · 32K
+  display_name_en: R9700 · INT4 W4A16 · 1x 32 GB · 32K
+  scenario: balanced
+  engine: vllm
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2
+  weights:
+    quantization: int4
+    sources:
+    - modelscope:
+        repo_id: RedHatAI/Qwen3.8-27B-INT4
+        revision: 0b8083a0cd2d2506af72929839908813157229dd
+    - huggingface:
+        repo_id: RedHatAI/Qwen3.8-27B-INT4
+        revision: 23af0959d2c3a48290e57392f450dfcdce98246f
+  weight_bytes: 19475895517
+  gpus:
+    vendor: amd
+    arch_id: gfx1201
+  args:
+  - --max-model-len
+  - '32768'
+  # vLLM sizes the KV cache it allocates to profile graph memory by this limit: at the
+  # default 256 it asks for 12.25 GiB, which does not fit beside the weights on 32 GB.
+  - --max-num-seqs
+  - '16'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 29:
+              return reject("one gfx1201 GPU with 32 GB is required")
+          return accept(gpu_memory_mib_per_device=27648)
   api:
     health_endpoint: /health
     operations:

@@ -22,7 +22,7 @@ func TestGPUDetailIncludesInventoryCardsWithoutAnySamples(t *testing.T) {
 	}
 	measured := rollup.GPUKey{NodeUUID: node.UUID, GPUIndex: 0, GPUUUID: "sampled", HourMS: f.at(22, 10)}
 	removed := rollup.GPUKey{NodeUUID: node.UUID, GPUIndex: 9, GPUUUID: "removed", HourMS: f.at(22, 10)}
-	if err := f.stats.AddGPUs(context.Background(), map[rollup.GPUKey]rollup.GPU{
+	if err := f.st.AddGPUs(context.Background(), map[rollup.GPUKey]rollup.GPU{
 		measured: {UtilSum: 0, UtilN: 2, PowerSum: 244, PowerN: 2}, removed: {UtilSum: 90, UtilN: 1},
 	}, map[rollup.GPUKey]string{{NodeUUID: node.UUID, GPUIndex: 0, GPUUUID: "sampled"}: "K100_AI", {NodeUUID: node.UUID, GPUIndex: 9, GPUUUID: "removed"}: "K100_AI"}); err != nil {
 		t.Fatal(err)

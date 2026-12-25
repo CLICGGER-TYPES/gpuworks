@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -20,9 +22,10 @@ import (
 // tokenizer source writes every day (the target's engine, a node's own path).
 // Before the fix each one failed every member's full pass and readiness
 // proof, closing business on all three. Now none of them is material and no
-// member closes, while a tokenizer uploaded to the artifact directory is
-// still replicated to every member, and still closes its source when its
-// published bytes are lost.
+// member closes, while a tokenizer uploaded to the artifact directory and
+// named by a run still reaches every member through their full syncs. It is
+// data (ADR 0148 decision 1): no pass publishes it, and a member that loses
+// it fetches it again instead of closing.
 func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
@@ -44,7 +47,7 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = checkMaterialReplicationRestart(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], sourceID, sourceKey, expected, members)
+		_, err = checkMaterialReplicationRestart(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], sourceID, sourceKey, expected, members, nil)
 		return err
 	}
 	ready := func(i int) {
@@ -100,64 +103,71 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 			t.Fatalf("member %d republished for rows that name no material", i)
 		}
 	}
+	// Every member's full sync with these rows closes nothing either.
+	var members materialSyncMembers
+	f.syncUntil(t, ctx, &members, 1, func() bool { return true })
 	for i := range f.bundles {
 		ready(i)
 	}
 
-	// An uploaded tokenizer is still material: member 0 keeps it, references
-	// it from a server-origin run, and its pass brings it to every member.
-	// The fixture's members have different data directories, so the run
-	// names it the portable way (artifact://); an absolute path of member 0
-	// is another member's path on the others, a verdict as before.
+	// An uploaded tokenizer is data: member 0 keeps it and a server-origin
+	// run names it; no pass publishes it, and every member's full sync
+	// brings it. The fixture's members have different data directories, so
+	// the run names it the portable way (artifact://).
 	body := []byte(`{"model":{"vocab":{"uploaded":0}}}`)
-	uploaded := filepath.Join(f.bundles[0].dataDir, "benchmark-artifacts", "tokenizer-782.json")
-	if err := os.MkdirAll(filepath.Dir(uploaded), 0o750); err != nil {
-		t.Fatal(err)
+	files := benchexec.TokenizerFiles{
+		Dir:  filepath.Join(f.bundles[0].dataDir, "benchmark-artifacts"),
+		Keep: benchmarkTokenizerKeeper(memberdata.NewMaterials(clusterMaterialHolder{S: f.memberApp(&members, 0).matSvc(), Bundle: f.bundles[0].materialBundle()})),
 	}
-	if err := os.WriteFile(uploaded, body, 0o640); err != nil {
-		t.Fatal(err)
+	name, err := files.Store(ctx, body, ".json")
+	if err != nil {
+		t.Fatalf("upload on member 0: %v", err)
 	}
-	if _, err := f.stores[0].InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "uploaded", LoadOrigin: "server", TokenizerRef: "artifact://tokenizer-782.json", State: "completed"}, store.BenchmarkConflictStart); err != nil {
+	if _, err := f.stores[0].InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "uploaded", LoadOrigin: "server", TokenizerRef: "artifact://" + name, State: "completed"}, store.BenchmarkConflictStart); err != nil {
 		t.Fatal(err)
 	}
 	if err := pass(0, published[0]); err != nil {
 		t.Fatalf("source pass after an upload: %v", err)
 	}
-	if pointer(0).Digest == published[0] {
-		t.Fatal("source did not publish the uploaded tokenizer")
+	if pointer(0).Digest != published[0] {
+		t.Fatal("source published a manifest for an uploaded tokenizer")
 	}
-	for i, bundle := range f.bundles {
-		got, err := os.ReadFile(filepath.Join(bundle.dataDir, "benchmark-artifacts", "tokenizer-782.json"))
-		if err != nil || string(got) != string(body) {
-			t.Fatalf("member %d uploaded tokenizer after the source's pass: %q %v", i, got, err)
+	everyMember := func() bool {
+		for _, bundle := range f.bundles {
+			got, err := os.ReadFile(filepath.Join(bundle.dataDir, "benchmark-artifacts", name))
+			if err != nil || string(got) != string(body) {
+				return false
+			}
 		}
+		return true
 	}
-	// Each member's proof checks the run against every source's manifest,
-	// so the others publish theirs with the received file before every
-	// member proves again (the window ADR 0095 decision 5 step 2 closes).
-	for _, i := range []int{1, 2} {
-		if err := pass(i, published[i]); err != nil {
-			t.Fatalf("member %d pass after receiving the uploaded tokenizer: %v", i, err)
-		}
+	if f.syncUntil(t, ctx, &members, 3, everyMember) == 0 {
+		t.Fatal("not every member has the uploaded tokenizer after three full syncs")
 	}
 	for i := range f.bundles {
 		ready(i)
 		if err := selfCheck(i); err != nil {
-			t.Fatalf("member %d self-check after every member published the uploaded tokenizer: %v", i, err)
+			t.Fatalf("member %d self-check after the uploaded tokenizer reached every member: %v", i, err)
 		}
 	}
 
-	// Narrowing what is material must not hide a real fault in what still
-	// is. A managed reference whose published bytes are gone remains a
-	// negative verdict (ADR 0095 decision 3): the source's pass refuses to
-	// republish without the file.
-	if err := os.Remove(uploaded); err != nil {
-		t.Fatal(err)
+	// Narrowing what closes a member must not lose the file: member 0 loses
+	// its file and its copy, which is no verdict on it, and its next full
+	// sync fetches the file again from a member that holds it.
+	digest := tokenizerDigestOf(body)
+	for _, lost := range []string{filepath.Join(files.Dir, name), filepath.Join(f.bundles[0].dataDir, "material-replicas", digest[:2], digest)} {
+		if err := os.Remove(lost); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := pass(0, ""); err == nil || !materialReplicationFailureInvalidates(err) {
-		t.Fatalf("source pass after losing its published uploaded tokenizer closes=%v: %v", materialReplicationFailureInvalidates(err), err)
+	if err := selfCheck(0); err != nil {
+		t.Fatalf("source self-check after losing the uploaded tokenizer: %v", err)
 	}
-	if err := selfCheck(0); err == nil || !materialReplicationFailureInvalidates(err) {
-		t.Fatalf("source self-check after losing its published uploaded tokenizer: %v", err)
+	if err := pass(0, ""); err != nil && materialReplicationFailureInvalidates(err) {
+		t.Fatalf("source pass after losing the uploaded tokenizer would close it: %v", err)
 	}
+	if f.syncUntil(t, ctx, &members, 3, everyMember) == 0 {
+		t.Fatal("member 0 did not get its lost uploaded tokenizer back within three full syncs")
+	}
+	ready(0)
 }

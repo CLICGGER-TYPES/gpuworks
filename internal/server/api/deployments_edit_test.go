@@ -124,6 +124,7 @@ func TestDeploymentDraftRoundTripsUnchanged(t *testing.T) {
 	if plan := decodePlan(t, body); len(plan.Changes) != 0 || plan.Restart {
 		t.Fatalf("an unchanged draft planned changes: %s", body)
 	}
+	draft.Deployment.Name = "" // Older edit clients may leave the name unstated.
 	status, body = putEdit(t, h, dep.ID, dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}, false)
 	if status != http.StatusOK {
 		t.Fatalf("edit = %d %s", status, body)
@@ -324,6 +325,10 @@ func TestEditDeploymentRefusals(t *testing.T) {
 	engine.Engine = "sglang"
 	served := draft.Deployment
 	served.ServedName = "renamed"
+	invalidName := draft.Deployment
+	invalidName.Name = "bad\nname"
+	blankName := draft.Deployment
+	blankName.Name = "   "
 	big := draft.Deployment
 	eight := 8
 	big.Placement = &placement.Document{TP: &eight}
@@ -334,13 +339,16 @@ func TestEditDeploymentRefusals(t *testing.T) {
 	}{
 		"model":                     {dto.DeploymentEditRequest{Deployment: locked, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"model_id"`},
 		"engine":                    {dto.DeploymentEditRequest{Deployment: engine, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"engine"`},
+		"blank name":                {dto.DeploymentEditRequest{Deployment: blankName, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"name"`},
+		"invalid name":              {dto.DeploymentEditRequest{Deployment: invalidName, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"name"`},
 		"served name":               {dto.DeploymentEditRequest{Deployment: served, BaseRevision: draft.Revision}, http.StatusBadRequest, `"field":"served_name"`},
 		"stale revision":            {dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: "0000"}, http.StatusConflict, ErrorDeploymentChanged},
 		"no revision":               {dto.DeploymentEditRequest{Deployment: draft.Deployment}, http.StatusBadRequest, `"field":"base_revision"`},
-		"unknown field":             {`{"deployment":{},"base_revision":"x","surprise":1}`, http.StatusBadRequest, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field surprise is not part of this request","params":{"accepted":["apply","base_revision","deployment","start","wake"],"field":"surprise"}`},
+		"unknown field":             {`{"deployment":{},"base_revision":"x","surprise":1}`, http.StatusBadRequest, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field surprise is not part of this request","params":{"accepted":["apply","base_revision","deployment","expected_generated_task_args","start","wake"],"field":"surprise"}`},
 		"bad extra args":            {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, `--x "unterminated`), BaseRevision: draft.Revision}, http.StatusBadRequest, `"code":"EXTRA_ARGS_INVALID","error":"extra_args cannot be parsed","params":{"detail":"argument text has an unterminated quote","reason":"unterminated_quote"}`},
 		"JSON flag lost its quotes": {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, `--compilation-config {"a":1}`), BaseRevision: draft.Revision}, http.StatusBadRequest, ErrorExtraArgsJSONInvalid},
 		"bad routing":               {dto.DeploymentEditRequest{Deployment: withRouting(draft.Deployment, "sideways"), BaseRevision: draft.Revision}, http.StatusBadRequest, ErrorRoutingPolicyInvalid},
+		"API port no TCP port":      {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, "--port 70000"), BaseRevision: draft.Revision}, http.StatusBadRequest, messages.ErrorRequestedAPIPortInvalid},
 		"never fits":                {dto.DeploymentEditRequest{Deployment: big, BaseRevision: draft.Revision}, http.StatusBadRequest, ErrorDeploymentNeverFits},
 		"start when active":         {dto.DeploymentEditRequest{Deployment: withExtra(draft.Deployment, "--custom-flag x"), BaseRevision: draft.Revision, Start: true}, http.StatusBadRequest, ErrorDeploymentEditApplyInvalid},
 	} {

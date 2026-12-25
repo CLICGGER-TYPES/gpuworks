@@ -20,7 +20,9 @@ import (
 
 // Pace the real receiver and read route rather than substituting a successful
 // response. Each direction lasts longer than the client's socket idle limit.
-func assertLargeMaterialStreamProgress(t *testing.T, sender, target *enrollmentBundle, st *store.Store, targetKey string) {
+// The large file is an agent override of the sender, whose key is senderKey,
+// pushed after the manifest that lists it (ADR 0148 decision 1).
+func assertLargeMaterialStreamProgress(t *testing.T, sender, target *enrollmentBundle, st *store.Store, senderKey, targetKey string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -29,6 +31,10 @@ func assertLargeMaterialStreamProgress(t *testing.T, sender, target *enrollmentB
 	if err != nil {
 		t.Fatal(err)
 	}
+	openMaterialHoldersForTest(receiver, materialWanted{}, store.ClusterTransportMember{ID: 11, KeyFingerprint: senderKey})
+	// This member's full sync interval, which the replication loop tells
+	// the holders, outlasts the paced push and readback of one file.
+	receiver.Holders().SetInterval(10 * time.Minute)
 	handler := enrollmentMaterialHandlerWithReceiver(target, st, http.NotFoundHandler(), nil, receiver)
 	var posts atomic.Int64
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +77,8 @@ func assertLargeMaterialStreamProgress(t *testing.T, sender, target *enrollmentB
 		t.Fatal(err)
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
+	pushMaterialManifestForTest(t, client, server.URL, target.info.ClusterID, 11, senderKey, []materialBatchItem{{Digest: digest, Bytes: size}}, 7)
+	manifestPosts := posts.Load()
 	started := time.Now()
 	ack, err := sendMaterialReplica(ctx, client, server.URL, source, digest, 7)
 	uploadTime := time.Since(started)
@@ -93,8 +101,8 @@ func assertLargeMaterialStreamProgress(t *testing.T, sender, target *enrollmentB
 		t.Fatal(err)
 	}
 	transferred, err := ensureRemoteMaterialReplica(ctx, st, client, server.URL, source, digest, size, 7, func() { t.Error("fresh large replica unexpectedly reuploaded") })
-	if err != nil || transferred || posts.Load() != 1 {
-		t.Fatalf("stable large replica reuploaded: transferred=%t POST=%d err=%v", transferred, posts.Load(), err)
+	if err != nil || transferred || posts.Load()-manifestPosts != 1 {
+		t.Fatalf("stable large replica reuploaded: transferred=%t POST=%d err=%v", transferred, posts.Load()-manifestPosts, err)
 	}
 	t.Logf("paced member TLS stream: bytes=%d upload=%s (%.2f MiB/s) read=%s (%.2f MiB/s) stable POST=0", size, uploadTime, 16/uploadTime.Seconds(), readTime, 16/readTime.Seconds())
 }

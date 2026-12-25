@@ -1,4 +1,58 @@
 {
+  "accessAddress": {
+    "title": "Access address",
+    "url": "Access URL",
+    "placeholder": "https://gpu.example.com",
+    "unset": "Not set",
+    "check": "Check",
+    "save": "Save",
+    "clear": "Clear",
+    "saved": "Access address saved",
+    "cleared": "Access address cleared",
+    "holder": "Holder",
+    "pins": "Pinned TLS keys",
+    "pinsCount": "{{count}} key(s)",
+    "pinsChanged": "Updated {{time}}",
+    "checks": "Verification checks",
+    "checkSteps": {
+      "format": "Format",
+      "lookup": "DNS lookup",
+      "members": "Member versions",
+      "not_member_listener": "Not a member listener",
+      "entry_proof": "Entry proof",
+      "tls_keys": "TLS public keys",
+      "holder_ready": "Responder readiness",
+      "holder": "Address holder",
+      "https_nodes_stay": "HTTPS nodes"
+    },
+    "httpsStayFix": "Keep an https access address, or run gpuworks-agent configure on those nodes.",
+    "httpsStayAction": "View these nodes",
+    "convergence": "Agent convergence",
+    "counting": "Counting…",
+    "retryReverted": "Retry reverted",
+    "retryDone": "Retried {{succeeded}} of {{total}} nodes",
+    "states": {
+      "converged": "Converged",
+      "switching": "Switching",
+      "probe_failed": "Probe failed",
+      "reverted": "Reverted",
+      "not_persistable": "Not persistable",
+      "entry_reapply": "Entry reapply",
+      "offline": "Offline",
+      "agent_upgrade_needed": "Agent upgrade needed",
+      "downgrade_refused": "Downgrade refused",
+      "not_applicable": "Not applicable"
+    },
+    "entries": "Cluster entries",
+    "entryStatus": {
+      "converged": "Converged",
+      "pending": "Pending",
+      "reapply_needed": "Reapply needed",
+      "downgrade_refused": "Downgrade refused",
+      "failed": "Failed",
+      "manual_notice": "Manual setup"
+    }
+  },
   "outboundPolicy": {
     "title": "Outbound access policy",
     "description": "Ordinary private hosts are allowed by default. Enable strict mode to restrict management-node HTTP access to an explicit allowlist.",
@@ -66,13 +120,13 @@
   },
   "updates": {
     "updateGroup": "Update version",
-    "buildFields": {"channel": "Build channel", "builtAt": "Built", "matched": "Matching release"},
+    "buildFields": {"channel": "Build channel", "builtAt": "Built", "matched": "Matching release", "leaderSince": "Current leader since", "leaderSinceHelp": "In a control-plane cluster, one member leads and the others stand by to take over. This is when the current leader took over, and why."},
     "updateItem": "Update item",
     "channelLatest": "Latest in channel",
     "title": "Version and updates",
     "check": "Check for updates",
     "unavailable": "Updates cannot be checked right now",
-    "unavailableHelp": "Make sure the server can reach the internet (set HTTPS_PROXY on its host if it needs a proxy). Without internet access, upload the system image catalog and the inference template catalog here, and upgrade the server with an uploaded release or gpuworks upgrade --archive.", "checking": "Checking…", "unpublished": "Nothing has been published on the {{channel}} channel yet", "unpublishedHelp": "The sources can be reached; this channel just has nothing on it yet. Switch to the other channel, or check again once a release is published. The system image catalog and the inference template catalog can still be updated here by uploading a file.", "invalidIndex": "The sources answered with something that did not pass signature verification", "invalidIndexHelp": "The server reached the sources but did not get a valid release index back, which usually means a gateway or proxy that requires signing in intercepted the request. Check the outbound proxy and gateway of the server's host and check again later; meanwhile, update by uploading files here.", "noChannel": "This edition has no online update channel", "noChannelFix": "Upgrade the server from a release archive, and update the system image catalog and the inference template catalog by uploading their files below.",
+    "unavailableHelp": "Make sure the server can reach the internet (set HTTPS_PROXY on its host if it needs a proxy). Without internet access, upload the system image catalog and the inference template catalog here, and upgrade the server with an uploaded release or gpuworks upgrade --archive.", "checking": "Checking…", "unpublished": "Nothing has been published on the {{channel}} channel yet", "unpublishedHelp": "The sources can be reached; this channel just has nothing on it yet. Switch to the other channel, or check again once a release is published. The system image catalog and the inference template catalog can still be updated here by uploading a file.", "invalidIndex": "The sources answered with something that did not pass signature verification", "invalidIndexHelp": "The server reached the sources but did not get a valid release index back, which usually means a gateway or proxy that requires signing in intercepted the request. Check the outbound proxy and gateway of the server's host and check again later; meanwhile, update by uploading files here.", "noChannelFix": "No online updates. Use a server archive and upload image and template catalogs.",
     "item": "Item",
     "current": "Current",
     "latest": "Latest",
@@ -151,7 +205,62 @@
     "readOnly": "Set usage_report in server.yaml to change it.",
     "saved": "Saved"
   },
-  "page": { "title": "Settings", "description": "Manage branding, updates, where images and models are pulled from, node and deployment policy, security and access, and integrations such as AI services", "breadcrumb": { "platform": "Platform", "settings": "Settings" }, "tabs": { "general": "General", "pull": "Image & model pulls", "nodes": "Nodes & deployments", "access": "Security & access", "integrations": "Integrations", "data": "Data retention", "diagnostics": "Diagnostics" } },
+  "page": {
+    "title": "Settings",
+    "breadcrumb": {
+      "platform": "Platform",
+      "settings": "Settings"
+    },
+    "tabs": {
+      "general": "General",
+      "access": "Network & security",
+      "inference": "Inference services",
+      "integrations": "Integrations",
+      "pull": "Online pulls",
+      "marketplace": "Template market",
+      "sync": "Sync between nodes",
+      "updates": "Version & updates",
+      "data": "Data retention",
+      "diagnostics": "Diagnostics"
+    },
+    "groups": {
+      "sources": "Image & model sources",
+      "system": "System"
+    },
+    "nav": "Settings categories",
+    "category": "Category",
+    "search": {
+      "label": "Search settings",
+      "placeholder": "Search",
+      "empty": "No matching settings",
+      "has": "has “{{term}}”",
+      "words": {
+        "branding": "logo|brand",
+        "experience": "demo|sandbox|experience",
+        "updates": "upgrade|version",
+        "listen": "port|IP|bind|listen|address",
+        "security": "token|anonymous",
+        "outbound-policy": "allowlist|outbound",
+        "access-address": "vip|entry|entrypoint|url|convergence",
+        "terminal": "shell|terminal",
+        "ai-services": "AI|LLM|assistant",
+        "mcp": "MCP|Claude Code|Cursor",
+        "telemetry": "OTLP|OpenTelemetry|trace|Collector",
+        "pull-rules": "mirror|registry|Hugging Face|ModelScope|source|upstream",
+        "pull-proxies": "proxy|NO_PROXY",
+        "pull-credentials": "token|password|login|credential",
+        "template-repository": "template|market|repository|private|offline|FlitAI|Hub",
+        "sync-groups": "sync|P2P|peer",
+        "ssh-key": "SSH|public key|private key",
+        "orphan-cleanup": "orphan|container",
+        "deployment": "timeout|GPU memory|headroom",
+        "request-priority": "priority|level",
+        "data-retention": "retention|time zone",
+        "diagnostics-bundle": "bundle|diagnostics",
+        "diagnostics": "debug"
+      }
+    }
+  },
   "branding": {
     "title": "Branding",
     "adminOnly": "Only administrators can change the branding.",
@@ -185,11 +294,30 @@
     }
   },
   "common": { "save": "Save", "saved": "Saved", "delete": "Delete", "add": "Add", "edit": "Edit", "cancel": "Cancel" },
-  "error": { "save": "Failed to save: {{detail}}", "update": "Failed to update: {{detail}}", "import": "Failed to import: {{detail}}", "delete": "Failed to delete: {{detail}}", "add": "Failed to add: {{detail}}" },
+  "error": { "save": "Failed to save: {{detail}}", "update": "Failed to update: {{detail}}", "import": "Failed to import: {{detail}}", "delete": "Failed to delete: {{detail}}", "add": "Failed to add: {{detail}}", "releaseTooOldForAudit": "{{release}} is too old for this server's data: it keeps audit events, which that release would not record. Choose {{needs}} or newer." },
+  "repository": {
+    "title": "Template market repository",
+    "source": "Template market source",
+    "flitai": "Use FlitAI",
+    "custom": "Custom",
+    "endpoint": "Repository URL",
+    "placeholder": "Internal repository URL (HTTPS)",
+    "offlineHint": "Leave blank to use offline packages only.",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "connectionFailed": "Could not connect to or verify the repository. Check its URL, certificate and signed catalog. Settings have not changed.",
+    "loading": "Loading repository settings…",
+    "loadFailed": "Could not load repository settings.",
+    "reload": "Reload",
+    "conflict": "Repository settings changed. Reload and try again.",
+    "invalid": "Enter a private HTTPS repository URL.",
+    "unconfigured": "This installation has no FlitAI preset.",
+    "failed": "Could not save. Try again.",
+    "adminOnly": "Only administrators can change the template repository.",
+    "readOnly": "Repository settings are read-only in this deployment."
+  },
   "pull": {
-    "title": "Pull settings",
-    "description": "Where nodes get images and models from and which proxy they go out through; every node reads these settings when it pulls.",
-    "descriptionHelp": "Source rules say which alternative addresses to try first for image registries and model sites; proxies give the matching nodes their outbound proxy; sync groups (shared by images and models) say which nodes copy from one another; credentials log in to private registries and give model sites a token. A deployment carries no source of its own.",
     "loadFailed": "Failed to load: {{detail}}",
     "invalidField": "The “{{field}}” setting is invalid: {{detail}}",
     "tabs": {
@@ -441,7 +569,7 @@
       "gateway": "inference API"
     }
   },
-  "ai": { "empty": "No AI service configured", "service": "AI Services", "notice": "The platform is fully usable without AI configuration. Configure a service to enable deployment advice, error diagnosis, and model Q&A.", "egressNotice": "The assistant reads the platform data the asking user can see - nodes, deployments, models, logs and metrics - and sends what it reads to the AI service in use ({{host}}). To keep it inside the platform, use a model served by this platform.", "name": "Name", "preset": "Preset", "model": "Model", "default": "Default", "deleteConfirm": "Delete “{{name}}”? The assistant stops using it in this configuration.", "deleted": "Configuration deleted", "deletedPromoted": "Configuration deleted. The assistant now uses “{{name}}”.", "addService": "Add AI Service", "added": "AI service added", "baseUrl": "Base URL", "upstreamKey": "Upstream API Key", "setDefault": "Set as Default", "defaultLocked": "This is the service the assistant uses. Mark another service as the default to move it.", "nameRequired": "Enter a name", "namePlaceholder": "For example, deepseek-primary", "baseUrlRequired": "Enter the base URL", "modelRequired": "Enter a model name", "keyRequired": "Enter the upstream API key", "editService": "Edit AI Service", "updated": "AI service updated", "baseUrlHint": "Fill the address up to /v1. Do not include /chat/completions: the platform appends it.", "keyKeep": "Leave blank to keep the stored key", "test": "Test connection", "testOk": "The service answered", "testConnection": "Cannot reach the address: check the host, the port and the network", "testBlocked": "The platform's outbound policy refuses this address; an administrator must allow the host", "testAuth": "The API key was rejected: check the upstream key", "testPath": "The address answered 404 but named no model, so the path is wrong. Fill it up to /v1, without /chat/completions", "testModel": "The service does not serve this model: check the model name", "testHttp": "The service answered with an unexpected status", "testAddress": "Address tested: {{url}}", "testLatency": "{{ms}} ms", "proxy": "Outbound proxy", "proxyMode": {"management": "Management node outbound proxy", "direct": "Direct", "custom": "Custom proxy"}, "proxyModeHint": {"management": "Uses the proxy marked “Use for management node outbound access” under Pull settings → Proxies, as image catalog and model metadata requests do; without one, the server process's proxy environment variables apply.", "direct": "Calls the service without any proxy, ignoring the server process's proxy environment variables too.", "custom": "A proxy for this AI service only."}, "proxyUrl": "Proxy URL", "proxyUrlHint": "http, https, socks5 or socks5h, login allowed, such as http://user:password@proxy.example.com:3128. Stored encrypted.", "proxyUrlStored": "Stored: {{url}}. Leave blank to keep it.", "proxyUrlRequired": "Enter the proxy URL", "imageInput": "Accepts image input", "imageInputHint": "Turn on when the model can read images; only then does the assistant accept pasted images. Upstream models change: Check sends a small image with the current address, model and proxy to find out.", "imageCheck": "Check", "imageAccepted": "The model accepted the image; image input is on", "imageIgnored": "The model answered without seeing the image (the upstream may have dropped it silently); image input is off", "imageRejected": "The model refused the image; image input is off", "imageUnknown": "Could not tell whether the model accepts images; the switch is unchanged", "presetsLoading": "Loading presets", "presetsFailed": "Could not load presets: {{detail}}", "retry": "Retry", "presetName": { "deepseek": "DeepSeek (default)", "bailian": "Alibaba Cloud Model Studio", "siliconflow": "SiliconFlow", "openrouter": "OpenRouter", "poe": "Poe", "custom": "Custom" } },
+  "ai": { "empty": "No AI service configured", "service": "AI Services", "notice": "The platform is fully usable without AI configuration. Configure a service to enable deployment advice, error diagnosis, and model Q&A.", "egressNotice": "The assistant reads the platform data the asking user can see - nodes, deployments, models, logs and metrics - and sends what it reads to the AI service in use ({{host}}). To keep it inside the platform, use a model served by this platform.", "name": "Name", "preset": "Preset", "model": "Model", "default": "Default", "deleteConfirm": "Delete “{{name}}”? The assistant stops using it in this configuration.", "deleted": "Configuration deleted", "deletedPromoted": "Configuration deleted. The assistant now uses “{{name}}”.", "addService": "Add AI Service", "added": "AI service added", "baseUrl": "Base URL", "upstreamKey": "Upstream API Key", "setDefault": "Set as Default", "defaultLocked": "This is the service the assistant uses. Mark another service as the default to move it.", "nameRequired": "Enter a name", "namePlaceholder": "For example, deepseek-primary", "baseUrlRequired": "Enter the base URL", "modelRequired": "Enter a model name", "keyRequired": "Enter the upstream API key", "editService": "Edit AI Service", "updated": "AI service updated", "baseUrlHint": "Fill the address up to /v1. Do not include /chat/completions: the platform appends it.", "keyKeep": "Leave blank to keep the stored key", "test": "Test connection", "testOk": "The service answered", "testConnection": "Cannot reach the address: check the host, the port and the network", "testBlocked": "The platform's outbound policy refuses this address; an administrator must allow the host", "testAuth": "The API key was rejected: check the upstream key", "testPath": "The address answered 404 but named no model, so the path is wrong. Fill it up to /v1, without /chat/completions", "testModel": "The service does not serve this model: check the model name", "testHttp": "The service answered with an unexpected status", "testAddress": "Address tested: {{url}}", "testLatency": "{{ms}} ms", "proxy": "Outbound proxy", "proxyMode": {"management": "Management node outbound proxy", "direct": "Direct", "custom": "Custom proxy"}, "proxyModeHint": {"management": "Uses the proxy marked “Use for management node outbound access” under Online pulls → Proxies, as image catalog and model metadata requests do; without one, the server process's proxy environment variables apply.", "direct": "Calls the service without any proxy, ignoring the server process's proxy environment variables too.", "custom": "A proxy for this AI service only."}, "proxyUrl": "Proxy URL", "proxyUrlHint": "http, https, socks5 or socks5h, login allowed, such as http://user:password@proxy.example.com:3128. Stored encrypted.", "proxyUrlStored": "Stored: {{url}}. Leave blank to keep it.", "proxyUrlRequired": "Enter the proxy URL", "imageInput": "Accepts image input", "imageInputHint": "Turn on when the model can read images; only then does the assistant accept pasted images. Upstream models change: Check sends a small image with the current address, model and proxy to find out.", "imageCheck": "Check", "imageAccepted": "The model accepted the image; image input is on", "imageIgnored": "The model answered without seeing the image (the upstream may have dropped it silently); image input is off", "imageRejected": "The model refused the image; image input is off", "imageUnknown": "Could not tell whether the model accepts images; the switch is unchanged", "presetsLoading": "Loading presets", "presetsFailed": "Could not load presets: {{detail}}", "retry": "Retry", "presetName": { "deepseek": "DeepSeek (default)", "bailian": "Alibaba Cloud Model Studio", "siliconflow": "SiliconFlow", "openrouter": "OpenRouter", "poe": "Poe", "custom": "Custom" } },
   "dataRetention": {
     "title": "Data retention",
     "description": "How long each kind of data is kept, how much space it may take, and the time zone daily statistics are counted in. Saving applies at once; what a shorter retention no longer keeps is deleted in the background.",
@@ -533,7 +661,7 @@
     "bundle": {
       "title": "Collect diagnostics",
       "description": "Packs logs and related records for a time range into one archive to download and send to support. Archives are kept for {{days}} days.",
-      "descriptionHelp": "Includes the server log, the related nodes' agent logs and diagnosis reports, instance logs, debug collection records, and the related nodes, deployments, events, images, storages, settings and request records. Credentials keep only their first 8 characters; prompts and replies are not included (except in requests a debug collection recorded).",
+      "descriptionHelp": "Includes the server log, the related nodes' agent logs and diagnosis reports, instance logs, debug collection records, and the related nodes, deployments, events, images, model files, storages, settings and request records. Credentials keep only their first 8 characters; prompts and replies are not included (except in requests a debug collection recorded).",
       "window": "Time range",
       "lastHours_one": "Last {{count}} hour",
       "lastHours_other": "Last {{count}} hours",

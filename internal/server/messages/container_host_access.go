@@ -24,4 +24,23 @@ const (
 	// platform sets (ADR 0129 decision 8); no setting allows it. Params:
 	// key.
 	ErrorEnvPlatformOwnedRefused = "ENV_PLATFORM_OWNED_REFUSED"
+
+	// The refusals of a deployment outside the default tenant (ADR 0129
+	// decision 9). They hold whatever container_host_access says, so their
+	// texts point at no setting.
+
+	// ErrorDockerArgHostAccessTenantRefused reports a docker arg of the
+	// closed set, any other that names a path of the node, and any option
+	// not known to stay inside the container. Params: arg (the token as
+	// written), option.
+	ErrorDockerArgHostAccessTenantRefused = "DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED"
+	// ErrorMountHostPathTenantRefused reports an extra mount with a host
+	// path. Params: host_path (as written).
+	ErrorMountHostPathTenantRefused = "MOUNT_HOST_PATH_TENANT_REFUSED"
+	// ErrorMountVolumeTenantRefused reports an extra mount of a named
+	// volume, which a node's containers share by name. Params: volume.
+	ErrorMountVolumeTenantRefused = "MOUNT_VOLUME_TENANT_REFUSED"
+	// ErrorEnvHostAccessTenantRefused reports an environment key that turns
+	// on a vendor runtime's device switch. Params: key.
+	ErrorEnvHostAccessTenantRefused = "ENV_HOST_ACCESS_TENANT_REFUSED"
 )

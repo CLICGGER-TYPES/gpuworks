@@ -35,6 +35,16 @@ type ConsoleManifest struct {
 	// decision 11.10); omitted (false) otherwise, so an installation that
 	// has only the default tenant and can create no other never shows it.
 	TenantShown bool `json:"tenant_shown,omitempty"`
+	// LeaderChangeNotice is true on a control-plane cluster member while the
+	// latest leader change is worth raising to the viewer (LeaderChange.Notice,
+	// ADR 0120 decision 8); omitted (false) otherwise, and always on a single
+	// server. The console opens the change event stream for the notice, which
+	// carries the change, only while it is true.
+	LeaderChangeNotice bool `json:"leader_change_notice,omitempty"`
+	// DefaultAddresses are the server-computed prefill addresses by listener
+	// function when access_address is set (ADR 0153 decision 7); omitted when
+	// access_address is unset.
+	DefaultAddresses *DefaultAddresses `json:"default_addresses,omitempty"`
 }
 
 // ConsolePlatform is a limit on the whole server.

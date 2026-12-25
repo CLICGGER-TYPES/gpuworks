@@ -12,6 +12,8 @@ This guide explains how to deploy a model as a callable inference service, check
 
 ### Select a Model and Runtime Scheme
 
+![Inference templates and model runtime scheme selection view](../assets/screenshots/readme/templates.webp)
+
 On the deployment page, select a registered model or search for a specific model in the built-in catalog, then select a runtime scheme. Models and schemes are searched separately; schemes with the same name are distinguished by source and name. If the catalog does not contain the combination you need, use your own image and configuration.
 
 Chip filtering in the template list checks vendor, model name, applicable compute capability and architecture ID, and honors catalog unsupported rules. More specific matching recipes come first. A missing or different architecture ID does not pass because the GPU has the same name. Template detail warnings and the default engine use the same rules; the platform evaluates node selection for command previews.
@@ -41,11 +43,13 @@ If the form displays **This deployment will expose no inference API**, first set
 ### Confirm the Launch Configuration, Image, and Weights
 
 1. Enter common parameters in **Quick Deploy**, or switch to **Expert Deploy** for all parameters. Both views share the same draft; switching does not reset environment variables, mounts, or manual commands. Unchanged controls use defaults. Enter flags outside the dictionary as custom arguments. For the difference between **Unset** and **Clear**, and how conflicts are handled, see [Deployment Launch Configuration Semantics](../explanation/launch-config.md#未设置与清除).
-2. Confirm the runtime image. You can enter a private or specialized image address directly without first registering it in the image catalog. Changing the image preserves the current parameters and launch mode. By default, the engine generates the command; you can also explicitly select the image entrypoint or a manual command. For the differences, see [Command Modes](../explanation/launch-config.md#命令模式的三档). A manual command must state `--port ${GPUWORKS_API_PORT}`; for the platform variables it can use and an example, see [Ports and Platform Variables in a Manual Command](../explanation/launch-config.md#手工命令的端口与平台变量). A notice appears when image compatibility is unknown; known resource and placement conflicts still need to be resolved.
+2. Confirm the runtime image. You can enter a private or specialized image address directly without first registering it in the image catalog. Changing the image preserves the current parameters and launch mode. By default, the engine generates the command; you can also explicitly select the image entrypoint or a manual command. For the differences, see [Command Modes](../explanation/launch-config.md#命令模式的三档). A manual command must state `--port ${GPUWORKS_API_PORT}`; for the platform variables it can use and an example, see [Ports and Platform Variables in a Manual Command](../explanation/launch-config.md#手工命令的端口与平台变量). To fix the port, write a port number in the custom arguments or the manual command; see [Choosing the API Port](../explanation/launch-config.md#指定-api-端口). A notice appears when image compatibility is unknown; known resource and placement conflicts still need to be resolved.
 3. Confirm the weight provider (Hugging Face or ModelScope) and the **Save to** storage. [Pull Settings](configure-pull-settings.md) determine the actual download addresses and peer copying for models and images. If automatic scheduling has not selected a node, the page indicates that acquisition happens after scheduling. Once nodes are specified, review the acquisition estimate for each node. For storage restrictions, see [Select Storage at Deployment](storages.md#部署时选存储).
-4. Set **Health check** and the timeout threshold as needed. Health checks are enabled by default for new deployments that support chat, text completion, embedding, or System One decision APIs. The default threshold is 60 seconds, configurable from 1–600 seconds.
+4. Set **Health check** and the timeout threshold as needed. Health checks are enabled by default for new deployments that support chat, text completion, embedding, reranking, or System One decision APIs. The default threshold is 60 seconds, configurable from 1–600 seconds.
 
-Health checks send a minimal request through the gateway every minute: chat or completion input of “1” with only 1 generated token, embedding input of “1”, or one yes/no question about the state “1” for a decision API. A deployment whose last check came while no replica was ready is checked again within about 10 seconds of a replica becoming ready, without waiting for the next minute. Checks do not restart or remove replicas and are excluded from the gateway's request, token, and latency statistics. The engine's own metrics may still include these requests.
+Health checks send one minimal request through the gateway every minute. Chat and text completion use “1” with a one-token limit. Embeddings use “1”. Reranking pairs the query “1” with one document containing “1”. A decision request asks one yes/no question about the state “1”. When a model offers both chat and reranking, the health check uses reranking.
+
+A deployment whose last check came while no replica was ready is checked again within about 10 seconds of a replica becoming ready, without waiting for the next minute. Checks do not restart or remove replicas and are excluded from the gateway's request, token, and latency statistics. The engine's own metrics may still include these requests.
 
 Check results mean the following:
 
@@ -73,18 +77,39 @@ Saved layouts that retain the old default column order are updated automatically
 3. Click deploy, then open the details to observe model preparation, image acquisition, and instance startup status. When waiting for nodes, review the reason and closest matching nodes, or click **View candidate nodes** to inspect each node's constraints.
 4. Once the instance is ready, send a request using the call example in the details or the Playground, and confirm that you receive the expected response. If startup fails, use the retained instance and logs to check the image, model files, ports, and runtime, then adjust parameters and retry. See [View Metrics and Search Logs](monitor-and-logs.md).
 
+   Minimal verification command against the OpenAI-compatible gateway (replace `<server>`, `<inference-token>`, and `<served-model-name>`):
+
+   ```bash
+   curl -fsS http://<server>:8800/v1/chat/completions \
+     -H "Authorization: Bearer <inference-token>" \
+     -H "Content-Type: application/json" \
+     -d '{"model":"<served-model-name>","messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":16}'
+   ```
+
+   Expected response is HTTP 200 with a JSON payload containing `choices[0].message.content` and `usage`:
+
+   ```json
+   {
+     "id": "chatcmpl-...",
+     "object": "chat.completion",
+     "model": "<served-model-name>",
+     "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK."}, "finish_reason": "stop"}],
+     "usage": {"prompt_tokens": 12, "completion_tokens": 2, "total_tokens": 14}
+   }
+   ```
+
 For parameter sources and SGLang's automatically generated logging environment and preparation scripts, see [Deployment Launch Parameter Sources](../reference/deployment-launch-sources.md) and [SGLang Logging](../explanation/sglang-logging.md), respectively.
 
 **Expose tokenize** is enabled by default in the form. The gateway forwards `/v1/tokenize` and `/v1/detokenize` to the deployment's engine, excluding them from request statistics. You can toggle this in the details at any time without restarting. See [Tokenization API](../reference/openai-gateway.md#分词tokenize).
 
-**Request priority** is on by default in the form: the engine queues requests by priority, and only the gateway decides a request's priority. When the engine, accelerator or launch arguments do not support it, the reason is shown next to the switch; when the inference template's scheduling arguments conflict, one click switches to compatible ones. See [Request Priority](../explanation/request-priority.md).
+**Request priority** is on by default in the form: the engine queues requests by priority, and only the gateway decides a request's priority. When the engine, entrypoint or launch arguments do not support it, the reason is shown next to the switch; when the inference template's scheduling arguments conflict, one click switches to compatible ones. See [Request Priority](../explanation/request-priority.md).
 
 ## Adjust After Deployment
 
 In the service overview, change the desired replica count of a single-node deployment and click **Apply**. When health checks are enabled, enter a threshold from 1 to 600 seconds and click **Save**. You can cancel a pending edit.
 
-- **Edit a deployment**: Click **Edit** in the deployment details. The deploy page opens with the current configuration (at `/deploy?edit=<id>`); the form, VRAM evaluation, and command preview are the same as on create, and the evaluation does not count the GPU memory held by the deployment's own instances. The model, template, engine, vendor, name, and served model name cannot be edited; to change them, click **Clone and modify** to create a new deployment from the current configuration. After you click **Review changes**, the confirmation lists each field's old value, new value, and how it takes effect:
-  - Replica count, routing, health check, tokenize, start timeout, node requirements, and similar settings **take effect at once** without restarting instances.
+- **Edit a deployment**: Click **Edit** in the deployment details. The deploy page opens with the current configuration (at `/deploy?edit=<id>`); the form, VRAM evaluation, and command preview are the same as on create, and the evaluation does not count the GPU memory held by the deployment's own instances. The model, template, engine, vendor, and served model name cannot be edited; to change them, click **Clone and modify** to create a new deployment from the current configuration. A deployment created from a marketplace template cannot be cloned; deploy the template again instead. After you click **Review changes**, the confirmation lists each field's old value, new value, and how it takes effect:
+  - Deployment name, replica count, routing, health check, tokenize, start timeout, node requirements, and similar settings **take effect at once** without restarting instances.
   - Launch parameters, extra arguments, image, container parameters, parallelism, request priority, and similar settings **rebuild replicas**. Choose rolling replacement (the default with several replicas and at least one serving), rebuilding all at once (the default with one replica, or while starting or failed; service is interrupted), or save only and apply at the next restart. A stopped deployment is only saved, with an option to start after saving; a sleeping deployment can be woken and rebuilt with the new configuration. Turning dGPU on or off, or changing the partition backend, can only rebuild everything at once; the confirmation warns that service will be interrupted.
   - For a deployment that failed to start, click **Modify parameters and retry** beside the failure message, correct the parameters, and rebuild everything; retry counts start over.
 
@@ -96,6 +121,28 @@ In the service overview, change the desired replica count of a single-node deplo
 - **Schedules and yield policies**: A sleep-capable deployment can sleep, wake, or change its single-node replica count on chosen weekdays and times, and can share cards with other deployments by yield policy (never yield automatically, yield when idle, yield on a turn, yield anytime). See [Use Scheduling Analysis](scheduling-center.md).
 - **Health checks**: Enable, disable, or change the threshold in the details without restarting. The API is `PUT /api/v1/deployments/{id}/health-check`. Deployments that exist before an upgrade have health checks disabled by default.
 - **Routing across replicas**: The default is `least_request`. Use `PUT /api/v1/deployments/{id}/routing` with request `{"routing_policy": "..."}` to change it to `prefix_affinity` or `failover`. The routing policy is not an engine launch parameter; changing it does not restart instances.
+
+## Fixed Port, Direct Engine Access, and Engine API Key
+
+You usually need none of these: callers reach the model through the gateway and authenticate with a platform API key, the platform assigns the engine's port, and the engine binds only the loopback address. Use them only when a program on the node must reach the engine directly, bypassing the gateway. For the full rules, see [Choosing the API Port](../explanation/launch-config.md#指定-api-端口) and [Engine API Key](../explanation/launch-config.md#引擎-api-key).
+
+**Limitations**
+
+- A fixed port applies only to single-node, non-PD deployments. A multi-node or PD deployment that states a port number is refused (`API_PORT_MULTI_RANK`).
+- Only one replica on a node can use the port: a multi-replica deployment pinned to one node is refused. With automatic placement, nodes where the port is taken are left out; when no node is free, the replica keeps waiting, and the platform does not switch to another port.
+- When the port is outside the engine port range, the platform cannot see in advance who holds it; a conflict surfaces only in the port check before launch (`ENGINE_PORT_REFUSED`).
+- When the port is inside the engine port range, a rolling replacement or crash retry can be blocked once by an old replica's listener that has not been released yet; the replica backs off and retries, and an automatically placed deployment may move to another node.
+- The platform does not check `--host`. With `0.0.0.0`, the engine is reachable on every network interface of the node (containers use the host network).
+- The platform recognizes only an `--api-key` written as a literal value in the command, and vLLM's `VLLM_API_KEY` environment variable (set in the deployment's environment variables). When the key is written as a shell variable, evaluation gives an `ENGINE_API_KEY_UNRESOLVED` warning; when a manual script runs its own `export VLLM_API_KEY=…`, the platform cannot read it and gives no warning. In both cases the platform calls the engine without the key, and requests through the gateway get 401.
+- The key is stored as written in the deployment's configuration, visible to every user who can view or edit the deployment; the launch facts API redacts it.
+- `--api-key` protects only the engine's OpenAI API. vLLM's development endpoints such as `/sleep` and `/wake_up` are not protected by it, and SGLang's admin endpoints use a separate `--admin-api-key`, for which the platform sends no key.
+
+**Recommendations**
+
+- Fix the port only when you need direct access, and prefer a port outside the engine port range that you know is free on the node; to scale out, have at least as many nodes as replicas.
+- To reach the engine directly over the node network, write `--host 0.0.0.0` together with `--api-key`, and use a firewall or security group to admit only the sources that need direct access.
+- Write the key directly in `--api-key` in the custom arguments or the manual command, not as a variable.
+- Gateway callers do not need this key; they keep using a platform API key.
 
 ## Multiple Deployments for the Same Model Name
 
@@ -148,18 +195,24 @@ If submission fails, the error appears on the page with one of the following sta
 
 <!-- translation-source-sha256: 6cfa09824c0d3b553216504929fd6587e9bdeca2c4bf9c0ef6bd66feab35e307 ## Steps -->
 
-<!-- translation-source-sha256: 21cd53b635c29d6251f732378ddd0e8a6a7856b64ab44a9cf3eb8fbb22639351 ### Select a Model and Runtime Scheme -->
+<!-- translation-source-sha256: f9d5289630217c81857f0872a8631b9ea6f493ea4d2279ff9c152adc7977050b ### Select a Model and Runtime Scheme -->
 
 <!-- translation-source-sha256: d43c43ea3502d5ba7102dd532ca69e4ea51484a67c75e632520476bdbb1f21bf ### Select a Deployment Shape and Nodes -->
 
-<!-- translation-source-sha256: c960f19cba8cccd68f837ef5f7d531d45d9909fe410e414ab035cf9631035a57 ### Confirm the Launch Configuration, Image, and Weights -->
+<!-- translation-source-sha256: 7b15764a14b0e3a4867c8cdea69c9e5bab18e83bdee6ab4c59ba4ee16adb74f5 ### Confirm the Launch Configuration, Image, and Weights -->
 
-<!-- translation-source-sha256: 1637f5fe2ef338110d48b27e727afc5590c0d787a0194a27f7e3dc63c23f02ee ### Evaluate and Deploy -->
+<!-- translation-source-sha256: 92a54e779c7d89fe34a422969e775c311f80912ece3d1adb72115b800f2cdda2 ### Evaluate and Deploy -->
 
-<!-- translation-source-sha256: 5685f0f7aeb97b6ab7f8096c55bc54fc8edde9e56b1cacd8caa914f0f8aebca2 ## Adjust After Deployment -->
+<!-- translation-source-sha256: 1d89f5fe30d57322ed4035694e324a8b831dc3c651d432929732b9f43592b1a2 ## Adjust After Deployment -->
+
+<!-- translation-source-sha256: 35f9ff133664aef04f7de5194f6c8bf58f12b96f2e88bb4386ccc0fe6dcab377 ## Fixed Port, Direct Engine Access, and Engine API Key -->
 
 <!-- translation-source-sha256: 1a4e1afd2c69c68470bf769500786511b52a9df9f4da82ad578cdb98a0acaaa7 ## Multiple Deployments for the Same Model Name -->
 
 <!-- translation-source-sha256: 5963673547ae5ea82c8ada770ad6eefa882495b28a11a44f1cbb2b75ebb12590 ## Common Issues -->
+
+<!-- translation-localized-code-block: cecd8015d4612a1f9bb5f1f34a444b628298baaef6cf0aa50e9f24e52223ef59 2eca6fe9debf904933bca30c634d23893748e9056fed432b7e218da180ec9c2f -->
+
+<!-- translation-localized-code-block: ab42d825840f1249f921374f3187e3e64f98d2385008fb5157963e457b2ba914 3428adbefa2df404062778157c7e56b7bc497d03fc3700e84561c453164aece7 -->
 
 <!-- translation-localized-code-block: 3f7bcea4babb3aa89f5841e7e49c5ec9ed2447d48c4ddd7fc3ec19b3540848b3 ec505cd5af4bae19eef698a2786536dfd7864a08dbf0655c03da288a7a89e580 Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->

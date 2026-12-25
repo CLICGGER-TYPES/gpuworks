@@ -1,5 +1,7 @@
 package accelerator
 
+import "strings"
+
 // amdLogicalBackend is the AMD logical dGPU backend: a per-card VRAM quota
 // enforced in user space by libvrocm.so (the rocm-slicing
 // shim), interposed at the HIP runtime layer. ROCm enforces compute (CU)
@@ -66,14 +68,16 @@ func (amdLogicalBackend) Profiles() []PartitionProfile {
 // over UCX. What is its own is the host it needs and that its cards are
 // selected explicitly.
 var amdVendor = vendorSpec{
-	id:                 VendorAMD,
-	brand:              "AMD",
-	frameworks:         []string{"rocm"},
-	named:              contains("amd", "rocm", "gfx"),
-	precedence:         30,
-	namePrefixes:       []string{"amd"},
-	modelNameHint:      matchesPattern(`(?i)(?:^|[^a-z0-9])(?:instinct|radeon|mi[0-9]{3}x?|gfx[0-9a-z]+)(?:[^a-z0-9]|$)`),
-	templateMatchField: "arch_id",
+	id:                    VendorAMD,
+	brand:                 "AMD",
+	frameworks:            []string{"rocm"},
+	engramInHostByDefault: true,
+	named:                 contains("amd", "rocm", "gfx"),
+	precedence:            30,
+	arch:                  amdArch,
+	namePrefixes:          []string{"amd"},
+	modelNameHint:         matchesPattern(`(?i)(?:^|[^a-z0-9])(?:instinct|radeon|mi[0-9]{3}x?|gfx[0-9a-z]+)(?:[^a-z0-9]|$)`),
+	templateMatchField:    "arch_id",
 
 	tool:  "rocminfo",
 	pciID: AMDPCIVendorID,
@@ -95,4 +99,9 @@ var amdVendor = vendorSpec{
 	},
 
 	cardChecks: true,
+}
+
+// Keep distinct ROCm ISAs in separate replica groups.
+func amdArch(archID, _ string) Arch {
+	return Arch{ID: archID, Family: strings.ToLower(archID)}
 }

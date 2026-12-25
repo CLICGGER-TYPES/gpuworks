@@ -38,3 +38,8 @@ export function nodeSourcesOf(params: URLSearchParams): string[] {
 export function nodeStatesOf(params: URLSearchParams): string[] {
   return listParamValues(params, "state");
 }
+
+/** The access-address convergence states the list is filtered on (?access_address=downgrade_refused). */
+export function nodeAccessAddressOf(params: URLSearchParams): string[] {
+  return listParamValues(params, "access_address");
+}

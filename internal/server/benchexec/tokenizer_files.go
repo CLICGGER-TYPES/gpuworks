@@ -11,8 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/benchrun"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // TokenizerFiles keeps the tokenizers a server stores for its benchmarks: the
@@ -24,17 +27,27 @@ import (
 type TokenizerFiles struct {
 	// Dir is the server's benchmark artifact directory, absolute.
 	Dir string
-	// Keep, when set, is told about a tokenizer just stored here, so that
-	// the other members of a cluster know this member holds its bytes before
-	// the next material pass lists it. A failure is the caller's to report;
-	// the file itself is stored either way. Nil on a single server.
-	Keep func(ctx context.Context, digest string, raw []byte) error
+	// Keep, when set, puts a tokenizer just stored at path into this member's
+	// canonical material copies and replica index through memberdata.Materials,
+	// so other members can fetch it at once (ADR 0120 decision 2.3, ADR 0148
+	// decision 4). An error means no reference may be returned or committed
+	// yet. Nil on a single server.
+	Keep func(ctx context.Context, digest, path string, size int64) error
 	// Fetch, when set, reads the bytes of the tokenizer named name from a
 	// member that holds them, for a member that has not received them yet
 	// (ADR 0120 decision 2.3). It may return the bytes of any digest
 	// starting with the name's prefix; Path checks them. Nil on a single
 	// server.
 	Fetch func(ctx context.Context, name string) ([]byte, error)
+	// RetryInterval is one full material sync interval on a cluster member.
+	// Before failing a server-origin run for a missing managed tokenizer,
+	// PathForRun waits up to two intervals, retrying once per interval
+	// (ADR 0148 decision 5). Zero skips waiting and fails at once when Fetch
+	// does not find the bytes.
+	RetryInterval time.Duration
+	// Sleep waits for d or ctx cancellation between PathForRun retries; nil
+	// uses a real timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // tokenizerDigestDigits is how many hex digits of the SHA-256 name a stored
@@ -88,21 +101,36 @@ func (f TokenizerFiles) Store(ctx context.Context, raw []byte, ext string) (stri
 	}
 	if f.Keep != nil {
 		sum := sha256.Sum256(raw)
-		if err := f.Keep(ctx, hex.EncodeToString(sum[:]), raw); err != nil {
+		if err := f.Keep(ctx, hex.EncodeToString(sum[:]), filepath.Join(f.Dir, name), int64(len(raw))); err != nil {
 			return name, &KeepError{Err: err}
 		}
 	}
 	return name, nil
 }
 
-// KeepError is a Store whose file is stored but whose holder was not
-// recorded for the other members; the next material pass records it.
+// KeepError is a Store whose file was written to disk but could not be kept in
+// this member's canonical copies and replica index; callers must not return or
+// commit its reference until Keep succeeds (ADR 0148 decision 4).
 type KeepError struct{ Err error }
 
 func (e *KeepError) Error() string {
 	return "record the stored tokenizer for the cluster: " + e.Err.Error()
 }
 func (e *KeepError) Unwrap() error { return e.Err }
+
+// StoreExisting atomically writes verified fetched tokenizer bytes under their
+// content-derived name without triggering Keep.
+func (f TokenizerFiles) StoreExisting(name string, raw []byte) error {
+	prefix, ok := TokenizerDigestPrefix(name)
+	if !ok {
+		return fmt.Errorf("tokenizer name %q has no digest prefix", name)
+	}
+	sum := sha256.Sum256(raw)
+	if !strings.HasPrefix(hex.EncodeToString(sum[:]), prefix) {
+		return fmt.Errorf("the bytes fetched for %s do not match its name", name)
+	}
+	return f.write(name, raw)
+}
 
 func (f TokenizerFiles) write(name string, raw []byte) error {
 	if f.Dir == "" {
@@ -167,7 +195,7 @@ func (f TokenizerFiles) Path(ctx context.Context, file string) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("%w: %v", missing, err)
+		return "", fmt.Errorf("%w: %w", missing, err)
 	}
 	sum := sha256.Sum256(raw)
 	if !strings.HasPrefix(hex.EncodeToString(sum[:]), prefix) {
@@ -177,4 +205,68 @@ func (f TokenizerFiles) Path(ctx context.Context, file string) (string, error) {
 		return "", err
 	}
 	return local, nil
+}
+
+// IsMaterialFetchFailed reports whether err came from a cluster material fetch
+// that found no reachable holder (ADR 0148 decisions 5 and 8).
+func IsMaterialFetchFailed(err error) bool {
+	return memberdata.FetchFailed(err)
+}
+
+// PathForRun resolves a server-origin run's tokenizer file before any
+// benchmark request is sent (ADR 0148 decision 5). On a cluster member, when a
+// managed content-named tokenizer is missing locally and Fetch finds no
+// reachable holder, it waits up to two full sync intervals (retrying once per
+// interval) and then fails persistently with BENCHMARK_TOKENIZER_UNAVAILABLE
+// (params.tokenizer_ref), leaving the run's recorded TokenizerRef untouched.
+func (f TokenizerFiles) PathForRun(ctx context.Context, file string) (string, error) {
+	path, err := f.Path(ctx, file)
+	if err == nil {
+		return path, nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	name, managed := benchrun.ManagedTokenizerName(file)
+	if !managed || f.Fetch == nil {
+		return "", err
+	}
+	if _, named := TokenizerDigestPrefix(name); !named {
+		return "", err
+	}
+	if !memberdata.FetchFailed(err) {
+		return "", err
+	}
+	if interval := f.RetryInterval; interval > 0 {
+		for range 2 {
+			if waitErr := f.sleep(ctx, interval); waitErr != nil {
+				return "", waitErr
+			}
+			path, err = f.Path(ctx, file)
+			if err == nil {
+				return path, nil
+			}
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if !memberdata.FetchFailed(err) {
+				return "", err
+			}
+		}
+	}
+	return "", messages.BenchmarkTokenizerUnavailable(file)
+}
+
+func (f TokenizerFiles) sleep(ctx context.Context, d time.Duration) error {
+	if f.Sleep != nil {
+		return f.Sleep(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

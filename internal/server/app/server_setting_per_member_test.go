@@ -44,13 +44,21 @@ func settingsApp(t *testing.T, ha haRuntime, extra string) (*App, string, string
 	host := serverconfig.Host{Interfaces: func() ([]serverconfig.Interface, error) {
 		return []serverconfig.Interface{{Name: "lo", Up: true, Addrs: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("127.0.0.2"), net.ParseIP("127.0.0.3")}}}, nil
 	}}
-	cfg := normalizeRuntimeConfig(Config{
+	cfg := Config{
 		Listen: serverconfig.Listen{Console: []string{"127.0.0.2:" + port}}, ConfigPath: path, Host: host, SelfRestart: true,
 		DataDir: dir, DBPath: filepath.Join(dir, "gpuworks.db"), AdminUser: "admin", AdminPassword: "gpuworks-test-password-2026",
 		UpdateChannel: file.UpdateChannel, ManualUpdateChecks: file.AutoCheckUpdates != nil && !*file.AutoCheckUpdates,
 		UsageReportOff:               file.UsageReport != nil && !*file.UsageReport,
 		OutboundRestrictPrivateHosts: file.OutboundRestrictPrivateHosts, OutboundAllowPrivateHosts: file.OutboundAllowPrivateHosts,
-	})
+		AuthLocalPassword: file.Auth.LocalPassword, AuthExternalProvision: file.Auth.External.Provision,
+	}
+	if d, err := time.ParseDuration(file.SessionIdleTimeout); err == nil && d > 0 {
+		cfg.SessionIdleTimeout = d
+	}
+	if d, err := time.ParseDuration(file.SessionMaxLifetime); err == nil && d > 0 {
+		cfg.SessionMaxLifetime = d
+	}
+	cfg = normalizeRuntimeConfig(cfg)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	events := bus.New()
 	st, master, err := openCredentialStore(cfg, events, log)

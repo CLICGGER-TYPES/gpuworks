@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"errors"
 	"fmt"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
@@ -88,9 +89,43 @@ func engineNameOf(name string) string {
 	return name
 }
 
+// PriorityNodeID returns the first assigned node, including rows with only a legacy primary.
+func PriorityNodeID(dep *store.Deployment) uint {
+	for _, id := range dep.NodeIDList() {
+		if id != 0 {
+			return id
+		}
+	}
+	return dep.NodeID
+}
+
+// PriorityNodeReader resolves stored deployments that predate vendor requirements.
+type PriorityNodeReader interface {
+	NodeByID(uint) (*store.Node, error)
+	NodeByUUID(string) (*store.Node, error)
+}
+
+func PriorityVendor(st PriorityNodeReader, dep *store.Deployment, reqs nodelabel.Requirements) (string, error) {
+	if v := planning.RequirementVendor(reqs); v != "" {
+		return v, nil
+	}
+	var node *store.Node
+	var err error
+	if uuid, pinned := planning.PinnedNode(reqs); pinned && dep.NNodes <= 1 {
+		node, err = st.NodeByUUID(uuid)
+	} else if id := PriorityNodeID(dep); id != 0 {
+		node, err = st.NodeByID(id)
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	return planning.RequirementVendor(planning.WithNodeVendor(reqs, node)), nil
+}
+
 // PrioritySchedulingStore is what TurnOffUnrunPriorityScheduling reads and
 // writes (*store.Store satisfies it).
 type PrioritySchedulingStore interface {
+	PriorityNodeReader
 	DataStepDone(name string) (bool, error)
 	DeploymentsWithPrioritySchedulingOn() ([]store.Deployment, error)
 	DeploymentRequirementsFor(ids []uint) (map[uint]nodelabel.Requirements, error)
@@ -146,7 +181,11 @@ func TurnOffUnrunPriorityScheduling(st PrioritySchedulingStore) (int64, map[uint
 			skipped[dep.ID] = fmt.Errorf("placement: %w", err)
 			continue
 		}
-		refusal, err := storedPriorityRefusal(dep, planning.RequirementVendor(reqs[dep.ID]), pd != nil)
+		vendor, err := PriorityVendor(st, dep, reqs[dep.ID])
+		if err != nil {
+			return 0, skipped, fmt.Errorf("read priority node for deployment %d: %w", dep.ID, err)
+		}
+		refusal, err := storedPriorityRefusal(dep, vendor, pd != nil)
 		if err != nil {
 			skipped[dep.ID] = fmt.Errorf("launch: %w", err)
 			continue

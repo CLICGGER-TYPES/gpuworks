@@ -1,6 +1,6 @@
 # 文档站本地预览
 
-使用与 CI 一致的 Hugo extended 0.165.0，在仓库根目录运行：
+使用与 CI 一致的 Hugo 0.172.3（OINK v1.9.1 纯 CSS，无需 Extended 版），在仓库根目录运行：
 
 ```bash
 HUGO_BIN=/path/to/hugo bash docs-site/preview.sh
@@ -20,7 +20,7 @@ HUGO_BIN=/path/to/hugo python3 -m unittest discover -s docs-site -p 'test_*.py'
 
 ## 合并前构建检查
 
-在 Git checkout 中运行完整生产构建，需要 Bash、Git、Python 3.9+ 和 Hugo extended 0.165.0：
+在 Git checkout 中运行完整生产构建，需要 Bash、Git、Python 3.9+ 和 Hugo 0.172.3：
 
 ```bash
 HUGO_BIN=/path/to/hugo bash docs-site/build.sh
@@ -63,7 +63,7 @@ Mermaid 图的可见文字、纯文本公式、写作模板和目录说明也可
 
 ## Read the Docs 私有托管
 
-仓库根目录的 `.readthedocs.yaml` 让 readthedocs.com 上的私有项目复用 `build.sh` 构建：下载 Hugo extended 0.165.0，用 `DOCS_BASE_URL` 把 baseURL 换成项目根地址（`hugo.yaml` 中的 `/docs/` 不变），输出到 `$READTHEDOCS_OUTPUT/html`。主题默认从公开的 GitHub 仓库下载，不需要设置 `WEBSITE_REPO`；本地验证同样的构建：
+仓库根目录的 `.readthedocs.yaml` 让 Read the Docs 复用 `build.sh` 构建：下载 Hugo 0.172.3，用 `DOCS_BASE_URL` 把 baseURL 换成项目根地址（`hugo.yaml` 中的 `/docs/` 不变），输出到 `$READTHEDOCS_OUTPUT/html`。主题默认从公开的 GitHub 仓库拉取 `oink-1.9/`，不需要设置 `WEBSITE_REPO`；本地验证同样的构建：
 
 ```bash
 DOCS_BASE_URL=https://<项目>.readthedocs-hosted.com/ HUGO_BIN=/path/to/hugo bash docs-site/build.sh

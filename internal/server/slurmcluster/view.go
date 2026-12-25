@@ -4,8 +4,12 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
+
+// Cluster is a type alias for slurmmodel.Cluster so callers of slurmcluster
+// do not need to import the leaf projection package directly.
+type Cluster = slurmmodel.Cluster
 
 // MissingNodesLimit bounds the missing nodes a view lists; the count is of
 // all of them.
@@ -61,11 +65,11 @@ type MissingNode struct {
 // ViewStore is the store as views use it: grouped reads, each one query for
 // all the entries asked about.
 type ViewStore interface {
-	SlurmClusterNodeCounts() (map[uint]store.SlurmNodeCounts, error)
+	SlurmClusterNodeCounts() (map[uint]slurmmodel.NodeCounts, error)
 	SlurmGPUNodeCounts() (map[uint]int, error)
 	SlurmUnlistedNodeCounts(since time.Time) (map[uint]int, error)
-	SlurmMissingNodes(clusterIDs ...uint) ([]store.SlurmMissingNode, error)
-	SlurmClusterDeleteBlockers(clusterIDs ...uint) (map[uint]store.SlurmDeleteBlockers, error)
+	SlurmMissingNodes(clusterIDs ...uint) ([]slurmmodel.MissingNode, error)
+	SlurmClusterDeleteBlockers(clusterIDs ...uint) (map[uint]slurmmodel.DeleteBlockers, error)
 	SlurmClustersWithSharedStorage() (map[uint]bool, error)
 	SlurmClustersLastSeen(clusterIDs ...uint) (map[uint]time.Time, error)
 }
@@ -73,14 +77,14 @@ type ViewStore interface {
 // Enrollment is the entry c's enrollment as every cluster kind states it: the
 // first node binds Slurm's ClusterName, and an entry whose setup just ran
 // (joining) is not stalled.
-func Enrollment(c store.SlurmCluster, joining bool) provider.Enrollment {
+func Enrollment(c slurmmodel.Cluster, joining bool) provider.Enrollment {
 	return provider.Enrollment{CreatedAt: c.CreatedAt, Enrolled: c.SlurmClusterName != "", Revoked: c.RevokedAt != nil, Joining: joining}
 }
 
 // waitingOf is why the entry c, with enrolled nodes, has none: the zero
 // Waiting for an entry that is revoked or has a node. computeNodes is asked
 // only of an entry with none.
-func (m *Memory) waitingOf(c store.SlurmCluster, enrolled int, computeNodes func(store.SlurmCluster) *int) Waiting {
+func (m *Memory) waitingOf(c slurmmodel.Cluster, enrolled int, computeNodes func(slurmmodel.Cluster) *int) Waiting {
 	if c.RevokedAt != nil || enrolled > 0 {
 		return Waiting{}
 	}
@@ -93,17 +97,17 @@ func (m *Memory) waitingOf(c store.SlurmCluster, enrolled int, computeNodes func
 
 // StateStore is the store as States uses it.
 type StateStore interface {
-	SlurmClusterNodeCounts() (map[uint]store.SlurmNodeCounts, error)
+	SlurmClusterNodeCounts() (map[uint]slurmmodel.NodeCounts, error)
 }
 
 // States is where each entry of rows stands, as its view says (Views): the
 // same enrollment, read without the views' other queries. The node counts are
 // read only when an entry could be stalled, which is the one state they can
 // change, so a fleet whose entries all enrolled reads nothing.
-func (m *Memory) States(st StateStore, rows []store.SlurmCluster) (map[uint]provider.EnrollmentState, error) {
+func (m *Memory) States(st StateStore, rows []slurmmodel.Cluster) (map[uint]provider.EnrollmentState, error) {
 	out := make(map[uint]provider.EnrollmentState, len(rows))
 	now := m.clock()
-	var nodes map[uint]store.SlurmNodeCounts
+	var nodes map[uint]slurmmodel.NodeCounts
 	for _, c := range rows {
 		// An entry that is not stalled while not joining is not stalled at all.
 		if nodes == nil && Enrollment(c, false).Stalled(now) {
@@ -119,11 +123,30 @@ func (m *Memory) States(st StateStore, rows []store.SlurmCluster) (map[uint]prov
 	return out, nil
 }
 
+// InStates are the entries of rows that stand in one of states (States), all
+// of them when states names none: then nothing is read.
+func (m *Memory) InStates(st StateStore, rows []slurmmodel.Cluster, states map[string]bool) ([]slurmmodel.Cluster, error) {
+	if len(states) == 0 {
+		return rows, nil
+	}
+	standing, err := m.States(st, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]slurmmodel.Cluster, 0, len(rows))
+	for _, c := range rows {
+		if states[string(standing[c.ID])] {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 // Views derives the view of each entry of rows, in a fixed number of grouped
 // queries however many entries and nodes there are. computeNodes says how
 // many compute nodes the cloud lists for an entry's cluster (nil when it does
 // not say); it is asked only of entries with no node.
-func (m *Memory) Views(st ViewStore, rows []store.SlurmCluster, computeNodes func(store.SlurmCluster) *int) (map[uint]View, error) {
+func (m *Memory) Views(st ViewStore, rows []slurmmodel.Cluster, computeNodes func(slurmmodel.Cluster) *int) (map[uint]View, error) {
 	out := make(map[uint]View, len(rows))
 	if len(rows) == 0 {
 		return out, nil
@@ -187,7 +210,7 @@ func (m *Memory) Views(st ViewStore, rows []store.SlurmCluster, computeNodes fun
 		v.Stalled = enrollment.Stalled(now)
 		v.State = string(enrollment.State(now))
 		b := blockers[c.ID]
-		v.DeleteAllowed = b == (store.SlurmDeleteBlockers{})
+		v.DeleteAllowed = b == (slurmmodel.DeleteBlockers{})
 		switch {
 		case b.Online > 0:
 			v.DeleteBlocker = BlockerOnline

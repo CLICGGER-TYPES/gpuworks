@@ -34,11 +34,20 @@ markup:
       attribute:
         block: true
       wrapStandAloneImageWithinParagraph: false
+    extensions:
+      passthrough:
+        enable: true
+        delimiters:
+          block:
+            - ['\[', '\]']
+            - ['$$', '$$']
+          inline:
+            - ['\(', '\)']
   highlight:
     noClasses: false
 
 outputs:
-  home: [HTML, RSS, markdown, LLMS, handbook]
+  home: [HTML, RSS, markdown, LLMS, NAVJSON, handbook]
   page: [HTML, markdown]
   section: [HTML, RSS, print, markdown]
 
@@ -53,16 +62,23 @@ outputFormats:
 params:
   page_width: wide
   offline_search: true
+  markmap: true
   copyright:
     authors: GPUWorks contributors
     from_year: 2026
   footer_center_info: "内容来自 GPUWorks 仓库 docs/"
   ui:
+    preset: slate
+    preset_menu: [slate, paper, github, ink]
     dark_mode: true
     image_zoom: true
     typography: system
     theme_color: '#1559bd'
     section_index: cards
+    compare: true
+    language_suggest: home
+    reading_time: true
+    rich_copy: true
     sidebar_menu_foldable: true
     sidebar_root_enabled: true
     sidebar_root_menu: false
@@ -76,6 +92,6 @@ params:
   github_branch: master
   artifacts_repo: https://github.com/flitai-io/gpuworks-artifacts
 
-# The theme is fetched by build.sh from the gpuworks_website repository into
-# themes/oink; it needs hugo extended >= 0.160.1.
+# The OINK v1.9.1 theme is fetched by build.sh from gpuworks_website (oink-1.9/)
+# into themes/oink; requires Hugo >= 0.170 (pure CSS, no extended build needed).
 theme: oink

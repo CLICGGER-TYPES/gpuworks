@@ -14,9 +14,9 @@ const (
 	ErrorAgentUpgradeRefused      = "AGENT_UPGRADE_REFUSED"
 	ErrorModelCacheRetryBlocked   = "MODEL_CACHE_RETRY_BLOCKED"
 	ErrorNodeLabelsInvalid        = "NODE_LABELS_INVALID"
-	ErrorNodeRPCUnavailable       = "NODE_RPC_UNAVAILABLE"
+	ErrorNodeRPCUnavailable       = messages.ErrorNodeRPCUnavailable
 	ErrorNodeOffline              = messages.ErrorNodeOffline
-	ErrorNodeSchedulable          = "NODE_SCHEDULABLE"
+	ErrorNodeSchedulable          = messages.ErrorNodeSchedulable
 	ErrorNodeRuntimeInvalid       = "NODE_RUNTIME_INVALID"
 	ErrorNodeRuntimeKube          = "NODE_RUNTIME_KUBE_NODE" // a Kubernetes node's runtime is its cluster's, not a choice
 	ErrorNodeDeleteForceInvalid   = "NODE_DELETE_FORCE_INVALID"
@@ -33,6 +33,9 @@ const (
 	// ErrorTerminalAgentDisconnected ends a web terminal whose stream from
 	// the node's agent was cut under the shell (sent in the exit message).
 	ErrorTerminalAgentDisconnected = "TERMINAL_AGENT_DISCONNECTED"
+	// ErrorTerminalInputFailed ends a web terminal whose shell stopped
+	// taking input on the node (sent in the exit message).
+	ErrorTerminalInputFailed = "TERMINAL_INPUT_FAILED"
 	// ErrorCardNotOwned answers an operator making schedulable a card that is
 	// not the node's to use (lent to a virtual machine, without a driver).
 	ErrorCardNotOwned = "CARD_NOT_OWNED"
@@ -42,10 +45,10 @@ const (
 	ErrorNodeAcceleratorHasInstances            = "NODE_ACCELERATOR_HAS_INSTANCES"
 	ErrorNodeDeleteHasInstances                 = messages.ErrorNodeDeleteHasInstances
 	ErrorNodeInUse                              = messages.ErrorNodeInUse
-	ErrorNodeDeleteCacheBusy                    = "NODE_DELETE_CACHE_BUSY"
-	ErrorNodeDeleteSSHRequired                  = "NODE_DELETE_SSH_REQUIRED"
-	ErrorNodeUninstallUnconfirmed               = "NODE_UNINSTALL_UNCONFIRMED"
-	ErrorNodeDeleteCleanupFailed                = "NODE_DELETE_CLEANUP_FAILED"
+	ErrorNodeDeleteCacheBusy                    = messages.ErrorNodeDeleteCacheBusy
+	ErrorNodeDeleteSSHRequired                  = messages.ErrorNodeDeleteSSHRequired
+	ErrorNodeUninstallUnconfirmed               = messages.ErrorNodeUninstallUnconfirmed
+	ErrorNodeDeleteCleanupFailed                = messages.ErrorNodeDeleteCleanupFailed
 	ErrorAuthNotConfigured                      = "AUTH_NOT_CONFIGURED"
 	ErrorInvalidCredentials                     = "INVALID_CREDENTIALS"
 	ErrorLoginThrottled                         = "LOGIN_THROTTLED"
@@ -54,11 +57,11 @@ const (
 	ErrorPasswordGuessable                      = "PASSWORD_GUESSABLE"
 	ErrorPasswordUnchanged                      = "PASSWORD_UNCHANGED"
 	ErrorCurrentPasswordInvalid                 = "CURRENT_PASSWORD_INVALID"
-	ErrorAuthenticationRequired                 = "AUTHENTICATION_REQUIRED"
+	ErrorAuthenticationRequired                 = messages.ErrorAuthenticationRequired
 	ErrorManagementOriginRejected               = "MANAGEMENT_ORIGIN_REJECTED"
 	ErrorAdministratorRequired                  = "ADMINISTRATOR_REQUIRED"
 	ErrorUserNotFound                           = "USER_NOT_FOUND"
-	ErrorTenantNotFound                         = "TENANT_NOT_FOUND"
+	ErrorTenantNotFound                         = messages.ErrorTenantNotFound
 	ErrorUserDisabled                           = messages.ErrorUserDisabled
 	ErrorAccountLocked                          = messages.ErrorAccountLocked
 	ErrorLocalPasswordDisabled                  = "LOCAL_PASSWORD_DISABLED"
@@ -85,7 +88,7 @@ const (
 	ErrorNodeInstallExistingAgentUnknown        = "NODE_INSTALL_EXISTING_AGENT_UNKNOWN"
 	ErrorNodeInstallExistingAgentSelf           = "NODE_INSTALL_EXISTING_AGENT_SELF"
 	ErrorNodeInstallExistingAgentSameDir        = "NODE_INSTALL_EXISTING_AGENT_SAME_DIR"
-	ErrorNodeInstallDirUntraversable            = "NODE_INSTALL_DIR_UNTRAVERSABLE"
+	ErrorNodeInstallDirUntraversable            = messages.ErrorNodeInstallDirUntraversable
 	ErrorNodeStoreUnavailable                   = "NODE_STORE_UNAVAILABLE"
 	ErrorNodeConnectionDiagnosticsInput         = "NODE_CONNECTION_DIAGNOSTICS_INPUT"
 	ErrorNodeConnectionSettingsUnavailable      = "NODE_CONNECTION_SETTINGS_UNAVAILABLE"
@@ -113,6 +116,7 @@ const (
 	ErrorPlatformTokenExpiryInvalid             = "PLATFORM_TOKEN_EXPIRY_INVALID"
 	ErrorPlatformTokenIDInvalid                 = "PLATFORM_TOKEN_ID_INVALID"
 	ErrorMCPDisabled                            = "MCP_DISABLED"
+	ErrorAssistantLaunchSecretsRefused          = "ASSISTANT_LAUNCH_SECRETS_REFUSED" // the assistant or an MCP tool asked for environment values
 	ErrorMetricRequired                         = "METRIC_REQUIRED"
 	ErrorMetricUnknown                          = "METRIC_UNKNOWN"
 	ErrorLogsFilterInvalid                      = "LOGS_FILTER_INVALID"
@@ -124,14 +128,14 @@ const (
 	ErrorTerminalTargetUnsupported              = "TERMINAL_TARGET_UNSUPPORTED"
 	ErrorProviderActionInvalid                  = "PROVIDER_ACTION_INVALID"
 	ErrorDigestImageUnsupported                 = "DIGEST_IMAGE_UNSUPPORTED"
-	ErrorDeploymentNotActive                    = "DEPLOYMENT_NOT_ACTIVE"
+	ErrorDeploymentNotActive                    = messages.ErrorDeploymentNotActive
 	ErrorDeploymentDeleting                     = messages.ErrorDeploymentDeleting
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
-	ErrorRestartStrategyInvalid                 = "RESTART_STRATEGY_INVALID"
+	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
-	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
+	ErrorReplicasBodyShape                      = messages.ErrorReplicasBodyShape
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid
-	ErrorReplicasChanged                        = "REPLICAS_CHANGED"
+	ErrorReplicasChanged                        = messages.ErrorReplicasChanged
 	ErrorReplicasRemoveTooMany                  = messages.ErrorReplicasRemoveTooMany
 	ErrorUnitUnknown                            = "UNIT_UNKNOWN"
 	ErrorUnitNotFailed                          = "UNIT_NOT_FAILED"
@@ -144,11 +148,11 @@ const (
 	ErrorSleepInvalidLevel                      = "SLEEP_INVALID_LEVEL"
 	ErrorSleepInvalidMode                       = "SLEEP_INVALID_MODE"
 	ErrorSleepInvalidWakeOnRequest              = "SLEEP_INVALID_WAKE_ON_REQUEST"
-	ErrorWakeInsufficientGPUMemory              = "WAKE_INSUFFICIENT_GPU_MEMORY"
-	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
+	ErrorWakeInsufficientGPUMemory              = messages.ErrorWakeInsufficientGPUMemory
+	ErrorWakeGPUHeldOutside                     = messages.ErrorWakeGPUHeldOutside
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
-	ErrorNodeReplacementInvalid                 = "NODE_REPLACEMENT_INVALID"
+	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid
 	ErrorReplicasPlaceOnTooMany                 = messages.ErrorReplicasPlaceOnTooMany
 	ErrorReplicasPlaceOnRefused                 = messages.ErrorReplicasPlaceOnRefused
 	ErrorDistributedNodeCount                   = messages.ErrorDistributedNodeCount
@@ -160,9 +164,9 @@ const (
 	ErrorDistributedGPUCount                    = messages.ErrorDistributedGPUCount
 	ErrorDistributedParallelIndivisible         = messages.ErrorDistributedParallelIndivisible
 	ErrorDistributedPartitionBackendUnavailable = messages.ErrorDistributedPartitionBackendUnavailable
-	ErrorModelSourceIDRequired                  = "MODEL_SOURCE_ID_REQUIRED"
-	ErrorQuickRegisterFieldsRequired            = "QUICK_REGISTER_FIELDS_REQUIRED"
-	ErrorQuickRegisterSourceUnsupported         = "QUICK_REGISTER_SOURCE_UNSUPPORTED"
+	ErrorModelSourceIDRequired                  = messages.ErrorModelSourceIDRequired
+	ErrorQuickRegisterFieldsRequired            = messages.ErrorQuickRegisterFieldsRequired
+	ErrorQuickRegisterSourceUnsupported         = messages.ErrorQuickRegisterSourceUnsupported
 	ErrorModelIDInvalid                         = "MODEL_ID_INVALID"
 	ErrorDeploymentIDInvalid                    = "DEPLOYMENT_ID_INVALID"
 	ErrorEventCursorInvalid                     = "EVENT_CURSOR_INVALID"
@@ -170,12 +174,12 @@ const (
 	ErrorListPageInvalid                        = "LIST_PAGE_INVALID"
 	ErrorListFilterInvalid                      = "LIST_FILTER_INVALID"
 	ErrorModelInUse                             = messages.ErrorModelInUse
-	ErrorModelAlreadyRegistered                 = "MODEL_ALREADY_REGISTERED"
+	ErrorModelAlreadyRegistered                 = messages.ErrorModelAlreadyRegistered
 	ErrorModelInferenceConfigInvalid            = "MODEL_INFERENCE_CONFIG_INVALID"
-	ErrorModelSourceIDInvalid                   = "MODEL_SOURCE_ID_INVALID"
-	ErrorModelSourceIDFixed                     = "MODEL_SOURCE_ID_FIXED"
-	ErrorModelSourceIDTaken                     = "MODEL_SOURCE_ID_TAKEN"
-	ErrorModelTransferActive                    = "MODEL_TRANSFER_ACTIVE"
+	ErrorModelSourceIDInvalid                   = messages.ErrorModelSourceIDInvalid
+	ErrorModelSourceIDFixed                     = messages.ErrorModelSourceIDFixed
+	ErrorModelSourceIDTaken                     = messages.ErrorModelSourceIDTaken
+	ErrorModelTransferActive                    = messages.ErrorModelTransferActive
 	ErrorTemplateWeightModelsQueryInvalid       = "TEMPLATE_WEIGHT_MODELS_QUERY_INVALID"
 	ErrorLocalModelPublicDownload               = "LOCAL_MODEL_PUBLIC_DOWNLOAD"
 	ErrorPeerSyncActive                         = "PEER_SYNC_ACTIVE"
@@ -209,7 +213,7 @@ const (
 	ErrorTelemetryHeaderValueRequired     = "TELEMETRY_HEADER_VALUE_REQUIRED"
 	ErrorTelemetrySampleRatioInvalid      = "TELEMETRY_SAMPLE_RATIO_INVALID"
 	ErrorTelemetryTraceLinkInvalid        = "TELEMETRY_TRACE_LINK_INVALID"
-	ErrorNetworkNotFound                  = "NETWORK_NOT_FOUND"
+	ErrorNetworkNotFound                  = messages.ErrorNetworkNotFound
 	ErrorNetworkDedicatedUnavailable      = "NETWORK_DEDICATED_UNAVAILABLE"
 	ErrorNetworkNameRequired              = "NETWORK_NAME_REQUIRED"
 	ErrorNetworkNameTaken                 = "NETWORK_NAME_TAKEN"
@@ -225,12 +229,12 @@ const (
 	ErrorNetworkHCANotRDMA                = "NETWORK_HCA_NOT_RDMA"
 	ErrorNetworkHCANodeInvalid            = "NETWORK_HCA_NODE_INVALID"
 	ErrorNetworkHCAInvalid                = "NETWORK_HCA_INVALID"
-	ErrorBenchmarkServerOriginUnavailable = "BENCHMARK_SERVER_ORIGIN_UNAVAILABLE"
-	ErrorServerURLRequired                = "SERVER_URL_REQUIRED"
-	ErrorServerURLInvalid                 = "SERVER_URL_INVALID"
+	ErrorBenchmarkServerOriginUnavailable = messages.ErrorBenchmarkServerOriginUnavailable
+	ErrorServerURLRequired                = messages.ErrorServerURLRequired
+	ErrorServerURLInvalid                 = messages.ErrorServerURLInvalid
 	ErrorServerURLNotApplicable           = "SERVER_URL_NOT_APPLICABLE"
-	ErrorServerDialListenInvalid          = "SERVER_DIAL_LISTEN_INVALID"
-	ErrorInstallDirInvalid                = "INSTALL_DIR_INVALID"
+	ErrorServerDialListenInvalid          = messages.ErrorServerDialListenInvalid
+	ErrorInstallDirInvalid                = messages.ErrorInstallDirInvalid
 	ErrorInstanceRestartRequired          = "INSTANCE_RESTART_REQUIRED"
 	ErrorManagementRolesNodesRequired     = "MANAGEMENT_ROLES_NODES_REQUIRED"
 	ErrorManagementRolesConflict          = "MANAGEMENT_ROLES_CONFLICT"
@@ -238,23 +242,23 @@ const (
 	ErrorComputeNetworkNone               = messages.ErrorComputeNetworkNone
 	ErrorComputeNetworkMixed              = messages.ErrorComputeNetworkMixed
 	ErrorComputeNetworkMismatch           = messages.ErrorComputeNetworkMismatch
-	ErrorNetworkTestUnsupported           = "NETWORK_TEST_UNSUPPORTED"
-	ErrorNetworkTestNodeCount             = "NETWORK_TEST_NODE_COUNT"
-	ErrorNetworkTestNodeInvalid           = "NETWORK_TEST_NODE_INVALID"
-	ErrorNetworkTestScopeInvalid          = "NETWORK_TEST_SCOPE_INVALID"
-	ErrorNetworkTestRunning               = "NETWORK_TEST_RUNNING"
-	ErrorNetworkTestKindInvalid           = "NETWORK_TEST_KIND_INVALID"
-	ErrorNetworkTestPatternInvalid        = "NETWORK_TEST_PATTERN_INVALID"
-	ErrorNetworkTestTooLong               = "NETWORK_TEST_TOO_LONG"
+	ErrorNetworkTestUnsupported           = messages.ErrorNetworkTestUnsupported
+	ErrorNetworkTestNodeCount             = messages.ErrorNetworkTestNodeCount
+	ErrorNetworkTestNodeInvalid           = messages.ErrorNetworkTestNodeInvalid
+	ErrorNetworkTestScopeInvalid          = messages.ErrorNetworkTestScopeInvalid
+	ErrorNetworkTestRunning               = messages.ErrorNetworkTestRunning
+	ErrorNetworkTestKindInvalid           = messages.ErrorNetworkTestKindInvalid
+	ErrorNetworkTestPatternInvalid        = messages.ErrorNetworkTestPatternInvalid
+	ErrorNetworkTestTooLong               = messages.ErrorNetworkTestTooLong
+	ErrorNetworkTestNoProbes              = messages.ErrorNetworkTestNoProbes
 	ErrorLocalStorageDisabled             = "LOCAL_STORAGE_DISABLED"
 	ErrorLocalModelFieldsRequired         = "LOCAL_MODEL_FIELDS_REQUIRED"
 	ErrorModelPathRequired                = "MODEL_PATH_REQUIRED"
 	ErrorModelFilePathOccupied            = messages.ErrorModelFilePathOccupied
-	ErrorLocalModelMetadataRefresh        = "LOCAL_MODEL_METADATA_REFRESH"
-	ErrorModelMetadataUnavailable         = "MODEL_METADATA_UNAVAILABLE"
-	// ErrorModelMetadataUnreachable: the management node reached none of
-	// {hosts} for {source}; {status} when one answered another error status.
-	ErrorModelMetadataUnreachable          = "MODEL_METADATA_UNREACHABLE"
+	ErrorLocalModelMetadataRefresh        = messages.ErrorLocalModelMetadataRefresh
+	ErrorModelMetadataUnavailable         = messages.ErrorModelMetadataUnavailable
+	// Why a model's source gave no metadata (deployment.ModelSourceNotice).
+	ErrorModelMetadataUnreachable          = messages.ErrorModelMetadataUnreachable
 	ErrorModelMetadataForbidden            = messages.ErrorModelMetadataForbidden
 	ErrorModelSourceUnavailable            = messages.ErrorModelSourceUnavailable
 	ErrorPreflightMinimumNodes             = messages.ErrorPreflightMinimumNodes
@@ -295,47 +299,43 @@ const (
 	ErrorStorageEnabledRequired            = "STORAGE_ENABLED_REQUIRED"
 	ErrorStorageConfigChanged              = "STORAGE_CONFIG_CHANGED"
 	ErrorStorageInUse                      = messages.ErrorStorageInUse
-	ErrorStorageIsDefault                  = "STORAGE_IS_DEFAULT"
-	ErrorStorageExportTaken                = "STORAGE_EXPORT_ALREADY_REGISTERED"
-	ErrorStorageNameTaken                  = "STORAGE_NAME_TAKEN"
+	ErrorStorageIsDefault                  = messages.ErrorStorageIsDefault
+	ErrorStorageExportTaken                = messages.ErrorStorageExportTaken
+	ErrorStorageNameTaken                  = messages.ErrorStorageNameTaken
 	ErrorStorageDisabled                   = messages.ErrorStorageDisabled
 	ErrorStorageNotWritable                = messages.ErrorStorageNotWritable
-	ErrorStorageTargetsRequired            = "STORAGE_TARGETS_REQUIRED"
-	ErrorStorageNameInvalid                = "STORAGE_NAME_INVALID"
-	ErrorStorageExportInvalid              = "STORAGE_EXPORT_INVALID"
-	ErrorStorageOptionsInvalid             = "STORAGE_OPTIONS_INVALID"
-	ErrorStorageTypeInvalid                = "STORAGE_TYPE_INVALID"
-	ErrorStoragePathInvalid                = "STORAGE_PATH_INVALID"
-	ErrorStoragePathDenied                 = "STORAGE_PATH_DENIED"
-	ErrorStoragePathRequired               = "STORAGE_PATH_REQUIRED"
-	ErrorStorageCacheLimitNegative         = "STORAGE_CACHE_LIMIT_NEGATIVE"
+	ErrorStorageTargetsRequired            = messages.ErrorStorageTargetsRequired
+	ErrorStorageNameInvalid                = messages.ErrorStorageNameInvalid
+	ErrorStorageExportInvalid              = messages.ErrorStorageExportInvalid
+	ErrorStorageOptionsInvalid             = messages.ErrorStorageOptionsInvalid
+	ErrorStorageTypeInvalid                = messages.ErrorStorageTypeInvalid
+	ErrorStoragePathInvalid                = messages.ErrorStoragePathInvalid
+	ErrorStoragePathDenied                 = messages.ErrorStoragePathDenied
+	ErrorStoragePathRequired               = messages.ErrorStoragePathRequired
+	ErrorStorageCacheLimitNegative         = messages.ErrorStorageCacheLimitNegative
 	ErrorStorageImportCountInvalid         = "STORAGE_IMPORT_COUNT_INVALID"
-	ErrorStorageProbeFailed                = "STORAGE_PROBE_FAILED"
+	ErrorStorageProbeFailed                = messages.ErrorStorageProbeFailed
 	ErrorStorageUnavailableOnNode          = messages.ErrorStorageUnavailableOnNode
 	ErrorStorageScanFailed                 = "STORAGE_SCAN_FAILED"
 	ErrorModelMissingInStorage             = "MODEL_MISSING_IN_STORAGE"
 	ErrorStorageSharedByOtherControlPlanes = "STORAGE_SHARED_BY_OTHER_CONTROL_PLANES"
 	ErrorBenchmarkGPUCountNegative         = "BENCHMARK_GPU_COUNT_NEGATIVE"
 	ErrorBenchmarkDetailCapTooLarge        = "BENCHMARK_DETAIL_CAP_TOO_LARGE"
-	ErrorBenchmarkTargetInactive           = "BENCHMARK_TARGET_INACTIVE"
-	ErrorBenchmarkChatRequired             = "BENCHMARK_CHAT_REQUIRED"
-	ErrorBenchmarkLeaderNotRunning         = "BENCHMARK_LEADER_NOT_RUNNING"
-	ErrorBenchmarkInstanceOrigin           = "BENCHMARK_INSTANCE_ORIGIN"
-	// ErrorBenchmarkPriorityClassGateway: a run names a request priority
-	// class but its requests do not go through the gateway (an external
-	// target, a node origin or a single instance), so no class applies.
-	ErrorBenchmarkPriorityClassGateway = "BENCHMARK_PRIORITY_CLASS_GATEWAY"
-	ErrorBenchmarkExternalURLRequired  = "BENCHMARK_EXTERNAL_URL_REQUIRED"
-	ErrorBenchmarkServerActive         = "BENCHMARK_SERVER_ACTIVE"
-	ErrorBenchmarkRunConflict          = "BENCHMARK_RUN_CONFLICT"
-	// ErrorBenchmarkConflictPolicyAmbiguous: a create sent allow_conflict
-	// and a conflict_policy {conflict_policy} other than start.
-	ErrorBenchmarkConflictPolicyAmbiguous = "BENCHMARK_CONFLICT_POLICY_AMBIGUOUS"
-	ErrorBenchmarkAgentRPCUnavailable     = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
-	ErrorBenchmarkCancelUnconfirmed       = "BENCHMARK_CANCEL_UNCONFIRMED"
-	ErrorBenchmarkURLRequired             = "BENCHMARK_URL_REQUIRED"
-	ErrorBenchmarkModelsEmpty             = "BENCHMARK_MODELS_EMPTY"
-	ErrorBenchmarkDatasetEmpty            = "BENCHMARK_DATASET_EMPTY"
+	ErrorBenchmarkTargetInactive           = messages.ErrorBenchmarkTargetInactive
+	ErrorBenchmarkChatRequired             = messages.ErrorBenchmarkChatRequired
+	ErrorBenchmarkLeaderNotRunning         = messages.ErrorBenchmarkLeaderNotRunning
+	ErrorBenchmarkInstanceOrigin           = messages.ErrorBenchmarkInstanceOrigin
+	ErrorBenchmarkNodeOriginNotAllowed     = messages.ErrorBenchmarkNodeOriginNotAllowed
+	ErrorBenchmarkPriorityClassGateway     = messages.ErrorBenchmarkPriorityClassGateway
+	ErrorBenchmarkExternalURLRequired      = "BENCHMARK_EXTERNAL_URL_REQUIRED"
+	ErrorBenchmarkServerActive             = "BENCHMARK_SERVER_ACTIVE"
+	ErrorBenchmarkRunConflict              = "BENCHMARK_RUN_CONFLICT"
+	ErrorBenchmarkConflictPolicyAmbiguous  = messages.ErrorBenchmarkConflictPolicyAmbiguous
+	ErrorBenchmarkAgentRPCUnavailable      = "BENCHMARK_AGENT_RPC_UNAVAILABLE"
+	ErrorBenchmarkCancelUnconfirmed        = messages.ErrorBenchmarkCancelUnconfirmed
+	ErrorBenchmarkURLRequired              = "BENCHMARK_URL_REQUIRED"
+	ErrorBenchmarkModelsEmpty              = "BENCHMARK_MODELS_EMPTY"
+	ErrorBenchmarkDatasetEmpty             = "BENCHMARK_DATASET_EMPTY"
 	// ErrorBenchmarkDatasetTooLarge: the imported dataset, answered as the
 	// create carries it, is {bytes} bytes, over the {limit} a create takes;
 	// {samples} is how many samples it holds.
@@ -348,15 +348,15 @@ const (
 	ErrorBenchmarkTokenizerNotOnNode            = "BENCHMARK_TOKENIZER_NOT_ON_NODE" // {tokenizer_ref}: a tokenizer the server keeps, for a load a node sends
 	ErrorBenchmarkTargetSnapshotFailed          = "BENCHMARK_TARGET_SNAPSHOT_FAILED"
 	ErrorBenchmarkDatasetRetired                = "BENCHMARK_DATASET_RETIRED"
-	ErrorBenchmarkAgenticInvalid                = "BENCHMARK_AGENTIC_CONFIG_INVALID"
+	ErrorBenchmarkAgenticInvalid                = messages.ErrorBenchmarkAgenticInvalid
 	ErrorBenchmarkAgenticTokenizer              = "BENCHMARK_AGENTIC_TOKENIZER_REQUIRED"
-	ErrorBenchmarkParameterInvalid              = "BENCHMARK_PARAMETER_INVALID"
-	ErrorBenchmarkLoadValueInvalid              = "BENCHMARK_LOAD_VALUE_INVALID"
-	ErrorBenchmarkOpenLoopMode                  = "BENCHMARK_OPEN_LOOP_MODE"
-	ErrorBenchmarkLoadFieldNotApplicable        = "BENCHMARK_LOAD_FIELD_NOT_APPLICABLE"
-	ErrorBenchmarkAgentArrivalUnsupported       = "BENCHMARK_AGENT_ARRIVAL_UNSUPPORTED"
-	ErrorBenchmarkAgentInteractivityUnsupported = "BENCHMARK_AGENT_INTERACTIVITY_UNSUPPORTED"
-	ErrorBenchmarkAgentEvidenceUnsupported      = "BENCHMARK_AGENT_EVIDENCE_UNSUPPORTED"
+	ErrorBenchmarkParameterInvalid              = messages.ErrorBenchmarkParameterInvalid
+	ErrorBenchmarkLoadValueInvalid              = messages.ErrorBenchmarkLoadValueInvalid
+	ErrorBenchmarkOpenLoopMode                  = messages.ErrorBenchmarkOpenLoopMode
+	ErrorBenchmarkLoadFieldNotApplicable        = messages.ErrorBenchmarkLoadFieldNotApplicable
+	ErrorBenchmarkAgentArrivalUnsupported       = messages.ErrorBenchmarkAgentArrivalUnsupported
+	ErrorBenchmarkAgentInteractivityUnsupported = messages.ErrorBenchmarkAgentInteractivityUnsupported
+	ErrorBenchmarkAgentEvidenceUnsupported      = messages.ErrorBenchmarkAgentEvidenceUnsupported
 	ErrorSettingJSONInvalid                     = messages.ErrorSettingJSONInvalid
 	ErrorCommunityCatalogSchemaInvalid          = "COMMUNITY_CATALOG_SCHEMA_INVALID"
 	ErrorNetworkRewriteInvalid                  = "NETWORK_REWRITE_INVALID"
@@ -366,12 +366,12 @@ const (
 	ErrorTargetVendorInvalid                    = messages.ErrorTargetVendorInvalid
 	ErrorBenchmarkProbeFailed                   = "BENCHMARK_PROBE_FAILED"
 	ErrorBenchmarkEndpointNotFound              = "BENCHMARK_ENDPOINT_NOT_FOUND"
-	ErrorHTTPDirectoryUnreachable               = "HTTP_DIRECTORY_UNREACHABLE"
-	ErrorHTTPDirectoryNotAModel                 = "HTTP_DIRECTORY_NOT_A_MODEL"
-	ErrorHTTPDirectoryTooLarge                  = "HTTP_DIRECTORY_TOO_LARGE"
+	ErrorHTTPDirectoryUnreachable               = messages.ErrorHTTPDirectoryUnreachable
+	ErrorHTTPDirectoryNotAModel                 = messages.ErrorHTTPDirectoryNotAModel
+	ErrorHTTPDirectoryTooLarge                  = messages.ErrorHTTPDirectoryTooLarge
 	ErrorModelSourceRequiresNewerAgent          = messages.ErrorModelSourceRequiresNewerAgent
-	ErrorModelSourceURLRequired                 = "MODEL_SOURCE_URL_REQUIRED"
-	ErrorModelSourceURLInvalid                  = "MODEL_SOURCE_URL_INVALID"
+	ErrorModelSourceURLRequired                 = messages.ErrorModelSourceURLRequired
+	ErrorModelSourceURLInvalid                  = messages.ErrorModelSourceURLInvalid
 	ErrorImageArchiveURLRequired                = "IMAGE_ARCHIVE_URL_REQUIRED"
 	ErrorImageArchiveURLInvalid                 = "IMAGE_ARCHIVE_URL_INVALID"
 	ErrorImageArchiveURLUnreachable             = "IMAGE_ARCHIVE_URL_UNREACHABLE"
@@ -380,6 +380,7 @@ const (
 	ErrorImageArchiveURLPolicyBlocked           = "IMAGE_ARCHIVE_URL_POLICY_BLOCKED"
 	ErrorImageArchiveURLNotDeclared             = "IMAGE_ARCHIVE_URL_NOT_DECLARED"
 	ErrorMonitorRangeInvalid                    = "MONITOR_RANGE_INVALID"
+	ErrorMonitorMetricInvalid                   = "MONITOR_METRIC_INVALID"
 	ErrorMonitorGroupInvalid                    = "MONITOR_GROUP_INVALID"
 	ErrorMonitorAggregationInvalid              = "MONITOR_AGGREGATION_INVALID"
 	ErrorMonitorSeriesTooLarge                  = "MONITOR_SERIES_TOO_LARGE"
@@ -396,6 +397,8 @@ const (
 	ErrorLaunchConfigConflict = "LAUNCH_CONFIG_CONFLICT"
 	// ErrorLaunchConfigUnsetConflict is likewise produced by deploy.Materialize.
 	ErrorLaunchConfigUnsetConflict = "LAUNCH_CONFIG_UNSET_CONFLICT"
+	// ErrorLaunchConfigTemplateConflict is likewise produced by deploy.Materialize.
+	ErrorLaunchConfigTemplateConflict = "LAUNCH_CONFIG_TEMPLATE_CONFLICT"
 	// The docker argument codes are produced by deploy.ValidateDockerArgs
 	// and spelled out here for the same inventory reason; the pairs are asserted
 	// equal by TestDockerArgCodesMatchTheirProducer.
@@ -405,6 +408,8 @@ const (
 	ErrorDockerArgUseMountField      = "DOCKER_ARG_USE_MOUNT_FIELD"
 	ErrorDockerArgUseEntrypointField = "DOCKER_ARG_USE_ENTRYPOINT_FIELD"
 	ErrorDockerArgUseResourceField   = "DOCKER_ARG_USE_RESOURCE_FIELD"
+	ErrorDockerArgNotAnOption        = "DOCKER_ARG_NOT_AN_OPTION"
+	ErrorDockerArgValueMissing       = "DOCKER_ARG_VALUE_MISSING"
 	ErrorShmSizeWithHostIPC          = "SHM_SIZE_WITH_HOST_IPC"
 	// The data-parallel codes are produced by each engine's topology
 	// validation in deploy and spelled out here for the same inventory reason;
@@ -458,10 +463,7 @@ const (
 	ErrorPlacementNumberInvalid         = messages.ErrorPlacementNumberInvalid
 	ErrorPlacementGPUDuplicate          = messages.ErrorPlacementGPUDuplicate
 	ErrorPlacementParallelCardsMismatch = messages.ErrorPlacementParallelCardsMismatch
-	// ErrorPlacementModeShape: PUT /deployments/{id}/placement-mode on a
-	// single-node deployment, which states its placement in its node
-	// requirements.
-	ErrorPlacementModeShape = "PLACEMENT_MODE_SHAPE"
+	ErrorPlacementModeShape             = messages.ErrorPlacementModeShape
 )
 
 // Deployment edit codes (GET /deployments/{id}/draft, PUT /deployments/{id}).
@@ -478,22 +480,13 @@ const (
 // dGPU quota codes: why a deployment's dGPU quota could not be changed
 // (PUT /deployments/{id}/dgpu).
 const (
-	// ErrorDGPUQuotaInvalid: the requested quota is not one a slice can have
-	// ({field}, {value}).
-	ErrorDGPUQuotaInvalid = "DGPU_QUOTA_INVALID"
-	// ErrorDGPUQuotaNotPartitioned: the deployment runs on whole cards; it
-	// has no dGPU quota to change.
-	ErrorDGPUQuotaNotPartitioned = "DGPU_QUOTA_NOT_PARTITIONED"
-	// ErrorDGPUQuotaNotEditable: the deployment places its ranks one by one
-	// ({shape}: multi_node or pd); its instances are not replaced as one.
-	ErrorDGPUQuotaNotEditable = "DGPU_QUOTA_NOT_EDITABLE"
+	ErrorDGPUQuotaInvalid        = messages.ErrorDGPUQuotaInvalid
+	ErrorDGPUQuotaNotPartitioned = messages.ErrorDGPUQuotaNotPartitioned
+	ErrorDGPUQuotaNotEditable    = messages.ErrorDGPUQuotaNotEditable
+	ErrorDGPUQuotaNoRoom         = messages.ErrorDGPUQuotaNoRoom
 	// ErrorDGPUQuotaAsleep: a replica is asleep or ordered to sleep; the
 	// replacement would wake it, so it is woken first.
 	ErrorDGPUQuotaAsleep = "DGPU_QUOTA_ASLEEP"
-	// ErrorDGPUQuotaNoRoom: GPU {gpu} of {node} has {free_gib} GiB for the
-	// deployment's slices once their claims are handed back; at the new
-	// quota they need {need_gib} GiB.
-	ErrorDGPUQuotaNoRoom = "DGPU_QUOTA_NO_ROOM"
 )
 
 // Node requirement codes planning raises when it checks where a deployment
@@ -503,6 +496,8 @@ const (
 	ErrorNodeRequirementsUnmet       = messages.ErrorNodeRequirementsUnmet
 	ErrorPlacementStrategyInvalid    = messages.ErrorPlacementStrategyInvalid
 	ErrorDeploymentNeverFits         = messages.ErrorDeploymentNeverFits
+	ErrorDeploymentRankNeverFits     = messages.ErrorDeploymentRankNeverFits
+	ErrorGPUUtilizationTooLow        = messages.ErrorGPUUtilizationTooLow
 	ErrorNodeRequirementsNotEditable = messages.ErrorNodeRequirementsNotEditable
 )
 
@@ -545,12 +540,12 @@ const (
 const (
 	ErrorClusterTLSRequired        = "CLUSTER_TLS_REQUIRED"
 	ErrorClusterRequestInvalid     = "CLUSTER_REQUEST_INVALID"
-	ErrorClusterUnavailable        = "CLUSTER_UNAVAILABLE"
+	ErrorClusterUnavailable        = messages.ErrorClusterUnavailable
 	ErrorClusterInvitationRequired = "CLUSTER_INVITATION_REQUIRED"
 	ErrorClusterIdentityMismatch   = "CLUSTER_IDENTITY_MISMATCH"
 	ErrorClusterAdmissionRejected  = "CLUSTER_ADMISSION_REJECTED"
-	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS" // every business answer of a member during a cluster schema upgrade
-	ErrorClusterClockSkew          = "CLUSTER_CLOCK_SKEW"          // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
+	ErrorClusterUpgradeInProgress  = "CLUSTER_UPGRADE_IN_PROGRESS"  // every business answer of a member during a cluster schema upgrade
+	ErrorClusterClockSkew          = messages.ErrorClusterClockSkew // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
 )
 
 // ErrorServerSettingPerMember refuses, on a member of a control plane
@@ -559,6 +554,10 @@ const (
 // is made on the member's host, in its server.yaml ({config_path}), then the
 // members are restarted one at a time (ADR 0120 decision 6.4).
 const ErrorServerSettingPerMember = "SERVER_SETTING_PER_MEMBER"
+
+// ErrorServerSettingReadOnly refuses a write to a server.yaml-backed setting
+// on a single server started without server.yaml, where changes cannot persist.
+const ErrorServerSettingReadOnly = "SERVER_SETTING_READ_ONLY"
 
 // ErrorExperienceClusterMember refuses every experience environment route on
 // a member of a control plane cluster ({reason}: cluster_member): its process

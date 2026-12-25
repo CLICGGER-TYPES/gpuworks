@@ -36,8 +36,14 @@ const (
 	// or started, or between relay-busy retries: the source is offline, no
 	// longer holds a complete copy, or shares no storage-sync network with
 	// the target. A source whose session ended once it was sending is
-	// PEER_SOURCE_DISCONNECTED instead.
-	ErrorPeerSourceUnavailable = "PEER_SOURCE_UNAVAILABLE"
+	// PEER_SOURCE_DISCONNECTED instead. The source gives it too, when it is
+	// asked to send and holds no complete copy, so it is defined in proto.
+	ErrorPeerSourceUnavailable = proto.ErrorPeerSourceUnavailable
+	// ErrorPeerSourceReadFailed is carried by transfer_error_code on a peer
+	// copy whose source began sending and could not read its own copy to the
+	// end; message holds the source's error. The source gives it, so it is
+	// defined in proto.
+	ErrorPeerSourceReadFailed = proto.ErrorPeerSourceReadFailed
 	// ErrorPeerNoSource is carried by transfer_error_code on a model row no
 	// copy can reach: no online node holds a complete copy and the model has
 	// no public source to download from.
@@ -139,8 +145,10 @@ func PeerRemountRefused(target bool, err error) error {
 
 // PeerTransferFailureCode is the transfer_error_code a failed peer copy
 // records for err: the peer transfer outcome err carries, the code the
-// target's refusal carries (proto.IsPeerTargetErrorCode), or
-// PEER_TRANSFER_FAILED for a failure that carries none. A shared-network
+// target's refusal carries (proto.IsPeerTargetErrorCode), the code the
+// source's refusal carries for a failure of its own copy
+// (proto.IsPeerSourceErrorCode), or PEER_TRANSFER_FAILED for a failure that
+// carries none. A shared-network
 // refusal (NO_STORAGE_PATH) is the source being unavailable to this target.
 // Another code an agent's refusal carries is not a peer transfer outcome and
 // is not recorded from here: such a failure records PEER_TRANSFER_FAILED with
@@ -152,7 +160,9 @@ func PeerTransferFailureCode(err error) string {
 	var outcome *ProductError
 	if errors.As(err, &outcome) {
 		switch code := outcome.Code(); {
-		case code == ErrorPeerSourceDisconnected, code == ErrorPeerDirectConnectFailed, code == ErrorPeerSourceUnavailable, code == ErrorNodeOffline:
+		case code == ErrorPeerSourceDisconnected, code == ErrorPeerDirectConnectFailed, code == ErrorNodeOffline:
+			return code
+		case proto.IsPeerSourceErrorCode(code):
 			return code
 		case code == ErrorNoStoragePath:
 			return ErrorPeerSourceUnavailable
@@ -161,4 +171,17 @@ func PeerTransferFailureCode(err error) string {
 		}
 	}
 	return ErrorPeerTransferFailed
+}
+
+// PeerSourceRefusalCode is the code the source of a peer copy gave, in the
+// refusal its send answered with, for a failure of its own copy
+// (proto.IsPeerSourceErrorCode); "" when err is not such a refusal. A
+// PEER_SOURCE_UNAVAILABLE the server decided (the source was offline or
+// unreachable) is not the source's account and answers "".
+func PeerSourceRefusalCode(err error) string {
+	var refusal *proto.RPCError
+	if errors.As(err, &refusal) && proto.IsPeerSourceErrorCode(refusal.Code) {
+		return refusal.Code
+	}
+	return ""
 }

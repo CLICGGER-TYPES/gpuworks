@@ -29,7 +29,7 @@ func TestDiagnosticsReportsTheServersDirectoriesOnce(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("SQLITE_TMPDIR", tmp)
 	// The log directory is the data directory here: it is reported once.
-	src := diagnosticsSources{dataDir: data, logFile: filepath.Join(data, "gpuworks-server.log"), backupsDir: backups}
+	src := diagnostics.ServerSources{DataDir: data, LogFile: filepath.Join(data, "gpuworks-server.log"), BackupsDir: backups}
 	got := src.ServerDirs()
 	want := []diagnostics.ServerDir{{Kind: "data", Path: data}, {Kind: "backups", Path: backups}, {Kind: "sqlite_tmp", Path: tmp}}
 	if len(got) != len(want) {

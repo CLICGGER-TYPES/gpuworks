@@ -22,7 +22,7 @@ func registerEnrollmentMembership(router chi.Router, bundle *enrollmentBundle, s
 			return
 		}
 		expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-		revision, members, err := st.GrantClusterMembership(r.Context(), expected, requester)
+		revision, grant, err := st.GrantClusterMembership(r.Context(), expected, requester)
 		if err != nil {
 			status := http.StatusServiceUnavailable
 			if errors.Is(err, store.ErrClusterAdmissionRejected) {
@@ -31,6 +31,7 @@ func registerEnrollmentMembership(router chi.Router, bundle *enrollmentBundle, s
 			http.Error(w, "cluster membership unavailable", status)
 			return
 		}
+		members := grant.Authorized()
 		result := enrollment.ClusterMembershipSnapshot{ClusterID: expected.ClusterID, CAFingerprint: expected.CAFingerprint, Protocol: expected.Protocol, SourceRevision: revision, Members: make([]enrollment.ClusterMember, 0, len(members))}
 		for _, member := range members {
 			result.Members = append(result.Members, enrollment.ClusterMember{ID: member.ID, Address: member.Address, Role: member.Role, KeyFingerprint: member.KeyFingerprint, EnrollmentOrigin: member.EnrollmentOrigin})

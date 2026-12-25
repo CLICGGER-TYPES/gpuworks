@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -141,7 +143,10 @@ func TestDebugSessionRoutes(t *testing.T) {
 	}
 }
 
-type apiBundleSources struct{ logFile string }
+type apiBundleSources struct {
+	logFile string
+	startup diagnostics.StartupRecords
+}
 
 func (s apiBundleSources) OpenNodeFiles(context.Context, string, []string) (io.ReadCloser, error) {
 	return nil, io.EOF
@@ -151,6 +156,12 @@ func (s apiBundleSources) InstanceLogs(context.Context, string, time.Time, time.
 }
 func (s apiBundleSources) InstanceNodes([]string) ([]string, error)     { return nil, nil }
 func (s apiBundleSources) DeploymentInstances([]uint) ([]string, error) { return nil, nil }
+func (s apiBundleSources) DeploymentStartup(uint) (diagnostics.StartupRecords, error) {
+	return s.startup, nil
+}
+func (s apiBundleSources) EventInstances(uint, time.Time, time.Time, int) ([]diagnostics.StartupInstance, error) {
+	return nil, nil
+}
 func (s apiBundleSources) Snapshot(context.Context, diagnostics.SnapshotScope) (map[string]any, error) {
 	return map[string]any{"settings": map[string]string{"k": "v"}}, nil
 }
@@ -197,9 +208,10 @@ func TestDiagnosticsBundleRoutes(t *testing.T) {
 		t.Fatalf("empty list = %d %s", rec.Code, rec.Body.String())
 	}
 	// No leadership term has begun: no collection starts, and the answer
-	// says to ask again.
+	// says to ask again, a retryable refusal before work (ADR 0147
+	// decision 2).
 	if rec := call(admin, http.MethodPost, "/api/v1/diagnostics/bundles", `{"doctor":false}`); rec.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(rec.Body.String(), `"code":"DIAGNOSTICS_COLLECTION_TERM_ENDED"`) {
+		!strings.Contains(rec.Body.String(), `"code":"DIAGNOSTICS_COLLECTION_TERM_ENDED"`) || !strings.Contains(rec.Body.String(), `"retry":true`) || rec.Header().Get("Retry-After") != "2" {
 		t.Fatalf("start between terms = %d %s", rec.Code, rec.Body.String())
 	}
 	termCtx, endTerm := context.WithCancel(context.Background())
@@ -269,6 +281,18 @@ func TestDiagnosticsBundleRoutes(t *testing.T) {
 	if rec := call(admin, http.MethodGet, "/api/v1/diagnostics/bundles", ""); !strings.Contains(rec.Body.String(), `"id":"`+started.ID+`"`) {
 		t.Fatalf("list = %s", rec.Body.String())
 	}
+
+	// startup: the window begins where the deployment's startup did.
+	dep := &store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: "chat", ServedName: "chat"}
+	if err := st.DB().Create(dep).Error; err != nil {
+		t.Fatal(err)
+	}
+	manager.SetSources(apiBundleSources{logFile: logFile, startup: diagnostics.StartupRecords{CreatedAt: time.Now().Add(-5 * time.Hour)}})
+	rec = call(admin, http.MethodPost, "/api/v1/diagnostics/bundles", fmt.Sprintf(`{"deployment_ids":[%d],"startup":true,"doctor":false}`, dep.ID))
+	var startup struct{ From, To time.Time }
+	if err := json.Unmarshal(rec.Body.Bytes(), &startup); err != nil || rec.Code != http.StatusAccepted || startup.To.Sub(startup.From) < 5*time.Hour {
+		t.Fatalf("startup = %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 // A failed collection carries its code beside the English text; one from a
@@ -282,6 +306,14 @@ func TestDiagnosticsBundleFailureWire(t *testing.T) {
 		`{"id":"b2","created_at":"2026-11-02T10:00:00Z","from":"2026-11-02T09:00:00Z","to":"2026-11-02T10:00:00Z","state":"failed","error":"no space left on device","items":[]}`: `{"id":"b2","requested_by":"","created_at":"2026-11-02T10:00:00Z",` +
 			`"from":"2026-11-02T09:00:00Z","to":"2026-11-02T10:00:00Z","deployment_ids":[],"instance_uuids":[],"node_uuids":[],"doctor":false,"state":"failed",` +
 			`"error":"no space left on device","size_bytes":0,"items":[]}`,
+		`{"id":"b3","created_at":"2026-12-08T10:00:00Z","finished_at":"2026-12-08T10:00:01Z","from":"2026-12-08T09:00:00Z","to":"2026-12-08T10:00:00Z","node_uuids":["n1"],"doctor":true,` +
+			`"state":"failed","code":"DIAGNOSTICS_COLLECTION_STORAGE_FULL","params":{"path":"/srv/data/diagnostics/bundles","available_bytes":0,"total_bytes":1048576},` +
+			`"error":"the disk holding the diagnostics directory is full; free space on this member or run support-bundle on another member, then retry",` +
+			`"items":[{"path":"nodes/n1/agent.log","status":"fail","code":"DIAGNOSTICS_ITEM_STAGE_FAILED","evidence":"no space left on device","bytes":0}]}`: `{"id":"b3","requested_by":"","created_at":"2026-12-08T10:00:00Z","finished_at":"2026-12-08T10:00:01Z",` +
+			`"from":"2026-12-08T09:00:00Z","to":"2026-12-08T10:00:00Z","deployment_ids":[],"instance_uuids":[],"node_uuids":["n1"],"doctor":true,"state":"failed",` +
+			`"code":"DIAGNOSTICS_COLLECTION_STORAGE_FULL","params":{"path":"/srv/data/diagnostics/bundles","available_bytes":0,"total_bytes":1048576},` +
+			`"error":"the disk holding the diagnostics directory is full; free space on this member or run support-bundle on another member, then retry","size_bytes":0,` +
+			`"items":[{"id":"node_agent_log","path":"nodes/n1/agent.log","status":"fail","code":"DIAGNOSTICS_ITEM_STAGE_FAILED","params":{"path":"nodes/n1/agent.log","node":"n1"},"message":"nodes/n1/agent.log could not be staged on the server's disk","evidence":"no space left on device","bytes":0}]}`,
 	} {
 		var b diagnostics.Bundle
 		if err := json.Unmarshal([]byte(manifest), &b); err != nil {
@@ -298,6 +330,19 @@ func TestDiagnosticsBundleFailureWire(t *testing.T) {
 		if err := json.Unmarshal(raw, &back); err != nil || back.Code != b.Code || back.Error != b.Error {
 			t.Fatalf("round trip = %+v, %v", back, err)
 		}
+	}
+	avail, total := int64(0), int64(1024)
+	kept := keptBundleDTO(diagnostics.KeptBundle{
+		Member: "10.0.0.1:9001",
+		Bundle: diagnostics.Bundle{
+			ID:     "b-member",
+			State:  "failed",
+			Code:   messages.ErrorDiagnosticsCollectionStorageFull,
+			Params: &diagnostics.BundleErrorParams{Path: "/srv/data/diagnostics/bundles", AvailableBytes: &avail, TotalBytes: &total},
+		},
+	})
+	if kept.Params == nil || kept.Params.Member != "10.0.0.1:9001" {
+		t.Fatalf("keptBundleDTO did not populate params.member: %+v", kept.Params)
 	}
 }
 

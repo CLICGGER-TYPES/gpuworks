@@ -25,10 +25,12 @@ afterEach(() => cleanup());
 const wrap = (clocks?: GPUClocks) => render(<I18nextProvider i18n={i18n}><GPUClockState clocks={clocks} /></I18nextProvider>);
 
 test("a throttled card shows its clock against the maximum and each decoded reason", () => {
-	wrap(JSON.parse(`{"sm_mhz":1530,"sm_max_mhz":2430,"limits":[{"code":"SW_THERMAL","level":"warning"},{"code":"POWER_CAP","level":"info"}],"level":"warning"}`));
+	const { container } = wrap(JSON.parse(`{"sm_mhz":1530,"sm_max_mhz":2430,"limits":[{"code":"SW_THERMAL","level":"warning"},{"code":"POWER_CAP","level":"info"}],"level":"warning"}`));
 	assert.ok(screen.getByText(`${(1530).toLocaleString()} / ${(2430).toLocaleString()} MHz`));
 	assert.ok(screen.getByText("温度降频"));
 	assert.ok(screen.getByText("功耗封顶"));
+	assert.ok(Boolean(container.querySelector(".justify-start")));
+	assert.equal(container.querySelector(".justify-end"), null);
 });
 
 test("a card nothing holds back shows only its clock; one without readings a dash", () => {
@@ -38,4 +40,9 @@ test("a card nothing holds back shows only its clock; one without readings a das
 	unmount();
 	wrap(undefined);
 	assert.ok(screen.getByText("-"));
+});
+
+test("a measured core frequency needs no invented maximum", () => {
+	wrap({ sm_mhz: 100, sm_max_mhz: null, level: "", limits: null });
+	assert.equal(screen.queryAllByText("100 MHz").length, 1);
 });

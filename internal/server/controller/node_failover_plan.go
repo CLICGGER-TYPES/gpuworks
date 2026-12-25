@@ -262,8 +262,9 @@ func (c *Controller) trialUnitPlan(ctx context.Context, deployment *unitDeployme
 // replica list (ordinary multi-node) or of its PD roles would, with the same
 // checks. Moving units is a placement, so the write commits only while this
 // term's scheduling generation is current (store.ErrStaleSchedulingGeneration
-// otherwise; staleTerm).
-func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, units map[string][]planning.PDUnit) error {
+// otherwise; staleTerm) and the placement is still the one this pass read
+// (store.ErrStateChanged otherwise; placementMoved).
+func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, units map[string][]planning.PDUnit, events ...store.EventRecord) error {
 	nodes := map[string]*store.Node{}
 	load := func(uuids []string) error {
 		for _, uuid := range uuids {
@@ -292,7 +293,7 @@ func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, depl
 		if err != nil {
 			return err
 		}
-		return c.store.ScheduleDeploymentReplicaUnits(ctx, dep.ID, patch)
+		return c.store.ScheduleDeploymentReplicaUnits(ctx, dep.ID, patch, events...)
 	}
 	roles := map[string]planning.PDRole{}
 	for _, role := range deployment.pd.mode.Roles {
@@ -325,7 +326,7 @@ func (c *Controller) writeUnits(ctx context.Context, dep *store.Deployment, depl
 	if len(nodeIDs) > 0 {
 		primary = nodeIDs[0]
 	}
-	return c.store.ScheduleDeploymentPlacement(ctx, dep.ID, encoded, string(ids), primary)
+	return c.store.ScheduleDeploymentPlacement(ctx, dep.ID, dep.Placement, encoded, string(ids), primary, events...)
 }
 
 // unitFacts reads what a choice of nodes for one rank of a deployment is
@@ -345,4 +346,18 @@ func (c *Controller) unitFacts(deployment *unitDeployment, listed []planning.Lis
 // this term remembers about the move is true for that one.
 func staleTerm(err error) bool {
 	return errors.Is(err, store.ErrStaleSchedulingGeneration)
+}
+
+// placementMoved reports whether a units write was refused because another
+// write (the API's, a schedule's) changed the deployment's placement since
+// this pass read it, and queues the deployment again when it was. The pass
+// ends as it does after a write of its own: what it decided was about units
+// that are no longer the deployment's, and the next one reads the new ones.
+func (c *Controller) placementMoved(dep *store.Deployment, err error) bool {
+	if !errors.Is(err, store.ErrStateChanged) {
+		return false
+	}
+	c.log.Info("placement changed while units were being moved; reading it again", "dep", dep.ID)
+	c.q.add(depKey(dep.ID))
+	return true
 }

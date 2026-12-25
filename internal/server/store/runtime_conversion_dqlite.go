@@ -135,7 +135,7 @@ var conversionEuid = func() uint32 { return uint32(os.Geteuid()) }
 // InspectRuntimeSQLite reports, without changing anything, whether dataDir
 // holds a SQLite main database to convert, and refuses what would make the
 // conversion fail: an unfinished conversion or restore, both databases, no
-// master key, a schema newer than this build, too little space.
+// master key, audit events, a schema newer than this build, too little space.
 func InspectRuntimeSQLite(dataDir string) (bool, error) {
 	dbPath := filepath.Join(dataDir, "gpuworks.db")
 	for _, marker := range []string{dbPath + ".maintenance", filepath.Join(dataDir, ".restore-in-progress")} {
@@ -166,11 +166,14 @@ func InspectRuntimeSQLite(dataDir string) (bool, error) {
 		}
 		return false, &RuntimeConversionPreconditionError{Reason: ConversionMasterKeyMissing, Path: keyPath}
 	}
+	if err := checkSQLiteAuditMarker(dbPath, false); err != nil {
+		return false, err
+	}
 	version, err := sqliteSchemaVersion(dbPath)
 	if err != nil {
 		return false, err
 	}
-	if latest := latestMigrationVersion(); version > latest {
+	if latest := LatestMigration(false); version > latest {
 		return false, &RuntimeConversionPreconditionError{Reason: ConversionSchemaNewer, Version: version, Current: latest}
 	}
 	var size uint64
@@ -236,6 +239,17 @@ func ConvertRuntimeSQLite(ctx context.Context, dataDir string) (RuntimeConversio
 	return RuntimeConversion{Outcome: RuntimeConversionConverted, OperationDir: operation}, nil
 }
 
+// checkSQLiteAuditMarker refuses to convert a SQLite database that keeps
+// audit events the replicated one would not keep.
+func checkSQLiteAuditMarker(path string, audit bool) error {
+	db, err := openSQLiteImportReader(context.Background(), path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return checkSourceAuditMarker(context.Background(), db, audit)
+}
+
 // sqliteSchemaVersion is the highest core migration a SQLite database
 // records, read without writing to it; 0 when it records none.
 func sqliteSchemaVersion(path string) (int, error) {
@@ -290,23 +304,12 @@ func sqliteMissingMigrations(path string) (int, error) {
 		}
 	}
 	missing := 0
-	for _, m := range migrations {
+	for _, m := range coreMigrations(false) {
 		if !recorded[m.Version] {
 			missing++
 		}
 	}
 	return missing, nil
-}
-
-// latestMigrationVersion is the newest core migration this build knows.
-func latestMigrationVersion() int {
-	latest := 0
-	for _, m := range migrations {
-		if m.Version > latest {
-			latest = m.Version
-		}
-	}
-	return latest
 }
 
 func existsPath(path string) (bool, error) {

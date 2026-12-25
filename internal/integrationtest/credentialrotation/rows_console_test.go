@@ -489,6 +489,11 @@ func (w *world) rowReadiness() row {
 	return row{cell: "P2", before: ready, after: func(t *testing.T, _ rotation) { ready(t) }}
 }
 
+const (
+	pluginBeforeID = "acme_before"
+	pluginAfterID  = "acme_after"
+)
+
 // M6: a signed plugin package is installed before the rotation and is still
 // installed after it; another is installed afterwards, and the first is
 // uninstalled with the impact the server shows.
@@ -509,29 +514,34 @@ func (w *world) rowPlugins() row {
 	listed := func(t *testing.T) map[string]bool {
 		var page struct {
 			Items []struct {
-				ID string `json:"id"`
+				ID      string `json:"id"`
+				Enabled bool   `json:"enabled"`
 			} `json:"items"`
 		}
 		decode(t, w.call(t, w.admin, http.MethodGet, "/api/v1/plugins", nil, http.StatusOK), &page)
 		ids := map[string]bool{}
 		for _, item := range page.Items {
+			if (item.ID == pluginBeforeID || item.ID == pluginAfterID) && item.Enabled {
+				t.Fatalf("plugin %s was installed with enable=false but is enabled", item.ID)
+			}
 			ids[item.ID] = true
 		}
 		return ids
 	}
 	return row{cell: "M6",
 		before: func(t *testing.T) {
-			install(t, "acme_before")
-			if !listed(t)["acme_before"] {
+			install(t, pluginBeforeID)
+			if !listed(t)[pluginBeforeID] {
 				t.Fatal("the plugin installed before the rotation is not listed")
 			}
 		},
 		after: func(t *testing.T, _ rotation) {
-			if !listed(t)["acme_before"] {
+			if !listed(t)[pluginBeforeID] {
 				t.Fatal("the plugin installed before the rotation is gone")
 			}
-			install(t, "acme_after")
-			status, body := send(t, w.admin, http.MethodDelete, "/api/v1/plugins/acme_before", nil)
+			install(t, pluginAfterID)
+			path := "/api/v1/plugins/" + pluginBeforeID
+			status, body := send(t, w.admin, http.MethodDelete, path, nil)
 			var refusal struct {
 				Impact struct {
 					Confirm string `json:"confirm"`
@@ -540,8 +550,8 @@ func (w *world) rowPlugins() row {
 			if status != http.StatusConflict || json.Unmarshal(body, &refusal) != nil || refusal.Impact.Confirm == "" {
 				t.Fatalf("uninstall without confirmation = %d %s", status, body)
 			}
-			w.call(t, w.admin, http.MethodDelete, "/api/v1/plugins/acme_before?"+url.Values{"confirm": {refusal.Impact.Confirm}}.Encode(), nil, http.StatusNoContent)
-			if ids := listed(t); ids["acme_before"] || !ids["acme_after"] {
+			w.call(t, w.admin, http.MethodDelete, path+"?"+url.Values{"confirm": {refusal.Impact.Confirm}}.Encode(), nil, http.StatusNoContent)
+			if ids := listed(t); ids[pluginBeforeID] || !ids[pluginAfterID] {
 				t.Fatalf("plugins after uninstall = %v", ids)
 			}
 		},

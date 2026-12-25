@@ -12,8 +12,9 @@ import (
 // the accounting counters, the in-flight entry and the request's record
 // (ADR 0042), none of which a probe (probe.go) touches.
 func (p *Proxy) serveTarget(w http.ResponseWriter, r *http.Request, tgt target, deploymentID uint) {
-	// Strip the platform Authorization; the engine binds localhost and needs
-	// no auth through the tunnel.
+	// Strip the platform Authorization: it is the caller's key to the
+	// gateway, never the engine's. An engine started with its own key gets
+	// that one (engineAuthTransport).
 	r.Header.Del("Authorization")
 	r, ident := p.identify(r, "")
 	id := ident.id
@@ -104,6 +105,7 @@ func (p *Proxy) serveTarget(w http.ResponseWriter, r *http.Request, tgt target, 
 	p.rp.ServeHTTP(cw, r.WithContext(ctx))
 	if probe != nil {
 		probe.instanceUUID = tgt.instanceUUID
+		probe.prefillUUID = tgt.stage.prefillInstance()
 		if tgt.attempt != nil && tgt.attempt.current != nil {
 			probe.instanceUUID = tgt.attempt.current.c.instanceUUID
 		}

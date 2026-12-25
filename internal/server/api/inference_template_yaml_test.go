@@ -20,6 +20,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
@@ -51,6 +53,7 @@ func fullModelConfig() *modelconfig.Config {
 		NumAttentionHeads: 64, NumKeyValueHeads: 8, HeadDim: 128, MaxPositionEmbeddings: 40960, VocabSize: 151936,
 		TorchDtype: "bfloat16", RopeScaling: map[string]any{"rope_type": "yarn", "factor": 4.5}, SlidingWindow: 1024,
 		UseSlidingWindow: boolPtr(true), KVLoraRank: 512, QKRopeHeadDim: 64, QKNopeHeadDim: 128, VHeadDim: 128,
+		EngramNumEmbeddings: []int{384006168, 384016682}, EngramHeadDim: 256, MoeIntermediateSize: 2304,
 		LayerTypes: []string{"full_attention", "sliding_attention"}, KVCache: boolPtr(true),
 		TextConfig: inner, ThinkerConfig: inner, VisionConfig: tower, AudioConfig: tower,
 	}
@@ -70,13 +73,18 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 	gpus := inferencecatalog.GPUSelector{Vendor: "nvidia", CC: ">=8.0", Name: "H100", ArchID: "sm_90"}
 	primary := inferencecatalog.Component{Name: "main", Role: "primary", Weights: weights(fullTemplateID), WeightBytes: 4_000_000_000, MountPath: "/models/main"}
 	draft := inferencecatalog.Component{Name: "draft", Role: "speculative_draft", ModelID: fullDraftID, Weights: weights(fullDraftID), WeightBytes: 1_000_000_000, MountPath: fullDraftMount}
+	continuousUsage := true
 	prometheus := &inferenceapi.Metrics{Endpoint: "/stats", Port: inferenceapi.MetricsPortSeparate, Inherit: "sglang", Map: inferenceapi.MetricMap{
 		"adapter_ms_total":   {To: "prompt_tokens_total", Scale: 0.001},
 		"adapter_requests_x": {To: "requests_running"},
 	}}
 	chat := inferenceapi.Operation{
 		Type: inferenceapi.OperationChat, Endpoint: "/v1/chat/completions", Mode: "stream", RequestEncoding: "json",
-		RequestDefaults: map[string]any{"stream": true, "temperature": 0.25, "nested": map[string]any{"top_k": 20}},
+		UserTurnKwargs: &inferenceapi.UserTurnKwargs{List: "translation_languages", Fields: []string{"source_lang_code", "target_lang_code"}},
+		RequestDefaults: map[string]any{
+			"stream": true, "temperature": 0.25, "nested": map[string]any{"top_k": 20},
+			"chat_template_kwargs": map[string]any{"source_lang_code": "en", "target_lang_code": "fr"},
+		},
 		Inputs: []inferenceapi.InputField{
 			{Name: "reasoning_effort", Kind: "select", Options: []string{"low", "high"}, Default: "low", Required: true, Label: localization.Text{"en": "Reasoning", "zh-CN": "推理"}},
 			{Name: "reference", Kind: "image", Encoding: "data_url"},
@@ -97,10 +105,11 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 		PreStartArgv: []string{"/opt/gpuworks/serve.py", "--prepare"},
 		Assets:       []inferencecatalog.Asset{{File: fullAssetPath, SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(asset)), UnpackTo: "/opt/gpuworks/serve.py"}},
 		Entrypoint:   []string{"python3", "-m", "vllm.entrypoints.openai.api_server"},
-		Placement:    &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn},
-		API:          &inferencecatalog.APIContract{HealthEndpoint: "/health", TokenizerRef: "ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567", Operations: []inferenceapi.Operation{chat, completion}, Metrics: prometheus},
+		Placement:    &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, MaxNodes: 2, RequireSpecName: boolPtr(true)},
+		API:          &inferencecatalog.APIContract{ChatContinuousUsageStats: &continuousUsage, HealthEndpoint: "/health", TokenizerRef: "ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567", Operations: []inferenceapi.Operation{chat, completion}, Metrics: prometheus},
 		Components:   []inferencecatalog.Component{primary, draft},
 		PDMode:       "vllm-nixl",
+		PDPolicy:     &pdmode.Policies{Fallback: "fail", KVLoadFailure: "fail"},
 		PDRoles: inferencecatalog.PDRoleShapes{
 			"prefill": {TP: 1, PP: 2, Nodes: 2, Units: 1},
 			"decode":  {TP: 2, Nodes: 2, Units: 2},
@@ -117,7 +126,9 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 	scripted := inferencecatalog.InferenceSpec{
 		Name: "scripted", Engine: "vllm", Image: "gpuworks/vllm:test", Weights: weights(fullTemplateID),
 		GPUs:           inferencecatalog.GPUSelector{Vendor: "ascend"},
+		MultiNode:      &parallelism.MultiNodeShape{Nodes: 2, TP: 2, PP: 2, Replicas: 3},
 		PreStartScript: "set -e\necho preparing\n  indented line\n",
+		Placement:      &inferencecatalog.Placement{Language: "starlark", Resolver: fullPlacementFn, RequireSpecName: boolPtr(false), DockerBridge: true},
 		// -1 is "no limit", apart from 0 (the site default): the round trip
 		// must keep the sentinel.
 		CPULimitMillis: -1, MemoryLimitBytes: -1,
@@ -330,9 +341,11 @@ func TestInferenceTemplateYAMLRoundTripsEveryFieldThroughImport(t *testing.T) {
 	}
 	text := response.Body.String()
 	for _, want := range []string{
+		"multi_node:", "replicas: 3", "pd_policy:", "fallback: fail", "kv_load_failure: fail",
 		"tokenizer_ref: ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567",
-		"runtime_weight_bytes: 70000000000", "pd_mode: vllm-nixl", "shm_bytes: 429496729600", "memlock_unlimited: true", "start_timeout_sec: 5400", "docker_args:", "--cap-add=SYS_PTRACE", "cpu_limit_millis: 16000", "memory_limit_bytes: 549755813888", "cpu_limit_millis: -1", "memory_limit_bytes: -1", "kv_bytes_per_token:", "model_config:", "unsupported:",
-		"arch_id: sm_90", "readme_zh_cn: README.zh-CN.md", "resolver: |", "pre_start_script: |", "request_defaults:", "format: json",
+		"runtime_weight_bytes: 70000000000", "pd_mode: vllm-nixl-ucx", "shm_bytes: 429496729600", "memlock_unlimited: true", "start_timeout_sec: 5400", "docker_args:", "--cap-add=SYS_PTRACE", "cpu_limit_millis: 16000", "memory_limit_bytes: 549755813888", "cpu_limit_millis: -1", "memory_limit_bytes: -1", "kv_bytes_per_token:", "model_config:", "unsupported:",
+		"arch_id: sm_90", "readme_zh_cn: README.zh-CN.md", "resolver: |", "max_nodes: 2", "pre_start_script: |", "request_defaults:", "format: json",
+		"user_turn_kwargs:", "list: translation_languages", "require_spec_name: true", "require_spec_name: false",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("editor YAML lacks %q:\n%s", want, text)
@@ -382,6 +395,7 @@ func TestInferenceTemplateYAMLForUpstreamTemplateSelectsSpecSource(t *testing.T)
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	upstream := flatAPIFixture("acme/overlay", "stock")
+	upstream.Specs = append(upstream.Specs, flatAPIFixture("acme/overlay", "other").Specs[0])
 	upstream.ReadmeZHCN = fullReadmeZHCN
 	if err := database.ReconcileInferenceCatalog([]store.InferenceModel{upstream}); err != nil {
 		t.Fatal(err)
@@ -404,8 +418,23 @@ func TestInferenceTemplateYAMLForUpstreamTemplateSelectsSpecSource(t *testing.T)
 	if !strings.Contains(user, "name: mine") || strings.Contains(user, "name: stock") || strings.Contains(user, "readme_zh_cn") || !strings.Contains(user, "source: user") {
 		t.Fatalf("user specs of an upstream template:\n%s", user)
 	}
+	selected := read("model_id=acme/overlay&spec_source=upstream&spec_name=stock")
+	if !strings.Contains(selected, "name: stock") || strings.Contains(selected, "name: other") || strings.Contains(selected, "name: mine") {
+		t.Fatalf("single upstream spec:\n%s", selected)
+	}
+	for query, want := range map[string]int{
+		"spec_name=stock":                     http.StatusBadRequest,
+		"spec_source=user&spec_name=stock":    http.StatusNotFound,
+		"spec_source=upstream&spec_name=mine": http.StatusNotFound,
+	} {
+		recorder := httptest.NewRecorder()
+		handler.inferenceTemplateYAML(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/yaml?model_id=acme/overlay&"+query, nil))
+		if recorder.Code != want {
+			t.Errorf("%s: status = %d, want %d", query, recorder.Code, want)
+		}
+	}
 	all := read("model_id=acme/overlay")
-	if !strings.Contains(all, "name: mine") || !strings.Contains(all, "name: stock") {
+	if !strings.Contains(all, "name: mine") || !strings.Contains(all, "name: stock") || !strings.Contains(all, "name: other") {
 		t.Fatalf("every spec:\n%s", all)
 	}
 }
@@ -444,7 +473,7 @@ func TestInferenceTemplateYAMLWireContract(t *testing.T) {
 		"        runtime_weight_bytes: 12884901888\n" +
 		"        gpus:\n" +
 		"          vendor: nvidia\n" +
-		"        pd_mode: vllm-nixl\n" +
+		"        pd_mode: vllm-nixl-ucx\n" +
 		"        shm_bytes: 429496729600\n" +
 		"        memlock_unlimited: true\n" +
 		"        start_timeout_sec: 5400\n" +

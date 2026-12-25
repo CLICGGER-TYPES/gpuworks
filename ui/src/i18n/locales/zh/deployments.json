@@ -107,6 +107,8 @@
     "waitStarted": "已开始等位：GPU 腾出空间后自动唤醒",
     "yieldStarted": "正在让 {{names}} 休眠，腾出空间后唤醒；有请求时它们会自动唤醒。",
     "yieldStartedHeld": "{{names}} 不自动出让，将保持休眠：请求不会唤醒，需手动唤醒。",
+    "otherTenantOccupants": "别的租户的 {{count}} 个部署",
+    "otherTenantOccupants_one": "别的租户的一个部署",
     "refused": {
       "title": "显存不足，无法唤醒",
       "wait": "等位唤醒",
@@ -218,6 +220,9 @@
     }
   },
   "detail": {
+    "builtinTemplateSource": "内置模板",
+    "savedTemplateSource": "用户模板",
+    "onlineOrigin": "{{model}} / {{spec}} · {{channel}} · {{version}}",
     "serviceOverview": "服务概览",
     "modelAndEngine": "模型与引擎",
     "configuredRuntime": "引擎 / 配置镜像",
@@ -280,6 +285,7 @@
     },
     "retry": {
       "exhausted": "有一个副本连续失败 {{attempts}} 次，已停止重建：{{reason}}",
+      "exhausted_one": "有一个副本连续失败 {{attempts}} 次，已停止重建：{{reason}}",
       "action": "重试",
       "editAndRetry": "修改参数并重试",
       "failed": "重试失败：{{detail}}"
@@ -291,6 +297,15 @@
       "waiting": "{{count}} 个副本正在等待节点",
       "candidates": "候选节点",
       "requirements": "节点条件",
+      "gpuSelection": {
+        "label": "GPU 选择",
+        "pinned": "指定 GPU {{indexes}}",
+        "auto": "自动选择",
+        "multiPinned": "每台节点均指定 GPU {{indexes}}",
+        "multiAuto": "每台节点自动选择",
+        "edit": "编辑 GPU 选择",
+        "rank": "{{role}} · 单元 {{unit}} · Rank {{rank}}"
+      },
       "noRequirements": "任意节点",
       "strategy": {
         "spread": "分散",
@@ -399,7 +414,8 @@
         "failed": "更新 PD 角色实例失败：{{detail}}"
       },
       "retry": {
-        "exhausted": "{{role}}第 {{index}} 个实例（{{node}}）连续失败 {{attempts}} 次，已停止重试：{{reason}}"
+        "exhausted": "{{role}}第 {{index}} 个实例（{{node}}）连续失败 {{attempts}} 次，已停止重试：{{reason}}",
+        "exhausted_one": "{{role}}第 {{index}} 个实例（{{node}}）连续失败 {{attempts}} 次，已停止重试：{{reason}}"
       },
       "readyUnits": "角色单元就绪 {{ready}} / {{desired}}"
     },
@@ -461,6 +477,26 @@
         "no_room": "节点 {{node}} 放不下新副本：{{detail}}",
         "no_group": "节点 {{node}} 凑不出能放下新副本的节点组。"
       }
+    }
+  },
+  "logExport": {
+    "action": "导出日志",
+    "sinceInstance": "从实例启动开始",
+    "sinceDeployment": "从部署创建开始",
+    "sinceAtMost": "{{since}}（最长 {{days}} 天）",
+    "last": "最近 {{range}}",
+    "custom": "自定义时间",
+    "customTitle": "自定义时间（最长 {{days}} 天）",
+    "start": "导出",
+    "adminOnly": "仅管理员可导出",
+    "wait": "正在收集日志，完成后自动下载，也可稍后在「设置 → 诊断」下载",
+    "ready": "日志已导出",
+    "missing": "{{count}} 项未收集到，见 manifest.json",
+    "again": "重新下载",
+    "failed": "日志导出失败",
+    "gap": {
+      "empty": "这段时间没有实例日志，可改选「{{since}}」",
+      "expired": "实例日志只保留 {{hours}} 小时，更早的已清理"
     }
   },
   "instance": {
@@ -532,14 +568,18 @@
       "DEPLOYMENT_RESTARTED": "已请求重启，共 {{instances}} 个实例",
       "DEPLOYMENT_ROLLING_RESTARTED": "已请求滚动重启，共 {{replicas}} 个副本",
       "DEPLOYMENT_ROLLING_STALLED": "滚动重启暂停：副本 {{replica}} 连续失败 {{attempts}} 次已放弃，重试该副本后继续",
+      "DEPLOYMENT_ROLLING_STALLED_one": "滚动重启暂停：副本 {{replica}} 连续失败 {{attempts}} 次已放弃，重试该副本后继续",
       "DEPLOYMENT_DGPU_QUOTA_CHANGED": "dGPU 显存上限 {{from}} → {{to}}：{{live}} 个实例立即生效，{{pending}} 个重启后生效",
       "DEPLOYMENT_COMPONENT_DOWNLOAD": "组件 {{component}}（{{model}}，{{bytes}}）开始下载到共享存储「{{storage}}」，由 {{node}} 写入一次，各节点共用这一份",
       "DEPLOYMENT_EDITED": "配置已修改（{{count}} 项：{{fields}}）；生效方式：{{apply}}",
       "DEPLOYMENT_UNSCHEDULABLE": "无法放置：{{reason}}",
       "DEPLOYMENT_PRIORITY_SCHEDULING_OFF": "请求优先级调度已记为关闭：这个部署的启动从未开启它。{{priorityReason}}",
       "REPLICA_RESTARTED": "已请求重启实例 {{instance}} 所在的副本",
+      "PLANNING_MANUAL_GPU_STARTUP": "已按手动选卡调度。预计每卡启动需要 {{required_gib}} GiB，超过 {{available_gib}} GiB 的预算。",
       "UNIT_RETRY_EXHAUSTED": "已放弃重试：连续失败 {{attempts}} 次（{{reason}}）",
+      "UNIT_RETRY_EXHAUSTED_one": "已放弃重试：连续失败 {{attempts}} 次（{{reason}}）",
       "UNIT_RETRIED": "已请求重试：清除了 {{attempts}} 次失败记录",
+      "UNIT_RETRIED_one": "已请求重试：清除了 {{attempts}} 次失败记录",
       "REPLICA_REBUILT": "副本 {{replica}} 失败后已自动重建（第 {{attempt}} 次尝试，放在 {{node}}）{{reasonNote}}",
       "REPLICAS_CHANGED": "副本数 {{from}} → {{to}}{{roleNote}}",
       "SLEEP_ORDERED": "已下达休眠（L{{level}}）：{{scope}}{{modeNote}}{{wakeNote}}",
@@ -672,6 +712,9 @@
     "hostMemory": "宿主内存",
     "selectedGpu": "调度选中 GPU",
     "followLogs": "自动跳到最新日志",
+    "wrapLogs": "自动换行",
+    "fullscreen": "全屏",
+    "exitFullscreen": "退出全屏",
     "logsHistoryHint": "显示所选时间段的持久化日志（时间前缀为服务端采集时刻）。",
     "logsTruncated": "该范围日志超过 {{count}} 行，仅显示最新 {{count}} 行；可缩小时间范围，或在日志页用关键词检索。",
     "noLogsInRange": "所选时间段内没有日志",
@@ -1167,6 +1210,7 @@
     "hoursMinutes": "{{hours}} 小时 {{minutes}} 分钟"
   },
   "catalogTemplate": {
+    "managed": "将按本次运行参数另存为私有模板，并保留市场来源。保存后可独立编辑。",
     "open": "另存为模板",
     "title": "另存为推理模板",
     "testing": "正在实测 API，并按部署实际运行的内容生成模板…",
@@ -1197,10 +1241,12 @@
     },
     "reason": {
       "not_running": "部署没有在运行，或没有运行中的实例。先启动它，再另存为模板。",
+      "topology_incomplete": "请等待所有节点上的实例就绪。PD 分离部署还需要 Prefill 和 Decode 两个角色都就绪。",
+      "role_shape_mismatch": "同一个 PD 角色的各个实例跨越的节点数不同，当前模板格式无法保存这种布局。",
       "distributed": "多机部署暂不支持另存为模板。",
       "pd": "PD 分离部署暂不支持另存为模板。",
       "no_gpu_facts": "运行中的实例没有绑定到具体的卡，不知道它是在哪种卡上测的。",
-      "template_assets": "源模板带随包文件，单个 YAML 装不下。请在模板编辑器里修改模板。",
+      "template_assets": "无法读取或校验部署使用的原始附件。请确认源模板包及附件仍然可用。",
       "components": "源模板使用了组件模型，单个 YAML 无法解析。请在模板编辑器里修改模板。",
       "weights_not_public": "当前权重来源不支持另存为模板。请使用已注册的本地模型，或 Hugging Face、ModelScope 仓库。",
       "revision_unpinned": "权重版本是分支名而不是 commit。把模型固定到一个 commit 后重新部署。",
@@ -1221,6 +1267,8 @@
     "rebuild": "重新生成",
     "yaml": "模板 YAML",
     "download": "下载 YAML",
+    "downloadPackage": "下载模板包",
+    "packaged": "此部署使用随包附件。下载和保存都包含附件，以下 YAML 仅供预览。",
     "copyEvidence": "复制测试记录",
     "evidenceCopied": "测试记录已复制",
     "save": "保存到目录",
@@ -1260,6 +1308,8 @@
     "unknown": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。"
   },
   "runtimeFailure": {
-    "oomKilledAtLimitError": "容器在内存上限 {{limit}} 处被终止（退出码 {{exit_code}}），请调高部署的内存上限。"
+    "oomKilledAtLimitError": "容器在内存上限 {{limit}} 处被终止（退出码 {{exit_code}}），请调高部署的内存上限。",
+    "oomKilledAtLimitRunningError": "容器在内存上限 {{limit}} 处被终止，请调高部署的内存上限。",
+    "oomKilledRunningError": "容器因内存耗尽被终止。"
   }
 }

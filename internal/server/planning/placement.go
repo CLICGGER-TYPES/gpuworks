@@ -151,7 +151,7 @@ func placementFromDocument(document map[string]any) (Placement, error) {
 	if _, present := document["node_labels"]; present {
 		return Placement{}, fmt.Errorf("placement.node_labels is not read: state where a deployment may run as node_requirements")
 	}
-	placement := Placement{
+	out := Placement{
 		TP: placementInteger(document["tp"]),
 		PP: placementInteger(document["pp"]),
 	}
@@ -161,20 +161,20 @@ func placementFromDocument(document map[string]any) (Placement, error) {
 	if !present || indexes == nil {
 		indexes = document["gpu_indexes"]
 	} else {
-		placement.operatorChose = true
+		out.operatorChose = true
 	}
-	placement.GPUIndexes = placementIndexes(indexes)
+	out.GPUIndexes = placementIndexes(indexes)
 	pd, err := parsePD(document)
 	if err != nil {
 		return Placement{}, err
 	}
-	placement.PD = pd
+	out.PD = pd
 	units, err := parseReplicaUnits(document)
 	if err != nil {
 		return Placement{}, err
 	}
-	placement.Units = units
-	return placement, nil
+	out.Units = units
+	return out, nil
 }
 
 // placementInteger reads a whole number from any of the spellings a decoded
@@ -206,31 +206,19 @@ func placementInteger(value any) int {
 // A card a stored row names twice is read once: the pins are counted as the
 // cards they are (a request is refused for it, RequestPlacementNumbers).
 func placementIndexes(value any) []int {
-	var out []int
-	seen := map[int]bool{}
-	add := func(index int) {
-		if !seen[index] {
-			seen[index] = true
-			out = append(out, index)
-		}
-	}
 	switch typed := value.(type) {
 	case []int:
-		out = make([]int, 0, len(typed))
-		for _, index := range typed {
-			if index >= 0 {
-				add(index)
-			}
-		}
+		return placement.StoredCardIndexes(typed)
 	case []any:
-		out = make([]int, 0, len(typed))
+		indexes := make([]int, 0, len(typed))
 		for _, item := range typed {
 			if index, ok := placementIndex(item); ok {
-				add(index)
+				indexes = append(indexes, index)
 			}
 		}
+		return placement.StoredCardIndexes(indexes)
 	}
-	return out
+	return nil
 }
 
 // placementIndex reads one GPU index. A negative or fractional value is not an
@@ -255,4 +243,15 @@ func placementIndex(value any) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// breakdownGPUMemUtil returns the capacity fraction for the VRAM breakdown:
+// when an engine without a gpu_memory_utilization control has a placement
+// resolver declaring per-device memory, compare against the full card to match
+// scheduler.Request.ContractUsesFullCard.
+func breakdownGPUMemUtil(util float64, runtimeMemoryBytesPerGPU int64, contractUsesFullCard bool) float64 {
+	if runtimeMemoryBytesPerGPU > 0 && contractUsesFullCard {
+		return 1
+	}
+	return util
 }

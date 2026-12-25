@@ -33,15 +33,16 @@ func (nvidiaLogicalBackend) Profiles() []PartitionProfile { return nil }
 // Ti 10de:1e04 class 0x0300 and Quadro RTX 8000 10de:1e78 class 0x0302, both
 // bound to nvidia.
 var nvidiaVendor = vendorSpec{
-	id:                 VendorNVIDIA,
-	brand:              "NVIDIA",
-	frameworks:         []string{"cuda"},
-	named:              contains("nvidia", "cuda"),
-	precedence:         20,
-	namePrefixes:       []string{"nvidia"},
-	displaySubBrands:   []string{"geforce", "quadro", "tesla"},
-	modelNameHint:      matchesPattern(`(?i)(?:^|[^a-z0-9])(?:rtx|gtx|quadro|tesla|geforce|(?:h100|h200|h800|h20|a100|a800|l40|l20|b200|b300|b400|gb200|gb300|gb10)[a-z]?)(?:[^a-z0-9]|$)`),
-	templateMatchField: "cc",
+	id:                    VendorNVIDIA,
+	brand:                 "NVIDIA",
+	frameworks:            []string{"cuda"},
+	engramInHostByDefault: true,
+	named:                 contains("nvidia", "cuda"),
+	precedence:            20,
+	namePrefixes:          []string{"nvidia"},
+	displaySubBrands:      []string{"geforce", "quadro", "tesla"},
+	modelNameHint:         matchesPattern(`(?i)(?:^|[^a-z0-9])(?:rtx|gtx|quadro|tesla|geforce|(?:h100|h200|h800|h20|a100|a800|l40|l20|b200|b300|b400|gb200|gb300|gb10)[a-z]?)(?:[^a-z0-9]|$)`),
+	templateMatchField:    "cc",
 
 	tool:           "nvidia-smi",
 	detectCommand:  "nvidia-smi",
@@ -51,11 +52,12 @@ var nvidiaVendor = vendorSpec{
 	arch:           nvidiaArch,
 	cardSpecs:      nvidiaCardSpecs,
 
-	runtimes:    []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
-	supports:    Features,
-	partition:   nvidiaLogicalBackend{},
-	gpuPlugins:  map[string]string{RuntimeDocker: PluginNVIDIAContainerToolkit, RuntimeNerdctl: PluginNVIDIAContainerToolkit},
-	gpuFallback: true,
+	runtimes:        []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
+	supports:        Features,
+	partition:       nvidiaLogicalBackend{},
+	gpuPlugins:      map[string]string{RuntimeDocker: PluginNVIDIAContainerToolkit, RuntimeNerdctl: PluginNVIDIAContainerToolkit},
+	runtimeFeatures: map[RuntimeFeature][]string{RuntimeFeatureMooncakeRDMA: {RuntimeDocker, RuntimeNerdctl}},
+	gpuFallback:     true,
 
 	cardChecks:       true,
 	checks:           []string{CheckXid, CheckNVLink, CheckRuntime, CheckPeerMemory},

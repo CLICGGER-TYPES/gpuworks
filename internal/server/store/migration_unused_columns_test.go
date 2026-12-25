@@ -209,7 +209,7 @@ func TestStoreTypedColumnsFreshAndUpgradedSchemasConverge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := migrateDB(upgraded, migrations); err != nil {
+	if err := migrateDB(upgraded, plainMigrations); err != nil {
 		t.Fatal(err)
 	}
 	for _, version := range []int{113, 114, 115} {

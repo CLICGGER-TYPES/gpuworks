@@ -1,8 +1,9 @@
-import { getJSON, localizedResponseError, sendJSON, type List } from "../http";
+import { getJSON, listQueryString, localizedResponseError, sendJSON, type ListPage, type ListQuery } from "../http";
 import type { BenchmarkCurveResponse, BenchmarkDatasetProfile, BenchmarkMeta, BenchmarkRequestTimeline, BenchmarkRun } from "../benchmarks";
 
 export const benchmarksApi = {
-  benchmarks: () => getJSON<List<BenchmarkRun>>("/api/v1/benchmarks"),
+  /** One page of the runs, newest first; the server filters by state. */
+  benchmarksPage: (query: ListQuery) => getJSON<ListPage<BenchmarkRun>>(`/api/v1/benchmarks?${listQueryString(query)}`),
   benchmarkMeta: () => getJSON<BenchmarkMeta>("/api/v1/benchmarks/meta"),
   benchmark: (id: number) => getJSON<BenchmarkRun>(`/api/v1/benchmarks/${id}`),
   benchmarkCurve: (id: number) =>

@@ -28,6 +28,20 @@ PD 分离部署的请求另记一个 `pd` 对象（[第 6 节](#6-pd-分离部�
 
 ## 2. 阶段
 
+```mermaid
+flowchart LR
+  r["收到请求<br/>received_ms"] --> gw["gateway<br/>网关处理"]
+  gw --> pd["pd_prefill<br/>PD 顺序 Prefill（可选）"]
+  pd --> d["交给副本<br/>dispatch_ms"]
+  d --> pre["preprocess / queue / prefill<br/>（或合并为 waiting）"]
+  pre --> f["首个 token<br/>first_think / first_answer"]
+  f --> th["thinking<br/>思考（可选）"]
+  th --> ans["answering<br/>回答生成"]
+  ans --> l["最后一块<br/>last_chunk_ms"]
+  l --> tail["tail<br/>收尾与回写"]
+  tail --> e["结束<br/>end_ms"]
+```
+
 | 阶段 | 含义 |
 |---|---|
 | `gateway` 网关 | 收到 → 交给副本，扣掉 PD 的 prefill 阶段：读请求体、找模型、选副本、注入 usage 请求、改写交给 decode 的请求体 |
@@ -95,6 +109,7 @@ PD 分离部署的请求另记一个 `pd` 对象（[第 6 节](#6-pd-分离部�
 | PD prefill 实例、降级原因 | `pd.prefill_instance_uuid`、`pd.fallback` | `gpuworks.pd.prefill_instance`、`gpuworks.pd.fallback`（父 span 与 `pd.prefill` 子 span 都有） |
 | PD prefill 阶段 | `pd.prefill_ms`；`segments[]` 的 `pd_prefill` | 子 span `pd.prefill` 的时长 |
 | prefill 实例自报排队、Prefill | `pd.prefill_queue_ms`、`pd.prefill_compute_ms` | `pd.prefill` 子 span 上的 `gen_ai.latency.time_in_queue`、`time_in_model_prefill`（秒） |
+{.full-width}
 
 span 的其余属性见[导出请求 trace 到 OpenTelemetry](../how-to/export-request-traces.md#附录span-字段)，API 字段见 [REST API](api.md)。
 
@@ -104,8 +119,8 @@ PD 分离部署（[ADR 0028](../adr/0028-pd-disaggregated-deployment.md)）的�
 
 | 交接方式（PD 模式） | prefill 阶段 | 记录 |
 |---|---|---|
-| 顺序（`vllm-nixl`、`vllm-ascend-mooncake`、`vllm-mooncake`） | 网关先把请求发给 prefill 实例、拿到 KV 参数（`vllm-mooncake` 由网关自己生成）后才交给 decode | `pd.prefill_ms` 是网关实测的等待；prefill 实例回复里的逐请求统计（与 decode 回复同一读法）记为 `prefill_queue_ms`、`prefill_compute_ms` |
-| 并发（`sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake`） | prefill 与 decode 同时收到请求，网关不等 | `prefill_ms` 未知、没有 `pd_prefill` 段，只记 prefill 实例与降级原因 |
+| 顺序（`vllm-nixl-ucx`、`vllm-ascend-mooncake-hccl`、`vllm-mooncake`、`vllm-ppu-mooncake-rdma`） | 网关先把请求发给 prefill 实例、拿到 KV 参数（`vllm-mooncake` 由网关自己生成）后才交给 decode | `pd.prefill_ms` 是网关实测的等待；prefill 实例回复里的逐请求统计（与 decode 回复同一读法）记为 `prefill_queue_ms`、`prefill_compute_ms` |
+| 并发（`sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma`） | prefill 与 decode 同时收到请求，网关不等 | `prefill_ms` 未知、没有 `pd_prefill` 段，只记 prefill 实例与降级原因 |
 
 顺序交接时，缓存命中与 Prefill 速度都使用 prefill 实例的数据：
 

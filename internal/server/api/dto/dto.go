@@ -8,73 +8,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
-// GPUHealthField is one value the agent read from the vendor tool when it
-// judged the card, named as the tool names it. A field with no name is a
-// sentence from an agent that predates structured evidence.
-type GPUHealthField struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// GPUHealthGuide holds the vendor commands for a card's health finding: Probe
-// reproduces the evidence fields, Recheck is the vendor tool's readable view
-// of the same state, Actions are the recovery commands the tool itself names.
-type GPUHealthGuide struct {
-	Probe   string   `json:"probe"`
-	Recheck string   `json:"recheck,omitempty"`
-	Actions []string `json:"actions,omitempty"`
-}
-
-// GPU is the API view of a store.GPU.
-type GPU struct {
-	Index                 int                         `json:"index"`
-	UUID                  string                      `json:"uuid"`
-	Name                  string                      `json:"name"`
-	ComputeCapability     string                      `json:"compute_capability"`
-	ArchFamily            string                      `json:"arch_family"`
-	Vendor                string                      `json:"vendor,omitempty"`
-	ArchID                string                      `json:"arch_id,omitempty"`
-	MemoryTotalBytes      int64                       `json:"memory_total_bytes"`
-	MemoryCapacityKnown   bool                        `json:"memory_capacity_known"`
-	PowerLimitWatts       float64                     `json:"power_limit_watts,omitempty"`
-	PCIeBDF               string                      `json:"pcie_bdf,omitempty"`
-	NUMANode              int                         `json:"numa_node"`
-	PartitionCapabilities []proto.PartitionCapability `json:"partition_capabilities,omitempty"`
-	MIGEnabled            bool                        `json:"mig_enabled,omitempty"`
-	// Ownership is empty for a card this node may use, otherwise why not
-	// (accelerator.Card*): it is reported so an operator sees the hardware
-	// that is physically there.
-	Ownership string `json:"ownership,omitempty"`
-	// Schedulable is whether work may be placed on this card, as the
-	// server decided it. A client reads it rather than deriving its own
-	// rule from the fields that explain why.
-	Schedulable bool `json:"schedulable"`
-	// ForeignProcesses are compute processes on this card that none of the
-	// platform's instances account for, so it is not offered for work
-	// while they run.
-	ForeignProcesses []proto.CardProcess `json:"foreign_processes,omitempty"`
-	// SchedulingStopped: an operator took the card out of scheduling; only
-	// they put it back. SchedulingAllowed: an operator enabled scheduling;
-	// it persists until disabled, regardless of time or reports.
-	// SchedulingActions are what an operator may do
-	// to it now (stopped, schedulable), decided by the server.
-	SchedulingStopped bool     `json:"scheduling_stopped,omitempty"`
-	SchedulingAllowed bool     `json:"scheduling_allowed,omitempty"`
-	SchedulingActions []string `json:"scheduling_actions,omitempty"`
-	// SchedulingHeldBy names the extension source that holds the card out
-	// of scheduling (a card holder); absent when none does. SchedulingHold
-	// says why, as a product message a client renders in its language,
-	// with Message as the English fallback. While it is held the card is
-	// not Schedulable and SchedulingActions never offers schedulable.
-	SchedulingHeldBy string           `json:"scheduling_held_by,omitempty"`
-	SchedulingHold   *ProductMessage  `json:"scheduling_hold,omitempty"`
-	HealthStatus     string           `json:"health_status,omitempty"`
-	HealthCode       string           `json:"health_code,omitempty"`
-	HealthMessage    string           `json:"health_message,omitempty"`
-	HealthEvidence   []GPUHealthField `json:"health_evidence,omitempty"`
-	HealthGuide      *GPUHealthGuide  `json:"health_guide,omitempty"`
-}
-
 // Node is the API view of a store.Node.
 type Node struct {
 	UUID string `json:"uuid"`
@@ -114,6 +47,7 @@ type Node struct {
 	MemTotalGiB    float64 `json:"mem_total_gib"`
 	DiskTotalGiB   float64 `json:"disk_total_gib"`
 	GPUCount       int     `json:"gpu_count"`
+	HasGPU         *bool   `json:"has_gpu"`
 	// GPUProbeError is why the last accelerator probe failed and
 	// GPUProbeFailedAt since when probes have been failing, so a reader
 	// knows the cards shown are as the last successful probe left them and
@@ -223,6 +157,7 @@ type Node struct {
 	ServerDialListen          string        `json:"server_dial_listen,omitempty"`
 	AgentVersionChange        string        `json:"agent_version_change,omitempty"`
 	AgentEligibility          string        `json:"agent_eligibility,omitempty"`
+	AccessAddressState        string        `json:"access_address_state,omitempty"`
 	AgentVersion              string        `json:"agent_version,omitempty"`
 	Caps                      []string      `json:"caps,omitempty"`
 	LastRemoteAddr            string        `json:"last_remote_addr,omitempty"`
@@ -250,6 +185,10 @@ type Node struct {
 	// container CPU and memory limits (ADR 0121 decision 7), from its live
 	// session; set on the node detail only.
 	ContainerResourceLimits *NodeContainerResourceLimits `json:"container_resource_limits,omitempty"`
+	// SleepOrderGen says whether the node's agent echoes sleep/wake command
+	// generation numbers (proto.CapSleepOrderGen), from its live session; set
+	// on the node detail only.
+	SleepOrderGen *NodeSleepOrderGen `json:"sleep_order_gen,omitempty"`
 }
 
 // NodeContainerResourceLimits is whether a node can enforce container
@@ -330,6 +269,82 @@ type MemberAnswers struct {
 	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md). It is a
 	// notice only: it changes none of the answers above.
 	StorageStalls *MemberStorageStalls `json:"storage_stalls,omitempty"`
+	// StorageHeadroom is this member's data directory storage headroom
+	// summary and member_storage_headroom diagnostics check (ADR 0109
+	// decision 7). It does not change readiness.
+	StorageHeadroom *MemberStorageHeadroom `json:"storage_headroom,omitempty"`
+	// MaterialDigests is this member's trust-root digest warning while it
+	// stands (docs/adr/0109-member-serving-state.md, decision 10, amendment
+	// of 2026-12-12): its disk does not keep up with re-reading those
+	// files. Under CLUSTER_MATERIAL_DIGESTS_STALE the member's proofs have
+	// no answer.
+	MaterialDigests *MemberMaterialDigests `json:"material_digests,omitempty"`
+	// MaterialReplicas reports canonical replica integrity findings on this
+	// member: active corruption of this source member's own canonical replica
+	// and the latest atomic repair of a corrupted canonical replica since
+	// process start. Absent when neither has occurred.
+	MaterialReplicas *MemberMaterialReplicas `json:"material_replicas,omitempty"`
+	// ProofRenewals reports candidate material-proof renewals that exceeded
+	// this member's storage-tier slow-renewal budget S since process start,
+	// with the latest slow renewal's stage breakdown (ADR 0109 decision 10).
+	// Absent when no renewal has exceeded S.
+	ProofRenewals *MemberProofRenewals `json:"proof_renewals,omitempty"`
+	// Materials is this member's visible data-tier material gaps (count and
+	// oldest missing duration per class) and trust-root files that kept
+	// changing for three consecutive passes (ADR 0148 decisions 3 and 6).
+	// It is informational only and does not affect business readiness.
+	Materials *MemberMaterials `json:"materials,omitempty"`
+	// CatalogReplay reports why the leader has not yet replayed this build's
+	// embedded image and inference template catalogs (ADR 0151 decisions 1-2).
+	// Absent when the catalogs already match this build, once replay finishes,
+	// or on a member that does not lead.
+	CatalogReplay *MemberCatalogReplay `json:"catalog_replay,omitempty"`
+}
+
+// MemberCatalogReplay reports that the leader is waiting for every confirmed
+// cluster member to answer with its build before replaying embedded catalogs
+// (ADR 0151 decisions 1-2).
+type MemberCatalogReplay struct {
+	State             string    `json:"state"`
+	Reason            string    `json:"reason"`
+	Build             string    `json:"build"`
+	SeededBuild       string    `json:"seeded_build,omitempty"`
+	TotalMembers      int       `json:"total_members"`
+	MatchingMembers   int       `json:"matching_members"`
+	MismatchedMembers []string  `json:"mismatched_members,omitempty"`
+	UnansweredMembers []string  `json:"unanswered_members,omitempty"`
+	Since             time.Time `json:"since"`
+}
+
+// MemberMaterials is one control-plane member's visible material gaps and
+// unstable files (ADR 0148 decisions 3 and 6).
+type MemberMaterials struct {
+	Missing  map[string]MemberMaterialMissing `json:"missing,omitempty"`
+	Unstable map[string]int                   `json:"material_unstable,omitempty"`
+}
+
+// MemberMaterialMissing summarizes one material class's missing wanted files
+// on a control-plane member.
+type MemberMaterialMissing struct {
+	Count         int   `json:"count"`
+	OldestSeconds int64 `json:"oldest_seconds"`
+}
+
+// MemberMaterialDigests is a trust-root digest warning: the code
+// (CLUSTER_MATERIAL_DIGESTS_BEHIND past warn_ms, 2.5 proof windows;
+// CLUSTER_MATERIAL_DIGESTS_STALE past limit_ms, 3 windows) and its
+// parameters: the oldest digest's age oldest_age_ms, the files counted
+// (entries) and their bytes, the re-reads' latest rate read_bytes_per_s
+// (0 before one), and since, when the warning began.
+type MemberMaterialDigests struct {
+	Code          string    `json:"code"`
+	OldestAgeMS   int64     `json:"oldest_age_ms"`
+	WarnMS        int64     `json:"warn_ms"`
+	LimitMS       int64     `json:"limit_ms"`
+	Entries       int       `json:"entries"`
+	Bytes         int64     `json:"bytes"`
+	ReadBytesPerS int64     `json:"read_bytes_per_s"`
+	Since         time.Time `json:"since"`
 }
 
 // MemberStorageStalls is a storage stall warning: the code (one of

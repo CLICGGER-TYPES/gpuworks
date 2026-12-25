@@ -15,6 +15,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 func readClosedClusterFactsDB(ctx context.Context, db *gorm.DB, expected ClusterIdentity, providerKey, requesterKey string, first cluster.QuorumProof) (bool, MaintenancePhaseState, []ClusterAdmission, error) {
@@ -84,14 +85,14 @@ var clusterMembershipObserveTimeout = 1500 * time.Millisecond
 // Only native construction binds the actual transport authority and live Raft
 // accessor. Callers cannot substitute YAML caches or request-supplied topology.
 func (s *Store) bindClusterMembership(bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error)) {
-	grant := func(ctx context.Context, expected ClusterIdentity, keys []string) (uint64, []ClusterTransportMember, error) {
+	grant := func(ctx context.Context, expected ClusterIdentity, keys []string) (uint64, ClusterMembershipGrant, error) {
 		return s.observeAndGrantClusterMembership(ctx, bound, live, expected, keys)
 	}
 	s.grantClusterMembershipKeys = grant
-	s.grantClusterMembership = func(ctx context.Context, expected ClusterIdentity, key string) (uint64, []ClusterTransportMember, error) {
+	s.grantClusterMembership = func(ctx context.Context, expected ClusterIdentity, key string) (uint64, ClusterMembershipGrant, error) {
 		return grant(ctx, expected, []string{key})
 	}
-	s.verifiedMaterialReceipts = func(ctx context.Context, expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt) ([]ClusterTransportMember, error) {
+	s.verifiedMaterialReceipts = func(ctx context.Context, expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt) (ClusterMembershipGrant, error) {
 		return s.observeAndRecordVerifiedMaterialReceipts(ctx, bound, live, expected, key, peer, rows)
 	}
 }
@@ -100,7 +101,7 @@ func (s *Store) bindClusterMembership(bound ClusterIdentity, live func(context.C
 // one pair of live membership observations. A view that changes mid-call is
 // retried inside the caller's budget; each observation is bounded so a
 // partitioned member fails instead of holding the request.
-func (s *Store) observeAndGrantClusterMembership(ctx context.Context, bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error), expected ClusterIdentity, keys []string) (revision uint64, members []ClusterTransportMember, resultErr error) {
+func (s *Store) observeAndGrantClusterMembership(ctx context.Context, bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error), expected ClusterIdentity, keys []string) (revision uint64, grant ClusterMembershipGrant, resultErr error) {
 	started := time.Now().UTC()
 	phase := "validation"
 	liveBefore, transportGrant, liveAfter := time.Duration(-1), time.Duration(-1), time.Duration(-1)
@@ -111,24 +112,24 @@ func (s *Store) observeAndGrantClusterMembership(ctx context.Context, bound Clus
 			clusterGrantTiming("live_after_ms", liveAfter))
 	}()
 	if live == nil {
-		return 0, nil, errors.New("live native cluster membership is unavailable")
+		return 0, ClusterMembershipGrant{}, errors.New("live native cluster membership is unavailable")
 	}
 	if expected.ClusterID != bound.ClusterID || expected.CAFingerprint != bound.CAFingerprint || expected.Protocol != bound.Protocol {
-		return 0, nil, ErrClusterIdentityConflict
+		return 0, ClusterMembershipGrant{}, ErrClusterIdentityConflict
 	}
 	if err := rejectClusterTransportGrantKeys(keys); err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	err := repeatInterruptedClusterGrant(ctx, started, &phase, func(observeLimit func() time.Duration) error {
 		var err error
-		revision, members, err = s.attemptClusterMembershipGrant(ctx, bound, live, keys, observeLimit, &phase, &liveBefore, &transportGrant, &liveAfter)
+		revision, grant, err = s.attemptClusterMembershipGrant(ctx, bound, live, keys, observeLimit, &phase, &liveBefore, &transportGrant, &liveAfter)
 		return err
 	})
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	phase = "complete"
-	return revision, members, nil
+	return revision, grant, nil
 }
 
 // repeatInterruptedClusterGrant runs one grant attempt until it succeeds,
@@ -183,61 +184,61 @@ func repeatInterruptedClusterGrant(ctx context.Context, started time.Time, phase
 
 // errClusterMembershipChanged reports two live observations around one grant
 // that disagree, as while a member is being added, removed or promoted.
-var errClusterMembershipChanged = errors.New("live cluster membership changed during authorization")
+var errClusterMembershipChanged = materialmodel.ErrClusterMembershipChanged
 
 // attemptClusterMembershipGrant runs one observe-grant-observe sequence and
 // returns membership only when both observations agree.
-func (s *Store) attemptClusterMembershipGrant(ctx context.Context, bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error), keys []string, observeLimit func() time.Duration, phase *string, liveBefore, transportGrant, liveAfter *time.Duration) (uint64, []ClusterTransportMember, error) {
+func (s *Store) attemptClusterMembershipGrant(ctx context.Context, bound ClusterIdentity, live func(context.Context) ([]cluster.Member, error), keys []string, observeLimit func() time.Duration, phase *string, liveBefore, transportGrant, liveAfter *time.Duration) (uint64, ClusterMembershipGrant, error) {
 	*phase = "live_before"
 	phaseStarted := time.Now().UTC()
 	before, err := observeLiveClusterMembers(ctx, live, observeLimit())
 	*liveBefore = time.Since(phaseStarted)
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	before, err = normalizeLiveClusterMembers(before)
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	*phase = "transport_grant"
 	phaseStarted = time.Now().UTC()
 	granted, admissions, err := s.grantClusterTransportAdmissionKeys(ctx, bound, keys)
 	*transportGrant = time.Since(phaseStarted)
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	*phase = "live_after"
 	phaseStarted = time.Now().UTC()
 	after, err := observeLiveClusterMembers(ctx, live, observeLimit())
 	*liveAfter = time.Since(phaseStarted)
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	after, err = normalizeLiveClusterMembers(after)
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	if !slices.Equal(before, after) {
-		return 0, nil, errClusterMembershipChanged
+		return 0, ClusterMembershipGrant{}, errClusterMembershipChanged
 	}
 	*phase = "binding"
 	members, err := bindLiveClusterAdmissions(after, admissions)
 	if err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, nil, err
+		return 0, ClusterMembershipGrant{}, err
 	}
-	return granted, members, nil
+	return granted, NewClusterMembershipGrant(members, after), nil
 }
 
 // ErrClusterMembershipObservationTimeout marks a live observation that used
 // up its own bound while the grant's budget had not expired. It says the
 // leader could not be read in time, nothing about the membership itself.
-var ErrClusterMembershipObservationTimeout = errors.New("live cluster membership observation timed out")
+var ErrClusterMembershipObservationTimeout = materialmodel.ErrClusterMembershipObservationTimeout
 
 func observeLiveClusterMembers(ctx context.Context, live func(context.Context) ([]cluster.Member, error), bound time.Duration) ([]cluster.Member, error) {
 	if err := ctx.Err(); err != nil {
@@ -365,7 +366,13 @@ func (s *Store) bindTransportAuthorization(expected ClusterIdentity, key string,
 		}
 		snapshot := transportAuthorizationSnapshot(expected, revision, admissions)
 		_, err = apply(snapshot)
-		return err
+		if err != nil {
+			return err
+		}
+		if obs := s.transportAdmissionsObserver.Load(); obs != nil && *obs != nil {
+			(*obs)(expected, slices.Clone(admissions))
+		}
+		return nil
 	}
 	s.confirmTransportAuthorization = func(ctx context.Context, requesterKey, expectedLocalKey string) (identity.TransportPolicy, error) {
 		if active == nil || !validClusterDigest(key, 32) || expectedLocalKey != key {

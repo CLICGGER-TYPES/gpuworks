@@ -7,7 +7,7 @@
 - You can change console settings as an administrator.
 - You have an inference deployment that accepts requests and know its service name (`served_name`), and you have created an inference service token. See [Create an Inference Token and Send Requests](../tutorials/getting-started.md) in the getting-started tutorial.
 - Prepare an endpoint that accepts OTLP/HTTP (an OpenTelemetry Collector or a tracing backend that supports the protocol). The server must be able to reach its OTLP/HTTP port (4318 by default). If you export only gateway traces, nodes do not need to reach it. If you do not yet have an endpoint, start a trial instance as described in section 1.
-- Endpoints on ordinary private networks or the server's local loopback addresses need no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can authorize the target host under **Settings → Security & access → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next request after saving, without restarting the server. See [Outbound Access Configuration](../reference/configuration.md#server-配置文件-serveryaml).
+- Endpoints on ordinary private networks or the server's local loopback addresses need no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can authorize the target host under **Settings → Network & security → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next request after saving, without restarting the server. See [Outbound Access Configuration](../reference/configuration.md#server-配置文件-serveryaml).
 
 **What you get**: For every forwarded `/v1` or Playground request, the gateway sends a span after the request ends. It includes the model, caller, deployment and replica; input, output, cache-hit and reasoning tokens; sampling parameters; time to first token; time spent in the gateway, queue, prefill, reasoning and answer phases; and the result (completed, truncated, client disconnected, or error). If the upstream request includes `traceparent`, this span becomes a child of the upstream span. Prompts and replies are not exported, and the platform itself does not store them. See the [appendix](#附录span-字段) for the fields.
 
@@ -171,13 +171,13 @@ Queue, prefill and decode times are the original values reported by the engine i
 
 ### Prefill Child Spans for PD Disaggregation Deployments
 
-**Sequential handoff (`vllm-nixl`, `vllm-ascend-mooncake`, `vllm-mooncake`)**: The request has an additional CLIENT child span, `pd.prefill`, from when the gateway sends the request to the prefill instance until it receives the response.
+**Sequential handoff (`vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, `vllm-mooncake`, `vllm-ppu-mooncake-rdma`)**: The request has an additional CLIENT child span, `pd.prefill`, from when the gateway sends the request to the prefill instance until it receives the response.
 
 - The child span's attributes include `gpuworks.pd.prefill_instance`, `gpuworks.pd.fallback`, and the prefill instance's reported `gen_ai.latency.time_in_queue` and `gen_ai.latency.time_in_model_prefill`.
 - The `traceparent` sent to the prefill instance uses this child span as its parent, while the one sent to the decode instance uses the gateway span. Spans exported by the two engines attach to these two respective locations.
 - The parent span's `gen_ai.latency.*` values are reported by the decode instance: queue time includes waiting for remote KV, and prefill only recomputes the last token. See [Request Timeline](../reference/request-timeline.md#6-pd-分离部署).
 
-**Concurrent handoff (`sglang-nixl`, `sglang-mooncake`)**: The gateway does not wait for prefill and there is no child span; the prefill replica's request uses the gateway span as its parent.
+**Concurrent handoff (`sglang-ppu-mooncake-ipc`, `sglang-ppu-mooncake-rdma`, `sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`)**: The gateway does not wait for prefill and there is no child span; the prefill replica's request uses the gateway span as its parent.
 
 ### Timeline Events and Resource Attributes
 
@@ -191,7 +191,7 @@ Only spans with platform-side failures (`error`, `interrupted`) have Error statu
 
 Prompts and replies are **not exported**, and the platform itself does not store them.
 
-<!-- translation-source-sha256: 9e89ef83343678079720b4f353fa9f7cc83990d55189ccbf018ef9331542b96f # Export Request Traces to OpenTelemetry -->
+<!-- translation-source-sha256: 78dbdadcd302792e47c213e29a3fc945dd52dccc4c0d81800f9acd29d4c9155b # Export Request Traces to OpenTelemetry -->
 
 <!-- translation-source-sha256: 31d2c80f1e002158bf3f9ab59578aa9d8a6a5b8bd88961993f90e3ad1a74afb0 ## 1. View Your First Trace in Jaeger -->
 
@@ -207,7 +207,7 @@ Prompts and replies are **not exported**, and the platform itself does not store
 
 <!-- translation-source-sha256: cbc9e1da0f4463621b37fbe8a568cacd320ed069b905703ed87d36e122a108d2 ## Appendix: Span Fields -->
 
-<!-- translation-source-sha256: 29bf16f3f83f4957efa798644fee1bfb8660020b5beed881367c47b34e9139c0 ### Prefill Child Spans for PD Disaggregation Deployments -->
+<!-- translation-source-sha256: 013e2f18fb5372971ff1fc189ceb5bb1aa1a97d5c6334c73ca70e6ccc153874f ### Prefill Child Spans for PD Disaggregation Deployments -->
 
 <!-- translation-source-sha256: e83baed12d2ff5895247d0bfecde9533c11412329900a26d6e7aa07213941520 ### Timeline Events and Resource Attributes -->
 

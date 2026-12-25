@@ -75,6 +75,17 @@ func (a *apiHandlers) listNodes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	wantedAccessAddr, err := parseAccessAddressFilter(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	accessAddrStates := a.nodeAccessAddressStates()
+	if len(wantedAccessAddr) > 0 {
+		nodes = slices.DeleteFunc(slices.Clone(nodes), func(n store.Node) bool {
+			return !slices.Contains(wantedAccessAddr, accessAddrStates[n.UUID])
+		})
+	}
 	// Where every node came from is read once, for the filter and for the
 	// choices a page offers; a list that needs neither does not read it.
 	var sources map[uint]store.NodeSource
@@ -100,7 +111,11 @@ func (a *apiHandlers) listNodes(w http.ResponseWriter, r *http.Request) {
 		// Every match in full; the filters and order apply either way.
 		matched := a.filterNodes(nodes, query, reqs)
 		nodeListSorters.apply(matched, order)
-		writeJSON(w, http.StatusOK, dto.NewList(a.nodeDTOs(matched, sources)))
+		items := a.nodeDTOs(matched, sources)
+		for i := range items {
+			items[i].AccessAddressState = accessAddrStates[items[i].UUID]
+		}
+		writeJSON(w, http.StatusOK, dto.NewList(items))
 		return
 	}
 	facets := map[string]map[string]bool{}
@@ -122,7 +137,7 @@ func (a *apiHandlers) listNodes(w http.ResponseWriter, r *http.Request) {
 		summary, statuses, err = a.nodeAgentSummary(r, fleet)
 		if mode != "all" {
 			if err != nil {
-				writeErr(w, http.StatusServiceUnavailable, err)
+				writeErr(w, http.StatusInternalServerError, err)
 				return
 			}
 			matched = slices.DeleteFunc(matched, func(n store.Node) bool {
@@ -140,6 +155,7 @@ func (a *apiHandlers) listNodes(w http.ResponseWriter, r *http.Request) {
 		for i := range items {
 			status := statuses[items[i].UUID]
 			items[i].AgentEligibility = status.eligibility
+			items[i].AccessAddressState = accessAddrStates[items[i].UUID]
 			if status.eligibility == "eligible" {
 				items[i].AgentVersionChange = status.group
 			}
@@ -288,7 +304,7 @@ func (a *apiHandlers) agentFleetSummary(w http.ResponseWriter, r *http.Request) 
 	}
 	summary, _, err := a.nodeAgentSummary(r, nodes)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)

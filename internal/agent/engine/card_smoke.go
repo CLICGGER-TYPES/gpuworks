@@ -68,10 +68,10 @@ func CardSmokeContainerStarted(name string) (time.Time, bool) {
 func (e *Engine) DesiredImages() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	images := make([]string, 0, len(e.desired))
-	for _, spec := range e.desired {
-		if spec.Image != "" {
-			images = append(images, spec.Image)
+	images := make([]string, 0, len(e.instances))
+	for _, r := range e.instances {
+		if r.hasDesired && r.desired.Image != "" {
+			images = append(images, r.desired.Image)
 		}
 	}
 	return images

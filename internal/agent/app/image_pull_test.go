@@ -140,7 +140,7 @@ func TestRPCImagePullReportsFailureAndSuccessOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			statuses := make(chan proto.ImageNodeStatus, 8)
 			n := NewNodeRuntime(slog.Default(), tc.driver, t.TempDir())
-			n.send = func(kind string, data any) error {
+			n.link.send = func(kind string, data any) error {
 				if kind == proto.TStatusImageNode {
 					statuses <- data.(proto.ImageNodeStatus)
 				}

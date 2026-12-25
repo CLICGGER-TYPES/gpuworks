@@ -155,15 +155,15 @@ func (e *Engine) HeldCards() HeldCards {
 			held.PartitionIndexes = append(held.PartitionIndexes, indexes...)
 		}
 	}
-	for _, s := range e.desired {
-		if s.DesiredState == "running" {
-			add(s)
+	for _, r := range e.instances {
+		if r.hasDesired && r.desired.DesiredState == "running" {
+			add(r.desired)
 		}
-	}
-	// A same-UUID replacement waiting on its old generation holds both: the
-	// cards the old one has not let go of and the ones the new one wants.
-	for _, s := range e.cleanupRequired {
-		add(s)
+		// A same-UUID replacement waiting on its old generation holds both: the
+		// cards the old one has not let go of and the ones the new one wants.
+		if r.hasCleanup {
+			add(r.cleanup)
+		}
 	}
 	return held
 }
@@ -175,24 +175,26 @@ func heldCardBindings(spec proto.InstanceDesiredState) ([]string, []int) {
 	return nil, spec.GPUIndexes
 }
 
+// A partitionRooter resolves the requested workload names in one batch. It
+// does not opt the driver into start-stall detection (runtime.ProcessRooter).
+type partitionRooter interface {
+	PartitionRootPIDs(ctx context.Context, names []string) (map[string]int, error)
+}
+
 // PartitionProcessPIDs identifies the listed host PIDs that descend from this
 // card's partition containers. An incomplete or changing view is no evidence.
 func (e *Engine) PartitionProcessPIDs(ctx context.Context, card proto.GPUInfo, slots int, pids []int) map[int]bool {
-	rooter, ok := e.Driver().(runtime.ProcessRooter)
-	if !ok {
-		return nil
-	}
 	partitions := e.partitionEpochsOnCard(card)
 	if len(partitions) == 0 || len(partitions) != slots {
 		return nil
 	}
-	roots := make(map[int]bool, slots)
+	names := make([]string, 0, slots)
 	for uuid := range partitions {
-		root, err := rooter.RootPID(ctx, containerName(uuid))
-		if err != nil || root <= 1 || roots[root] {
-			return nil
-		}
-		roots[root] = true
+		names = append(names, containerName(uuid))
+	}
+	roots := partitionRoots(ctx, e.Driver(), names)
+	if roots == nil {
+		return nil
 	}
 	own := partitionDescendants(procFS{}.orHost(), roots, pids)
 	if ctx.Err() != nil || !maps.Equal(partitions, e.partitionEpochsOnCard(card)) {
@@ -201,16 +203,49 @@ func (e *Engine) PartitionProcessPIDs(ctx context.Context, card proto.GPUInfo, s
 	return own
 }
 
+func partitionRoots(ctx context.Context, driver runtime.Driver, names []string) map[int]bool {
+	roots := make(map[int]bool, len(names))
+	addRoot := func(pid int) bool {
+		if pid <= 1 || roots[pid] {
+			return false
+		}
+		roots[pid] = true
+		return true
+	}
+	switch d := driver.(type) {
+	case partitionRooter:
+		byName, err := d.PartitionRootPIDs(ctx, names)
+		if err != nil || len(byName) != len(names) {
+			return nil
+		}
+		for _, name := range names {
+			if !addRoot(byName[name]) {
+				return nil
+			}
+		}
+	case runtime.ProcessRooter:
+		for _, name := range names {
+			pid, err := d.RootPID(ctx, name)
+			if err != nil || !addRoot(pid) {
+				return nil
+			}
+		}
+	default:
+		return nil
+	}
+	return roots
+}
+
 func (e *Engine) partitionEpochsOnCard(card proto.GPUInfo) map[string]uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	partitions := map[string]uint64{}
 	ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
-	for uuid, spec := range e.desired {
-		if _, replacing := e.cleanupRequired[uuid]; replacing || spec.DesiredState != "running" || spec.VRAMLimitBytes <= 0 {
+	for uuid, r := range e.instances {
+		if !r.hasDesired || r.hasCleanup || r.desired.DesiredState != "running" || r.desired.VRAMLimitBytes <= 0 {
 			continue
 		}
-		idents, indexes := heldCardBindings(spec)
+		idents, indexes := heldCardBindings(r.desired)
 		if slices.Contains(idents, ident) || slices.Contains(indexes, card.Index) {
 			partitions[uuid] = e.runtimeEpoch[uuid]
 		}
@@ -255,7 +290,7 @@ func partitionDescendants(fs procFS, roots map[int]bool, pids []int) map[int]boo
 func (e *Engine) CardIdentsOf(uuid string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	spec, ok := e.desired[uuid]
+	spec, ok := e.desiredLocked(uuid)
 	if !ok {
 		return nil
 	}
@@ -272,11 +307,11 @@ func (e *Engine) ServingCardsBesides(uuid string) HeldCards {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var serving HeldCards
-	for other, epoch := range e.servingEpoch {
-		if other == uuid {
+	for other, r := range e.instances {
+		if other == uuid || r.servingEpoch == 0 {
 			continue
 		}
-		spec, ok := e.watchableLocked(other, epoch)
+		spec, ok := e.watchableLocked(other, r.servingEpoch)
 		if !ok {
 			continue
 		}

@@ -57,7 +57,7 @@ export default function NodePullProxy({ nodeUUID, statusPollMs }: { nodeUUID: st
   return <Card className="border border-border-subtle">
     <CardHeader>
       <CardTitle><span className="inline-flex items-center gap-2">{t("pullProxy.title")}<Badge size="sm" color={entry ? "blue" : "gray"}>{entry ? t("pullProxy.entry", { n: entry.position + 1 }) : t("pullProxy.none")}</Badge></span></CardTitle>
-      <CardAction><Link className="text-fg-brand hover:underline" to="/settings#pull-settings">{t("pullProxy.settingsLink")}</Link></CardAction>
+      <CardAction><Link className="text-fg-brand hover:underline" to="/settings#pull-proxies">{t("pullProxy.settingsLink")}</Link></CardAction>
     </CardHeader>
     <CardContent className="flex w-full flex-col gap-2 pb-4">
       {entry ? (

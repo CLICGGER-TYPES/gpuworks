@@ -156,7 +156,9 @@ test("deleting the last row of a page steps back to the previous page instead of
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await screen.findByText("model-2");
     await screen.findByText(models.message.deleted);
-    assert.equal(queries.at(-1)?.page, 2, "the emptied page 3 must not be refetched; the previous page loads");
+    // The page has no rule of its own: it reads again, and the list's read
+    // (usePagedList) goes from the emptied page 3 to page 2 by the total.
+    assert.deepEqual(queries.slice(-2).map((query) => query.page), [3, 2]);
     assert.equal(screen.queryByText("model-1"), null);
     assert.deepEqual(deleted, [1]);
   } finally {

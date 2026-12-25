@@ -204,6 +204,31 @@ func (m Mount) VolumeArg() string {
 	return arg
 }
 
+// TmpfsMount is an ephemeral in-memory filesystem mounted at Target inside the
+// container. Drivers whose runtime supports tmpfs (docker, nerdctl, kube)
+// render it in their own form; runtimes without tmpfs (udocker/PRoot) ignore
+// it. Empty or whitespace-only targets are skipped. On Kubernetes, "ro"/"rw"
+// and "size=<bytes>" from Options map onto pod VolumeMount/EmptyDir fields;
+// mount flags such as mode/nosuid/nodev have no Pod equivalent.
+type TmpfsMount struct {
+	Target  string // container path
+	Options string // optional mount options (e.g. "rw,nosuid,nodev,mode=1777")
+}
+
+// DockerValue is the mount as the value of docker/nerdctl's --tmpfs option,
+// or "" when Target is empty or whitespace-only.
+func (t TmpfsMount) DockerValue() string {
+	target := strings.TrimSpace(t.Target)
+	if target == "" {
+		return ""
+	}
+	opts := strings.TrimSpace(t.Options)
+	if opts == "" {
+		return target
+	}
+	return target + ":" + opts
+}
+
 // NamedVolumeDriver is implemented by a driver whose runtime owns named
 // volumes (docker, nerdctl). A driver without it has nowhere to keep one, and
 // a launch with a Volume mount is refused before it reaches the driver.
@@ -225,6 +250,7 @@ type WorkloadSpec struct {
 	Entrypoint []string // override entrypoint (empty = image default)
 	Env        map[string]string
 	Mounts     []Mount
+	Tmpfs      []TmpfsMount
 	GPUIndexes []int // physical GPU indexes to expose
 	// Grant is the accelerator devices the agent's device injection granted;
 	// the zero value for a workload that did not go through it.

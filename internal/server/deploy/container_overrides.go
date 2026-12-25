@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -64,23 +65,74 @@ type ContainerMount struct {
 	Purpose       string `json:"purpose,omitempty"`
 }
 
-// DecodeContainerOverrides reads the container_overrides object of a request
-// or a stored deployment row and validates it. An absent object is the empty
-// override.
+// RequestContainerOverrides projects a stored container_overrides object onto
+// what a request may state, for draft responses and edit comparisons: the
+// fields ContainerOverrides declares, as it encodes them (ADR 0114, decision
+// 6 and the 2026-12-04 amendment). A key a row holds but the type does not
+// declare (an earlier mounts, storage, readonly or volumes) never took effect
+// and is left out, so a draft written back unchanged is a valid request that
+// changes nothing. An object the type cannot read is given back as it is.
+func RequestContainerOverrides(stored map[string]any) map[string]any {
+	if stored == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		return maps.Clone(stored)
+	}
+	var overrides ContainerOverrides
+	if err := json.Unmarshal(encoded, &overrides); err != nil {
+		return maps.Clone(stored)
+	}
+	encoded, err = json.Marshal(overrides)
+	if err != nil {
+		return maps.Clone(stored)
+	}
+	var request map[string]any
+	if err := json.Unmarshal(encoded, &request); err != nil {
+		return maps.Clone(stored)
+	}
+	return request
+}
+
+// DecodeContainerOverrides reads the container_overrides object of a request,
+// or of a stored deployment row about to be written, and validates it. An
+// absent object is the empty override.
 func DecodeContainerOverrides(raw []byte) (ContainerOverrides, error) {
+	overrides, err := parseContainerOverrides(raw)
+	if err != nil {
+		return ContainerOverrides{}, err
+	}
+	return overrides, overrides.Validate()
+}
+
+// DecodeStoredContainerOverrides reads the container_overrides of a stored
+// deployment row where nothing is written: it judges the docker args as a
+// launch of the row does (ValidateStoredDockerArgs).
+func DecodeStoredContainerOverrides(raw string) (ContainerOverrides, error) {
+	overrides, err := parseContainerOverrides([]byte(raw))
+	if err != nil {
+		return ContainerOverrides{}, err
+	}
+	return overrides, overrides.validate(ValidateStoredDockerArgs)
+}
+
+func parseContainerOverrides(raw []byte) (ContainerOverrides, error) {
 	var overrides ContainerOverrides
 	if trimmed := strings.TrimSpace(string(raw)); trimmed != "" && trimmed != "null" {
 		if err := json.Unmarshal(raw, &overrides); err != nil {
 			return ContainerOverrides{}, fmt.Errorf("invalid container overrides: %w", err)
 		}
 	}
-	return overrides, overrides.Validate()
+	return overrides, nil
 }
 
 // Validate applies the rules a deployment's own container fields are held to.
 // Rules that need the rest of the launch (mount collisions with platform
 // mounts, the component primary mount) are ResolveLaunch's.
-func (o ContainerOverrides) Validate() error {
+func (o ContainerOverrides) Validate() error { return o.validate(ValidateDockerArgs) }
+
+func (o ContainerOverrides) validate(dockerArgs func(args []string, shmBytes int64) error) error {
 	switch CommandMode(o.CommandMode) {
 	case "", CommandEngine, CommandImageEntry, CommandManual:
 	default:
@@ -105,7 +157,7 @@ func (o ContainerOverrides) Validate() error {
 			return errors.New("container overrides env_unset key is empty")
 		}
 	}
-	if err := ValidateDockerArgs(o.DockerArgs, o.ShmBytes); err != nil {
+	if err := dockerArgs(o.DockerArgs, o.ShmBytes); err != nil {
 		return err
 	}
 	for _, mount := range o.ExtraMounts {

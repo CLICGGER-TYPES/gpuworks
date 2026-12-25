@@ -19,15 +19,17 @@ import (
 )
 
 // groupGrantPeer is member 0 sending material to member 1 over production
-// mTLS, on three real voters. The receiver's requests are counted: each one
-// is a fresh grant of the sender's admission on the receiver, so the sender's
-// own grants are the sequence's advance less those requests.
+// mTLS, on three real voters. The receiver's requests are counted, and its
+// pushes apart: each push is a fresh grant of the sender's admission on the
+// receiver, while its reads take none (ADR 0148 decision 1), so the sender's
+// own grants are the sequence's advance less the pushes.
 type groupGrantPeer struct {
 	f        *candidateGrantFixture
 	expected store.ClusterIdentity
 	target   store.ClusterTransportMember
 	client   *http.Client
 	requests atomic.Int64
+	pushes   atomic.Int64
 	// afterRead runs once the receiver has produced a batch read's complete
 	// response and before that response is sent.
 	afterRead atomic.Pointer[func()]
@@ -41,6 +43,10 @@ func newGroupGrantPeer(t *testing.T, ctx context.Context) *groupGrantPeer {
 			return false
 		}
 		p.requests.Add(1)
+		// A push; a batch read posts to a path below the same prefix.
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, materialReplicaPath+"/") && r.URL.Path != materialBatchPath {
+			p.pushes.Add(1)
+		}
 		hook := p.afterRead.Load()
 		if hook == nil || r.URL.Path != materialBatchPath {
 			return false
@@ -56,10 +62,11 @@ func newGroupGrantPeer(t *testing.T, ctx context.Context) *groupGrantPeer {
 		return true
 	})
 	p.expected = store.ClusterIdentity{ClusterID: p.f.bundles[0].info.ClusterID, CAFingerprint: p.f.bundles[0].info.CAFingerprint, Protocol: store.ClusterProtocolVersion}
-	_, members, err := p.f.stores[0].GrantClusterMembership(ctx, p.expected, p.f.keys[0])
+	_, grant, err := p.f.stores[0].GrantClusterMembership(ctx, p.expected, p.f.keys[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	for _, member := range members {
 		if member.ID == p.f.databases[1].ID {
 			p.target = member
@@ -88,7 +95,7 @@ func (p *groupGrantPeer) files(t *testing.T, label string, n int) ([]MaterialFil
 		if err := os.WriteFile(path, body, 0600); err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: path, SHA256: digest})
+		files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: path, SHA256: digest, Bytes: int64(len(body))})
 		local[digest] = path
 	}
 	return files, local
@@ -112,13 +119,19 @@ func (p *groupGrantPeer) receipts(t *testing.T, ctx context.Context) int64 {
 	return n
 }
 
-// replicate sends files to the receiver and returns the sender's own grants:
-// the advance of its grant sequence less the receiver's per-request grants.
+// replicate sends files to the receiver after the sender's manifest that
+// lists them, as a pass does, and returns the sender's own grants: the
+// advance of its grant sequence less the receiver's per-push grants.
 func (p *groupGrantPeer) replicate(t *testing.T, ctx context.Context, files []MaterialFile, local map[string]string) (int64, error) {
 	t.Helper()
-	sequence, requests := p.sequence(t, ctx), p.requests.Load()
+	sequence, pushes := p.sequence(t, ctx), p.pushes.Load()
+	items := make([]materialBatchItem, 0, len(files))
+	for _, file := range files {
+		items = append(items, materialBatchItem{Digest: file.SHA256, Bytes: file.Bytes})
+	}
+	pushMaterialManifestForTest(t, p.client, p.f.bundles[1].info.PublicURL, p.expected.ClusterID, p.f.databases[0].ID, p.f.keys[0], items, p.target.ID)
 	_, err := replicateMaterialInventoryToPeer(ctx, p.f.stores[0], p.client, p.target, p.expected, p.f.keys[0], files, local, nil)
-	return p.sequence(t, ctx) - sequence - (p.requests.Load() - requests), err
+	return p.sequence(t, ctx) - sequence - (p.pushes.Load() - pushes), err
 }
 
 // One sender grant per group, in persisted values (ADR 0115): cold and warm
@@ -132,16 +145,17 @@ func TestNativeMaterialReceiptsShareOneGrantPerGroup(t *testing.T) {
 	db := p.f.stores[0].DB().WithContext(ctx)
 
 	// The sender's own grants are the sequence's advance less the receiver's
-	// requests, each of which grants the sender's admission once. The cold
-	// case states that premise: 33 uploads, one batch readback of 32 and one
+	// pushes, each of which grants the sender's admission once; its reads
+	// grant nothing (ADR 0148 decision 1). The cold case states that
+	// premise: the manifest and 33 uploads, one batch readback of 32 and one
 	// single-file readback.
 	files, local := p.files(t, "cold", 33)
-	requests := p.requests.Load()
+	requests, pushes := p.requests.Load(), p.pushes.Load()
 	if grants, err := p.replicate(t, ctx, files, local); err != nil || grants != 2 || p.receipts(t, ctx) != 33 {
 		t.Fatalf("cold 33 files: sender grants=%d receipts=%d err=%v, want 2 groups and 33 receipts", grants, p.receipts(t, ctx), err)
 	}
-	if delta := p.requests.Load() - requests; delta != 35 {
-		t.Fatalf("cold 33 files: receiver requests=%d, want 33 uploads + 2 readbacks", delta)
+	if delta, pushed := p.requests.Load()-requests, p.pushes.Load()-pushes; delta != 36 || pushed != 34 {
+		t.Fatalf("cold 33 files: receiver requests=%d pushes=%d, want the manifest + 33 uploads + 2 readbacks, 34 of them pushes", delta, pushed)
 	}
 
 	warm := files[:32]

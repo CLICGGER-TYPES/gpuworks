@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -37,10 +36,7 @@ func TestASQLiteImportCopiesOnlyTheTenantsItFinds(t *testing.T) {
 	}
 
 	targetPath := filepath.Join(dir, "target.db")
-	g, err := gorm.Open(sqlite.Open(targetPath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	g := openTestSQLiteFile(t, targetPath, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	empty := &Store{db: g, storeState: &storeState{}}
 	if err := empty.ImportSQLite(ctx, srcPath, filepath.Join(dir, "backup.db")); err != nil {
 		t.Fatal(err)

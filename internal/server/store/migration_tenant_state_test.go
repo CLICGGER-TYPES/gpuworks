@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -22,11 +21,7 @@ import (
 func tenantDatabaseAt317(t *testing.T) *gorm.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeGorm(t, db) })
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
 	for _, m := range migrations {
 		if m.Version <= 317 {
@@ -119,8 +114,8 @@ func assertTenantStateConstraints(t *testing.T, db *gorm.DB) {
 func TestTenantStateMigrationAddsTheStateAndRaisesTheMarker(t *testing.T) {
 	db := tenantDatabaseAt317(t)
 	m := migrationByName(t, "tenant_state")
-	if m.Version != 318 || LatestMigration() < m.Version {
-		t.Fatalf("tenant_state is migration %d, want 318 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 318 || LatestMigration(false) < m.Version {
+		t.Fatalf("tenant_state is migration %d, want 318 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	if got := accountStatesMarkers(t, db); len(got) != 1 || got[0].Version != AccountStatesLockVersion {
 		t.Fatalf("account_states marker at 317 = %+v, want version %d", got, AccountStatesLockVersion)
@@ -214,10 +209,7 @@ func TestUpgradedAndNewDatabasesHaveTheSameTenantsTable(t *testing.T) {
 		t.Fatalf("tenants after 257\n  %v\nreleased\n  %v", got, releasedTenantsV257)
 	}
 	path := filepath.Join(t.TempDir(), "upgraded.db")
-	old, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
 	for _, m := range migrations {
 		if m.Version <= 317 {

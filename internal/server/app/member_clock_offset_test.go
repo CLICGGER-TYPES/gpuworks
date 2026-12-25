@@ -340,3 +340,67 @@ func TestMemberClockSparseSamplesEndAVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestMemberClockLeaderTime(t *testing.T) {
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	mono := base
+
+	// Nil or unjudged clock returns local wall time unchanged.
+	var nilClock *memberClock
+	if got := nilClock.leaderTime(base.Add(112*time.Second), mono); !got.Equal(base.Add(112 * time.Second)) {
+		t.Fatalf("nil clock = %v, want %v", got, base.Add(112*time.Second))
+	}
+	unjudged := feedMemberClock(t, nil, 1, 112*time.Second, 112*time.Second)
+	if got := unjudged.leaderTime(base.Add(112*time.Second), mono); !got.Equal(base.Add(112 * time.Second)) {
+		t.Fatalf("unjudged clock = %v, want local %v", got, base.Add(112*time.Second))
+	}
+
+	// Fast follower (+112 s): leaderTime subtracts offset.
+	var fast *memberClock
+	for i := range 3 {
+		l := base.Add(time.Duration(i) * 2 * time.Second)
+		m := mono.Add(time.Duration(i) * 2 * time.Second)
+		w := l.Add(112 * time.Second)
+		fast = fast.next(1, memberClockSample{offset: 112 * time.Second, uncertainty: 2 * time.Millisecond, measured: true, leaderClock: l, monoAt: m}, w)
+	}
+	// At real leader time base + 10 s (follower wall = base + 122 s, mono = mono + 10 s):
+	if got := fast.leaderTime(base.Add(122*time.Second), mono.Add(10*time.Second)); !got.Equal(base.Add(10 * time.Second)) {
+		t.Fatalf("fast follower leaderTime = %v, want %v", got, base.Add(10*time.Second))
+	}
+
+	// Stepping the fast follower's wall clock back to synced (base + 10 s)
+	// before the median flips must NOT push leaderTime into the past: the
+	// monotonic probe floor holds at base + 10 s.
+	if got := fast.leaderTime(base.Add(10*time.Second), mono.Add(10*time.Second)); !got.Equal(base.Add(10 * time.Second)) {
+		t.Fatalf("fast follower after backward wall step = %v, want monotonic floor %v", got, base.Add(10*time.Second))
+	}
+
+	// VM suspend: wall clock advances +10 m while monotonic clock stayed at
+	// mono + 4 s. wallNow - offset advances to base + 10 m + 4 s instead of
+	// stalling at the frozen monotonic anchor.
+	if got := fast.leaderTime(base.Add(10*time.Minute+116*time.Second), mono.Add(4*time.Second)); !got.Equal(base.Add(10*time.Minute + 4*time.Second)) {
+		t.Fatalf("VM suspend leaderTime = %v, want %v", got, base.Add(10*time.Minute+4*time.Second))
+	}
+
+	// Slow follower (-112 s): leaderTime adds +112 s so expired credentials
+	// cannot outlive the leader's deadline.
+	var slow *memberClock
+	for i := range 3 {
+		l := base.Add(time.Duration(i) * 2 * time.Second)
+		m := mono.Add(time.Duration(i) * 2 * time.Second)
+		w := l.Add(-112 * time.Second)
+		slow = slow.next(1, memberClockSample{offset: -112 * time.Second, uncertainty: 2 * time.Millisecond, measured: true, leaderClock: l, monoAt: m}, w)
+	}
+	if got := slow.leaderTime(base.Add(-102*time.Second), mono.Add(10*time.Second)); !got.Equal(base.Add(10 * time.Second)) {
+		t.Fatalf("slow follower leaderTime = %v, want %v", got, base.Add(10*time.Second))
+	}
+
+	// Forgotten verdict clears both offset and anchor, returning local time.
+	forgotten := fast
+	for range memberClockForgetAfter {
+		forgotten = forgotten.next(1, memberClockSample{}, base.Add(200*time.Second))
+	}
+	if got := forgotten.leaderTime(base.Add(200*time.Second), mono.Add(100*time.Second)); !got.Equal(base.Add(200 * time.Second)) {
+		t.Fatalf("forgotten verdict = %v, want local %v", got, base.Add(200*time.Second))
+	}
+}

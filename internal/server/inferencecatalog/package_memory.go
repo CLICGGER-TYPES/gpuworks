@@ -1,6 +1,7 @@
 package inferencecatalog
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"path"
@@ -10,6 +11,20 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+// BuildPackageArchive validates an export and includes all referenced files
+// in the same portable format the import endpoint accepts.
+func BuildPackageArchive(catalog FlatCatalog, files map[string][]byte) ([]byte, error) {
+	tree, err := BuildPackageFS(time.Now().UTC().Format(time.RFC3339), catalog, files)
+	if err != nil {
+		return nil, err
+	}
+	var archive bytes.Buffer
+	if err := PackPackage(&archive, tree); err != nil {
+		return nil, err
+	}
+	return archive.Bytes(), nil
+}
 
 // BuildPackageFS assembles and validates a package in memory. Runtime callers
 // use it for small content-addressed derivatives such as a user clone whose

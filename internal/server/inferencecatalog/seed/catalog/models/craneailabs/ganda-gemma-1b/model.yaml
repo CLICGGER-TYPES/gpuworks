@@ -22,7 +22,7 @@ specs:
         repo_id: CraneAILabs/ganda-gemma-1b
         revision: d4695535bc805c8a98b43ff10e76d443de21dd25
   weight_bytes: 1999811208
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code, --skip-mm-profiling]
   api:
     health_endpoint: /health

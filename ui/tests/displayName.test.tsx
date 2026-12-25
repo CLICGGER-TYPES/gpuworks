@@ -47,6 +47,8 @@ consoleManifestApi.manifest = () => manifestAnswer();
 
 const common = locale("common");
 const auth = locale("auth").displayName;
+// The two-step verification entry every account has, after the password one.
+const mfaEntry: string = locale("auth").mfa.menuItem;
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   cleanup();
@@ -111,7 +113,7 @@ test("a local account sees the entry; a named account is called by its name with
   const user = userEvent.setup({ delay: null });
   await user.click(menuButton("member"));
   const menu = await screen.findByRole("menu");
-  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [auth.menuItem, common.header.changePassword, common.header.logout]);
+  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [auth.menuItem, common.header.changePassword, mfaEntry, common.header.logout]);
   assert.equal(within(menu).queryByText("Username: member"), null, "without a display name the header already shows the username");
 });
 
@@ -121,7 +123,7 @@ test("an account the server does not let name itself gets no entry, and is still
   await user.click(menuButton("Mia Member"));
   const menu = await screen.findByRole("menu");
   assert.ok(within(menu).getByText("Username: member"));
-  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, common.header.logout]);
+  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, mfaEntry, common.header.logout]);
 });
 
 test("saving sends the value, shows the server's answer in the header and closes", async () => {
@@ -191,7 +193,7 @@ test("a refusal because the account was linked meanwhile is shown above the form
   await user.click(screen.getByRole("button", { name: common.actions.cancel }));
   await user.click(menuButton("member"));
   const menu = await screen.findByRole("menu");
-  await waitFor(() => assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, common.header.logout]));
+  await waitFor(() => assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, mfaEntry, common.header.logout]));
 });
 
 test("another refusal is shown above the form without reading the account again", async () => {
@@ -249,7 +251,7 @@ test("the menu names the tenant the session is in, as /auth/me gives it, when th
   await user.click(menuButton("Mia Member"));
   const menu = await screen.findByRole("menu");
   assert.ok(await within(menu).findByText("Tenant: Acme Labs"));
-  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, common.header.logout]);
+  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, mfaEntry, common.header.logout]);
   await user.keyboard("{Escape}");
   cleanup();
   render(<Shell initial={linked} />);
@@ -268,7 +270,7 @@ test("an installation with only the default tenant names no tenant in the menu",
   await waitFor(() => assert.equal(reads, 1));
   await user.click(menuButton("Mia Member"));
   const menu = await screen.findByRole("menu");
-  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, common.header.logout]);
+  assert.deepEqual(within(menu).getAllByRole("menuitem").map((item) => item.textContent), [common.header.changePassword, mfaEntry, common.header.logout]);
   assert.equal(within(menu).queryAllByText(/^Tenant: /).length, 0, "no tenant_shown, no tenant");
   await user.keyboard("{Escape}");
   await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
@@ -292,6 +294,6 @@ test("the menu names no tenant while the manifest is read or when it cannot be r
   render(<Shell initial={acme} />);
   await user.click(menuButton("Mia Member"));
   const menu = await screen.findByRole("menu");
-  await waitFor(() => assert.ok(within(menu).getAllByRole("menuitem").length === 2));
+  await waitFor(() => assert.ok(within(menu).getAllByRole("menuitem").length === 3, "change password, two-step verification and log out"));
   assert.equal(within(menu).queryAllByText(/^Tenant: /).length, 0, "not when the manifest cannot be read");
 });

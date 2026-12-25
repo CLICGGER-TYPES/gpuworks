@@ -50,6 +50,19 @@
 
 同为随时出让的两个部署之间只有规则 1：谁闲置了谁让。两个闲置自动出让的部署同理。
 
+下面这张 4×4 矩阵总结了「等待方 W（行）能否让占卡方 H（列）休眠」：
+
+| 等待方 W \ 占卡方 H | 不自动出让（`never`） | 闲置自动出让（`idle`） | 按时自动出让（`timeslice`） | 随时出让（`anytime`） |
+|---|---|---|---|---|
+| **不自动出让（`never`）** | 永不让 | 闲置后让 | 立即让 | 立即让 |
+| **闲置自动出让（`idle`）** | 永不让 | 闲置后让 | 立即让 | 立即让 |
+| **按时自动出让（`timeslice`）** | 永不让 | 闲置后让 | 闲置后让 / 满时长轮流 | 立即让 |
+| **随时出让（`anytime`）** | 永不让 | 闲置后让 | 闲置后让 | 闲置后让 |
+{.matrix}
+
+> [!NOTE]
+> 「不自动出让（`never`）」的新副本从不等待其他部署让卡；表中第一行仅在运维显式执行等位唤醒（`POST /deployments/{id}/wake?wait=true`）使 `never` 部署进入等卡队列时适用。
+
 统计「让出」时，驻留仲裁让占卡者休眠和运维的让位唤醒让占用者休眠算同一类事件，总览、时间线和调度记录数的是同一批；两者都记下为哪个部署让卡。
 
 两者醒来的方式按被让出的部署自己的出让策略定。仲裁让出的部署是平台替它选的休眠，请求能把它唤醒，按上面的规则再要回卡。运维的让位唤醒让出的部署，出让策略不是不自动出让时同样由请求唤醒：它本来就同意按需让卡、按需要回，一次运维点名的让位不该让它退出轮流用卡；不自动出让的则是**保持休眠**，要等运维（或定时计划）手动唤醒，请求唤醒不了它，它也不为自己留卡。界面在确认让位唤醒时说明这两种结果，并在结果里分开列出被让位的部署。
@@ -63,6 +76,54 @@ W 要的卡上若有几个醒着的副本，要么都让，要么都不让：只
 两个闲置自动出让的部署可以放在同一张卡上，但要知道它们的行为：两边都忙时谁都不让，一方的请求会被网关挂起，直到对方闲置满闲置时间，或者挂到自己的 `hold_max_sec` 后得到 503。`PUT .../yield-policy` 的响应里 `idle_neighbours` 列出卡上其他的闲置自动出让部署，界面据此给出提示。要让它们轮流，改用按时自动出让。
 
 ## 一次让卡怎样进行
+
+```mermaid
+sequenceDiagram
+  actor Client as 客户端
+  participant GW as 网关
+  participant Arb as 驻留仲裁
+  participant Holder as 占卡方 H（醒着）
+  participant Waiter as 等卡方 W（休眠中）
+
+  Client->>GW: 发起推理请求（目标 W）
+  GW->>GW: 挂起请求（上限 hold_max_sec）
+  GW->>Arb: 通知 W 需要唤醒（100 ms 内处理）
+  Arb->>Arb: 尝试直接唤醒（放不下）
+  Arb->>Arb: 按让卡规则检查 H（排除未落地唤醒）
+  alt H 因闲置让出
+    Arb->>Holder: 直接下发休眠
+  else H 忙着且按等级或轮流让出
+    opt unfinished = wait
+      Arb->>GW: 停止向让卡副本派发新请求
+      Arb->>Holder: 等待在途请求结束（最多 unfinished_wait_sec）
+    end
+    Arb->>Holder: 下发休眠（mode=wait 或 mode=abort）
+  end
+  Holder-->>Arb: 确认睡下，卡上仅剩残留（250 ms 轮询确认）
+  Arb->>Waiter: 唤醒 W（H 按策略记入待恢复）
+  Waiter-->>Arb: 引擎报告醒来并就绪
+  Arb-->>GW: 通知 W 可服务
+  GW->>Waiter: 放行挂起的请求
+  Waiter-->>Client: 返回推理响应
+```
+
+实例在清醒、排空、休眠、保持休眠与唤醒之间的状态流转如下：
+
+```mermaid
+stateDiagram-v2
+  [*] --> Awake: 启动并完成 L1 预热
+  Awake --> Draining: 收到让卡指令（unfinished=wait）
+  Draining --> Sleeping: 在途请求完成或超时中断
+  Awake --> Sleeping: 闲置让卡 / abort 让卡 / 请求可唤醒的手动休眠
+  Awake --> HeldSleep: 定时休眠 / 运维手动保持休眠
+  Sleeping --> Waking: 请求到达（网关挂起）或运维唤醒
+  Sleeping --> PendingResume: 被让卡的 timeslice / anytime 部署
+  PendingResume --> Waking: 卡空出自动拿回，或有新请求到达触发让卡
+  HeldSleep --> Sleeping: 运维允许请求唤醒（清除 sleep_held）
+  HeldSleep --> Waking: 运维或定时计划显式唤醒
+  Waking --> Awake: 引擎报告醒来并就绪
+  Waking --> Sleeping: 唤醒超时（>10 min）或失败
+```
 
 1. 请求到达睡着的部署，网关挂起请求并通知驻留仲裁（100 毫秒内处理）。
 2. 仲裁先试正常唤醒；放得下就唤醒，网关在部署醒后放行请求。
@@ -78,9 +139,49 @@ W 要的卡上若有几个醒着的副本，要么都让，要么都不让：只
 
 在 L20 上实测（vLLM 0.17.1，7B 与 14B 模型）：两个模型同卡互换，从让出方休眠到被唤醒方出第一个 token，L1 约 2.5 秒；L2 在模型文件留在页缓存里时约 3.5–5 秒，要从磁盘读时 14B 需要 40–110 秒。引擎第一次 L1 休眠会钉住约 1.9 倍权重大小的主机内存，唤醒后也不释放；而平台在每个可休眠实例启动后都会做一次 L1 预热（掩盖首次休眠的十几秒），所以这块内存从启动起就已经占着。L1 因此不再多占主机内存，切换最快，也不依赖页缓存。
 
+```echarts {height="340px"}
+title:
+  text: "同卡模型切换至首 Token 耗时对比（L20, vLLM 0.17.1）"
+  left: center
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  left: 56
+  right: 24
+  top: 56
+  bottom: 48
+xAxis:
+  type: category
+  data:
+    - "L1（主机内存）"
+    - "L2（页缓存命中）"
+    - "L2（磁盘冷读 14B）"
+yAxis:
+  type: value
+  name: "耗时 (秒)"
+series:
+  - name: "实测下界 (秒)"
+    type: bar
+    data: [2.5, 3.5, 40]
+    label:
+      show: true
+      position: top
+  - name: "实测上界 (秒)"
+    type: bar
+    data: [2.5, 5, 110]
+    label:
+      show: true
+      position: top
+```
+
 所以休眠级别默认 `auto`：先 L1，主机可用内存放不下权重时（估算偏保守）退回 L2。要严格的 L1（放不下就拒绝，而不是悄悄变慢）选 `l1`；愿意用切换时间换主机内存的选 `l2`。
 
-这也意味着：**打开可休眠的部署，从启动起就占着 1.4–1.9 倍权重大小的主机内存**，具体倍数因模型而异（L20 上 7B/14B 约 1.9 倍；H20 上 TP8 的 DeepSeek-V4.1-Flash 1.44 倍、GLM-5.3-Flash 1.78 倍），L2 休眠也不还回去。同一台主机上多个可休眠部署时，要按这个量规划主机内存：一台 2 TB 内存的 H20 主机放得下两个 300–400 GB 权重的可休眠部署，放不下三个。
+> [!WARNING]
+> **打开可休眠的部署，从启动起就常驻占用 1.4–1.9 倍权重大小的主机内存**，具体倍数因模型而异（L20 上 7B/14B 约 1.9 倍；H20 上 TP8 的 DeepSeek-V4.1-Flash 1.44 倍、GLM-5.3-Flash 1.78 倍），且 L2 休眠也不还回去。同一台主机上运行多个可休眠部署时，必须按此量级规划主机内存：例如一台 2 TB 内存的 H20 主机放得下两个 300–400 GB 权重的可休眠部署，放不下三个。
 
 ## 保持休眠
 

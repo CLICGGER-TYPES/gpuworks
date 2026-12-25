@@ -118,8 +118,8 @@ func TestLocalMaterialInventoryPersistsContentBeforeIndexing(t *testing.T) {
 	}
 	memberID := uint64(1<<63 + 17)
 	inventory := MaterialInventory{Files: []MaterialFile{
-		{Class: MaterialMasterSecret, Path: source, SHA256: digest},
-		{Class: MaterialMemberIdentity, Path: source, SHA256: digest},
+		{Class: MaterialAgentOverride, Path: source, SHA256: digest},
+		{Class: MaterialSSHHostKeys, Path: source, SHA256: digest},
 	}}
 	paths, err := persistLocalMaterialInventory(t.Context(), root, st, memberID, inventory)
 	if err != nil {
@@ -142,8 +142,50 @@ func TestLocalMaterialInventoryPersistsContentBeforeIndexing(t *testing.T) {
 	if err := os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := persistLocalMaterialInventory(t.Context(), root, st, memberID, MaterialInventory{Files: []MaterialFile{{Class: MaterialMasterSecret, Path: path, SHA256: digest}}}); err == nil {
+	if _, err := persistLocalMaterialInventory(t.Context(), root, st, memberID, MaterialInventory{Files: []MaterialFile{{Class: MaterialAgentOverride, Path: path, SHA256: digest}}}); err == nil {
 		t.Fatal("corrupted canonical file was accepted")
+	}
+}
+
+// GWKS-1107. The master key and the member identity never enter this
+// member's canonical copies: no file is written for them under
+// material-replicas/ and no index row names them, so no member can serve
+// them to another (ADR 0148 decision 1).
+func TestSecretMaterialNeverEntersTheCanonicalCopies(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "shared.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	inventory := MaterialInventory{}
+	for _, file := range []struct {
+		class MaterialClass
+		name  string
+	}{{MaterialMasterSecret, "master.key"}, {MaterialMemberIdentity, "server.key"}, {MaterialAgentOverride, "override-agent"}} {
+		body := []byte("bytes of " + file.name)
+		path := filepath.Join(root, file.name)
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		inventory.Files = append(inventory.Files, MaterialFile{Class: file.class, Path: path, SHA256: materialTestDigest(body), Bytes: int64(len(body))})
+	}
+	paths, err := persistLocalMaterialInventory(t.Context(), root, st, 7, inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	override := inventory.Files[2].SHA256
+	if len(paths) != 1 || paths[override] == "" {
+		t.Fatalf("canonical copies %v, want only the agent override", paths)
+	}
+	for _, secret := range inventory.Files[:2] {
+		if _, err := os.Lstat(filepath.Join(root, "material-replicas", secret.SHA256[:2], secret.SHA256)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s has a canonical copy: %v", secret.Class, err)
+		}
+	}
+	var rows []store.MaterialReplica
+	if err := st.DB().Find(&rows).Error; err != nil || len(rows) != 1 || rows[0].Digest != override {
+		t.Fatalf("index rows %+v %v, want only the agent override's", rows, err)
 	}
 }
 

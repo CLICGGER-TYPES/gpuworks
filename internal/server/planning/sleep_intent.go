@@ -24,8 +24,8 @@ func InstanceAsleep(in *store.Instance) bool {
 // wakes the whole generation, so a follower is at the level its generation's
 // leader reports, and at none while that leader is not running or cannot be
 // found (the ledger then keeps the follower's full claim).
-func ReportedSleepLevel(st *store.Store, in *store.Instance) int {
-	if !in.Headless || in.DistGroup == "" || st == nil {
+func ReportedSleepLevel(st DeploymentInstancesReader, in *store.Instance) int {
+	if !in.Headless || in.DistGroup == "" || isNilReader(st) {
 		return in.SleepLevel
 	}
 	insts, err := st.InstancesForDeployment(in.DeploymentID)
@@ -38,16 +38,55 @@ func ReportedSleepLevel(st *store.Store, in *store.Instance) int {
 // ReportedSleepLevelAmong is ReportedSleepLevel over the deployment's
 // instances the caller already holds.
 func ReportedSleepLevelAmong(insts []store.Instance, in *store.Instance) int {
+	level, _ := reportedSleepAmong(insts, in)
+	return level
+}
+
+// reportedSleepAmong returns the reported sleep level and observed sleep order
+// generation for in: its own for a standalone or leader instance, and its
+// running generation leader's for a headless follower.
+func reportedSleepAmong(insts []store.Instance, in *store.Instance) (level int, observedGen uint64) {
 	if !in.Headless || in.DistGroup == "" {
-		return in.SleepLevel
+		return in.SleepLevel, in.ObservedSleepGen
 	}
 	for i := range insts {
 		leader := &insts[i]
 		if !leader.Headless && SameGeneration(*leader, *in) && leader.State == proto.InstRunning {
-			return leader.SleepLevel
+			return leader.SleepLevel, leader.ObservedSleepGen
 		}
 	}
-	return 0
+	return 0, 0
+}
+
+// reportedSleep reads the reported sleep level and observed sleep order
+// generation for in, reading its deployment's instances only for a headless
+// follower.
+func reportedSleep(st DeploymentInstancesReader, in *store.Instance) (level int, observedGen uint64) {
+	if !in.Headless || in.DistGroup == "" || isNilReader(st) {
+		return in.SleepLevel, in.ObservedSleepGen
+	}
+	insts, err := st.InstancesForDeployment(in.DeploymentID)
+	if err != nil {
+		return 0, 0
+	}
+	return reportedSleepAmong(insts, in)
+}
+
+// legacySleepOrderReportAllowed treats a sleep report that carries no command
+// generation (ObservedSleepGen == 0) as confirming the current sleep intent
+// for agents that predate proto.CapSleepOrderGen.
+//
+// compat: until v26.12
+func legacySleepOrderReportAllowed(observedGen uint64) bool {
+	return observedGen == 0
+}
+
+// sleepOrderGenLanded reports whether observedGen confirms desiredGen:
+// exact match, no generation tracked (desiredGen == 0), or a legacy agent
+// that has never echoed a generation (legacySleepOrderReportAllowed). A
+// non-zero observedGen answering an older order does not confirm desiredGen.
+func sleepOrderGenLanded(desiredGen, observedGen uint64) bool {
+	return desiredGen == 0 || observedGen == desiredGen || legacySleepOrderReportAllowed(observedGen)
 }
 
 // WakeInFlight says in is ordered awake while its engine still reports a

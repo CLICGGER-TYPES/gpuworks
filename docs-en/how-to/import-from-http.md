@@ -6,7 +6,7 @@ Before you start, confirm the following:
 
 - Use an account with `managementAdmin` permission. When downloading or importing to a node, the target node must be online. Model downloads also require an agent that supports HTTP directory sources (see the error handling below for outdated agents).
 - The URL uses `http` / `https` without embedded credentials. For models, it points to the directory containing the weights; for images, it points to the archive file.
-- **The server can read the source** for parsing. Ordinary private and local loopback destinations need no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can save authorization under **Settings → Security & access → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes apply to the next request after saving, without restarting the server. See [Outbound HTTP Proxy Policy](../reference/configuration.md#出站-http-代理策略).
+- **The server can read the source** for parsing. Ordinary private and local loopback destinations need no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can save authorization under **Settings → Network & security → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes apply to the next request after saving, without restarting the server. See [Outbound HTTP Proxy Policy](../reference/configuration.md#出站-http-代理策略).
 - **The target node downloads models**, so the node must also be able to access the directory. Image archives can be downloaded directly by the node or relayed through a server that can read the archive.
 
 Up to 5 redirects are allowed. Each redirect for a model directory must also remain on the host used at registration. The management node and agent each use their respective pull proxy. If internal addresses need to bypass the proxy, add them to `no_proxy` in the corresponding proxy entry.
@@ -89,7 +89,7 @@ After import, the image is `present` on the node and is used directly during dep
 | `HTTP_DIRECTORY_TOO_LARGE` | The file count or directory depth exceeds the limit. Point to the model's own directory |
 | `MODEL_SOURCE_REQUIRES_NEWER_AGENT` | The target node's agent is too old. Upgrade it first |
 | `IMAGE_ARCHIVE_URL_INVALID` | The archive URL is invalid. It must use `http`/`https` without embedded credentials |
-| `IMAGE_ARCHIVE_URL_POLICY_DENIED` | This host is not allowed yet. Ordinary private addresses need no allow list by default, and the allow checkbox is absent while “Restrict private host access” is off. When it is on, check “Automatically add this host to the allow list” beside the address; resolving the address or starting a relay saves the selected host before continuing. Leaving it unchecked never writes permission. Settings → Security & access → Outbound access policy still edits the whole list |
+| `IMAGE_ARCHIVE_URL_POLICY_DENIED` | This host is not allowed yet. Ordinary private addresses need no allow list by default, and the allow checkbox is absent while “Restrict private host access” is off. When it is on, check “Automatically add this host to the allow list” beside the address; resolving the address or starting a relay saves the selected host before continuing. Leaving it unchecked never writes permission. Settings → Network & security → Outbound access policy still edits the whole list |
 | `IMAGE_ARCHIVE_URL_POLICY_BLOCKED` | This address cannot be permitted through the allow list, for example a reserved or link-local address |
 | `IMAGE_ARCHIVE_URL_UPSTREAM_STATUS` | The archive server returned a specific HTTP status, such as 404. Check the path; this is not a network failure |
 | `IMAGE_ARCHIVE_URL_UNREACHABLE` | The server did not connect to the archive. Check the address, network, and TLS. A direct node fetch can also fail when the node cannot reach the source |
@@ -100,7 +100,7 @@ After import, the image is `present` on the node and is used directly during dep
 - Terminology: “Model Sources and Downloads” and “Images” in [`CONTEXT.md`](../../CONTEXT.md)
 - Other acquisition methods and cache semantics: [Download, Cache, and Sync Models Between Nodes](download-and-sync-models.md)
 
-<!-- translation-source-sha256: af899cf664eb886631a58be2b9a68b545eae46de51406229183d04e5e45d9f42 # Import Models and Images from an HTTP File Server -->
+<!-- translation-source-sha256: 04276672da42697914955b66f5a9a4d2b35edd89d6fa6b9f89e73a8ed03659a1 # Import Models and Images from an HTTP File Server -->
 
 <!-- translation-source-sha256: ea5ad4fa5a71073ba6bc493a1233b9e57997859238362db873d5867a3a4d1b92 ## Register a Model from an HTTP Directory -->
 
@@ -110,6 +110,6 @@ After import, the image is `present` on the node and is used directly during dep
 
 <!-- translation-source-sha256: 081f4d42adb13b36ea24018e56ee2c2193d6ff95da643c7a54fd10b705a77639 ## Node Acquisition Methods: Direct Connection or Management Relay -->
 
-<!-- translation-source-sha256: e72e94ecbb1f9cb3218e9c21b7d48f6140bd6189e35c26875d7cd857035f39a8 ## Common Errors -->
+<!-- translation-source-sha256: 2212b854bf48eb996d0f19fcd23846c424be20f2502d0b92286b757e2bc65855 ## Common Errors -->
 
 <!-- translation-source-sha256: a7645b52988a03209f457b7d54f17af4a48d9723bb348af3395736d5a5d718e6 ## Related Information -->

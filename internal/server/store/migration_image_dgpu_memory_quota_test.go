@@ -11,35 +11,9 @@ import (
 func TestImageDGPUMemoryQuotaMigration(t *testing.T) {
 	const version = 302
 	const column = "DGPUSupported"
-	openLegacy := func(t *testing.T, name string) *gorm.DB {
-		t.Helper()
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		conn, err := db.DB()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = conn.Close() })
-		if err := db.AutoMigrate(&SchemaMigration{}); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Exec("CREATE TABLE image_versions (id INTEGER PRIMARY KEY, image_ref TEXT NOT NULL)").Error; err != nil {
-			t.Fatal(err)
-		}
-		kv := migrationByVersion(t, 258)
-		if err := migrateDB(db, []migration{kv, migrationByVersion(t, 290)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Exec("INSERT INTO image_versions (id, image_ref, kv_memory_tier, vllm_omni) VALUES (1, 'example/runner:1', 'supported', true)").Error; err != nil {
-			t.Fatal(err)
-		}
-		return db
-	}
 
 	step := migrationByVersion(t, version)
-	db := openLegacy(t, "image-dgpu-quota-upgrade")
+	db := openImageBeforeCapabilities(t, "image-dgpu-quota-upgrade")
 	if err := migrateDB(db, []migration{step}); err != nil || !db.Migrator().HasColumn(&Image{}, column) {
 		t.Fatalf("upgrade did not add %s: %v", column, err)
 	}
@@ -75,7 +49,7 @@ func TestImageDGPUMemoryQuotaMigration(t *testing.T) {
 		t.Fatal("rerun without marker reset the explicit false declaration")
 	}
 
-	rollback := openLegacy(t, "image-dgpu-quota-rollback")
+	rollback := openImageBeforeCapabilities(t, "image-dgpu-quota-rollback")
 	want := errors.New("injected failure after adding quota column")
 	failure := migration{Version: step.Version, Name: step.Name, Apply: func(tx *gorm.DB) error {
 		if err := step.Apply(tx); err != nil {
@@ -95,4 +69,31 @@ func TestImageDGPUMemoryQuotaMigration(t *testing.T) {
 	if err := migrateDB(rollback, []migration{step}); err != nil || !rollback.Migrator().HasColumn(&Image{}, column) {
 		t.Fatalf("restart after rollback: %v", err)
 	}
+}
+
+func openImageBeforeCapabilities(t *testing.T, name string) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(&SchemaMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE image_versions (id INTEGER PRIMARY KEY, image_ref TEXT NOT NULL)").Error; err != nil {
+		t.Fatal(err)
+	}
+	kv := migrationByVersion(t, 258)
+	if err := migrateDB(db, []migration{kv, migrationByVersion(t, 290)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO image_versions (id, image_ref, kv_memory_tier, vllm_omni) VALUES (1, 'example/runner:1', 'supported', true)").Error; err != nil {
+		t.Fatal(err)
+	}
+	return db
 }

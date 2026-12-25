@@ -2,17 +2,21 @@ package benchexec
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 )
 
 // DetailWriter writes a server-origin point's detail to its staging file
-// and publishes it on Close (ADR 0118 decision 4).
+// and publishes it on Close (ADR 0118 decision 4). Close answers the
+// published name, which is what the point references.
 type DetailWriter struct {
 	mu        sync.Mutex
 	file      *os.File
@@ -96,6 +100,15 @@ func (d *DetailWriter) Add(r loadgen.Result) {
 }
 
 func (d *DetailWriter) Close() (string, error) {
+	return d.CloseKept(context.Background(), nil)
+}
+
+// CloseKept closes the gzip stream, publishes the staged detail file, and
+// registers it through materials before returning the published name that the
+// point references (ADR 0148 decision 4, ADR 0118 decision 12). If Keep fails,
+// it returns an empty name and the error so no point row commits an unkept
+// reference.
+func (d *DetailWriter) CloseKept(ctx context.Context, materials *memberdata.Materials) (string, error) {
 	if d == nil {
 		return "", nil
 	}
@@ -113,7 +126,33 @@ func (d *DetailWriter) Close() (string, error) {
 		_ = os.Remove(d.staged)
 		return "", err
 	}
-	d.published, err = PublishDetail(d.root, d.runID, d.seq, d.staged)
+	published, err := PublishDetail(d.root, d.runID, d.seq, d.staged)
 	_ = os.Remove(d.staged)
-	return d.published, err
+	if err != nil {
+		return "", err
+	}
+	if err := KeepPublishedDetail(ctx, materials, published); err != nil {
+		return "", err
+	}
+	// The point references the name alone: every member resolves it in its
+	// own artifact directory (ADR 0118 decision 12).
+	d.published = filepath.Base(published)
+	return d.published, nil
+}
+
+// Discard closes an unpublished writer and removes its staging file without
+// publishing it. It is a no-op if Close or Discard already ran.
+func (d *DetailWriter) Discard() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return
+	}
+	d.closed = true
+	_ = d.gz.Close()
+	_ = d.file.Close()
+	_ = os.Remove(d.staged)
 }

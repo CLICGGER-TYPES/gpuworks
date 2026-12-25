@@ -8,6 +8,8 @@ type ByteUnit = (typeof BYTE_UNITS)[number];
 export interface FormatBytesOptions {
   /** Whole numbers from 10 up ("12 GiB", "9.5 GiB"), as progress lines show them; otherwise one decimal for every unit above B ("12.0 GiB"). */
   compact?: boolean;
+  /** Stop at the largest whole unit so rounding cannot hide a difference of one byte. */
+  exact?: boolean;
   /** Smallest unit shown: with "KiB" even 100 bytes read "0.1 KiB". */
   minUnit?: ByteUnit;
   /** Largest unit shown: with "MiB" a gigabyte reads "1024.0 MiB". */
@@ -22,9 +24,11 @@ export function formatBytes(bytes?: number, options: FormatBytesOptions = {}): s
   let value = (bytes ?? 0) / 1024 ** lowest;
   let unit = lowest;
   while (value >= 1024 && unit < highest) {
+    if (options.exact && value % 1024 !== 0) break;
     value /= 1024;
     unit += 1;
   }
+  if (options.exact) return `${value} ${BYTE_UNITS[unit]}`;
   const text = options.compact && (value >= 10 || unit === 0) ? String(Math.round(value)) : value.toFixed(unit === 0 ? 0 : 1);
   return `${text} ${BYTE_UNITS[unit]}`;
 }

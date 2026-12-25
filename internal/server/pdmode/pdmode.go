@@ -10,9 +10,11 @@
 package pdmode
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -136,6 +138,9 @@ func (t Transport) MooncakeBootstrap() bool {
 type Mode struct {
 	Name   string
 	Engine string
+	// legacyName is accepted for existing placements and catalog packages.
+	legacyName  string
+	pickerOrder int
 	// Vendors are the accelerator vendors the mode is declared for.
 	Vendors []string
 	// SameVendor is a pairing rule between the two roles.
@@ -195,6 +200,10 @@ type Mode struct {
 	Env map[string]string
 	// Transport is what carries the KV.
 	Transport Transport
+	// RequiresMooncake covers the transfer engine even when bootstrap uses HCCL or IPC.
+	RequiresMooncake bool
+	// RequiresPDIPC requires image support for same-host PD over IPC.
+	RequiresPDIPC bool
 	// ConnectorPortKey names the connector config field that takes the base
 	// of the instance's extra port band (vllm-ascend's kv_port), and
 	// ConnectorParallelism puts both roles' tp/dp into the connector config.
@@ -203,6 +212,11 @@ type Mode struct {
 	// SameNode requires every instance of the deployment on one node: the
 	// transport cannot reach another host.
 	SameNode bool
+	// RuntimeFeature is the vendor capability required on each role’s runtime.
+	RuntimeFeature accelerator.RuntimeFeature
+	// DecodeDPPorts reserves SGLang's rendezvous and adjacent ZMQ sockets
+	// for a single-host decoder, including the per-DP-rank Rust slots.
+	DecodeDPPorts bool
 	// EngineArgs are engine flags every instance of the mode needs; a flag a
 	// template or the deployment already states keeps its value.
 	EngineArgs []string
@@ -241,13 +255,43 @@ type Mode struct {
 	DecodePipelineMatchesOrOne bool
 }
 
-// Lookup returns the mode with this name.
+// MasterPorts sizes the block starting at --dist-init-addr. In SGLang
+// 0.5.21 PortArgs uses the six ports above it and up to DP more for the
+// Rust frontend. With DP attention, DP divides TP.
+func (m Mode) MasterPorts(role string, tp int, multiNode bool) int {
+	if m.DecodeDPPorts && role == RoleDecode {
+		return 1 + 6 + max(1, tp)
+	}
+	if multiNode {
+		return 1
+	}
+	return 0
+}
+
+// compat: until v26.12 PD mode IDs on older clients, imported templates and stored deployments.
+// Migrate persisted IDs before retiring the aliases.
+var legacyNames = func() map[string]string {
+	aliases := make(map[string]string)
+	for name, mode := range modes {
+		if mode.legacyName != "" {
+			aliases[mode.legacyName] = name
+		}
+	}
+	return aliases
+}()
+
+// CanonicalName resolves a legacy mode ID, leaving unknown IDs for validation.
+func CanonicalName(name string) string {
+	return cmp.Or(legacyNames[name], name)
+}
+
+// Lookup resolves a canonical mode or a legacy ID.
 func Lookup(name string) (Mode, bool) {
-	mode, ok := modes[name]
+	mode, ok := modes[CanonicalName(name)]
 	return mode, ok
 }
 
-// Names lists every mode, sorted.
+// Names lists the canonical mode IDs, sorted.
 func Names() []string {
 	out := make([]string, 0, len(modes))
 	for name := range modes {
@@ -257,14 +301,28 @@ func Names() []string {
 	return out
 }
 
-// ForEngine lists the modes an engine supports, sorted.
+// AcceptedNames lists the mode IDs accepted in input, including legacy IDs.
+func AcceptedNames() []string {
+	out := Names()
+	for name := range legacyNames {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ForEngine lists the canonical IDs in picker order, independent of retired IDs.
 func ForEngine(engine string) []string {
 	var out []string
-	for _, name := range Names() {
-		if modes[name].Engine == engine {
+	for name, mode := range modes {
+		if mode.Engine == engine {
 			out = append(out, name)
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		left, right := modes[out[i]], modes[out[j]]
+		return cmp.Or(cmp.Compare(left.pickerOrder, right.pickerOrder), cmp.Compare(left.Name, right.Name)) < 0
+	})
 	return out
 }
 
@@ -333,6 +391,12 @@ func (m Mode) TwoStage(path string) bool {
 // ConnectorRole is the connector's role value for a PD role.
 func (m Mode) ConnectorRole(role string) string {
 	return m.ConnectorRoles[role]
+}
+
+// Policies are the gateway and engine failure choices carried by a saved PD template.
+type Policies struct {
+	Fallback      string `json:"fallback,omitempty" yaml:"fallback,omitempty"`
+	KVLoadFailure string `json:"kv_load_failure,omitempty" yaml:"kv_load_failure,omitempty"`
 }
 
 // Fallbacks lists the gateway fallbacks the mode allows, its default first:

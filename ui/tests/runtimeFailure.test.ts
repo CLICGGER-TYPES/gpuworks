@@ -45,6 +45,14 @@ async function translator(language: string) {
   return (await translations(language)).getFixedT(language, "common");
 }
 
+function quotaFailure(params: Record<string, number>) {
+  return {
+    code: "CONTAINER_EXITED",
+    params: { exit_code: 1, causes: [{ code: "DGPU_MEMORY_LIMIT_EXCEEDED", params, message: "legacy cause" }] },
+    message: "legacy failure",
+  };
+}
+
 // The params the server sends with every instance failure (the typed fields
 // of proto.RuntimeFailure), as internal/server/api/instance_runtime_failure.go
 // maps them.
@@ -77,6 +85,56 @@ for (const language of ["en", "zh"]) {
     const plain = runtimeFailureText(t, { ...killed, params: unlimited });
     assert.doesNotMatch(plain, /512 MiB/, plain);
     assert.equal(plain, productMessageText(t, { ...killed, params: unlimited }));
+  });
+
+  test(`a dGPU refusal shows the allocation shortfall in ${language}`, async () => {
+    const t = await translator(language);
+    const text = runtimeFailureText(t, quotaFailure({ requested_bytes: 20 * 2 ** 20, needed_bytes: 4301258752, limit_bytes: 4294967296 }));
+    assert.match(text, language === "en"
+      ? /20 MiB rejected: 14 MiB available under the 4 GiB quota \(short by 6 MiB\)/
+      : /本次申请 20 MiB，总配额 4 GiB，剩余 14 MiB，超出 6 MiB/);
+    assert.doesNotMatch(text, /legacy|\{\{/);
+  });
+
+  test(`a one-byte dGPU shortfall stays visible in a retry event in ${language}`, async () => {
+    const i18n = await translations(language);
+    const limit = 15 * 2 ** 30;
+    const failure = quotaFailure({ requested_bytes: 2 ** 20 + 1, needed_bytes: limit + 1, limit_bytes: limit });
+    const text = instanceEventText(i18n.getFixedT(language, "deployments"), i18n.getFixedT(language, "common"), {
+      id: 1, kind: "schedule", code: "UNIT_RETRY_EXHAUSTED", created_at: "2026-12-01T00:00:00Z",
+      params: { attempts: 3, reason: "legacy failure", failure },
+    });
+    assert.match(text, language === "en"
+      ? /1048577 B rejected: 1 MiB available under the 15 GiB quota \(short by 1 B\)/
+      : /本次申请 1048577 B，总配额 15 GiB，剩余 1 MiB，超出 1 B/);
+  });
+
+  test(`a legacy dGPU report omits an unknown request size in ${language}`, async () => {
+    const t = await translator(language);
+    const text = runtimeFailureText(t, quotaFailure({ needed_bytes: 4301258752, limit_bytes: 4294967296 }));
+    assert.match(text, language === "en" ? /dGPU memory limit reached/ : /达到 dGPU 显存上限/);
+    assert.doesNotMatch(text, /MiB|GiB|legacy|\{\{/);
+  });
+
+  // GWKS-834: a container killed for memory while it was still running (a
+  // sleep prewarm or a sleep order under a memory limit) has no exit code,
+  // and the server sends none. The text then names no code instead of
+  // showing the placeholder, with the memory limit and without it, in an
+  // instance's failure and in its timeline entry alike.
+  test(`a kill for memory without an exit code names no code in ${language}`, async () => {
+    const t = await translator(language);
+    const running = { code: "CONTAINER_OOM_KILLED", params: { oom_killed: true, phase: "health_check", memory_limit_bytes: 8 * 1024 * 1024 * 1024 }, message: "container OOM-killed during the sleep prewarm" };
+    const atLimit = runtimeFailureText(t, running);
+    assert.match(atLimit, /8\.0 GiB/, atLimit);
+    assert.doesNotMatch(atLimit, /\{\{|exit_code|\(code|退出码|OOM-killed/, atLimit);
+    const { memory_limit_bytes: _, ...unlimited } = running.params;
+    for (const plain of [runtimeFailureText(t, { ...running, params: unlimited }), productMessageText(t, { ...running, params: unlimited })]) {
+      assert.equal(plain, language === "en" ? "The container was killed for running out of memory." : "容器因内存耗尽被终止。");
+    }
+    // With a code the texts are the ones that name it.
+    const exited = runtimeFailureText(t, { ...running, params: { ...running.params, exit_code: 137 } });
+    assert.match(exited, /8\.0 GiB/, exited);
+    assert.match(exited, language === "en" ? /\(code 137\)/ : /退出码 137/, exited);
   });
 
   test(`a sleep prewarm shows the requested pinned memory and native code in ${language}`, async () => {
@@ -117,6 +175,25 @@ for (const language of ["en", "zh"]) {
     // A cause this console does not know yet keeps the server's fallback.
     assert.match(text, /future cause/);
     assert.doesNotMatch(text, /\{\{/);
+  });
+
+  test(`a missing Hygon driver library renders its localized title in ${language}`, async () => {
+    const t = await translator(language);
+    const errLine = "ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory";
+    const text = runtimeFailureText(t, {
+      code: "CONTAINER_EXITED",
+      params: {
+        exit_code: 1,
+        evidence: [errLine],
+        causes: [{ code: "HYGON_DRIVER_LIB_MISSING", params: { evidence: [errLine] }, message: "hygon driver lib missing" }],
+      },
+      message: `container exited (code 1): ${errLine}`,
+    });
+    assert.match(text, language === "en"
+      ? /Output shows: Node Hygon driver too old or missing a required library\./
+      : /输出显示：节点海光驱动过旧或缺少镜像所需驱动库。/);
+    assert.ok(text.includes(errLine), text);
+    assert.doesNotMatch(text, /\{\{|HYGON_DRIVER_LIB_MISSING|hygon driver lib missing/);
   });
 
   test(`a refused argument names the template's image when the server sent it, in ${language}`, async () => {

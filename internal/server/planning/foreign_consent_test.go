@@ -2,6 +2,7 @@ package planning
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/estimate"
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -232,5 +234,120 @@ func TestForeignHeadroomFollowsTheDeploymentPolicy(t *testing.T) {
 	}
 	if got := card(); got.ForeignHeadroomBytes != 8<<30 {
 		t.Fatalf("floor only: headroom %d, want 8 GiB", got.ForeignHeadroomBytes)
+	}
+}
+
+func TestPartiallyOccupiedNodeNamesForeignCardBlockingTP2(t *testing.T) {
+	st := foreignStore(t)
+	node := foreignHeldNode(t, st, "h20-tp2", proto.PartitionSafetyOwnership, reporterForeign)
+	in := Input{
+		Model: &store.Model{WeightBytes: 15 << 30}, Node: node, Engine: "vllm",
+		Quick: deploy.LaunchConfig{GPUMemUtil: 0.9}, Parallel: parallelism.Spec{TP: 2},
+	}
+	out := in.Evaluate(st)
+	if out.Result.OK || out.Result.Message.Code != scheduler.ReasonGPUsHeldOutsidePlatform {
+		t.Fatalf("TP2 with GPU 0 held and GPU 1 free = ok %v %+v, want %s", out.Result.OK, out.Result.Message, scheduler.ReasonGPUsHeldOutsidePlatform)
+	}
+	if got, ok := out.Result.Message.Params["gpus"].([]int); !ok || len(got) != 1 || got[0] != 0 {
+		t.Fatalf("gpus = %v, want [0]", out.Result.Message.Params["gpus"])
+	}
+	if !scheduler.CardsTaken(out.Result.Message) {
+		t.Fatal("expected foreign-release refusal to preserve CardsTaken for controller retry decisions")
+	}
+
+	// An unloaded capacity check must never report transient outside occupancy.
+	unloaded := Input{
+		Model: &store.Model{WeightBytes: 150 << 30}, Node: node, Engine: "vllm",
+		Quick: deploy.LaunchConfig{GPUMemUtil: 0.9}, GPUIndexes: []int{0},
+		Consent: scheduler.Consent{CardsChosen: true}, Unloaded: true,
+	}
+	unloadedOut := unloaded.Evaluate(st)
+	if unloadedOut.Result.OK || unloadedOut.Result.Message.Code == scheduler.ReasonGPUsHeldOutsidePlatform {
+		t.Fatalf("unloaded evaluation leaked transient outside occupancy: %+v", unloadedOut.Result.Message)
+	}
+}
+
+func TestDistributedCardConsentStaysOnSelectedHosts(t *testing.T) {
+	dep := &store.Deployment{Engine: "vllm", Placement: `{"gpus":[0,1],"tp":4}`, NNodes: 2, NodeIDs: "[1,2]"}
+	for _, id := range []uint{1, 2, 3} {
+		node := &store.Node{}
+		node.ID = id
+		req, _, _, err := DeploymentLaunch(dep, nil, node, &store.Model{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := req.Placement.OperatorPinned(); got != (id <= 2) {
+			t.Fatalf("node %d consent=%t", id, got)
+		}
+		if id == 3 {
+			req.Placement.GPUIndexes = []int{0}
+			if req.Placement.OperatorPinned() {
+				t.Fatal("scheduler-provided indexes inherited operator consent")
+			}
+		}
+	}
+}
+
+func TestMovingDistributedReplicaKeepsCardsOnSurvivingHost(t *testing.T) {
+	dep := &store.Deployment{Engine: "vllm", Placement: `{"gpus":[4,5],"tp":4,"pp":1}`, NNodes: 2, NodeIDs: "[1,2]"}
+	nodes := map[string]*store.Node{}
+	for i, uuid := range []string{"leader", "follower", "replacement"} {
+		n := &store.Node{UUID: uuid, State: store.NodeStateOnline, GPUCount: 8}
+		n.ID = uint(i + 1)
+		nodes[uuid] = n
+	}
+	// Moving back or rewriting an unchanged list must not restore lost consent.
+	for _, follower := range []string{"replacement", "replacement", "follower"} {
+		patch, err := PlanReplicaUnits(dep, nil, NodeFacts{}, []PDUnit{{NodeUUID: "leader", Followers: []PDRank{{NodeUUID: follower}}}}, nodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep.NodeIDs, dep.Placement = patch.NodeIDs, patch.Placement
+		for _, uuid := range []string{"leader", follower} {
+			req, _, _, err := DeploymentLaunch(dep, nil, nodes[uuid], &store.Model{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := uuid == "leader"
+			if req.Placement.OperatorPinned() != want || (want && !slices.Equal(req.Placement.GPUIndexes, []int{4, 5})) || (!want && len(req.Placement.GPUIndexes) != 0) {
+				t.Fatalf("node %s: indexes %v, pinned %t", uuid, req.Placement.GPUIndexes, req.Placement.OperatorPinned())
+			}
+		}
+	}
+}
+
+func TestNewReplicaSharingFollowerDoesNotInheritItsCards(t *testing.T) {
+	nodes := map[string]*store.Node{}
+	for i, uuid := range []string{"a", "b", "c"} {
+		n := &store.Node{UUID: uuid, State: store.NodeStateOnline, GPUCount: 8}
+		n.ID = uint(i + 1)
+		nodes[uuid] = n
+	}
+	first := PDUnit{NodeUUID: "a", Followers: []PDRank{{NodeUUID: "b"}}}
+	newcomer := PDUnit{NodeUUID: "c", Followers: []PDRank{{NodeUUID: "b"}}}
+	for _, stored := range []string{
+		`{"gpus":[4,5],"tp":4}`,
+		`{"units":[{"node_uuid":"a","followers":[{"node_uuid":"b","gpus":[4,5]}]}],"tp":4}`,
+	} {
+		for _, units := range [][]PDUnit{{newcomer, first}, {first, newcomer}, {newcomer}} {
+			dep := &store.Deployment{Engine: "vllm", Placement: stored, NNodes: 2, NodeIDs: "[1,2]"}
+			patch, err := PlanReplicaUnits(dep, nil, NodeFacts{}, units, nodes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ParsePlacement(patch.Placement)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, u := range got.Units {
+				// A replacement of the original leader keeps the same
+				// follower; adding a replica grants it no cards on B.
+				want := len(units) == 1 || u.NodeUUID == "a"
+				rank := got.OnReplicaRank(i, 1, "b")
+				if rank.OperatorPinned() != want || (want && !slices.Equal(rank.GPUIndexes, []int{4, 5})) || (!want && len(rank.GPUIndexes) != 0) {
+					t.Fatalf("old %s, new %s: %s follower choice %v (pinned %t)", stored, patch.Placement, u.NodeUUID, rank.GPUIndexes, rank.OperatorPinned())
+				}
+			}
+		}
 	}
 }

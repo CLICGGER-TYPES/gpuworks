@@ -3,6 +3,8 @@ package auth
 import (
 	"slices"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // readsOnly is a reach that takes the reads it is told of and nothing else,
@@ -15,6 +17,12 @@ type readsOnly struct {
 func (r readsOnly) Takes(a Action) bool { return r.core[a] }
 func (r readsOnly) TakesExtension(extension, action string) bool {
 	return r.extension[extension+" "+action]
+}
+func (r readsOnly) ExtensionRefusal(extension, action string) *messages.ProductError {
+	if r.TakesExtension(extension, action) {
+		return nil
+	}
+	return messages.NewProductError("READS_ONLY", "this reach only reads", map[string]any{"action": action})
 }
 
 // What the caller is offered is what Decide allows narrowed by the
@@ -86,3 +94,41 @@ type countingReach struct{ n *int }
 
 func (c countingReach) Takes(Action) bool                  { *c.n++; return true }
 func (c countingReach) TakesExtension(string, string) bool { *c.n++; return true }
+func (c countingReach) ExtensionRefusal(string, string) *messages.ProductError {
+	*c.n++
+	return nil
+}
+
+// The reach refusal is the reach's own answer and nothing else: nil without
+// a reach (a login session, a write token), nil for what the reach takes,
+// and otherwise the code and parameters the reach gives. The restrictions
+// are not its to answer, so a caller they refuse gets nil from a reach that
+// takes the action while OffersExtension stays false.
+func TestExtensionReachRefusalIsTheReachsAnswer(t *testing.T) {
+	reach := readsOnly{extension: map[string]bool{"acme acme.read": true}}
+	session := Claims{UserID: 1, Role: RoleAdmin}
+	token := Claims{UserID: 1, Role: RoleAdmin, Reach: reach}
+	if got := session.ExtensionReachRefusal("acme", "acme.set"); got != nil {
+		t.Fatalf("no reach: refusal = %v, want none", got)
+	}
+	if got := token.ExtensionReachRefusal("acme", "acme.read"); got != nil {
+		t.Fatalf("an action the reach takes: refusal = %v, want none", got)
+	}
+	got := token.ExtensionReachRefusal("acme", "acme.set")
+	if got == nil || got.Code() != "READS_ONLY" || got.Params()["action"] != "acme.set" {
+		t.Fatalf("an action the reach does not take: refusal = %v, want the reach's READS_ONLY for acme.set", got)
+	}
+	for _, act := range []string{"acme.read", "acme.set"} {
+		if (token.ExtensionReachRefusal("acme", act) == nil) != token.OffersExtension("acme", act) {
+			t.Errorf("%s: the refusal and the offer disagree for an unrestricted caller", act)
+		}
+	}
+	asked := 0
+	restricted := Claims{UserID: 7, Role: "user", Restrictions: testRestrictions(), Reach: countingReach{&asked}}
+	if restricted.OffersExtension("acme_reports", "acme_reports.write") {
+		t.Fatal("the restrictions no longer keep acme_reports.write")
+	}
+	if got := restricted.ExtensionReachRefusal("acme_reports", "acme_reports.write"); got != nil || asked != 1 {
+		t.Fatalf("a restricted caller whose reach takes the action: refusal = %v (reach asked %d times), want none from the reach", got, asked)
+	}
+}

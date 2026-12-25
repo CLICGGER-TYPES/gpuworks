@@ -50,6 +50,8 @@ type Model struct {
 
 // Deployment is the API view of a deployment.
 type Deployment struct {
+	GPUSelection *GPUSelection `json:"gpu_selection,omitempty"`
+
 	// Warnings is populated on create when the launch has an advisory.
 	Warnings                 []messages.Warning    `json:"warnings,omitempty"`
 	Operations               []DeploymentOperation `json:"operations"`
@@ -193,6 +195,9 @@ type Deployment struct {
 	// ScheduleCapabilities what its schedule may order.
 	YieldPolicyEligible  Eligibility          `json:"yield_policy_eligible"`
 	ScheduleCapabilities ScheduleCapabilities `json:"schedule_capabilities"`
+	// CloneEligible says whether the deployment may be cloned, as it is or
+	// modified (deployment.CloneRefusal).
+	CloneEligible Eligibility `json:"clone_eligible"`
 	// HealthCheckable says whether the deployment's model serves an operation
 	// the health check can send (deployment.HealthCheckable); the check
 	// switch is only offered when it is true.
@@ -270,64 +275,6 @@ type DeploymentRetryExhausted struct {
 type InstanceReplica struct {
 	Role  string `json:"role,omitempty"`
 	Index int    `json:"index"`
-}
-
-// DeploymentPD is the PD section of a deployment (ADR 0028).
-type DeploymentPD struct {
-	Mode          string `json:"mode"`
-	Fallback      string `json:"fallback"`
-	KVLoadFailure string `json:"kv_load_failure"`
-	// State is not_ready, partial or running; Short says some role has fewer
-	// ready instances than desired.
-	State string             `json:"state"`
-	Short bool               `json:"short"`
-	Roles []DeploymentPDRole `json:"roles"`
-}
-
-// DeploymentPDRole is one role: its TP, its units and how many are ready.
-type DeploymentPDRole struct {
-	Role    string `json:"role"`
-	TP      int    `json:"tp"`
-	PP      int    `json:"pp,omitempty"`
-	Desired int    `json:"desired"`
-	// Ready counts the role's units the gateway would route to now: running,
-	// on online nodes, every rank of a multi-node unit up, and awake.
-	Ready int `json:"ready"`
-	// Asleep counts the role's units the gateway refuses for sleep, which is
-	// why Ready can be short of Desired with nothing down. It is the
-	// deployment's asleep_replicas split by role.
-	Asleep int `json:"asleep,omitempty"`
-	// MayBeEmpty says the mode runs with no instance of the role: it may be
-	// scaled to zero and sleep on its own.
-	MayBeEmpty bool               `json:"may_be_empty"`
-	Units      []DeploymentPDUnit `json:"units"`
-}
-
-// DeploymentPDUnit is one desired instance of a role: its leader's node and
-// GPUs, and the follower ranks of a multi-node instance in rank order.
-type DeploymentPDUnit struct {
-	NodeUUID      string             `json:"node_uuid"`
-	NodeName      string             `json:"node_name,omitempty"`
-	GPUs          []int              `json:"gpus,omitempty"`
-	Followers     []DeploymentPDRank `json:"followers,omitempty"`
-	PlacementWait *ScheduleReason    `json:"placement_wait,omitempty"`
-	// FailedAttempts is how many launches of the unit failed (its spent
-	// retry budget); LastFailure is the newest one's message, the English
-	// fallback of LastRuntimeFailure, its coded reason (the shape of
-	// Instance.RuntimeFailure; absent for a row without one).
-	FailedAttempts     int             `json:"failed_attempts,omitempty"`
-	LastFailure        string          `json:"last_failure,omitempty"`
-	LastRuntimeFailure *ProductMessage `json:"last_runtime_failure,omitempty"`
-	// RetryExhausted: the unit has no instance and the controller gave up
-	// rebuilding it; POST /deployments/{id}/units/retry gives the budget back.
-	RetryExhausted bool `json:"retry_exhausted,omitempty"`
-}
-
-// DeploymentPDRank is one follower rank of a multi-node PD instance.
-type DeploymentPDRank struct {
-	NodeUUID string `json:"node_uuid"`
-	NodeName string `json:"node_name,omitempty"`
-	GPUs     []int  `json:"gpus,omitempty"`
 }
 
 // DeploymentOperation is the contract projection needed to open Playground.
@@ -483,12 +430,16 @@ type InstanceEvent struct {
 
 // DeployRequest is the create-deployment body.
 type DeployRequest struct {
-	ModelSource        *ModelSource `json:"model_source,omitempty"`
-	ModelID            uint         `json:"model_id"`
-	TemplateID         uint         `json:"template_id,omitempty"`
-	TemplateSpecSource string       `json:"template_spec_source,omitempty"`
-	TemplateSpecName   string       `json:"template_spec_name,omitempty"`
-	Scenario           string       `json:"scenario,omitempty"`
+	// CommunityConfirmation comes exclusively from the create headers. It is
+	// never part of a persisted draft, an evaluation body, or its digest.
+	CommunityConfirmation *CommunityConfirmation `json:"-"`
+	StageID               string                 `json:"stage_id,omitempty"`
+	ModelSource           *ModelSource           `json:"model_source,omitempty"`
+	ModelID               uint                   `json:"model_id"`
+	TemplateID            uint                   `json:"template_id,omitempty"`
+	TemplateSpecSource    string                 `json:"template_spec_source,omitempty"`
+	TemplateSpecName      string                 `json:"template_spec_name,omitempty"`
+	Scenario              string                 `json:"scenario,omitempty"`
 	// PlacementMode is "auto" (the server picks the node) or "manual". It is
 	// a request-only word: a manual placement is stored as a node
 	// requirement naming NodeUUID.
@@ -508,12 +459,12 @@ type DeployRequest struct {
 	Image              string         `json:"image,omitempty"`
 	ContainerOverrides map[string]any `json:"container_overrides,omitempty"`
 	QuickParams        map[string]any `json:"quick_params"`
-	// QuickParamsUnset is a request-only tombstone. It removes named engine
-	// dictionary keys from template/user launch layers without persisting a
-	// second launch configuration.
+	// QuickParamsUnset is a request-only tombstone removing dictionary keys from all layers.
 	QuickParamsUnset []string `json:"quick_params_unset,omitempty"`
-	ExtraArgs        string   `json:"extra_args"`
-	Sleepable        bool     `json:"sleepable"`
+	// QuickParamsNoInherit suppresses template/default backfill while yielding to extra_args.
+	QuickParamsNoInherit []string `json:"quick_params_no_inherit,omitempty"`
+	ExtraArgs            string   `json:"extra_args"`
+	Sleepable            bool     `json:"sleepable"`
 	// YieldPolicy: the never policy when absent (PUT .../yield-policy checks).
 	YieldPolicy   *YieldPolicyRequest `json:"yield_policy,omitempty"`
 	Replicas      int                 `json:"replicas,omitempty"`
@@ -532,8 +483,7 @@ type DeployRequest struct {
 	// CPU and memory limits (ADR 0121). Absent on create inherits both; absent
 	// on an edit keeps what the deployment states.
 	ContainerResources *ContainerResourcesRequest `json:"container_resources,omitempty"`
-	// HealthCheck turns the server's health check of the deployment on or
-	// off; absent, it is on when the model serves chat or embeddings.
+	// HealthCheck defaults to on when the deployment has a supported operation.
 	HealthCheck *bool `json:"health_check,omitempty"`
 	// HealthCheckThresholdSec is how long a check waits for its reply,
 	// 1–600 seconds; 0 (or absent) is 60.
@@ -564,18 +514,6 @@ type DeployRequest struct {
 type ModelSource struct {
 	StorageID uint   `json:"storage_id,omitempty"`
 	Provider  string `json:"provider,omitempty"`
-}
-
-// EvaluateRequest previews an assembled command line for the deploy form. It
-// is the create body itself: embedding keeps the two requests one field list,
-// so an input that reaches the create (sleepable)
-// can never go missing from the preview.
-type EvaluateRequest struct {
-	DeployRequest
-	// DeploymentID previews the draft as an edit of that deployment: the GPU
-	// memory its own instances hold now is left out of the plan, since the
-	// edit replaces them. Zero previews a new deployment.
-	DeploymentID uint `json:"deployment_id,omitempty"`
 }
 
 // RequirementLabel is one value of a deployment's node requirements as a

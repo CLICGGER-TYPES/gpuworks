@@ -17,8 +17,15 @@ import (
 type SchedulingTx struct {
 	store         *Store
 	err           error
-	created       []string
+	created       []createdInstance
 	updatedModels []uint
+}
+
+// createdInstance is an instance a placement decision created, and its
+// deployment's tenant.
+type createdInstance struct {
+	uuid   string
+	tenant TenantID
 }
 
 // schedulingTransactionTimeout bounds database work and lock ownership. The
@@ -32,7 +39,8 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 	ctx, cancel := context.WithTimeout(ctx, schedulingTransactionTimeout)
 	defer cancel()
 	if err := s.rejectKnownRemoteSchedulingLeader(ctx); err != nil {
-		return err
+		// Another member leads scheduling: nothing was sent.
+		return clusterAnswer(phaseBegin, err)
 	}
 	epoch, err := s.observedSchedulingGeneration(ctx)
 	if err != nil {
@@ -40,7 +48,7 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 	}
 	var decision *SchedulingTx
 	err = s.schedulingWriteTransaction(ctx, func(tx *gorm.DB) error {
-		decision = &SchedulingTx{store: &Store{db: tx, readDB: tx, storeState: &storeState{secretbox: s.secretbox}}}
+		decision = &SchedulingTx{store: &Store{db: tx, readDB: tx, storeState: &storeState{audit: s.audit.bound(), secretbox: s.secretbox}}}
 		if err := s.rejectStaleSchedulingEpoch(tx, epoch); err != nil {
 			return err
 		}
@@ -56,11 +64,11 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 		return err
 	}
 	if s.Bus != nil && decision != nil {
-		for _, uuid := range decision.created {
-			if uuid == "" {
+		for _, inst := range decision.created {
+			if inst.uuid == "" {
 				continue
 			}
-			_ = s.publishCommittedNotification(instanceNotifyKey(uuid))
+			_ = s.publishOwnedNotification(instanceNotifyKey(inst.uuid), inst.tenant)
 		}
 		for _, id := range decision.updatedModels {
 			s.publishModelWeight(id)
@@ -201,6 +209,6 @@ func (t *SchedulingTx) CreateInstance(i *Instance) error {
 			return e
 		}
 	}
-	t.created = append(t.created, i.UUID)
+	t.created = append(t.created, createdInstance{uuid: i.UUID, tenant: tenant})
 	return nil
 }

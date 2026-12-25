@@ -125,7 +125,7 @@ func (h *createHooks) takeOriginBeforeRetry(t *testing.T, origin string) {
 
 func countRuns(t *testing.T, s *Store) int {
 	t.Helper()
-	runs, err := s.InTenant(DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := s.InTenant(DefaultTenantID).BenchmarkRunPage(BenchmarkRunFilter{}, 0, 200)
 	if err != nil {
 		t.Fatal(err)
 	}

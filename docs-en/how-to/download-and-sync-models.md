@@ -7,7 +7,7 @@ This guide explains how to register a model, download it to a selected storage, 
 **Prerequisites**:
 
 - When downloading, registering a node path, or copying between nodes, the nodes involved are online. See [Connect Nodes](connect-nodes.md). Registering only a public model source does not require an existing target node.
-- Public downloads: the node can access the selected source (Hugging Face or ModelScope), or you have configured a proxy and site rules (mirror sites or internal proxies) for it under **Settings → Image & model pulls**. See [Configure Image and Model Pulls](configure-pull-settings.md).
+- Public downloads: the node can access the selected source (Hugging Face or ModelScope), or you have configured a proxy and site rules (mirror sites or internal proxies) for it under **Settings → Online pulls**. See [Configure Image and Model Pulls](configure-pull-settings.md).
 - Peer sync: at least one online node holds a complete copy, and both endpoints can connect directly (automatic copying also requires them to be in the same sync group). For all prerequisites, see [Sync Models and Images Between Nodes](peer-sync-models.md).
 
 ## Register and Download a Model
@@ -111,7 +111,7 @@ After a public download fails, you can still transfer a complete copy from an on
 Failed peer sync operations can be retried, and ongoing sync operations can be canceled. Do not register partial files as a complete copy. Deleting a node-local copy requires administrator privileges. The API is
 `DELETE /api/v1/models/{id}/nodes/{uuid}`; a model used by an active deployment returns 409.
 
-<!-- translation-source-sha256: be802f17d54419589d946b41d34d6f6efa28dbd46629ab0618951e517f53ab15 # Download, Cache, and Sync Models Between Nodes -->
+<!-- translation-source-sha256: dcf3a16568b37a24403054c86f589fccc4e333e5fbbaaf945e822f83e6c0eece # Download, Cache, and Sync Models Between Nodes -->
 
 <!-- translation-source-sha256: 4f7ffc91f1b49828db6190aec6417c0966d82707aa86956062486bf15d6c92b6 ## Register and Download a Model -->
 

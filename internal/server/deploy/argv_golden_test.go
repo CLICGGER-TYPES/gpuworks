@@ -246,6 +246,9 @@ func materializeRaw(t *testing.T, engine string, raw map[string]any) LaunchConfi
 // enum takes an option other than the row's default, and a number stays inside
 // the bounds the row declares.
 func exampleParameterValue(spec engineParam) any {
+	if spec.Key == "reasoning_parser" || spec.Key == "tool_call_parser" {
+		return spec.Enum[0]
+	}
 	switch spec.Type {
 	case "boolean":
 		return true

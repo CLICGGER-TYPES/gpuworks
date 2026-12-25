@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/slurmcluster/slurmmodel"
 )
 
 // A Slurm cluster joins like a Kubernetes one (kube_cluster.go): the entry
@@ -24,10 +25,10 @@ import (
 const (
 	// SlurmDefaultIdleReturnSeconds returns a card a minute after the last
 	// instance on it stopped (the leaser's own default).
-	SlurmDefaultIdleReturnSeconds = 60
+	SlurmDefaultIdleReturnSeconds = slurmmodel.DefaultIdleReturnSeconds
 	// SlurmDefaultPendingTimeoutSeconds is how long a placeholder job may wait
 	// for Slurm to start it before the instance fails (the leaser's default).
-	SlurmDefaultPendingTimeoutSeconds = 600
+	SlurmDefaultPendingTimeoutSeconds = slurmmodel.DefaultPendingTimeoutSeconds
 	// SlurmDefaultRunAs is the account the agents run as.
 	SlurmDefaultRunAs = "root"
 	// SlurmDefaultInstallDir is where each agent is installed, the same path
@@ -56,8 +57,8 @@ type SlurmCluster struct {
 	// that enrolls. From then on the token is refused to nodes of any other
 	// Slurm cluster.
 	SlurmClusterName string `gorm:"size:128"`
-	// ServerURL is the address the agents connect to (ADR 0025: stated by the
-	// operator, never inferred).
+	// ServerURL is the address the agents connect to: stated by the operator,
+	// or rewritten when saving the access address (ADR 0153).
 	ServerURL string `gorm:"size:512"`
 	// RunAs is the account the agents run as (the systemd unit's User=).
 	RunAs string `gorm:"size:32"`
@@ -89,17 +90,17 @@ type SlurmCluster struct {
 
 // Errors EnrollSlurmNode returns for a token it will not honour.
 var (
-	ErrSlurmTokenUnknown    = errors.New("unknown or revoked enrollment token")
+	ErrSlurmTokenUnknown    = slurmmodel.ErrTokenUnknown
 	ErrSlurmClusterMismatch = errors.New("the enrollment token belongs to another Slurm cluster")
 	ErrSlurmNodeTaken       = errors.New("another entry of the cluster holds this node")
 )
 
 // ErrSlurmClusterNameTaken refuses naming an entry after another one.
-var ErrSlurmClusterNameTaken = errors.New("another Slurm cluster entry has this name")
+var ErrSlurmClusterNameTaken = slurmmodel.ErrNameTaken
 
 // ErrSlurmClusterSourceTaken: another entry was already made from the same
 // cloud account's HPC cluster.
-var ErrSlurmClusterSourceTaken = errors.New("an entry for this cluster already exists")
+var ErrSlurmClusterSourceTaken = slurmmodel.ErrSourceTaken
 
 // ErrSlurmClusterHasNodes refuses deleting a cluster whose nodes are still
 // registered: they would be left pointing at nothing.
@@ -174,7 +175,7 @@ func (s *Store) CreateSlurmCluster(c SlurmCluster) (*SlurmCluster, error) {
 // SlurmClusters lists every cluster, oldest first.
 func (s *Store) SlurmClusters() ([]SlurmCluster, error) {
 	var rows []SlurmCluster
-	err := s.db.Order("id").Find(&rows).Error
+	err := s.reader().Order("id").Find(&rows).Error
 	return rows, err
 }
 
@@ -199,7 +200,7 @@ func (s *Store) SlurmClusterRefs(ids []uint) (map[uint]SlurmCluster, error) {
 // SlurmClusterByUUID returns one cluster or ErrNotFound.
 func (s *Store) SlurmClusterByUUID(uuid string) (*SlurmCluster, error) {
 	var c SlurmCluster
-	err := s.db.Where("uuid = ?", uuid).First(&c).Error
+	err := s.reader().Where("uuid = ?", uuid).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -223,7 +224,7 @@ func (s *Store) SlurmClusterByToken(token string) (*SlurmCluster, error) {
 		return nil, ErrSlurmTokenUnknown
 	}
 	var c SlurmCluster
-	err := s.db.Where("token_hash = ? AND revoked_at IS NULL", HashToken(token)).First(&c).Error
+	err := s.reader().Where("token_hash = ? AND revoked_at IS NULL", HashToken(token)).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrSlurmTokenUnknown
 	}
@@ -239,7 +240,7 @@ func (s *Store) SlurmClusterByAnyToken(token string) (*SlurmCluster, error) {
 		return nil, ErrSlurmTokenUnknown
 	}
 	var c SlurmCluster
-	err := s.db.Where("token_hash = ?", HashToken(token)).First(&c).Error
+	err := s.reader().Where("token_hash = ?", HashToken(token)).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrSlurmTokenUnknown
 	}

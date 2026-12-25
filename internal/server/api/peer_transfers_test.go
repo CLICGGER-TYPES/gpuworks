@@ -29,7 +29,9 @@ func TestPeerTransferSnapshotReportsUnavailableCapability(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusServiceUnavailable || len(body) != 2 || body["code"] != "PEER_TRANSFER_OBSERVATION_UNAVAILABLE" || body["error"] != "peer transfer observations are unavailable" {
+	// A refusal someone has to end, in the refusal's one shape (ADR 0147
+	// decision 3 A: the body carries retry).
+	if rec.Code != http.StatusServiceUnavailable || len(body) != 3 || body["code"] != "PEER_TRANSFER_OBSERVATION_UNAVAILABLE" || body["error"] != "peer transfer observations are unavailable" || body["retry"] != false {
 		t.Fatalf("unavailable snapshot status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

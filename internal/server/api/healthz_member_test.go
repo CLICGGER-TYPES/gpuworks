@@ -251,3 +251,281 @@ func TestManagementHealthCarriesTheStorageStallWarning(t *testing.T) {
 		t.Fatalf("member without a warning: %q", body)
 	}
 }
+
+// A member whose trust-root digest warning stands (ADR 0109 decision 10,
+// amendment of 2026-12-12) says it under exactly these keys, after the
+// other answers; without it the key is absent, and a caller without a token
+// never sees it.
+func TestManagementHealthCarriesTheMaterialDigestWarning(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	since := time.Date(2026, 12, 12, 9, 34, 33, 0, time.FixedZone("CST", 8*3600)).UTC()
+	digests := &dto.MemberMaterialDigests{Code: "CLUSTER_MATERIAL_DIGESTS_STALE", OldestAgeMS: 102000, WarnMS: 84500, LimitMS: 101400,
+		Entries: 29, Bytes: 168865498, ReadBytesPerS: 1480000, Since: since}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, MaterialDigests: digests}
+		}
+	})
+	want := `{"status":"ok","version":"v9.9.9","edition":"community","nodes":0,"sessions":0,"live":true,"business_ready":false,"schedulable":false,"entry_candidate":false,"material_digests":{"code":"CLUSTER_MATERIAL_DIGESTS_STALE","oldest_age_ms":102000,"warn_ms":84500,"limit_ms":101400,"entries":29,"bytes":168865498,"read_bytes_per_s":1480000,"since":"2026-12-12T01:34:33Z"}}` + "\n"
+	rec, body := memberHealthGet(t, r, r.session, "")
+	if rec.Code != http.StatusOK || body != want {
+		t.Fatalf("%d\n got %s\nwant %s", rec.Code, body, want)
+	}
+	var answers dto.MemberAnswers
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.MaterialDigests == nil || *answers.MaterialDigests != *digests {
+		t.Fatalf("round trip: %+v %v", answers.MaterialDigests, err)
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "material_digests") {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, "material_digests") {
+		t.Fatalf("without the warning: %q", body)
+	}
+}
+
+// A member with missing or unstable data-class files reports them under
+// "materials" on authenticated /api/v1/healthz without changing /api/v1/readyz
+// or its eligibility answers (ADR 0148 decision 6).
+func TestManagementHealthCarriesMemberMaterialsAndReadyzUnaffected(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	materials := &dto.MemberMaterials{
+		Missing: map[string]dto.MemberMaterialMissing{
+			"benchmark-input": {Count: 2, OldestSeconds: 185},
+			"model-logo":      {Count: 1, OldestSeconds: 42},
+		},
+		Unstable: map[string]int{
+			"benchmark-detail": 1,
+		},
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, BusinessReady: true, Schedulable: true, EntryCandidate: true, Materials: materials}
+		}
+	})
+	want := `{"status":"ok","version":"v9.9.9","edition":"community","nodes":0,"sessions":0,"live":true,"business_ready":true,"schedulable":true,"entry_candidate":true,"materials":{"missing":{"benchmark-input":{"count":2,"oldest_seconds":185},"model-logo":{"count":1,"oldest_seconds":42}},"material_unstable":{"benchmark-detail":1}}}` + "\n"
+	for _, encoding := range []string{"", "gzip"} {
+		rec, body := memberHealthGet(t, r, r.session, encoding)
+		if rec.Code != http.StatusOK || body != want {
+			t.Fatalf("encoding %q: %d\n got %s\nwant %s", encoding, rec.Code, body, want)
+		}
+	}
+	var answers dto.MemberAnswers
+	_, body := memberHealthGet(t, r, r.session, "")
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.Materials == nil ||
+		answers.Materials.Missing["benchmark-input"].Count != 2 ||
+		answers.Materials.Missing["benchmark-input"].OldestSeconds != 185 ||
+		answers.Materials.Missing["model-logo"].Count != 1 ||
+		answers.Materials.Unstable["benchmark-detail"] != 1 {
+		t.Fatalf("round trip: %+v %v", answers.Materials, err)
+	}
+	// Readyz still returns 200 OK while data-class gaps are reported.
+	readyz := httptest.NewRecorder()
+	r.h.ServeHTTP(readyz, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
+	if readyz.Code != http.StatusOK {
+		t.Fatalf("/api/v1/readyz = %d %q, want 200", readyz.Code, readyz.Body.String())
+	}
+	// Anonymous callers never see materials.
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), `"materials"`) {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	// No gaps: the "materials" key is omitted.
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true, BusinessReady: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, `"materials"`) {
+		t.Fatalf("without gaps: %q", body)
+	}
+}
+
+// A leader waiting on mixed or unanswered members before replaying embedded
+// catalogs surfaces that state under "catalog_replay" on authenticated
+// /api/v1/healthz without affecting /api/v1/readyz (ADR 0151).
+func TestManagementHealthCarriesCatalogReplayWaiting(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	since := time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC)
+	waiting := &dto.MemberCatalogReplay{
+		State:             "waiting",
+		Reason:            "members_not_uniform",
+		Build:             "v9.9.9 (abc1234, 2026-12-18)",
+		SeededBuild:       "v9.9.8 (0000000, 2026-12-16)",
+		TotalMembers:      3,
+		MatchingMembers:   1,
+		MismatchedMembers: []string{"2 10.0.0.12:9061"},
+		UnansweredMembers: []string{"3 10.0.0.13:9061"},
+		Since:             since,
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, BusinessReady: true, Schedulable: true, EntryCandidate: true, CatalogReplay: waiting}
+		}
+	})
+	want := `{"status":"ok","version":"v9.9.9","edition":"community","nodes":0,"sessions":0,"live":true,"business_ready":true,"schedulable":true,"entry_candidate":true,"catalog_replay":{"state":"waiting","reason":"members_not_uniform","build":"v9.9.9 (abc1234, 2026-12-18)","seeded_build":"v9.9.8 (0000000, 2026-12-16)","total_members":3,"matching_members":1,"mismatched_members":["2 10.0.0.12:9061"],"unanswered_members":["3 10.0.0.13:9061"],"since":"2026-12-18T04:00:00Z"}}` + "\n"
+	for _, encoding := range []string{"", "gzip"} {
+		rec, body := memberHealthGet(t, r, r.session, encoding)
+		if rec.Code != http.StatusOK || body != want {
+			t.Fatalf("encoding %q: %d\n got %s\nwant %s", encoding, rec.Code, body, want)
+		}
+	}
+	var answers dto.MemberAnswers
+	_, body := memberHealthGet(t, r, r.session, "")
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.CatalogReplay == nil ||
+		answers.CatalogReplay.State != waiting.State ||
+		answers.CatalogReplay.Reason != waiting.Reason ||
+		answers.CatalogReplay.Build != waiting.Build ||
+		answers.CatalogReplay.SeededBuild != waiting.SeededBuild ||
+		answers.CatalogReplay.TotalMembers != waiting.TotalMembers ||
+		answers.CatalogReplay.MatchingMembers != waiting.MatchingMembers ||
+		len(answers.CatalogReplay.MismatchedMembers) != 1 ||
+		len(answers.CatalogReplay.UnansweredMembers) != 1 ||
+		!answers.CatalogReplay.Since.Equal(since) {
+		t.Fatalf("round trip: %+v %v", answers.CatalogReplay, err)
+	}
+	readyz := httptest.NewRecorder()
+	r.h.ServeHTTP(readyz, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
+	if readyz.Code != http.StatusOK {
+		t.Fatalf("/api/v1/readyz = %d %q, want 200", readyz.Code, readyz.Body.String())
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), `"catalog_replay"`) {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true, BusinessReady: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, `"catalog_replay"`) {
+		t.Fatalf("without waiting replay: %q", body)
+	}
+}
+
+func TestManagementHealthCarriesMaterialReplicaFindings(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	since := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	repairedAt := time.Date(2026, 12, 18, 8, 5, 0, 0, time.UTC)
+	replicas := &dto.MemberMaterialReplicas{
+		OwnCorrupt: &dto.MemberMaterialOwnReplicaCorrupt{
+			Code:          "CLUSTER_MATERIAL_OWN_REPLICA_CORRUPT",
+			Digest:        strings.Repeat("a", 64),
+			Class:         "agent-override",
+			Path:          "dl/override-agent",
+			Reason:        "digest_mismatch",
+			ExpectedBytes: 4096,
+			Since:         since,
+		},
+		LastRepaired: &dto.MemberMaterialReplicaRepaired{
+			Code:          "CLUSTER_MATERIAL_REPLICA_REPAIRED",
+			Digest:        strings.Repeat("b", 64),
+			Reason:        "digest_mismatch",
+			ExpectedBytes: 8192,
+			ObservedBytes: 8192,
+			Count:         2,
+			RepairedAt:    repairedAt,
+		},
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, MaterialReplicas: replicas}
+		}
+	})
+	rec, body := memberHealthGet(t, r, r.session, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rec.Code, body)
+	}
+	var answers dto.MemberAnswers
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.MaterialReplicas == nil ||
+		answers.MaterialReplicas.OwnCorrupt == nil || *answers.MaterialReplicas.OwnCorrupt != *replicas.OwnCorrupt ||
+		answers.MaterialReplicas.LastRepaired == nil || *answers.MaterialReplicas.LastRepaired != *replicas.LastRepaired {
+		t.Fatalf("round trip: %+v %v", answers.MaterialReplicas, err)
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "material_replicas") {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, "material_replicas") {
+		t.Fatalf("without findings: %q", body)
+	}
+}
+
+func TestManagementHealthCarriesSlowProofRenewals(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "community")
+	observedAt := time.Date(2026, 12, 18, 9, 15, 0, 0, time.UTC)
+	renewals := &dto.MemberProofRenewals{
+		SlowCount:        3,
+		Tier:             "standard",
+		SlowRenewalMS:    1500,
+		LastTotalMS:      2140,
+		LastReady:        true,
+		LastFailureStage: "",
+		LastStages: dto.MemberProofRenewalStages{
+			EnrollmentMS:      25,
+			DigestAdmissionMS: 40,
+			MembershipGrantMS: 180,
+			PointerCheckMS:    35,
+			LocalHashMS:       90,
+			InstalledPathsMS:  620,
+			RemoteBatchMS:     1050,
+			RemoteProbeMS:     100,
+		},
+		LastObservedAt: observedAt,
+	}
+	r := newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers {
+			return dto.MemberAnswers{Live: true, BusinessReady: true, ProofRenewals: renewals}
+		}
+	})
+	rec, body := memberHealthGet(t, r, r.session, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rec.Code, body)
+	}
+	var answers dto.MemberAnswers
+	if err := json.Unmarshal([]byte(body), &answers); err != nil || answers.ProofRenewals == nil || *answers.ProofRenewals != *renewals {
+		t.Fatalf("round trip: %+v %v", answers.ProofRenewals, err)
+	}
+	for _, path := range []string{"/healthz", "/api/v1/healthz", "/api/v1/readyz"} {
+		rec := httptest.NewRecorder()
+		r.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "proof_renewals") {
+			t.Fatalf("%s without a token: %q", path, rec.Body.String())
+		}
+	}
+	r = newTokenRig(t, func(d *Deps) {
+		d.Health.MemberAnswers = func(context.Context) dto.MemberAnswers { return dto.MemberAnswers{Live: true} }
+	})
+	if _, body := memberHealthGet(t, r, r.session, ""); strings.Contains(body, "proof_renewals") {
+		t.Fatalf("without slow renewals: %q", body)
+	}
+}

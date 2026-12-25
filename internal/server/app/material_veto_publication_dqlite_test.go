@@ -108,7 +108,7 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = checkMaterialReplicationRestart(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], sourceID, sourceKey, expected, members)
+		_, err = checkMaterialReplicationRestart(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], sourceID, sourceKey, expected, members, nil)
 		if !errors.Is(err, errMaterialRestartUnpublishedBytes) || !materialReplicationFailureInvalidates(err) {
 			t.Fatalf("restart check after an offline identity change closes=%v: %v", materialReplicationFailureInvalidates(err), err)
 		}
@@ -129,12 +129,25 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 			panic(http.ErrAbortHandler)
 		})
 		m.run(ctx)
+		// The first pass is the first sighting of the changed file: pending,
+		// it closes nothing (ADR 0148 decision 3). The next pass sees the same
+		// bytes, a stable difference, and the startup verdict stands.
 		m.passesEnd(t, ctx, 1)
-		causes := m.causesSince(0)
-		startup := slices.Index(causes, closeMaterialStartup)
-		pass := slices.Index(causes, closeMaterialPass)
-		if startup < 0 || pass < startup {
-			t.Fatalf("closes %v: want the startup verdict, then the pass that published nothing closing at its end", causes)
+		if closes := m.causesSince(0); slices.ContainsFunc(closes, func(c admissionCloseCause) bool { return c != closeProofExpired }) {
+			t.Fatalf("closes %v after the first sighting of the change, want none", closes)
+		}
+		for {
+			causes := m.causesSince(0)
+			startup := slices.Index(causes, closeMaterialStartup)
+			pass := slices.Index(causes, closeMaterialPass)
+			if startup >= 0 && pass > startup {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("closes %v: want the startup verdict, then the pass that published nothing closing at its end", causes)
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 		if got := m.passFailures(); !slices.ContainsFunc(got, func(err error) bool {
 			return errors.Is(err, errMaterialRestartUnpublishedBytes)
@@ -153,7 +166,7 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 		m.settle(t, ctx)
 		// A peer loses its installed copy; its canonical bytes stay, so the
 		// source's manifest, and its publication, do not change.
-		consumer := filepath.Join(filepath.Dir(f.receivers[1].root), "dl", "tiny-agent")
+		consumer := filepath.Join(filepath.Dir(f.receivers[1].Root()), "dl", "tiny-agent")
 		want, err := os.ReadFile(consumer)
 		if err != nil {
 			t.Fatal(err)
@@ -215,13 +228,15 @@ func startVetoMember(t *testing.T, ctx context.Context, f *candidateGrantFixture
 	m.gate = newMaterialEligibility(time.Now, func(ctx context.Context) (bool, error) {
 		return checkJoinedStoreMaterialReadiness(ctx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: dataDir})
 	}, materialReproofInterval)
-	m.gate.setOnInvalidated(func(cause admissionCloseCause) {
+	m.gate.SetOnInvalidated(func(cause admissionCloseCause) {
 		m.mu.Lock()
 		m.causes = append(m.causes, cause)
 		m.mu.Unlock()
 	})
+	// The loop serves the holder routes of member 0's receiver, as an
+	// enrolled member's does.
 	m.a = &App{cfg: Config{DataDir: dataDir}, store: f.stores[0], log: slog.New(vetoLog{m}), memberState: memberState{
-		enrollment:          &enrollmentServer{materialRequests: m.tracker},
+		enrollment:          &enrollmentServer{materialRequests: m.tracker, materialReceiver: f.receivers[0]},
 		materialEligibility: m.gate,
 	}}
 	// A failed subtest must not leave its loop or hook to the next one.
@@ -271,9 +286,7 @@ func (m *vetoMember) passFailures() []error {
 }
 
 func (m *vetoMember) idle() chan struct{} {
-	m.tracker.mu.Lock()
-	defer m.tracker.mu.Unlock()
-	return m.tracker.idle
+	return m.tracker.IdleChan()
 }
 
 // nextPass waits until a pass other than the one whose idle channel is

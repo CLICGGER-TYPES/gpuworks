@@ -9,7 +9,9 @@ import (
 
 // A request that arrives once the server stops, an agent's connect among
 // them, is refused with a 503 that says when to come back and why, on a
-// single server as on a cluster member; one admitted before is served.
+// single server as on a cluster member; one admitted before is served. The
+// refusal is the coded CLUSTER_MEMBER_NOT_READY with the refusal code
+// stopping (ADR 0147 decision 2).
 func TestStoppingServerRefusalSaysWhenToComeBack(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	served := 0
@@ -31,13 +33,13 @@ func TestStoppingServerRefusalSaysWhenToComeBack(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"Retry-After": "2", businessRefusalHeader: refusalStopping, "Cache-Control": "no-store",
-		"Content-Type": "text/plain; charset=utf-8",
+		"Content-Type": "application/json", "X-Content-Type-Options": "nosniff", "Connection": "close",
 	} {
 		if got := rec.Header().Get(header); got != want {
 			t.Errorf("%s %q, want %q", header, got, want)
 		}
 	}
-	if got := rec.Body.String(); got != "server is stopping\n" {
+	if got := rec.Body.String(); got != `{"code":"CLUSTER_MEMBER_NOT_READY","error":"server is stopping","retry":true}`+"\n" {
 		t.Errorf("body %q", got)
 	}
 }

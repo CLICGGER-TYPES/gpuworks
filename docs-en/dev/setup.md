@@ -2,7 +2,7 @@
 
 ## Dependencies
 
-- Use the Go version specified in `go.mod` (currently Go 1.26.11, consistent with the CI image `golang:1.26.11`).
+- Use the Go version specified in `go.mod` (currently Go 1.26.12, consistent with the CI image `golang:1.26.12`).
 - Node.js and npm; use the frontend dependency versions specified in `ui/package.json` and the lockfile.
 - GNU Make. Builds or L3/L4 tests may also require Docker, SSH, `curl`, and the target vendor's CLI.
 
@@ -104,7 +104,7 @@ For complete requirements on test layers, race detection, build tags, and physic
 
 <!-- translation-source-sha256: 814e1143437e4ab29f8d965e56e226c36d648beaa46753552d90ea01dbc3e9a7 # Local Development Environment -->
 
-<!-- translation-source-sha256: 232adc51cd397fe0bb44cfe0d375355c24d7ec8744186947dad50a31133fe792 ## Dependencies -->
+<!-- translation-source-sha256: 76215a012a20566a17b8266c59ca51c2aae6174127c7787d3e7bc61f656ccfd3 ## Dependencies -->
 
 <!-- translation-source-sha256: ae296aefd1a6ceeb2a65b402413938f1ca5581745343d1996b975bf1d70982e9 ## Browser E2E -->
 

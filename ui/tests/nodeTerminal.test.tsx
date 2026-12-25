@@ -286,7 +286,26 @@ const accessEnded = {
   cause: { code: "TERMINAL_ACCESS_ENDED", message: "your sign-in or permission no longer allows this terminal, so the session ended; sign in again or ask an administrator for terminal access" },
 };
 
+const inputFailed = {
+  type: "exit", code: -1,
+  cause: { code: "TERMINAL_INPUT_FAILED", message: "the shell on the node stopped taking input, so the terminal session ended; reconnecting opens a new shell" },
+};
+
 for (const language of ["en", "zh"] as const) {
+  test(`${language}: a shell that stopped taking input says so, not that the connection to the node was interrupted`, async () => {
+    const { i18n, locale } = await createI18n(["nodes", "common"], language);
+    admitTerminal();
+    render(<I18nextProvider i18n={i18n}><NodeTerminal nodeUUID="owned-host" /></I18nextProvider>);
+    const view = locale.nodes.terminalView;
+    await screen.findByText(view.status.open, { exact: true });
+    ServerSocket.all[0].exit(inputFailed);
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_INPUT_FAILED), true, `alert: ${alert.textContent}`);
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_AGENT_DISCONNECTED), false);
+    assert.equal(alert.textContent?.includes(inputFailed.cause.message), false, "the English fallback must not replace the localized cause");
+    assert.ok(within(alert).getByRole("button", { name: view.reconnect }));
+  });
+
   test(`${language}: an agent cut ends the session with its cause stated, and one Reconnect by keyboard opens a new one`, async () => {
     const { i18n, locale } = await createI18n(["nodes", "common"], language);
     admitTerminal();

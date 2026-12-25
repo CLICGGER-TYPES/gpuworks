@@ -215,3 +215,41 @@ func TestStatusRaftProgressFollowsTheCallersContext(t *testing.T) {
 		t.Fatalf("reported bound %s, want the caller's 200ms deadline, not the 3s probe timeout", p.unknown.Within)
 	}
 }
+
+// When every member runs a protocol-1 database helper without the
+// raft-progress capability, every member refuses CLUSTER format 3 with code
+// 1005. cluster-status and ClusterObservation still succeed and report every
+// member's progress as unknown with refusal code 1005.
+func TestStatusDegradesCleanlyWhenEveryMemberLacksRaftProgress(t *testing.T) {
+	f := newStatusProofFixture(t)
+	f.leader.answer = func() []byte { return statusProofBody(f.proof(5)) }
+
+	text, err := ObserveClusterStatus(context.Background(), Config{DataDir: f.root}, "", 2*time.Second)
+	if err != nil {
+		t.Fatalf("ObserveClusterStatus: %v", err)
+	}
+	for _, want := range []string{
+		"Leader commit index: 77\n",
+		"  1 " + f.self.address + " unknown (refused: code 1005 unrecognized cluster format)\n",
+		"  2 " + f.follower.address + " unknown (refused: code 1005 unrecognized cluster format)\n",
+		"  3 " + f.leader.address + " unknown (refused: code 1005 unrecognized cluster format)\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q\n%s", want, text)
+		}
+	}
+
+	got, err := (&Host{name: "probe", cfg: Config{DataDir: f.root}}).ClusterObservation(context.Background(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("ClusterObservation: %v", err)
+	}
+	if len(got.Members) != 3 {
+		t.Fatalf("members = %d, want 3", len(got.Members))
+	}
+	for _, member := range got.Members {
+		if member.RaftProgress != nil || member.RaftProgressUnknown == nil ||
+			*member.RaftProgressUnknown != (ClusterRaftProgressUnknown{Reason: ClusterProgressRefused, NodeCode: 1005}) {
+			t.Fatalf("member %d = %+v, want unknown refused code 1005", member.ID, member)
+		}
+	}
+}

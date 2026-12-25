@@ -16,6 +16,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // MaterialReplica is one member's durable copy of a required file digest.
@@ -205,10 +207,16 @@ func (s *Store) RecordLocalMaterialReplicaReference(ctx context.Context, digest 
 	})
 }
 
+// LocalMaterialReferenceError is a file RecordLocalMaterialReplicaReferences
+// found missing or with other bytes than its digest; nothing of its batch
+// was written, and the caller may write the others without it.
+type LocalMaterialReferenceError = materialmodel.LocalMaterialReferenceError
+
 // RecordLocalMaterialReplicaReferences indexes one member's already durable
 // content-addressed files in one serving-phase transaction. Every file is
 // rehashed before the transaction; no partial index is committed if any
-// source is missing, changed, or the serving phase has closed.
+// source is missing or changed (a *LocalMaterialReferenceError naming it),
+// or the serving phase has closed.
 func (s *Store) RecordLocalMaterialReplicaReferences(ctx context.Context, memberID uint64, paths map[string]string) error {
 	if memberID == 0 {
 		return errors.New("local material references require a member")
@@ -235,7 +243,7 @@ func (s *Store) RecordLocalMaterialReplicaReferences(ctx context.Context, member
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			return errors.New("local material reference is missing or differs")
+			return &LocalMaterialReferenceError{Digest: digest}
 		}
 		rows = append(rows, MaterialReplica{Digest: digest, MemberID: int64(memberID), Path: path, RecordedAt: now})
 	}

@@ -9,7 +9,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 func TestBenchmarkCurveIsIncrementalBoundedAndPreservedByFinalPoint(t *testing.T) {
@@ -24,7 +23,7 @@ func TestBenchmarkCurveIsIncrementalBoundedAndPreservedByFinalPoint(t *testing.T
 	}
 	start := time.Unix(1_700_000_000, 0).UTC()
 	for i := 0; i < 1000; i++ {
-		if err := st.AppendBenchmarkCurveSample(run.ID, 1, start.Add(time.Duration(i)*time.Second), metrics.ProcessSample{OutputTput: float64(i)}); err != nil {
+		if err := st.AppendBenchmarkCurveSample(run.ID, 1, start.Add(time.Duration(i)*time.Second), BenchmarkCurveSample{OutputTput: float64(i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,7 +68,7 @@ func TestBenchmarkDeletedRunCannotAcquireLateCurve(t *testing.T) {
 	if err := st.InTenant(DefaultTenantID).DeleteBenchmarkRun(run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AppendBenchmarkCurveSample(run.ID, 1, time.Now(), metrics.ProcessSample{OutputTput: 4}); err != nil {
+	if err := st.AppendBenchmarkCurveSample(run.ID, 1, time.Now(), BenchmarkCurveSample{OutputTput: 4}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.GetBenchmarkRun(run.ID); err != ErrNotFound {
@@ -100,7 +99,7 @@ func TestBenchmarkTerminalRunRetainsFinalCurveWithoutChangingFacts(t *testing.T)
 			if err := st.InTenant(DefaultTenantID).UpsertBenchmarkPoint(&point); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.AppendBenchmarkCurveSample(run.ID, 1, time.Now(), metrics.ProcessSample{OutputTput: 4}); err != nil {
+			if err := st.AppendBenchmarkCurveSample(run.ID, 1, time.Now(), BenchmarkCurveSample{OutputTput: 4}); err != nil {
 				t.Fatal(err)
 			}
 			after, err := st.GetBenchmarkRun(run.ID)

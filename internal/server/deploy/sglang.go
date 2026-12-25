@@ -45,6 +45,8 @@ func (sglangEngine) SplitCommand(launch ResolvedLaunch) ([]string, []string) {
 	return launch.Entrypoint, launch.Argv
 }
 
+func (sglangEngine) usesDeviceMemoryStartupBudget() bool { return true }
+
 func (sglangEngine) Profile() Profile {
 	dict := paramDictForEngine(EngineSGLang)
 	return Profile{
@@ -119,9 +121,9 @@ func (sglangEngine) Build(p Params) ResolvedLaunch {
 	if p.NNodes > 1 {
 		b.injectKV("--nnodes", strconv.Itoa(p.NNodes))
 		b.injectKV("--node-rank", p.nodeRankText())
-		if p.MasterAddr != "" && p.MasterPort > 0 {
-			b.injectKV("--dist-init-addr", net.JoinHostPort(p.MasterAddr, p.masterPortText()))
-		}
+	}
+	if (p.NNodes > 1 || (p.PD != nil && p.PD.Role == pdmode.RoleDecode && p.PD.mode().DecodeDPPorts)) && p.MasterAddr != "" && p.MasterPort > 0 {
+		b.injectKV("--dist-init-addr", net.JoinHostPort(p.MasterAddr, p.masterPortText()))
 	}
 	injectPriorityScheduling(b, p)
 	q := p.Quick
@@ -255,6 +257,15 @@ func sglangPD(b *builder, p Params, env map[string]string) {
 	}
 	for key, value := range mode.Env {
 		env[key] = value
+	}
+	if p.PD.SideChannelHost != "" {
+		for _, key := range mode.AddressEnv {
+			if p.Symbolic {
+				env[key] = variableReference(placementeval.VarPDSideChannelHost)
+			} else {
+				env[key] = p.PD.SideChannelHost
+			}
+		}
 	}
 	// SGLang's prefill registers with its own bootstrap server at its --host
 	// (0.0.0.0 on a prefill instance), and a decoder queries it at the

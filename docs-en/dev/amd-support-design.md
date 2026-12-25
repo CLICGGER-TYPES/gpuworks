@@ -4,7 +4,7 @@ This document explains how AMD joins the existing discovery, planning, schedulin
 
 ## Goals and scope
 
-GPUWorks currently admits AMD on Linux amd64 and Docker/nerdctl/runveil for whole-device deployments, single-node or vLLM multi-node (PP and cross-node TP; RCCL uses the NCCL_* network variables). Built-in specs select gfx942 (MI300X/MI325X) and gfx1151 (AMD395) by `arch_id`. Sleep and PD (`vllm-nixl` over UCX) are implemented and validated on MI300X; data parallelism takes the same path as on NVIDIA, and memory partitioning is the `amd-dgpu` backend (libvrocm). This is not a permanent limitation of AMD hardware or ROCm. Physical unified memory does not enable Apple's memory-sharing allocation policy.
+GPUWorks currently admits AMD on Linux amd64 and Docker/nerdctl/runveil for whole-device deployments, single-node or vLLM multi-node (PP and cross-node TP; RCCL uses the NCCL_* network variables). Built-in specs select gfx942 (MI300X/MI325X) and gfx1151 (AMD395) by `arch_id`. Sleep and PD (`vllm-nixl-ucx` over UCX) are implemented and validated on MI300X; data parallelism takes the same path as on NVIDIA, and memory partitioning is the `amd-dgpu` backend (libvrocm). This is not a permanent limitation of AMD hardware or ROCm. Physical unified memory does not enable Apple's memory-sharing allocation policy.
 
 ## Data flow and fact ownership
 
@@ -70,7 +70,7 @@ This integration does not change SGLang hybrid/Mamba estimates, explicit token-l
 
 ## Memory, image and model contracts
 
-AMD395 UMA reports the driver-exposed pool only with PCI 0x1586, gfx1151, unique KFD/PCI/render correspondence, and matching KFD system-memory-bank/GTT totals. Missing or conflicting facts yield unknown capacity and degraded health rather than a healthy dedicated carve-out. GTT use excludes some host consumption; total minus used is not current HIP free memory. Real pressure and OOM behavior still need dedicated validation.
+AMD395 UMA matches the pool using PCI, DRM, and KFD identity. It reports GTT capacity and usage for a GTT-backed pool, and VRAM capacity and usage for a verified VRAM carveout. The [hardware validation guide](amd-hardware-validation.md) lists the required facts. Conflicting facts produce unknown capacity and degraded health. Kernel usage and memory available to HIP require separate measurements.
 
 AMD specs sit in the seed catalog next to other vendors' specs, sharing the model's configuration, sources and weights, and name the official ROCm runner.
 
@@ -92,7 +92,7 @@ Before adding AMD models, partitioning or sleep/PD, establish device/engine and 
 
 <!-- translation-source-sha256: a9fbe159b05b045b3e21a08cda210e6d4edb01aa4fa1180ff30b24857d57f31a # AMD support design -->
 
-<!-- translation-source-sha256: e2e692ac40d121b945b260a08c860774770b1a0e4ef88b4e5959294fdedaf8c2 ## Goals and scope -->
+<!-- translation-source-sha256: 6e592045b3c84c6dc9cf772bc9fb10d875161ea3b6e7fdedfa6ac9f4735b17ab ## Goals and scope -->
 
 <!-- translation-source-sha256: 8cc835b8d574bc2887e2ca208bec48c53685e3b7749adc22aa1e95a4a75b1b84 ## Data flow and fact ownership -->
 
@@ -104,6 +104,6 @@ Before adding AMD models, partitioning or sleep/PD, establish device/engine and 
 
 <!-- translation-source-sha256: 73900d09b414bae4ee7a2a561dbb69ce04ef910f5214473726348b4dc1cb234a ## Impact on other vendors and separation -->
 
-<!-- translation-source-sha256: e1c71ec1857563c4da81fdc180345b3e149324bf78c7341f44a4124499804981 ## Memory, image and model contracts -->
+<!-- translation-source-sha256: bea93d018e7bd426f50ef7fdecbc29b2063f3e8fe1f401429d2d7a5443746b94 ## Memory, image and model contracts -->
 
 <!-- translation-source-sha256: eb467bb84c57a244a9d4423e3cd5850d82f7a09b484c687af6fc78cb2cb90a3e ## Validation boundaries and future work -->

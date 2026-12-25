@@ -16,23 +16,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-func TestClosestJSONNameSuggestsWhatAnUnknownKeyMeant(t *testing.T) {
-	accepted := []string{"engine", "model_id", "name", "replicas", "template_id", "template_spec_name", "template_spec_source"}
-	for key, want := range map[string]string{
-		"spec_name": "template_spec_name", // a whole-word suffix: the assistant's real mistake
-		"repilcas":  "replicas",           // a slip of the fingers
-		"modelid":   "model_id",
-		"template":  "",         // a prefix of three keys: no single meaning
-		"gpu_count": "",         // nothing close
-		"Replicas":  "replicas", // keys match case-insensitively, as decoding does
-	} {
-		if got := closestJSONName(key, accepted); got != want {
-			t.Errorf("%q: %q, want %q", key, got, want)
-		}
-	}
-}
 
 // An unknown key is refused with the keys the request takes and the one it
 // most likely meant, so a person or the assistant corrects it from the
@@ -127,7 +112,7 @@ func TestAssistantRequestRefusedWith400CarriesTheBodyShape(t *testing.T) {
 	a := &apiHandlers{mux: rig.h.(*chi.Mux), d: Deps{Store: rig.st}}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+rig.session)
-	w := a.apiReaderFor(ask).(aihelper.APIWriter)
+	w := a.apiReaderFor(ask, store.AuditByAssistant).(aihelper.APIWriter)
 	resp, err := w.Send(context.Background(), http.MethodPost, "/api/v1/deployments", nil, []byte(`{"model_id":1,"spec_name":"x"}`))
 	if err != nil || resp.Status != http.StatusBadRequest || resp.Shape != requestShape(reflect.TypeFor[dto.DeployRequest]()) {
 		t.Fatalf("400 = %d %q %v", resp.Status, resp.Shape, err)
@@ -156,7 +141,7 @@ func TestDeployKeyPointsHoldForTheRoute(t *testing.T) {
 			break
 		}
 	}
-	fields := jsonFieldsOf(reflect.TypeFor[dto.DeployRequest]())
+	fields := dto.RequestFieldsOf(reflect.TypeFor[dto.DeployRequest]())
 	for _, key := range []string{"model_id", "template_id", "template_spec_name"} {
 		if _, ok := fields[key]; !ok || !strings.Contains(row, `"`+key+`"`) && !strings.Contains(row, "`"+key+"`") {
 			t.Errorf("key point %s: field %v, in the reference row %v", key, ok, strings.Contains(row, key))

@@ -51,8 +51,15 @@ func (m *Manager) RunTerm(ctx context.Context, finalWrite time.Duration) {
 	m.mu.Lock()
 	m.term = nil
 	rs, run := m.current, m.bundle
+	// A collection whose outcome is being written has left the slot; the
+	// term still waits for the write, or the manifest a later start reads
+	// says running and is recorded as interrupted (repairBundles).
+	var writing []*runningBundle
+	for _, r := range m.finishing {
+		writing = append(writing, r)
+	}
 	m.mu.Unlock()
-	if rs == nil && (run == nil || run.cancel == nil) {
+	if rs == nil && (run == nil || run.cancel == nil) && len(writing) == 0 {
 		return
 	}
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalWrite)
@@ -67,6 +74,13 @@ func (m *Manager) RunTerm(ctx context.Context, finalWrite time.Duration) {
 	}
 	if rs != nil {
 		m.end(final, rs, reason)
+	}
+	for _, r := range writing {
+		select {
+		case <-r.written:
+		case <-final.Done():
+			m.log.Warn("diagnostics collection outcome not written before its term ended", "bundle", r.begun.ID)
+		}
 	}
 	wg.Wait()
 }

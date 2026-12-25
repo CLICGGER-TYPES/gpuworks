@@ -10,7 +10,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
-	"gpuworks.ai/gpuworks/internal/server/slurmcluster"
 )
 
 // Router builds the top-level HTTP handler.
@@ -18,7 +17,7 @@ func Router(d Deps, policies ...auth.SessionPolicy) http.Handler {
 	return routerAt(d, time.Now, policies...)
 }
 
-// routerAt is Router whose public route limits read the time from now.
+// routerAt is Router whose clock (public route limits, sign-in codes) is now.
 func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http.Handler {
 	policy := auth.SessionPolicy{}.Normalized()
 	if len(policies) > 0 {
@@ -28,13 +27,14 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 	// One limiter for every route anyone may call (the core's sign-in
 	// routes and the extensions' AccessPublic routes), made before any
 	// request: a handler never creates it.
-	a.publicLimits, a.publicNow = newPublicLimiter(publicLimiterCapacity), now
-	a.slurm = slurmcluster.New()
+	a.publicLimits, a.clock = newPublicLimiter(publicLimiterCapacity), now
+	a.slurm = a.resolveSlurmMemory()
 	a.kubeConflicts = newKubeConflictTracker(now)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
+	r.Use(answerScope) // what writeErr knows of the request (write_ledger.go)
 	r.Use(a.countUsage)
 	a.aiAsks.limit, a.mcpCalls.limit = aiAsksPerUser, mcpCallsPerUser
 	r.Use(a.securityHeaders)
@@ -77,9 +77,11 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 		// Every core route is bound to the check of its action
 		// (route_actions_table.go) as it is registered; the extensions
 		// mount on sub, below, with their own checks.
-		var r chi.Router = coreRoutes{Router: sub, prefix: "/api/v1"}
+		var r chi.Router = coreRoutes{Router: sub, prefix: "/api/v1", store: d.Store}
 		r.Get("/readyz", a.ready)
+		r.Get("/entry-proof", a.entryProof)
 		r.Post("/auth/login", a.login)
+		a.mfaRoutes(r) // second factors, their own auth per route (auth_mfa.go)
 		// A Kubernetes node's agent authenticates with the enrollment token.
 		r.Post("/kube/enroll", a.kubeEnroll)
 		r.Post("/kube/conflict", a.kubeReportConflict)
@@ -129,7 +131,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Delete("/platform-tokens/{id}", a.deletePlatformToken)
 		})
 		// MCP serves read-only tools, so a read token may POST to it.
-		r.With(a.managementAuth).Post("/mcp", a.mcp)
+		r.With(a.managementAuth, a.requireMCPEnabled).Post("/mcp", a.mcp)
 		r.Group(func(r chi.Router) {
 			r.Use(a.managementAuth, tokensWithinScope)
 			r.Use(compressJSON)
@@ -293,6 +295,8 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			// Inference templates and deployments.
 			r.Get("/inference-templates", a.listInferenceTemplates)
 			r.Get("/inference-templates/index", a.listInferenceTemplateIndex)
+			a.onlineTemplateRoutes(r)
+			a.communityRoutes(r)
 			r.Get("/inference-templates/organizations", a.listInferenceTemplateOrganizations)
 			r.Get("/inference-templates/chips", a.listTemplateChips)
 			r.Get("/inference-templates/chips/resolve", a.resolveTemplateChip)
@@ -301,6 +305,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Get("/inference-templates/summary", a.summarizeInferenceTemplates)
 			r.Get("/inference-templates/weight-models", a.listTemplateWeightModels)
 			r.Get("/inference-templates/weight-source-probe", a.probeTemplateWeightSource)
+			r.Get("/inference-templates/export", a.exportTemplate)
 			r.Get("/inference-templates/export/{digest}", a.exportInferenceTemplatePackage)
 			r.Get("/inference-templates/model/*", a.getInferenceTemplate)
 			r.Get("/inference-templates/yaml", a.inferenceTemplateYAML)
@@ -507,12 +512,15 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Get("/notices", a.getNotices)
 			r.Get("/console/manifest", a.consoleManifest)
 			r.Post("/notices/read", a.postNoticesRead)
+			r.Get("/server/template-repository", a.getTemplateRepository)
+			r.Put("/server/template-repository", a.putTemplateRepository)
 			r.Get("/server/outbound-policy", a.getServerOutboundPolicy)
 			r.Put("/server/outbound-policy", a.putServerOutboundPolicy)
 			r.Post("/server/outbound-policy/check", a.checkServerOutboundPolicy)
 			r.Get("/server/listen", a.getServerListen)
 			r.Put("/server/listen", a.putServerListen)
 			r.Post("/server/restart", a.restartServer)
+			a.accessAddressRoutes(r)
 
 			// Metrics + logs.
 			r.Get("/metrics/query", a.metricsQuery)

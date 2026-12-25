@@ -39,8 +39,9 @@
     "fanSpeed": "Fan speed",
     "smReferenceAvg": "SM utilization (reference, 1-minute average)",
     "sliceVRAM": "Memory in use (limit {{limit}})",
-    "smClock": "SM clock",
-    "smClockHelp": "Current SM clock / maximum clock. Thermal throttling or hardware slowdown means the card runs degraded: check cooling and power. Power cap is normal under full load."
+    "notReported": "Not reported",
+    "smClock": "Core clock",
+    "smClockHelp": "Current core clock (SM or AI Core) and maximum when reported. Thermal throttling or hardware slowdown means the card runs degraded: check cooling and power. Power cap is normal under full load."
   },
   "filter": {
     "searchAria": "Search GPUs",
@@ -74,6 +75,8 @@
     "hardwareInfo": "Hardware information",
     "architecture": "Architecture",
     "driver": "Driver",
+    "copyDeviceKey": "Copy device ID",
+    "deviceKey": "Device ID",
     "maxPower": "Maximum power",
     "liveLoad": "Live load",
     "monitoringData": "Monitoring data",
@@ -124,7 +127,7 @@
     "foreign": "Held by processes outside the platform",
     "foreignUnknown": "Held by processes outside the platform (amount unknown)",
     "headroom": "Headroom kept beside outside processes",
-    "headroomHelp": "Memory used by processes outside the platform can grow, so the platform leaves this much beside them unallocated.\nChange the amount in Settings › Nodes & deployments › Deployment.",
+    "headroomHelp": "Memory used by processes outside the platform can grow, so the platform leaves this much beside them unallocated.\nChange the amount in Settings › Inference services › Deployment.",
     "helpLabel": "About {{name}}",
     "withheld": "Not allocatable",
     "free": "Allocatable",

@@ -19,7 +19,7 @@ func TestInstallCreatesTheHistoryBeforeTheFinalHandoff(t *testing.T) {
 	req := h.quiet()
 	req.ServiceUser = DefaultServiceUser
 	req.Password = "fresh-install-password-2026"
-	handoff := "sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.Dir
+	handoff := "sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.DataDir
 	var existedAtHandoff []bool
 	h.run.on = func(cmd Command) {
 		if cmd.String() == handoff {
@@ -47,7 +47,7 @@ func TestInstallWhoseHandoffFailsRecordsNoSuccess(t *testing.T) {
 	req := h.quiet()
 	req.ServiceUser = DefaultServiceUser
 	req.Password = "fresh-install-password-2026"
-	handoff := "sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.Dir
+	handoff := "sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.DataDir
 	seen := 0
 	h.run.on = func(cmd Command) {
 		if cmd.String() == handoff {
@@ -107,7 +107,7 @@ func TestUpgradeRecreatesAMissingHistoryBeforeItsHandoff(t *testing.T) {
 	h.writeExistingInstall("v1.0.0")
 	h.useSite("v2.0.0", []byte("new binary"))
 	_ = os.Remove(h.layout.HistoryPath())
-	handoff := "sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.Dir
+	handoff := "sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.DataDir
 	var existedAtHandoff []bool
 	h.run.on = func(cmd Command) {
 		if cmd.String() == handoff {

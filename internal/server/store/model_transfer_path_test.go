@@ -122,11 +122,21 @@ func TestLocalModelRegistrationKeepsTheExplicitDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []uint{f.model.ID, other.ID} {
-		row, err := f.st.RegisterModelFile(FileRef{ModelID: id, StorageID: f.local.ID, NodeID: f.n1.ID}, "/operator/chosen", 13)
-		if err != nil || row.Path != "/operator/chosen" {
+	ref := FileRef{ModelID: f.model.ID, StorageID: f.local.ID, NodeID: f.n1.ID}
+	const path = "/operator/chosen"
+	for i := 0; i < 2; i++ {
+		row, err := f.st.RegisterModelFile(ref, path, 13)
+		if err != nil || row.Path != path {
 			t.Fatalf("explicit registration=%+v err=%v", row, err)
 		}
+	}
+	ref.ModelID = other.ID
+	var occupied *ModelFilePathOccupiedError
+	if _, err := f.st.RegisterModelFile(ref, path, 13); !errors.As(err, &occupied) || occupied.ModelID != f.model.ID {
+		t.Fatalf("second owner of the explicit path: %v", err)
+	}
+	if _, err := f.st.ModelFileAt(ref); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("failed registration created a row: %v", err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
@@ -38,7 +39,7 @@ func TestReportReadsASalvagedDetailAsTruncated(t *testing.T) {
 	}
 	h := &apiHandlers{d: Deps{Benchmarks: BenchmarkHooks{ArtifactDir: root}}}
 	run := &store.BenchmarkRun{ID: 5, State: "done", KeepDetail: true, DetailCapMB: 1}
-	rows, status, _ := h.readBenchmarkReportDetails(context.Background(), run, store.BenchmarkPoint{Seq: 2, State: "done", DetailPath: published})
+	rows, status, _ := h.readBenchmarkReportDetails(context.Background(), run, store.BenchmarkPoint{Seq: 2, State: "done", DetailPath: filepath.Base(published)})
 	if status != "truncated" || len(rows) != records || rows[records-1].SessionID != fmt.Sprintf("session-%d", records-1) {
 		t.Fatalf("read status=%q rows=%d want truncated with %d", status, len(rows), records)
 	}

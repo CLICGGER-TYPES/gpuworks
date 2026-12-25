@@ -34,7 +34,7 @@ type apiInventoryDriver struct {
 func (d *apiInventoryDriver) Name() string { return "api-inventory-provider" }
 
 func (d *apiInventoryDriver) Capabilities() provider.Capabilities {
-	return provider.Capabilities{CanListInstances: true, CanDelete: true}
+	return provider.Capabilities{CanListInstances: true, CanDelete: true, HasPricing: true, BillingCurrency: "USD"}
 }
 
 func (d *apiInventoryDriver) ValidateCredentials(context.Context, provider.Credentials) error {
@@ -151,14 +151,14 @@ func TestProviderInstanceReleaseAndSyncDropReleasedRows(t *testing.T) {
 			t.Fatalf("status=%d body=%s\nwant status=%d body=%s", rec.Code, strings.TrimSpace(rec.Body.String()), code, body)
 		}
 	}
-	const rowA = `{"external_id":"uhost-a","name":"gpu-a","gpu_model":"4090","gpu_count":2,"power":"running","price_per_hr":2.5,"region":"cn-wlcb","public_ip":"203.0.113.9","ssh_port":22,"ssh_user":"root","ssh_connections":[{"id":"direct","type":"direct","label":{"en":"Direct"},"host":"203.0.113.9","port":22,"user":"root","install_supported":true}],"kind":"vm","node_id":0,"actions":["install","delete"]}`
-	const rowB = `{"external_id":"uhost-b","name":"gpu-b","gpu_model":"4090","gpu_count":2,"power":"running","price_per_hr":2.5,"region":"cn-wlcb","public_ip":"203.0.113.10","ssh_port":22,"ssh_user":"root","ssh_connections":[{"id":"direct","type":"direct","label":{"en":"Direct"},"host":"203.0.113.10","port":22,"user":"root","install_supported":true}],"kind":"vm","node_id":0,"actions":["install","delete"]}`
+	const rowA = `{"external_id":"uhost-a","name":"gpu-a","gpu_model":"4090","gpu_count":2,"power":"running","price_per_hr":2.5,"price_currency":"USD","region":"cn-wlcb","public_ip":"203.0.113.9","ssh_port":22,"ssh_user":"root","ssh_connections":[{"id":"direct","type":"direct","label":{"en":"Direct"},"host":"203.0.113.9","port":22,"user":"root","install_supported":true}],"kind":"vm","node_id":0,"actions":["install","delete"]}`
+	const rowB = `{"external_id":"uhost-b","name":"gpu-b","gpu_model":"4090","gpu_count":2,"power":"running","price_per_hr":2.5,"price_currency":"USD","region":"cn-wlcb","public_ip":"203.0.113.10","ssh_port":22,"ssh_user":"root","ssh_connections":[{"id":"direct","type":"direct","label":{"en":"Direct"},"host":"203.0.113.10","port":22,"user":"root","install_supported":true}],"kind":"vm","node_id":0,"actions":["install","delete"]}`
 
 	// An account that was never synced has no sync time on the wire.
 	if rec := call(http.MethodGet, "/api/v1/providers", token); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"synced_at"`) {
 		t.Fatalf("provider list before a sync: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := call(http.MethodPost, base+"/sync", token); rec.Code != http.StatusOK {
+	if rec := call(http.MethodPost, base+"/sync", token); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"price_currency":"USD"`) {
 		t.Fatalf("sync status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	expect(call(http.MethodGet, base+"/instances", token), http.StatusOK, `{"items":[`+rowA+","+rowB+`],"total":2}`)

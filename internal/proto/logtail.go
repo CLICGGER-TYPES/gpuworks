@@ -49,6 +49,18 @@ type LogtailEnd struct {
 	Restarts int `json:"restarts,omitempty"`
 }
 
+// TInstanceLogFollow is agent→server: how the log shipper's follow of an
+// instance ended, when the instance's timeline should show it
+// (InstanceLogFollow). A server that does not know the message drops it.
+const TInstanceLogFollow = "status.instance_log_follow"
+
+// InstanceLogFollow is the body of TInstanceLogFollow. The agent sends it
+// once per break (ErrorLogFollowBroken), not on each retry of the same one.
+type InstanceLogFollow struct {
+	UUID string     `json:"uuid"`
+	End  LogtailEnd `json:"end"`
+}
+
 // Error is the English fallback of the end's code.
 func (e *LogtailEnd) Error() string {
 	switch e.Code {

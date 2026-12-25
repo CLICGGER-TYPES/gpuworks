@@ -26,17 +26,17 @@ const fieldPDMode = fieldPDPlacement + ".mode"
 type pdRequest struct {
 	pd        *planning.PDPlacement
 	mode      pdmode.Mode
+	group     netplan.Group
 	nodes     []*store.Node
 	warnings  []messages.Warning
 	sleepable bool
 }
 
 // placementPD returns the request's PD section, or nil for any other shape.
-// A placement that cannot be read is left to the ordinary placement check,
-// which rejects it.
-func placementPD(req *dto.DeployRequest) *planning.PDPlacement {
-	pd, _ := planning.PDOf(req.Placement)
-	return pd
+// A placement that cannot be read returns its decode error so callers never
+// silently treat a malformed PD placement as an ordinary one.
+func placementPD(req *dto.DeployRequest) (*planning.PDPlacement, error) {
+	return planning.PDOf(req.Placement)
 }
 
 // preparePDDeployRequest validates a PD request against its mode and the
@@ -45,14 +45,14 @@ func placementPD(req *dto.DeployRequest) *planning.PDPlacement {
 // states its instances per role, so a multi-node group, a node list or a
 // replica count beside it is a conflict rather than something to merge.
 func (s *Service) preparePDDeployRequest(req *dto.DeployRequest, engine string) (*pdRequest, error) {
-	pd := placementPD(req)
-	if pd == nil {
-		return nil, nil
+	pd, err := placementPD(req)
+	if err != nil || pd == nil {
+		return nil, err
 	}
 	if req.NNodes > 1 || len(req.NodeUUIDs) > 0 || req.Replicas > 1 || IsAutomaticPlacement(req) {
 		return nil, productError(messages.ErrorPDShapeConflict, "a PD deployment states its instances per role; nnodes, node_uuids and replicas do not apply", nil)
 	}
-	mode, err := planning.ValidatePD(pd, engine)
+	mode, err := planning.ValidatePDShape(pd, engine)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +80,13 @@ func (s *Service) preparePDDeployRequest(req *dto.DeployRequest, engine string) 
 	if err != nil {
 		return nil, err
 	}
+	if err := planning.ValidatePDPolicies(pd, mode); err != nil {
+		return nil, err
+	}
+	if req.Placement.PD.Mode != mode.Name {
+		req.Placement = req.Placement.Clone()
+		req.Placement.PD.Mode = mode.Name
+	}
 	req.NodeUUID = nodes[0].UUID
 	req.NNodes, req.Replicas = 1, 1
 	return &pdRequest{pd: pd, mode: mode, nodes: nodes, warnings: warnings, sleepable: req.Sleepable}, nil
@@ -102,7 +109,7 @@ func (s *Service) pdGroup(p *pdRequest) (netplan.Group, []messages.Warning, erro
 		}
 		return group, nil, err
 	}
-	if err := planning.CheckPDNetwork(p.mode, plain, group, p.sleepable); err != nil {
+	if err := planning.CheckPDNetwork(p.mode, plain, group, p.sleepable, p.pd); err != nil {
 		return group, nil, err
 	}
 	warnings, err := s.checkPDUCXNetlink(p, group)
@@ -229,7 +236,8 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 	var draftInputs []deploy.ResolveLaunchInput
 	for _, role := range mode.Roles {
 		row := dto.EvaluatePDRole{Role: role, TP: pd.TP(role), PP: pd.Roles[role].PP}
-		for _, unit := range pd.Units(role) {
+		units := pd.Units(role)
+		for unitIndex, unit := range units {
 			ranks := unit.Ranks()
 			var item dto.EvaluatePDUnit
 			leaderAddress := ""
@@ -254,7 +262,8 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 				draftInputs = append(draftInputs, plan.LaunchInput)
 				resp.Warnings = append(resp.Warnings, plan.Warnings...)
 				resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(env.engine, plan.Resolved, plan.LaunchInput.Image, s.d.Store.ImageOmniSupport)...)
-				resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
+				identifyPDUnit(&plan.Output, unitIndex, len(units))
+				collectRankOutput(resp, &plan)
 				if !preview.Fits {
 					resp.OK = false
 				}
@@ -265,7 +274,7 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 				item = preview
 				if resp.Command == nil {
 					setEvaluateLaunch(resp, plan.Resolved)
-					resp.Breakdown = plan.Output.Breakdown
+					resp.Breakdown = preview.Breakdown
 				}
 			}
 			row.Units = append(row.Units, item)
@@ -277,6 +286,9 @@ func (s *Service) evaluatePD(env evaluatePDEnv) {
 	setManualCommandDraft(resp, draftInputs)
 	if err := checkManualCommandRanks(req); err != nil {
 		env.errs.add(fieldContainerCmd, err)
+	}
+	if _, field, err := s.requestedAPIPort(req, env.selection.ExtraArgs, env.excludeDeployment); err != nil {
+		env.errs.add(field, err)
 	}
 	if !env.errs.empty() {
 		resp.OK = false
@@ -298,10 +310,6 @@ func (s *Service) previewPDRank(env evaluatePDEnv, pd *planning.PDPlacement, mod
 	}
 	rankSelection := snapshotTemplateSelection(env.selection, env.response.Image)
 	rankSelection.ExtraArgs = env.launch.TemplateResidual
-	ports := planning.PDRankPorts{SideChannel: planning.PreviewAPIPort + 1, LeaderAddress: leaderAddress, LeaderSideChannel: planning.PreviewAPIPort + 1}
-	if unit.MultiNode() {
-		ports.Master = deploy.DefaultMasterPort
-	}
 	modelMount, componentMounts := previewComponentMounts(s.d.Store, env.selection.Components, target)
 	launch := planning.LaunchRequest{
 		StartTimeoutSec: req.StartTimeoutSec,
@@ -314,7 +322,7 @@ func (s *Service) previewPDRank(env evaluatePDEnv, pd *planning.PDPlacement, mod
 		APIContract: rankSelection.APIContract,
 		ModelRules:  store.SourceRules{Pinned: store.StoragePins(req.NodeRequirements), SaveTo: s.previewSaveToStorageID(req.ModelSource, env.model, target)},
 	}
-	pd.RankLaunch(mode, role, unit, rankIndex, topology, ports).Apply(&launch)
+	previewPDLaunch(pd, mode, role, unit, rankIndex, topology, leaderAddress).Apply(&launch)
 	plan, err := s.planLaunch(env.ctx, launch)
 	if err != nil {
 		return dto.EvaluatePDUnit{}, plan, err
@@ -323,7 +331,7 @@ func (s *Service) previewPDRank(env evaluatePDEnv, pd *planning.PDPlacement, mod
 	fits := plan.Output.Fits()
 	item := dto.EvaluatePDUnit{
 		NodeUUID: target.UUID, NodeName: nodeDisplayName(target), Address: topology.NodeAddress,
-		Fits: fits, Breakdown: plan.Output.Breakdown,
+		Fits: fits, Breakdown: evaluateBreakdown(&plan),
 		Entrypoint: res.Entrypoint, Argv: res.Argv, Command: launchCommand(res),
 		Env: res.Env, DockerArgs: res.DockerArgs, ShmBytes: res.ShmBytes, Mounts: evaluateMounts(res.Mounts),
 	}
@@ -347,11 +355,12 @@ func checkPDSpec(selection templateSelection, doc *placement.Document) error {
 	}
 	var requested string
 	if hasPD {
-		requested = strings.TrimSpace(doc.PD.Mode)
+		requested = pdmode.CanonicalName(strings.TrimSpace(doc.PD.Mode))
 	}
-	if requested != selection.Spec.PDMode {
-		return productError(messages.ErrorPDSpecModeMismatch, "spec "+selection.Spec.Name+" requires "+fieldPDMode+"="+selection.Spec.PDMode,
-			map[string]any{"spec": selection.Spec.Name, "mode": selection.Spec.PDMode, "requested": requested, "field": fieldPDMode})
+	expected := pdmode.CanonicalName(selection.Spec.PDMode)
+	if requested != expected {
+		return productError(messages.ErrorPDSpecModeMismatch, "spec "+selection.Spec.Name+" requires "+fieldPDMode+"="+expected,
+			map[string]any{"spec": selection.Spec.Name, "mode": expected, "requested": requested, "field": fieldPDMode})
 	}
 	return nil
 }

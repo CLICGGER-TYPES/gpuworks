@@ -12,9 +12,9 @@ import (
 func newFollowTestNode(t *testing.T, driver *stampedLogDriver) (*NodeRuntime, *instanceLinesSink) {
 	t.Helper()
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), driver, t.TempDir()+"/models", "", metricsOnlyProber{}, nil)
-	n.instanceLogs.quiet = 50 * time.Millisecond
-	n.instanceLogs.max = time.Second
-	n.instanceLogs.readerWait = time.Millisecond
+	n.logs.instanceLogs.quiet = 50 * time.Millisecond
+	n.logs.instanceLogs.max = time.Second
+	n.logs.instanceLogs.readerWait = time.Millisecond
 	shipped := &instanceLinesSink{}
 	shipped.bind(n)
 	return n, shipped
@@ -28,7 +28,7 @@ func runShipper(t *testing.T, n *NodeRuntime, uuid string) (gone func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	var removed atomic.Bool
-	go n.runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
+	go n.logWork().runLogShipper(ctx, 10*time.Millisecond, logShipperDeps{
 		running: func() []string {
 			if removed.Load() {
 				return nil
@@ -36,7 +36,7 @@ func runShipper(t *testing.T, n *NodeRuntime, uuid string) (gone func()) {
 			return []string{uuid}
 		},
 		follow: func(uuid string, f *logFollower) {
-			go n.followOne(f.ctx, uuid, f)
+			go n.logWork().followOne(f.ctx, uuid, f)
 		},
 	})
 	return func() { removed.Store(true) }
@@ -55,9 +55,9 @@ func waitOpens(t *testing.T, d *stampedLogDriver, want int) {
 }
 
 func followerRunning(n *NodeRuntime, uuid string) bool {
-	n.instanceLogs.mu.Lock()
-	defer n.instanceLogs.mu.Unlock()
-	rec := n.instanceLogs.byID[uuid]
+	n.logs.instanceLogs.mu.Lock()
+	defer n.logs.instanceLogs.mu.Unlock()
+	rec := n.logs.instanceLogs.byID[uuid]
 	return rec != nil && rec.run != nil
 }
 
@@ -83,7 +83,7 @@ func TestShipperWaitsAfterABrokenFollowAndReadsOnFromItsPosition(t *testing.T) {
 	d.add(t0, "line", "line")
 	d.setEndNext(logReaderQuickEnds)
 	n, shipped := newFollowTestNode(t, d)
-	n.instanceLogs.brokenWait = time.Second
+	n.logs.instanceLogs.brokenWait = time.Second
 	runShipper(t, n, "inst-broken")
 
 	waitOpens(t, d, logReaderQuickEnds)
@@ -110,7 +110,7 @@ func TestContainerExitingDuringTheBrokenWaitShipsItsLastLines(t *testing.T) {
 	d.add(t0, "serving", "serving")
 	d.setEndNext(logReaderQuickEnds)
 	n, shipped := newFollowTestNode(t, d)
-	n.instanceLogs.brokenWait = time.Hour
+	n.logs.instanceLogs.brokenWait = time.Hour
 	gone := runShipper(t, n, "inst-exit")
 
 	shipped.waitFor(t, "serving", "serving")
@@ -120,13 +120,13 @@ func TestContainerExitingDuringTheBrokenWaitShipsItsLastLines(t *testing.T) {
 	d.setStopped(true)
 
 	gone()
-	n.drainInstanceLogs(t.Context(), "inst-exit", true)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-exit", true)()
 
 	shipped.waitFor(t, "serving", "serving", "serving", "Traceback", "OSError: out of memory")
 	waitNoFollower(t, n, d, "inst-exit")
-	n.instanceLogs.mu.Lock()
-	_, kept := n.instanceLogs.byID["inst-exit"]
-	n.instanceLogs.mu.Unlock()
+	n.logs.instanceLogs.mu.Lock()
+	_, kept := n.logs.instanceLogs.byID["inst-exit"]
+	n.logs.instanceLogs.mu.Unlock()
 	if kept {
 		t.Fatal("the instance's log record outlived its removal")
 	}
@@ -141,8 +141,8 @@ func TestContainerExitingDuringTheBrokenWaitWithoutStampsRepeatsRatherThanLoses(
 	sd.add(time.Now(), "serving")
 	sd.setEndNext(logReaderQuickEnds)
 	n := newNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), d, t.TempDir()+"/models", "", metricsOnlyProber{}, nil)
-	n.instanceLogs.readerWait = time.Millisecond
-	n.instanceLogs.brokenWait = time.Hour
+	n.logs.instanceLogs.readerWait = time.Millisecond
+	n.logs.instanceLogs.brokenWait = time.Hour
 	shipped := &instanceLinesSink{}
 	shipped.bind(n)
 	gone := runShipper(t, n, "inst-plain")
@@ -154,7 +154,7 @@ func TestContainerExitingDuringTheBrokenWaitWithoutStampsRepeatsRatherThanLoses(
 	sd.setStopped(true)
 
 	gone()
-	n.drainInstanceLogs(t.Context(), "inst-plain", true)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-plain", true)()
 
 	shipped.waitFor(t, "serving", "serving", "serving", "serving", "fatal")
 }
@@ -168,7 +168,7 @@ func TestDrainWakesAFollowerWaitingBetweenReaders(t *testing.T) {
 	d.add(t0, "serving")
 	d.setEndNext(1)
 	n, shipped := newFollowTestNode(t, d)
-	n.instanceLogs.readerWait = time.Hour
+	n.logs.instanceLogs.readerWait = time.Hour
 	gone := runShipper(t, n, "inst-wait")
 
 	shipped.waitFor(t, "serving")
@@ -179,7 +179,7 @@ func TestDrainWakesAFollowerWaitingBetweenReaders(t *testing.T) {
 
 	gone()
 	start := time.Now()
-	n.drainInstanceLogs(t.Context(), "inst-wait", false)()
+	n.logWork().drainInstanceLogs(t.Context(), "inst-wait", false)()
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("drain took %v", took)
 	}
@@ -197,7 +197,7 @@ func TestStoppedInstanceLeavesNoFollowState(t *testing.T) {
 	d.add(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), "a")
 	d.setEndNext(logReaderQuickEnds)
 	n, shipped := newFollowTestNode(t, d)
-	n.instanceLogs.brokenWait = time.Hour
+	n.logs.instanceLogs.brokenWait = time.Hour
 	gone := runShipper(t, n, "inst-gone")
 	shipped.waitFor(t, "a")
 	waitNoFollower(t, n, d, "inst-gone")
@@ -205,9 +205,9 @@ func TestStoppedInstanceLeavesNoFollowState(t *testing.T) {
 	// The next tick forgets the instance that stopped running.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		n.instanceLogs.mu.Lock()
-		left := len(n.instanceLogs.byID)
-		n.instanceLogs.mu.Unlock()
+		n.logs.instanceLogs.mu.Lock()
+		left := len(n.logs.instanceLogs.byID)
+		n.logs.instanceLogs.mu.Unlock()
 		if left == 0 {
 			break
 		}
@@ -216,7 +216,7 @@ func TestStoppedInstanceLeavesNoFollowState(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	f := n.instanceLogs.start(t.Context(), "inst-gone")
+	f := n.logs.instanceLogs.start(t.Context(), "inst-gone")
 	if f == nil || f.state != (logFollowState{}) {
 		t.Fatalf("a new follower started with %+v, want no position and no wait", f)
 	}

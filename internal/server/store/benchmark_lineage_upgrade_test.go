@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -26,10 +25,7 @@ func historicalLineageDB(t *testing.T, fixture string, rows ...string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var statements []string
 	for _, line := range strings.Split(string(raw), "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "--") {
@@ -136,13 +132,13 @@ func TestBenchmarkLineageV40UpgradeRepairsImageSchema(t *testing.T) {
 	}
 
 	markers := markerNames(t, st.db)
-	for _, m := range migrations {
+	for _, m := range plainMigrations {
 		if markers[m.Version] != m.Name {
 			t.Fatalf("marker %d = %q, want %q", m.Version, markers[m.Version], m.Name)
 		}
 	}
-	if len(markers) != len(migrations) {
-		t.Fatalf("%d markers, want %d", len(markers), len(migrations))
+	if len(markers) != len(plainMigrations) {
+		t.Fatalf("%d markers, want %d", len(markers), len(plainMigrations))
 	}
 	columnsBefore := map[string]map[string]bool{}
 	for _, table := range []string{"image_series", "image_versions", "instances"} {
@@ -202,7 +198,7 @@ func TestImageLineageV40UpgradeKeepsAppliedImageMigrations(t *testing.T) {
 	if err != nil || got.CommonArgs != `[{"flag":"--x"}]` {
 		t.Fatalf("series=%+v err=%v", got, err)
 	}
-	if v, err := st.CurrentMigration(); err != nil || v != migrations[len(migrations)-1].Version {
+	if v, err := st.CurrentMigration(); err != nil || v != plainMigrations[len(plainMigrations)-1].Version {
 		t.Fatalf("current migration=%d err=%v", v, err)
 	}
 }

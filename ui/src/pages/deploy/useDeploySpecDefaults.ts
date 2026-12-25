@@ -11,7 +11,7 @@ type SpecDefaultsForm = {
 
 type SpecDefaults = Pick<
   InferenceSpec,
-  "id" | "source" | "name" | "pd_mode" | "pd_roles" | "manual_command"
+  "id" | "source" | "name" | "pd_mode" | "pd_roles" | "pd_policy" | "multi_node" | "manual_command"
 >;
 
 // useDeploySpecDefaults lays what a template spec declares about its own
@@ -36,11 +36,26 @@ export default function useDeploySpecDefaults({
 }) {
   const appliedKey = useRef("");
   const appliedScript = useRef("");
+  const appliedLayout = useRef<{
+    before: Record<string, unknown>;
+    snapshot: string;
+  } | undefined>(undefined);
   useEffect(() => {
     if (!enabled || !spec || !templateID) return;
     const key = `${templateID}:${spec.id}:${spec.source}:${spec.name}`;
     if (appliedKey.current === key) return;
     appliedKey.current = key;
+
+    // A layout is one choice. Restoring just the untouched dimensions
+    // could pair a manually selected node group with the wrong TP or PP.
+    const previousLayout = appliedLayout.current;
+    appliedLayout.current = undefined;
+    if (previousLayout) {
+      const live = readLayout(form, Object.keys(previousLayout.before));
+      if (JSON.stringify(live) === previousLayout.snapshot) {
+        form.setFieldsValue(previousLayout.before);
+      }
+    }
 
     const values: Record<string, unknown> = {};
     if (spec.pd_mode) {
@@ -54,6 +69,10 @@ export default function useDeploySpecDefaults({
         node_uuid: undefined,
         distributed_nodes: undefined,
         pd_mode: spec.pd_mode,
+        ...(spec.pd_policy && {
+          pd_fallback: spec.pd_policy.fallback,
+          pd_kv_load_failure: spec.pd_policy.kv_load_failure,
+        }),
         // A layout with multi-node instances names its nodes by hand: the
         // platform's automatic placement takes one node per unit only.
         units_placement: spec.pd_roles
@@ -73,7 +92,22 @@ export default function useDeploySpecDefaults({
                   : "binpack",
             }),
       });
+    } else if (spec.multi_node) {
+      const layout = spec.multi_node;
+      Object.assign(values, {
+        node_selection_mode: "multi",
+        units_placement: "auto",
+        nnodes: layout.nodes,
+        tp: layout.tp,
+        pp: layout.pp,
+        replicas: layout.replicas,
+        node_uuid: undefined,
+        distributed_nodes: undefined,
+      });
     }
+
+    const layoutKeys = Object.keys(values);
+    const before = readLayout(form, layoutKeys);
 
     // The script of the spec chosen before leaves with it, if untouched.
     const current = String(form.getFieldValue("container_cmd") || "");
@@ -96,5 +130,17 @@ export default function useDeploySpecDefaults({
       appliedScript.current = spec.manual_command;
     }
     if (Object.keys(values).length) form.setFieldsValue(values);
+    if (layoutKeys.length) {
+      appliedLayout.current = {
+        before,
+        snapshot: JSON.stringify(readLayout(form, layoutKeys)),
+      };
+    }
   }, [enabled, form, spec, templateID]);
+}
+
+// Only track fields the template actually sets. The stored signature also
+// detects edits inside a PD role or a follower's node assignment.
+function readLayout(form: SpecDefaultsForm, keys: string[]): Record<string, unknown> {
+  return Object.fromEntries(keys.map(key => [key, form.getFieldValue(key)]));
 }

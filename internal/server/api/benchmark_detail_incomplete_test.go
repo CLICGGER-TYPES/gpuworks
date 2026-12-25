@@ -20,7 +20,7 @@ import (
 // setPointDetail points the fixture's point at path (empty for none).
 func (f timelineHTTPFixture) setPointDetail(t *testing.T, path string) {
 	t.Helper()
-	if err := f.store.SetBenchmarkPointDetail(f.run.ID, 1, path); err != nil {
+	if err := f.store.SetBenchmarkPointDetail(f.run.TenantID, f.run.ID, 1, path); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -52,8 +52,9 @@ func TestBenchmarkRequestTimelineIncompleteWire(t *testing.T) {
 	f.setPointDetail(t, "")
 	assertTimelineWire(t, f, `{"status":"incomplete","records":[]}`)
 
-	// A fragment an older writer registered (no gzip header) is no detail.
-	fragment := filepath.Join(root, "fragment.jsonl.gz")
+	// A fragment an older writer registered under the fixed name (no gzip
+	// header) is no detail.
+	fragment := filepath.Join(root, fmt.Sprintf("run-%d-point-1.jsonl.gz", f.run.ID))
 	if err := os.WriteFile(fragment, []byte("no gzip header here"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -76,11 +77,10 @@ func TestBenchmarkRequestTimelineIncompleteWire(t *testing.T) {
 // artifactRoot is the fixture's artifact directory, where its detail lives.
 func (f timelineHTTPFixture) artifactRoot(t *testing.T) string {
 	t.Helper()
-	point, err := f.store.GetBenchmarkPoint(f.run.ID, 1)
-	if err != nil || point.DetailPath == "" {
-		t.Fatalf("fixture point=%+v err=%v", point, err)
+	if f.artifacts == "" {
+		t.Fatal("fixture has no artifact directory")
 	}
-	return filepath.Dir(point.DetailPath)
+	return f.artifacts
 }
 
 // The run DTO carries the sink's warning code as a plain string, and the
@@ -131,19 +131,22 @@ func TestBenchmarkDetailDownloadServesOnlyWholeStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, err := os.ReadFile(point.DetailPath)
+	full, err := os.ReadFile(filepath.Join(f.artifactRoot(t), point.DetailPath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefix := filepath.Join(filepath.Dir(point.DetailPath), "prefix.jsonl.gz")
-	tail := filepath.Join(filepath.Dir(point.DetailPath), "tail.jsonl.gz")
+	// Names the point's own detail could have, so only the bytes decide.
+	named := func(digit string) string {
+		return filepath.Join(f.artifactRoot(t), fmt.Sprintf("run-%d-point-1-%s.jsonl.gz", f.run.ID, strings.Repeat(digit, 64)))
+	}
+	prefix, tail := named("a"), named("b")
 	if err := os.WriteFile(prefix, full[:len(full)-8], 0o600); err != nil { // no trailer
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(tail, full[10:], 0o600); err != nil { // no header
 		t.Fatal(err)
 	}
-	for name, detail := range map[string]string{"prefix without trailer": prefix, "tail without header": tail, "missing file": prefix + ".gone", "no detail": ""} {
+	for name, detail := range map[string]string{"prefix without trailer": prefix, "tail without header": tail, "missing file": named("c"), "no detail": ""} {
 		f.setPointDetail(t, detail)
 		rec := f.request(http.MethodGet, path, f.token)
 		if rec.Code != http.StatusNotFound || rec.Header().Get("Content-Type") == "application/gzip" {

@@ -35,7 +35,7 @@ func (a *apiHandlers) previewImageArchivePath(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageInspectionUnavailable, "node image inspection is unavailable", nil)
+		writeUnavailable(w, ErrorImageInspectionUnavailable, "node image inspection is unavailable", nil)
 		return
 	}
 	if a.d.Online != nil && !a.d.Online(node.UUID) {

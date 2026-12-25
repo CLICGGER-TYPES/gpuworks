@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -74,7 +75,7 @@ func TestADisabledTenantsEditsAndRestartsAreRefused(t *testing.T) {
 			t.Errorf("%s = %d %s, want 409 %s", name, rec.Code, rec.Body, tenantDisabledJSON)
 		}
 	}
-	for _, strategy := range []string{restartRolling, restartAll} {
+	for _, strategy := range []string{deployment.RestartRolling, deployment.RestartAll} {
 		if rec := call(h.restartDeployment, http.MethodPost, path+"/restart", map[string]string{"strategy": strategy}); rec.Code != http.StatusConflict || rec.Body.String() != tenantDisabledJSON+"\n" {
 			t.Errorf("restart %s = %d %s, want 409 %s", strategy, rec.Code, rec.Body, tenantDisabledJSON)
 		}

@@ -37,15 +37,18 @@ udocker CLI 仍内嵌在 agent 里（离线包：udocker 源码、englib 和同�
 
 runveil 和 udocker CLI 读写同一棵目录，都在 agent 的 state 目录（安装目录）下：
 
-```text
-<state>/udocker/            UDOCKER_DIR
-  layers/sha256:<hex>       镜像层与配置 blob
-  repos/<仓库>/<tag>/        tag 登记：manifest，以及指向 layers 的符号链接
-  containers/<name>/ROOT    解包后的容器根文件系统
-  base/  prepared/          按 manifest 缓存的 rootfs，加快下次创建
-  tarcache/                 大层预先解压成的 tar，加快创建
-  bin/proot-<arch>          patched PRoot
-<state>/udocker-state/      运行中容器的 pid、日志与启动规格
+```filetree {title="runveil / udocker 目录结构"}
+<state>/
+├── udocker/ # UDOCKER_DIR
+│   ├── layers/ # 镜像层与配置 blob（sha256:<hex>）
+│   ├── repos/ # tag 登记：manifest 及指向 layers 的符号链接（<仓库>/<tag>/）
+│   ├── containers/ # 解包后的容器根文件系统（<name>/ROOT）
+│   ├── base/ # 按 manifest 缓存的 rootfs，加快下次创建
+│   ├── prepared/ # 预处理后的 rootfs 缓存
+│   ├── tarcache/ # 大层预先解压成的 tar，加快创建
+│   └── bin/ # 内嵌运行工具
+│       └── proot-<arch> # patched PRoot
+└── udocker-state/ # 运行中容器的 pid、日志与启动规格
 ```
 
 因此安装目录所在的文件系统要能存放镜像内容：文件名允许冒号（镜像层名、Debian 系镜像里的
@@ -115,15 +118,88 @@ ioctl 不陷入）都由这一个进程处理。一个 8 卡张量并行的 SGLa
 - 模板或部署自己写了同名变量时以它们为准；不想要某个变量时，在部署表单的「删除的环境变量」里填它的名字。系统层的值会盖过镜像
   自带的同名变量，要保留镜像的值也是删掉它。
 - vLLM：在 runveil 上的 8×RTX 5090（240 核）运行 Qwen3-32B TP8，每个 worker 的线程从 157 降到 61，8 个 rank 的
-  分布式初始化从约 145 秒降到约 57 秒，启动到就绪快约 2.3 分钟，吞吐、TTFT、TPOT 差异在测量波动内
-  （[对比数据](../../artifacts/work/2026-10-20-runveil-many-threads/vllm-thread-cap-cuda-ab-2026-10-22.md)）。
+  分布式初始化从约 145 秒降到约 57 秒，启动到就绪快约 2.3 分钟，吞吐、TTFT、TPOT 差异在测量波动内（基于 8×RTX 5090 CUDA 对照实测）。
   vLLM 在 `OMP_NUM_THREADS` 未设置时会自己在服务阶段把 torch 线程降到 1，设成 4 后它保持 4 并打一条警告；
   这次测量里看不出性能差别，减少线程的也不是这一项（只设另外四项结果相同），但仍按验证过的组合整体下发。
   910C 上同一 Qwen3.8-27B TP2 配方的 worker 从 732/730 个线程降到 65/64 个（镜像预置了 `OMP_NUM_THREADS=1`）。
 - docker、nerdctl 节点不加：没有 PRoot，线程多不会拖慢系统调用。
 - 对引擎性能：在 8×H100 上原生运行 Qwen3-32B TP8，设与不设这组变量的吞吐、TTFT、TPOT 差异在测量波动内，线程数从约
-  1900 降到约 700（[对比数据](../../artifacts/work/2026-10-20-runveil-many-threads/plan.md#线程上限对引擎性能的影响2026-10-20vast-8h100-sxm)）。
+  1900 降到约 700（基于 Vast 8×H100 SXM 原生对照实测）。
   CPU 上工作多的配方（如主机内存里的 Engram 表）没有对照数据。
+
+下图汇总了上述三套环境在限制线程池前后的单 rank / 单 worker 线程数与分布式初始化耗时对比（8×H200 限制后实测 70–100 线程，图中取中位 85；910C 展示主 worker 732→65）：
+
+```echarts {height="340px"}
+title:
+  text: "runveil 限制线程池前后实测对比（线程数与初始化耗时）"
+  left: center
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  - left: 56
+    right: "38%"
+    top: 56
+    bottom: 52
+  - left: "70%"
+    right: 24
+    top: 56
+    bottom: 52
+xAxis:
+  - type: category
+    gridIndex: 0
+    data:
+      - "8×H200\n(SGLang TP8)"
+      - "8×RTX 5090\n(vLLM TP8)"
+      - "910C\n(vLLM TP2)"
+  - type: category
+    gridIndex: 1
+    data:
+      - "8×RTX 5090\n分布式初始化"
+yAxis:
+  - type: value
+    gridIndex: 0
+    name: "线程数 / worker"
+  - type: value
+    gridIndex: 1
+    name: "耗时 (秒)"
+series:
+  - name: "限制前"
+    type: bar
+    xAxisIndex: 0
+    yAxisIndex: 0
+    data: [390, 157, 732]
+    label:
+      show: true
+      position: top
+  - name: "限制后"
+    type: bar
+    xAxisIndex: 0
+    yAxisIndex: 0
+    data: [85, 61, 65]
+    label:
+      show: true
+      position: top
+  - name: "限制前"
+    type: bar
+    xAxisIndex: 1
+    yAxisIndex: 1
+    data: [145]
+    label:
+      show: true
+      position: top
+  - name: "限制后"
+    type: bar
+    xAxisIndex: 1
+    yAxisIndex: 1
+    data: [57]
+    label:
+      show: true
+      position: top
+```
 
 **没有加 `TORCH_NCCL_ENABLE_MONITORING=0`。** 读 PyTorch 源码（v2.4、v2.6、v2.8、main 的 `ProcessGroupNCCL.cpp`）：这个开关
 在所有版本里都**不会**让 `pt_nccl_heartbt` 线程不创建，线程照常启动，开关只决定监控线程发现 watchdog 卡死后是否
@@ -138,8 +214,7 @@ ioctl 不陷入）都由这一个进程处理。一个 8 卡张量并行的 SGLa
 `WNOHANG` 取尽待处理事件、先被跟踪的先处理、pid 哈希表），本地压力测试里主线程从 0 次提升到约 27 次/秒，真机上初始化也快了
 很多，但 SGLang 权重加载阶段每次都卡住，所以**没有内嵌**。
 
-真机对比和对原因的推测见
-[计划](../../artifacts/work/2026-10-20-runveil-many-threads/plan.md)；压力测试脚本留在
+真机验证与原因分析记录在内部测试档案中；压力测试脚本保留在
 [PRoot 构建说明](../../build/runtime-assets/proot/README.md)，改事件循环时可以直接用。
 
 另一个相关的修复：PRoot 进程以前继承 agent 的当前目录。agent 以 root 在 `/root`（权限 700）下启动（例如 SSH 安装后用 nohup

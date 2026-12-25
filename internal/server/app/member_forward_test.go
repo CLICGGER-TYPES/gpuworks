@@ -373,7 +373,7 @@ func TestMemberForwardRefusesInsteadOfGuessing(t *testing.T) {
 		t.Helper()
 		before := c.refused(reason)
 		status, body, header := forwardGet(t, url)
-		if status != http.StatusServiceUnavailable || !strings.Contains(body, "member business service is not ready") {
+		if status != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"CLUSTER_MEMBER_NOT_READY"`) {
 			t.Fatalf("%s: %d %q", name, status, body)
 		}
 		if got := header.Get(businessRefusalHeader); got != reason {
@@ -695,7 +695,7 @@ func TestGrantTimeoutDuringAStallDoesNotRefuseTheMembersConnectionAfterwards(t *
 	leader.unanswered.Store(2)
 	for i := range 2 {
 		status, body, header := forwardGet(t, follower.public.URL+"/api/v1/nodes")
-		if status != http.StatusServiceUnavailable || !strings.Contains(body, "member business service is not ready") {
+		if status != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"CLUSTER_MEMBER_NOT_READY"`) {
 			t.Fatalf("request %d during the stall: %d %q, want 503 not ready, never 403", i, status, body)
 		}
 		if got := header.Get(businessRefusalHeader); got != refusalPeerUndecided {

@@ -84,6 +84,14 @@ test("a dataset too large for a benchmark states its size and the limit in MiB",
   assert.equal(apiErrorText(t, error), "apiError.BENCHMARK_DATASET_TOO_LARGE|21.3 MiB|14.8 MiB|400000");
 });
 
+test("member storage headroom codes format byte counts", () => {
+  const t = (key: string, options: Record<string, unknown>) => `${key}|${options.member ?? ""}|${options.available_bytes ?? ""}|${options.total_bytes ?? ""}|${options.required_bytes ?? ""}`;
+  const low = new APIError("MEMBER_STORAGE_LOW", { member: 2, available_bytes: 100 << 20, total_bytes: 500 << 20, required_bytes: 144 << 20 }, "low", 200);
+  assert.equal(apiErrorText(t, low), "apiError.MEMBER_STORAGE_LOW|2|100.0 MiB|500.0 MiB|144.0 MiB");
+  const crit = new APIError("MEMBER_STORAGE_CRITICAL", { member: 1, available_bytes: 50 << 20, total_bytes: 500 << 20, required_bytes: 144 << 20 }, "critical", 200);
+  assert.equal(apiErrorText(t, crit), "apiError.MEMBER_STORAGE_CRITICAL|1|50.0 MiB|500.0 MiB|144.0 MiB");
+});
+
 // Argument text the parser refused says why in the reader's language: the
 // server sends a typed reason with the English detail as the fallback
 // (GWKS-635).
@@ -109,5 +117,24 @@ test("argument text refusals word their reason in the reader's language", async 
     // text's, even when the word is the same.
     const other = apiErrorText(t, new APIError("FIELD_INVALID", { field: "placement.mode", reason: "empty", detail: "placement mode is required" }, "", 400));
     assert.ok(other.includes("placement mode is required"), `another field's reason was read as argument text: ${other}`);
+  }
+});
+
+test("a deployment profile that requires an explicit name is localized", async () => {
+  const { createInstance } = await import("i18next");
+  const fs = await import("node:fs");
+  const error = await apiResponseError(new Response(JSON.stringify({
+    code: "TEMPLATE_SPEC_NAME_REQUIRED",
+    error: "English fallback",
+    params: { gpu: "P800 PCIe", field: "template_spec_name" },
+  }), { status: 400 }), "request failed");
+  for (const [lang, expected] of [
+    ["en", "Select a deployment profile for GPU “P800 PCIe” and set template_spec_name."],
+    ["zh", "请为 GPU“P800 PCIe”选择部署档位并设置 template_spec_name。"],
+  ]) {
+    const read = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
+    const i18n = createInstance();
+    await i18n.init({ lng: lang, resources: { [lang]: { common: read("common"), deploy: read("deploy") } }, defaultNS: "common", interpolation: { escapeValue: false } });
+    assert.equal(apiErrorText((key, options) => i18n.t(key, options), error), expected);
   }
 });

@@ -6,15 +6,29 @@ import (
 	"fmt"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// materialMissingRecheck is how soon a deployment waiting on a catalog package
+// or runtime asset not yet held on this member is re-checked (ADR 0148
+// decision 5).
+const materialMissingRecheck = 5 * time.Second
+
+// runtimeAssetPreparer checks that the runtime assets of an instance to be
+// launched are readable on this member (fetching their package on demand in a
+// cluster); *hub.Hub implements it.
+type runtimeAssetPreparer interface {
+	PrepareRuntimeAssets([]proto.RuntimeAsset) error
+}
 
 // groupPollInterval is how often a generation waiting for its ranks' model
 // and image is re-checked.
@@ -96,7 +110,7 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 	if c.tenantHolds(deployment.dep) {
 		return false, nil
 	}
-	if refused := c.refuseSharedNode(deployment.dep, nodes); refused {
+	if refused := c.refuseSharedNode(deployment, nodes); refused {
 		return false, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -117,7 +131,7 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 		if len(nodes) == 1 {
 			at = nodes[0].DisplayName()
 		}
-		c.recordWaitingOnNode(deployment.dep, waitingStageCacheEviction, at)
+		c.recordUnitWait(deployment.dep, deployment, waitingStageCacheEviction, at)
 		c.q.addAfter(depKey(deployment.dep.ID), groupPollInterval)
 		return false, nil
 	}
@@ -168,12 +182,17 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 		if index == 0 {
 			unit = &planning.UnitRecord{Key: slot.Key, Followers: slot.Unit.FollowersKey()}
 		}
-		launch, refusal, yield, err := c.planRank(ctx, dep, node, model, group, rank, unit, rec)
+		launch, refusal, yield, err := c.planRank(ctx, dep, node, model, group, rank, slot.Unit.Index, unit, rec)
 		if err != nil {
 			return false, err
 		}
 		if launch == nil {
-			c.recordRankWait(dep, refusal, yield, rank, node)
+			if !deployment.refused {
+				c.recordRankWait(dep, refusal, yield, rank, node)
+				deployment.refused = true
+			} else if refusal != nil && yield != nil {
+				c.noteYieldWait(dep, *refusal, yield)
+			}
 			return false, nil
 		}
 		launches = append(launches, *launch)
@@ -186,12 +205,15 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 // the node as it stands; two on the same node would each count the same free
 // cards. Replica lists are validated to name distinct nodes, so this only
 // guards against a placement that slipped past that.
-func (c *Controller) refuseSharedNode(dep *store.Deployment, nodes []*store.Node) bool {
+func (c *Controller) refuseSharedNode(deployment *unitDeployment, nodes []*store.Node) bool {
 	seen := make(map[uint]int, len(nodes))
 	for index, node := range nodes {
 		if first, dup := seen[node.ID]; dup {
-			c.recordUnschedulableRank(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{
-				"detail": fmt.Sprintf("ranks %d and %d of one replica are on the same node", first, index)}}, &rankPlace{Rank: index, Node: node})
+			if !deployment.refused {
+				c.recordUnschedulableRank(deployment.dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{
+					"detail": fmt.Sprintf("ranks %d and %d of one replica are on the same node", first, index)}}, &rankPlace{Rank: index, Node: node})
+				deployment.refused = true
+			}
 			return true
 		}
 		seen[node.ID] = index
@@ -241,6 +263,16 @@ const placementCompensationTimeout = 10 * time.Second
 // (recordReservationRefused). replaced are the instances a drain's
 // replacement takes over from, which the count limits credit it with.
 func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deployment, launches []rankLaunch, replaced []store.Instance) (launched bool, err error) {
+	if prep, ok := c.hub.(runtimeAssetPreparer); ok {
+		for _, launch := range launches {
+			if assetErr := prep.PrepareRuntimeAssets(launch.plan.Resolved.RuntimeAssets); assetErr != nil {
+				if c.recordMaterialUnavailable(dep, assetErr) {
+					return false, nil
+				}
+				return false, fmt.Errorf("deployment %d runtime assets: %w", dep.ID, assetErr)
+			}
+		}
+	}
 	insts := make([]*store.Instance, 0, len(launches))
 	reads := make([][]store.InstanceModelFile, 0, len(launches))
 	observation := c.observationFor(dep)
@@ -316,7 +348,16 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 	// The rows commit only while this term's scheduling generation is
 	// current; a term another member's has superseded gets
 	// store.ErrStaleSchedulingGeneration, and its reservations are released.
-	if err := c.store.CreateInstances(ctx, insts, reads); err != nil {
+	var warnings map[string]messages.Warning
+	for i := range launches {
+		if w := launches[i].plan.Output.ManualStartupWarning(); w != nil {
+			if warnings == nil {
+				warnings = make(map[string]messages.Warning)
+			}
+			warnings[insts[i].UUID] = *w
+		}
+	}
+	if err := c.store.CreateInstancesWithWarnings(ctx, insts, reads, warnings); err != nil {
 		owned = placementMayBeWritten(err)
 		return false, fmt.Errorf("deployment %d placement: %w", dep.ID, err)
 	}
@@ -332,7 +373,7 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 	// reconnects.
 	var pushErrs []error
 	for index, inst := range insts {
-		if err := c.startScheduledInstance(dep, launches[index].node, inst); err != nil {
+		if err := c.startScheduledInstance(ctx, dep, launches[index].node, inst); err != nil {
 			pushErrs = append(pushErrs, err)
 		}
 	}
@@ -361,7 +402,7 @@ func placementMayBeWritten(err error) bool {
 // deployment without writing it. A nil launch means the rank cannot start
 // now: refusal says why, or is nil while the rank's model is still arriving;
 // yield is what a refusal that waits for holders to yield waits for.
-func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *store.Node, model *store.Model, group netplan.Group, rank planning.GroupRank, unit *planning.UnitRecord, rec *replicaRecovery) (*rankLaunch, *scheduler.Reason, *planning.LaunchYield, error) {
+func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *store.Node, model *store.Model, group netplan.Group, rank planning.GroupRank, replica int, unit *planning.UnitRecord, rec *replicaRecovery) (*rankLaunch, *scheduler.Reason, *planning.LaunchYield, error) {
 	files, ready, err := c.ensureDeploymentModelsPresent(ctx, node, dep, model, rank.Rank)
 	if err != nil {
 		return nil, nil, nil, err
@@ -378,6 +419,7 @@ func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *
 		// A multi-node generation rendezvous on its own replica's leader,
 		// never on the address stored for another replica's.
 		req.MasterAddr = rank.Master
+		req.Placement = req.Placement.OnReplicaRank(replica, rank.Rank, node.UUID)
 	}
 	var compute *netplan.Resolved
 	if resolved, ok := group.Ranks[node.ID]; ok {
@@ -396,11 +438,14 @@ func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *
 			// second port reserved with the API port; it is part of the
 			// instance's desired state from here on.
 			var picked []int
-			if picked, rejected = c.pickPorts(node, 1, 1); rejected == nil {
+			if picked, rejected = c.pickAPIPorts(node, dep, 1, 1); rejected == nil {
 				port, metricsPort = picked[0], picked[1]
 			}
 		} else {
-			port, rejected = c.pickPort(node)
+			var picked []int
+			if picked, rejected = c.pickAPIPorts(node, dep, 1); rejected == nil {
+				port = picked[0]
+			}
 		}
 		if rejected != nil {
 			return nil, rejected, nil, nil

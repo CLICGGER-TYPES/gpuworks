@@ -717,6 +717,32 @@
       "description": "A benchmark point's median time to first token."
     },
     {
+      "series": "gpuworks_cluster_material_missing",
+      "name": "cluster_material_missing",
+      "source": "cluster",
+      "kind": "gauge",
+      "unit": "files",
+      "quantiles": false,
+      "labels": [
+        "node",
+        "class"
+      ],
+      "description": "Wanted data-tier material files currently missing on this control-plane member, by class."
+    },
+    {
+      "series": "gpuworks_cluster_material_missing_oldest_seconds",
+      "name": "cluster_material_missing_oldest_seconds",
+      "source": "cluster",
+      "kind": "gauge",
+      "unit": "seconds",
+      "quantiles": false,
+      "labels": [
+        "node",
+        "class"
+      ],
+      "description": "Age in seconds of the oldest currently missing data-tier material file on this control-plane member, by class."
+    },
+    {
       "series": "gpuworks_dgpu_memory_used_bytes",
       "name": "dgpu_memory_used_bytes",
       "source": "dgpu",
@@ -1355,7 +1381,20 @@
         "node"
       ],
       "description": "Requests the gateway routed to each replica."
+    },
+    {
+      "series": "gpuworks_stats_rows_dropped_total",
+      "name": "stats_rows_dropped_total",
+      "source": "cluster",
+      "kind": "counter",
+      "unit": "rows",
+      "quantiles": false,
+      "labels": [
+        "node",
+        "reason"
+      ],
+      "description": "Replicated statistics rows this server dropped without writing, by reason."
     }
   ],
-  "total": 132
+  "total": 135
 }

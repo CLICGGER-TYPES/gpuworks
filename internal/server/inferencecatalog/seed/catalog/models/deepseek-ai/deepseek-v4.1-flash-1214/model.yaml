@@ -1,0 +1,2742 @@
+model_id: deepseek-ai/deepseek-v4.1-flash-1214
+source: upstream
+display_title: DeepSeek-V4.1-Flash-1214
+parameter_count: 748B (552B backbone + 196B Engram)
+architecture: moe
+input_modalities:
+- text
+- image
+context_length: 1048576
+release_date: '2026-12-12'
+model_config:
+  model_type: deepseek_v41_text
+  num_hidden_layers: 40
+  hidden_size: 5120
+  num_attention_heads: 64
+  num_key_value_heads: 1
+  head_dim: 512
+  max_position_embeddings: 1048576
+  qk_rope_head_dim: 64
+  sliding_window: 128
+  engram_num_embeddings: [384006168, 384016682]
+  engram_head_dim: 256
+  moe_intermediate_size: 2304
+  vision_config:
+    patch_size: 14
+specs:
+- name: fp4-vllm-nvidia-b300-tp2
+  display_name_zh_cn: B300 · FP4 · 2 卡 · Engram 卸载
+  display_name_en: B300 · FP4 · 2 GPUs · Engram offload
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:B300)([^A-Za-z0-9]|$)
+  args:
+  - --tokenizer-mode
+  - deepseek_v41
+  - --attention-config
+  - '{"backend":"FLASHINFER_MLA_SPARSE_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
+  - --kv-cache-dtype
+  - fp8
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --compilation-config
+  - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092,6144,8190]}'
+  - --max-cudagraph-capture-size
+  - '8190'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-num-seqs
+  - '256'
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      # --engram-config cpu_offload keeps the ~196 GB Engram tables in host
+      # memory, so each GPU holds about half of the ~314 GB backbone, not
+      # weight_bytes / 2: admission asks for that plus KV and graph headroom.
+      # Admission also checks each card's reported capacity.
+      def resolve(gpu):
+          if gpu.count != 2:
+              return reject("this recipe requires exactly 2 GPUs per node")
+          return accept(gpu_memory_mib_per_device=170000,
+                        variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-sglang-nvidia-b200-tp4
+  display_name_zh_cn: B200 / B300 / GB300 · FP4 · 4 卡 · 投机解码
+  display_name_en: B200 / B300 / GB300 · FP4 · 4 GPUs · Speculative
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.19.dsv41.1214.20260911-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:B200|B300|GB300)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --ep-size
+  - '4'
+  - --mem-fraction-static
+  - '0.8'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-dspark-block-size
+  - '5'
+  - --cuda-graph-max-bs-decode
+  - '64'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4:
+              return reject("this recipe requires exactly 4 GPUs per node")
+          return {"TP_SIZE": 4, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-h200-tp4-engram-host
+  display_name_zh_cn: H20 / H200 · FP4 · 4 卡 · Engram 卸载
+  display_name_en: H20 / H200 · FP4 · 4 GPUs · Engram offload
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20)([^A-Za-z0-9]|$)
+  args:
+  - --tokenizer-mode
+  - deepseek_v41
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      # Measured on 4x H200 with vLLM 0.31 and the 1017 config, which has the same shapes: with the
+      # Engram tables in host memory each GPU still needs 85.1 GiB for weights
+      # and communication, 9.9 GiB of peak activation, 3.7 GiB of CUDA graphs
+      # and 2.2 GiB of KV for one request of 1M tokens. A 96 GiB card has no
+      # room left for KV and the engine refuses to start.
+      def resolve(gpu):
+          if gpu.count != 4:
+              return reject("this recipe requires exactly 4 GPUs per node")
+          return accept(gpu_memory_mib_per_device=103424, variables={"TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-h200-dp8-ep
+  display_name_zh_cn: H100 / H200 / H20 · FP4 · 8 卡 · DP+EP 高吞吐
+  display_name_en: H100 / H200 / H20 · FP4 · 8 GPUs · DP+EP throughput
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H100|H800|H200|H20)([^A-Za-z0-9]|$)
+  args:
+  - --data-parallel-size
+  - '8'
+  - --enable-expert-parallel
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --max-num-seqs
+  - '128'
+  - --max-num-batched-tokens
+  - '8192'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  shm_bytes: 240518168576
+  placement:
+    language: starlark
+    resolver: |
+      # The two Engram tables (188.8 GiB) stay in host memory, one copy in
+      # /dev/shm shared by the eight data-parallel replicas (hence the 224
+      # GiB shm); measured on 8 x H200 it costs under 1% of throughput
+      # against sharding them on the GPUs.
+      # Attention runs data-parallel (one replica per GPU, each with its own
+      # KV cache) and experts are sharded by expert parallelism, so each GPU
+      # holds about 46 GiB of weights. TP stays 1: --data-parallel-size
+      # spans the eight GPUs.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          return accept(gpu_memory_mib_per_device=60000,
+                        variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-h200-tp8-dspark
+  display_name_zh_cn: H200 / H20 · FP4 · 8 卡 · DSpark 低延迟
+  display_name_en: H200 / H20 · FP4 · 8 GPUs · DSpark low latency
+  scenario: latency
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:H200|H20)([^A-Za-z0-9]|$)
+  args:
+  - --engram-config
+  - '{"cpu_offload":false}'
+  - --speculative-config
+  - '{"method":"dspark"}'
+  - --max-num-seqs
+  - '256'
+  - --max-num-batched-tokens
+  - '8192'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      # Tensor parallel over eight GPUs with the Engram tables on the GPUs:
+      # about 72 GiB of weights per GPU, plus KV and DSpark draft graphs.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          return accept(gpu_memory_mib_per_device=100000,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-a100-dp8-ep
+  display_name_zh_cn: A100 / A800 80GB · FP4 · 8 卡 · DP+EP 高吞吐
+  display_name_en: A100 / A800 80GB · FP4 · 8 GPUs · DP+EP throughput
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.2-vllm0.35.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:A100|A800)([^A-Za-z0-9]|$)
+  args:
+  - --data-parallel-size
+  - '8'
+  - --enable-expert-parallel
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --gpu-memory-utilization
+  - '0.95'
+  - --max-num-seqs
+  - '64'
+  - --max-num-batched-tokens
+  - '4096'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  shm_bytes: 240518168576
+  placement:
+    language: starlark
+    resolver: |
+      # Same layout as the H200 DP+EP recipe, but each GPU holds 57.7 GiB of
+      # weights here. At a 0.9 memory share the KV pool cannot hold one 1M
+      # request, so this recipe takes 0.95 and prefills 4096 tokens a step.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 78:
+              return reject("this recipe requires 80 GB A100 or A800 GPUs")
+          return accept(gpu_memory_mib_per_device=76000,
+                        variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-vllm-nvidia-a100-tp8-dspark
+  display_name_zh_cn: A100 / A800 80GB · FP4 · 8 卡 · DSpark 低延迟
+  display_name_en: A100 / A800 80GB · FP4 · 8 GPUs · DSpark low latency
+  scenario: latency
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.2-vllm0.35.0-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:A100|A800)([^A-Za-z0-9]|$)
+  args:
+  - --engram-config
+  - '{"cpu_offload":true}'
+  - --speculative-config
+  - '{"method":"dspark","num_speculative_tokens":5,"num_speculative_tokens_per_batch_size":[[1,4,5],[5,64,3],[65,128,2],[129,256,1]]}'
+  - --max-num-seqs
+  - '256'
+  - --max-num-batched-tokens
+  - '16384'
+  - --tokenizer-mode
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --reasoning-parser
+  - deepseek_v41
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      # Tensor parallel over eight NVLink-connected SXM4 GPUs, Engram tables in
+      # host memory: 43.6 GiB of weights per GPU. The draft width follows the
+      # batch, from five tokens at up to 4 running requests to one above 128.
+      # 512 sequences do not fit: verification buffers leave no room for KV.
+      # Leave vLLM's custom all-reduce on: the A100 two-shot all-reduce needs it.
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 GPUs per node")
+          if gpu.min_memory_gib < 78:
+              return reject("this recipe requires 80 GB A100 or A800 GPUs")
+          return accept(gpu_memory_mib_per_device=72000,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host
+  display_name_zh_cn: RTX PRO 6000 · FP4 · 4 卡 · Engram 卸载
+  display_name_en: RTX PRO 6000 · FP4 · 4 GPUs · Engram offload
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+  weight_bytes: 510296712944
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])RTX[ _-]?PRO[ _-]?6000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --ep-size
+  - '4'
+  - --mem-fraction-static
+  - '0.94'
+  - --context-length
+  - '131072'
+  - --max-running-requests
+  - '64'
+  - --chunked-prefill-size
+  - '4096'
+  - --attention-backend
+  - dsv4
+  - --moe-runner-backend
+  - flashinfer_mxfp4
+  - --enable-decoder-swa-bounded-replay
+  - --cuda-graph-max-bs-decode
+  - '64'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --engram-config
+  - '{"placement": "cpu"}'
+  placement:
+    language: starlark
+    resolver: |
+      # The ~196 GB Engram tables live in host memory, so each GPU holds about
+      # 73 GB of backbone: admission asks for that plus compile/graph headroom,
+      # not weight_bytes / 4. Admission also checks each card's reported capacity.
+      def resolve(gpu):
+          if gpu.count != 4:
+              return reject("this recipe requires exactly 4 GPUs per node")
+          return accept(gpu_memory_mib_per_device=88000,
+                        variables={"TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+  start_timeout_sec: 5400
+  memlock_unlimited: true
+- name: fp4-flare-nvidia-rtx-pro-6000-tp4
+  display_name_zh_cn: RTX PRO 6000 · 4 卡 · Hyperflare · 投机解码
+  display_name_en: RTX PRO 6000 · 4 GPUs · Hyperflare · Speculative
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        # The head of branch gb202 ("v3", core gb202-tp3+tp4-202612160309). The
+        # publisher squashes the branch history when it rewrites blobs, and a
+        # retired commit no longer resolves: re-pin to the new head after
+        # checking the file list.
+        repo_id: local-inference-lab/DeepSeek-V4.1-Flash-1214-FLARE
+        revision: 9248bf345088d0855741ce30da5bf848257ffff0
+  # The whole pinned commit (305 files): the signed core (model.safetensors),
+  # weight shards shared by its TP3 and TP4 deployments, the graphs of both, the
+  # 188.8 GiB Engram tables and publisher.json.
+  weight_bytes: 516890288639
+  # What the four ranks hold on the GPUs (Flare: "Allocate model memory.
+  # 300.8 GiB GPU", 2026-12-22); the Engram tables stay in host memory.
+  runtime_weight_bytes: 322981540659
+  gpus:
+    vendor: nvidia
+    cc: '>=12.0'
+    # RTX PRO 6000 Blackwell (Workstation / Max-Q / Server Edition). The core is
+    # sized for 96 GB cards; the 84 GB RTX 6000D is not matched.
+    name: (^|[^A-Za-z0-9])RTX[ _-]?PRO[ _-]?6000([^A-Za-z0-9]|$)
+  # Flare pins host buffers for transfers (the package's own docker run uses
+  # --ulimit memlock=-1:-1).
+  memlock_unlimited: true
+  start_timeout_sec: 1800
+  entrypoint:
+  - /usr/local/bin/flare
+  - run
+  # Flare checks the core's signatures on every start. The two "dangerously"
+  # flags are its unattended first-use approval: they accept exactly this
+  # publisher key (Local Inference Lab, Inc.) and namespace, and with them the
+  # model's MIT license; a core signed by any other key is refused.
+  # --bypass-performance-check: Flare refuses to start TP4 on PCIe hosts whose
+  # NVIDIA driver does not enable relaxed ordering and forced P2P
+  # (`flare doctor`). Such a host still serves, only slower (the README has both
+  # cases measured), and a rented machine rarely allows changing the driver.
+  # Without --gpus Flare takes the four GPUs the platform assigned.
+  args:
+  - ${GPUWORKS_MODEL_PATH}/model.safetensors
+  - --publisher-keys
+  - ${GPUWORKS_MODEL_PATH}/publisher.json
+  - --dangerously-approve-key
+  - 937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1
+  - --dangerously-accept-publisher
+  - local-inference-lab
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --bypass-performance-check
+  # The package's documented serving settings, written out.
+  - --max-concurrency
+  - '64'
+  - --mtp-draft-tokens
+  - '7'
+  - --mtp-adaptive-verification
+  - --mtp-max-verification-token-budget
+  - '256'
+  - --mtp-adaptive-verification-alpha
+  - '1.0'
+  - --scheduler-policy
+  - balanced
+  - --kv-cache-limit
+  - memory
+  # Engram tables (188.8 GiB) in host RAM, read once at start: faster than
+  # the disk tables and needs no io_uring. With the 64 GiB prefix cache the
+  # server uses about 260 GiB of host memory.
+  - --embedding-table-storage
+  - ram
+  - --prefix-cache-memory
+  - 64G
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # The core is prepared for tensor parallel 4: one rank per GPU, one node.
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this core runs on exactly 4 GPUs of one node")
+          # Each rank loads 75.7 GiB (weights, graphs, workspaces); the KV pool takes the rest.
+          if gpu.min_memory_gib < 90:
+              return reject("each GPU needs 96 GB (RTX PRO 6000 Blackwell)")
+          return accept(gpu_memory_mib_per_device=81920)
+  api:
+    # The core carries its tokenizer inside model.safetensors; benchmarks take
+    # the tokenizer from the model's own repository at the revision the recipe
+    # prepares from.
+    tokenizer_ref: hf://deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # Helios' Prometheus text (helios/src/server/metrics.rs).
+    metrics:
+      map:
+        flare_active_requests: requests_running
+        flare_pending_requests: requests_waiting
+        flare_requests_completed_total: requests_success_total
+        flare_prefill_tokens_total: prompt_tokens_local_compute_total
+        flare_generated_tokens_total: generation_tokens_total
+        flare_total_kv_tokens: kv_capacity_tokens
+        flare_free_kv_tokens: kv_free_tokens
+        flare_verification_draft_tokens_total: spec_draft_tokens_total
+        flare_accepted_draft_tokens_total: spec_accepted_tokens_total
+# One DGX Spark (GB10, 128 GB unified memory) with ds4-dfm-rs (Rust host +
+# CUDA, b9a630f0) and the 1214 VQ GGUF: VQ-coded routed experts and Q4_K
+# non-experts (113.6 GB with the native MTP head) resident, the official
+# Engram tables read from NVMe, and the vision tower for image input. One
+# sequence at a time, DSpark-style MTP drafting; measured 45.3 tok/s on long
+# code generation, GSM8K-200 98.5%, HumanEval 94.5%.
+- name: vq-ds4-nvidia-gb10-single
+  display_name_zh_cn: DGX Spark (GB10) ×1 · VQ GGUF · ds4-dfm-rs · 图像
+  display_name_en: DGX Spark (GB10) ×1 · VQ GGUF · ds4-dfm-rs · vision
+  scenario: latency
+  engine: callable
+  image: gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1
+  image_sources:
+  - docker.io/gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1
+  - quay.io/gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1
+  entrypoint:
+  - bash
+  - /opt/ds4/serve.sh
+  args:
+  - ${GPUWORKS_MODEL_PATH}
+  - ${GPUWORKS_MODEL_PATH}
+  - ${GPUWORKS_API_HOST}
+  - ${GPUWORKS_API_PORT}
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  # The engine prices its context against this memory budget.
+  - --mem-budget-mb
+  - '110000'
+  weights:
+    quantization: hvq
+    sources:
+    # 40 GGUF parts (VQ routed experts, Q4_K non-experts, native MTP head), the
+    # vision tower sidecar and the two official 1214 Engram shards.
+    - huggingface:
+        repo_id: Baekpica/DeepSeek-V4.1-Flash-1214-VQ-GGUF
+        revision: bf762e520282a34c64be67432441b00fc9a6ed16
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF
+        revision: b3ea538c0bb029532f22e391c7a6bff39d1ca4d8
+  weight_bytes: 317602428967
+  # The assembled base GGUF is resident (mmap); the Engram tables stay on NVMe.
+  runtime_weight_bytes: 113556639424
+  gpus:
+    vendor: nvidia
+    name: (?:DGX[ _-]?Spark|GB10|RTX[ _-]?Spark)
+  memlock_unlimited: true
+  docker_args:
+  - --ipc=host
+  # The engine reads Engram rows with io_uring; Docker's default seccomp
+  # profile refuses io_uring_setup.
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      # The 113.6 GB GGUF, the vision tower, the KV and the CUDA workspace share
+      # the unified memory of one GB10; the engine is single-GPU. 108 GiB stays
+      # under the 0.9 share (109.5 GiB) callable engines are planned with, and
+      # the engine's own memory quote guards the rest.
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("ds4-dfm-rs serves DeepSeek-V4.1-Flash on one DGX Spark (1 GB10)")
+          return accept(gpu_memory_mib_per_device=110592, variables={"TP_SIZE": 1})
+  api:
+    # ds4-server has no /health and binds its port only once the model is
+    # resident, so any HTTP answer means ready.
+    health_endpoint: /v1/models
+    health_probe: responds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same deployment with relaxed draft acceptance: at temperature 0 a draft
+# token the target gives probability >= 0.05 is accepted even when it is not
+# the argmax. Long code 45.3 -> 56.5-57.9 tok/s, GSM8K-200 98.0-98.5%,
+# HumanEval 92.1-93.3% (two runs). Sampled requests (temperature > 0) keep
+# ordinary rejection sampling and are not affected.
+- name: vq-ds4-nvidia-gb10-single-relaxed
+  display_name_zh_cn: DGX Spark (GB10) ×1 · VQ GGUF · ds4-dfm-rs · 图像 · 有损加速
+  display_name_en: DGX Spark (GB10) ×1 · VQ GGUF · ds4-dfm-rs · vision · lossy speed-up
+  scenario: latency
+  engine: callable
+  image: gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r2
+  image_sources:
+  - docker.io/gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r2
+  - quay.io/gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r2
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r2
+  entrypoint:
+  - bash
+  - /opt/ds4/serve.sh
+  args:
+  - ${GPUWORKS_MODEL_PATH}
+  - ${GPUWORKS_MODEL_PATH}
+  - ${GPUWORKS_API_HOST}
+  - ${GPUWORKS_API_PORT}
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  # The engine prices its context against this memory budget.
+  - --mem-budget-mb
+  - '110000'
+  env:
+    DS41_RELAX_P: '0.05'
+  weights:
+    quantization: hvq
+    sources:
+    # 40 GGUF parts (VQ routed experts, Q4_K non-experts, native MTP head), the
+    # vision tower sidecar and the two official 1214 Engram shards.
+    - huggingface:
+        repo_id: Baekpica/DeepSeek-V4.1-Flash-1214-VQ-GGUF
+        revision: bf762e520282a34c64be67432441b00fc9a6ed16
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF
+        revision: b3ea538c0bb029532f22e391c7a6bff39d1ca4d8
+  weight_bytes: 317602428967
+  # The assembled base GGUF is resident (mmap); the Engram tables stay on NVMe.
+  runtime_weight_bytes: 113556639424
+  gpus:
+    vendor: nvidia
+    name: (?:DGX[ _-]?Spark|GB10|RTX[ _-]?Spark)
+  memlock_unlimited: true
+  docker_args:
+  - --ipc=host
+  # The engine reads Engram rows with io_uring; Docker's default seccomp
+  # profile refuses io_uring_setup.
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      # The 113.6 GB GGUF, the vision tower, the KV and the CUDA workspace share
+      # the unified memory of one GB10; the engine is single-GPU. 108 GiB stays
+      # under the 0.9 share (109.5 GiB) callable engines are planned with, and
+      # the engine's own memory quote guards the rest.
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("ds4-dfm-rs serves DeepSeek-V4.1-Flash on one DGX Spark (1 GB10)")
+          return accept(gpu_memory_mib_per_device=110592, variables={"TP_SIZE": 1})
+  api:
+    # ds4-server has no /health and binds its port only once the model is
+    # resident, so any HTTP answer means ready.
+    health_endpoint: /v1/models
+    health_probe: responds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Four DGX Spark (GB10) on one RoCE switch, TP4. The engine is Pico v2 spark-max
+# Wave 12 (126 session slots, 640-row wide steps; exact outputs in this profile)
+# behind the front end of Mia's AI Lab's 1214 recipe (1214 encoding, image/video
+# side-encoder on rank 0, Anthropic Messages), launched by picolaunch.
+- name: fp8-pico-nvidia-gb10-tp4
+  display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · TP4 · 图像 · 交换机组网
+  display_name_en: DGX Spark (GB10) ×4 · FP8 · TP4 · images · RoCE switch
+  scenario: balanced
+  engine: callable
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:mia1214-2f87081-r3
+  weights:
+    quantization: fp8
+    sources:
+    # Pre-converted per rank from the official 1214 checkpoint: rank<r>/ holds
+    # that rank's weight file and Engram shards; rank0/ adds the tokenizer and
+    # vision/ (the vision tower and the checkpoint's inference/vision.py).
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-pico-dgx-ds4-tp4
+        revision: 4a59075e2988f21bd0090b51dc28babb7f9c11fb
+        subfolder: rank${GPUWORKS_NODE_RANK}
+  weight_bytes: 129386717056
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  # The engine reads its Engram shards with io_uring (O_DIRECT, no fallback);
+  # Docker's default seccomp profile refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  dirs:
+  - name: pico-state
+    mount_path: /state
+    limit_bytes: 68719476736
+  entrypoint:
+  - /opt/pico/picolaunch
+  args:
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --nnodes
+  - ${GPUWORKS_NNODES}
+  - --peers
+  - ${GPUWORKS_PEERS_FILE}
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --state
+  - /state
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --metrics-port
+  - ${GPUWORKS_METRICS_PORT}
+  - --profile
+  - w12-lossless
+  placement:
+    language: starlark
+    resolver: |
+      # One rank per DGX Spark, four nodes, TP4 over RoCE. Each rank holds its
+      # 72.4 GiB weight file and its Engram shards in the same unified memory;
+      # rank 0 also runs the image encoder (about 1.3 GiB).
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("this recipe runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=97280, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    # The per-rank weights repo has no root tokenizer and the front end has no
+    # /v1/tokenize, so benchmarks take the tokenizer from the model's own repo.
+    tokenizer_ref: ms://deepseek-ai/DeepSeek-V4.1-Flash-1214@71adb740d3f5f40f41592fe20bbcd31683f811da
+    health_endpoint: /health
+    metrics:
+      port: separate
+      map:
+        pico_requests_running: requests_running
+        pico_requests_waiting: requests_waiting
+        pico_session_store_usage_ratio: gpu_cache_usage_percent
+        pico_spec_drafts_verified_total: spec_draft_tokens_total
+        pico_spec_drafts_accepted_total: spec_accepted_tokens_total
+        pico_prompt_tokens_total: prompt_tokens_total
+        pico_generation_tokens_total: generation_tokens_total
+        pico_prefix_cache_queries_total: kv_queries_total
+        pico_prompt_cached_tokens_total: kv_hits_total
+        pico_requests_completed_total: requests_success_total
+        pico_time_to_first_token_seconds: ttft_seconds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same deployment with Wave 12's max-speed profile: FP4/FP8 decode and prefill
+# paths, OEA and its recalibrated gate. Not bit-exact; measured on 1214 at 4,096-token
+# outputs: 16 / 32 / 64 streams 476-503 / 703 / 981 tok/s (lossless 324-348 / 444 / 607),
+# GSM8K 99.0% and HumanEval 95.1-96.3% (lossless 99.0% / 97.6%).
+- name: fp8-pico-nvidia-gb10-tp4-max-speed
+  display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · TP4 · 交换机组网 · 高吞吐（近无损）
+  display_name_en: DGX Spark (GB10) ×4 · FP8 · TP4 · RoCE switch · near-lossless throughput
+  scenario: throughput
+  engine: callable
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:mia1214-2f87081-r3
+  weights:
+    quantization: fp8
+    sources:
+    # Pre-converted per rank from the official 1214 checkpoint: rank<r>/ holds
+    # that rank's weight file and Engram shards; rank0/ adds the tokenizer and
+    # vision/ (the vision tower and the checkpoint's inference/vision.py).
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-pico-dgx-ds4-tp4
+        revision: 4a59075e2988f21bd0090b51dc28babb7f9c11fb
+        subfolder: rank${GPUWORKS_NODE_RANK}
+  weight_bytes: 129386717056
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  # The engine reads its Engram shards with io_uring (O_DIRECT, no fallback);
+  # Docker's default seccomp profile refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  dirs:
+  - name: pico-state
+    mount_path: /state
+    limit_bytes: 68719476736
+  entrypoint:
+  - /opt/pico/picolaunch
+  args:
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --nnodes
+  - ${GPUWORKS_NNODES}
+  - --peers
+  - ${GPUWORKS_PEERS_FILE}
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --state
+  - /state
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --metrics-port
+  - ${GPUWORKS_METRICS_PORT}
+  - --profile
+  - w12-max-speed
+  placement:
+    language: starlark
+    resolver: |
+      # One rank per DGX Spark, four nodes, TP4 over RoCE. Each rank holds its
+      # 72.4 GiB weight file and its Engram shards in the same unified memory;
+      # rank 0 also runs the image encoder (about 1.3 GiB).
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("this recipe runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=97280, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    # The per-rank weights repo has no root tokenizer and the front end has no
+    # /v1/tokenize, so benchmarks take the tokenizer from the model's own repo.
+    tokenizer_ref: ms://deepseek-ai/DeepSeek-V4.1-Flash-1214@71adb740d3f5f40f41592fe20bbcd31683f811da
+    health_endpoint: /health
+    metrics:
+      port: separate
+      map:
+        pico_requests_running: requests_running
+        pico_requests_waiting: requests_waiting
+        pico_session_store_usage_ratio: gpu_cache_usage_percent
+        pico_spec_drafts_verified_total: spec_draft_tokens_total
+        pico_spec_drafts_accepted_total: spec_accepted_tokens_total
+        pico_prompt_tokens_total: prompt_tokens_total
+        pico_generation_tokens_total: generation_tokens_total
+        pico_prefix_cache_queries_total: kv_queries_total
+        pico_prompt_cached_tokens_total: kv_hits_total
+        pico_requests_completed_total: requests_success_total
+        pico_time_to_first_token_seconds: ttft_seconds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# max-speed plus relaxed draft acceptance and MoE expert pruning on the verify rows
+# (picolaunch's w12-turbo). Lossy: one stream 216 tok/s (lossless 134), GSM8K 94.5%
+# and HumanEval 96.3% at one stream (lossless 99.0% / 97.6%).
+- name: fp8-pico-nvidia-gb10-tp4-turbo
+  display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · TP4 · 交换机组网 · 极速档（有损）
+  display_name_en: DGX Spark (GB10) ×4 · FP8 · TP4 · RoCE switch · max-speed (lossy)
+  scenario: latency
+  engine: callable
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:mia1214-2f87081-r3
+  weights:
+    quantization: fp8
+    sources:
+    # Pre-converted per rank from the official 1214 checkpoint: rank<r>/ holds
+    # that rank's weight file and Engram shards; rank0/ adds the tokenizer and
+    # vision/ (the vision tower and the checkpoint's inference/vision.py).
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-pico-dgx-ds4-tp4
+        revision: 4a59075e2988f21bd0090b51dc28babb7f9c11fb
+        subfolder: rank${GPUWORKS_NODE_RANK}
+  weight_bytes: 129386717056
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  # The engine reads its Engram shards with io_uring (O_DIRECT, no fallback);
+  # Docker's default seccomp profile refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  dirs:
+  - name: pico-state
+    mount_path: /state
+    limit_bytes: 68719476736
+  entrypoint:
+  - /opt/pico/picolaunch
+  args:
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --nnodes
+  - ${GPUWORKS_NNODES}
+  - --peers
+  - ${GPUWORKS_PEERS_FILE}
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --state
+  - /state
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --metrics-port
+  - ${GPUWORKS_METRICS_PORT}
+  - --profile
+  - w12-turbo
+  placement:
+    language: starlark
+    resolver: |
+      # One rank per DGX Spark, four nodes, TP4 over RoCE. Each rank holds its
+      # 72.4 GiB weight file and its Engram shards in the same unified memory;
+      # rank 0 also runs the image encoder (about 1.3 GiB).
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("this recipe runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=97280, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    # The per-rank weights repo has no root tokenizer and the front end has no
+    # /v1/tokenize, so benchmarks take the tokenizer from the model's own repo.
+    tokenizer_ref: ms://deepseek-ai/DeepSeek-V4.1-Flash-1214@71adb740d3f5f40f41592fe20bbcd31683f811da
+    health_endpoint: /health
+    metrics:
+      port: separate
+      map:
+        pico_requests_running: requests_running
+        pico_requests_waiting: requests_waiting
+        pico_session_store_usage_ratio: gpu_cache_usage_percent
+        pico_spec_drafts_verified_total: spec_draft_tokens_total
+        pico_spec_drafts_accepted_total: spec_accepted_tokens_total
+        pico_prompt_tokens_total: prompt_tokens_total
+        pico_generation_tokens_total: generation_tokens_total
+        pico_prefix_cache_queries_total: kv_queries_total
+        pico_prompt_cached_tokens_total: kv_hits_total
+        pico_requests_completed_total: requests_success_total
+        pico_time_to_first_token_seconds: ttft_seconds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same engine and weights on four Sparks cabled in a ring (no switch).
+- name: fp8-pico-nvidia-gb10-tp4-ring
+  display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · TP4 · 图像 · 环形组网（无交换机）
+  display_name_en: DGX Spark (GB10) ×4 · FP8 · TP4 · images · switchless ring
+  scenario: balanced
+  engine: callable
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:mia1214-2f87081-r3
+  weights:
+    quantization: fp8
+    sources:
+    # Pre-converted per rank from the official 1214 checkpoint: rank<r>/ holds
+    # that rank's weight file and Engram shards; rank0/ adds the tokenizer and
+    # vision/ (the vision tower and the checkpoint's inference/vision.py).
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-pico-dgx-ds4-tp4
+        revision: 4a59075e2988f21bd0090b51dc28babb7f9c11fb
+        subfolder: rank${GPUWORKS_NODE_RANK}
+  weight_bytes: 129386717056
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  # The engine reads its Engram shards with io_uring (O_DIRECT, no fallback);
+  # Docker's default seccomp profile refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  dirs:
+  - name: pico-state
+    mount_path: /state
+    limit_bytes: 68719476736
+  entrypoint:
+  - /opt/pico/picolaunch
+  args:
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --nnodes
+  - ${GPUWORKS_NNODES}
+  - --peers
+  - ${GPUWORKS_PEERS_FILE}
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --state
+  - /state
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --metrics-port
+  - ${GPUWORKS_METRICS_PORT}
+  - --profile
+  - w12-lossless
+  - --topology
+  - ring
+  placement:
+    language: starlark
+    resolver: |
+      # One rank per DGX Spark, four nodes, TP4 over RoCE. Each rank holds its
+      # 72.4 GiB weight file and its Engram shards in the same unified memory;
+      # rank 0 also runs the image encoder (about 1.3 GiB).
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("this recipe runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=97280, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    # The per-rank weights repo has no root tokenizer and the front end has no
+    # /v1/tokenize, so benchmarks take the tokenizer from the model's own repo.
+    tokenizer_ref: ms://deepseek-ai/DeepSeek-V4.1-Flash-1214@71adb740d3f5f40f41592fe20bbcd31683f811da
+    health_endpoint: /health
+    metrics:
+      port: separate
+      map:
+        pico_requests_running: requests_running
+        pico_requests_waiting: requests_waiting
+        pico_session_store_usage_ratio: gpu_cache_usage_percent
+        pico_spec_drafts_verified_total: spec_draft_tokens_total
+        pico_spec_drafts_accepted_total: spec_accepted_tokens_total
+        pico_prompt_tokens_total: prompt_tokens_total
+        pico_generation_tokens_total: generation_tokens_total
+        pico_prefix_cache_queries_total: kv_queries_total
+        pico_prompt_cached_tokens_total: kv_hits_total
+        pico_requests_completed_total: requests_success_total
+        pico_time_to_first_token_seconds: ttft_seconds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Four DGX Spark (GB10), TP4 over RoCE: Hyperflare (NVIDIA/hyperflare-inference) replays
+# Local Inference Lab's production-signed 1214 runtime core for 4 x DGX Spark (Hugging Face
+# local-inference-lab/DeepSeek-V4.1-Flash-1214-FLARE, branch gb10): MXFP4 experts with 1-bit
+# CSF scales, DSpark speculation with up to seven draft tokens, 32 request slots, 1M context,
+# text and images. Every node runs `flare run` for its rank and joins rank 0 directly.
+- name: fp4-flare-nvidia-gb10-tp4
+  display_name_zh_cn: DGX Spark (GB10) ×4 · Hyperflare · TP4 · 图像 · 投机解码
+  display_name_en: DGX Spark (GB10) ×4 · Hyperflare · TP4 · images · speculative
+  scenario: latency
+  engine: callable
+  # Flare 0.7.5 with the CUDA 13.2 forward-compatibility driver: the core's
+  # graphs carry kernel-node attributes that the DGX OS driver 580 rejects at
+  # "Prepare execution", so the image loads the compat libcuda on that driver.
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1
+  weights:
+    quantization: fp4
+    sources:
+    # The gb10 core (Hugging Face commit d1623077f5e4a9fc52e47e0982617545183dcca8),
+    # files unchanged, regrouped per rank: rank<r>/ holds the signed core
+    # (model.safetensors), publisher.json, and rank r's weights, kernels,
+    # graphs and Engram shards under their upstream paths.
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-FLARE-gb10-tp4
+        revision: f1a1a7387080a61f0d6aa82af6780be4b797c022
+        subfolder: rank${GPUWORKS_NODE_RANK}
+  # The largest rank directory (rank3/; the others differ by kilobytes).
+  weight_bytes: 129607564155
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  # Flare pins host buffers for RoCE transfers.
+  memlock_unlimited: true
+  # The Engram tables stay on disk and are read with io_uring; Docker's
+  # default seccomp profile refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  entrypoint:
+  - /usr/local/bin/flare
+  - run
+  # Flare checks the core's signatures on every start. The two "dangerously"
+  # flags are its unattended first-use approval: they accept exactly this
+  # publisher key (Local Inference Lab, Inc.) and namespace, and with them the
+  # model's MIT license; a core signed by any other key is refused.
+  # --prestaged: each node already holds its own rank's files, so rank 0
+  # distributes nothing.
+  args:
+  - ${GPUWORKS_MODEL_PATH}/rank${GPUWORKS_NODE_RANK}/model.safetensors
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --rendezvous
+  - ${GPUWORKS_MASTER_ADDR}:${GPUWORKS_MASTER_PORT}
+  - --prestaged
+  - --publisher-keys
+  - ${GPUWORKS_MODEL_PATH}/rank${GPUWORKS_NODE_RANK}/publisher.json
+  - --dangerously-approve-key
+  - 937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1
+  - --dangerously-accept-publisher
+  - local-inference-lab
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  # The package's documented serving settings, written out. A 16 GiB Engram
+  # row cache with a 10 GiB host reserve keeps the unified memory from
+  # swapping (the package's sizing note).
+  - --max-concurrency
+  - '32'
+  - --mtp-draft-tokens
+  - '7'
+  - --mtp-adaptive-verification
+  - --mtp-max-verification-token-budget
+  - '256'
+  - --mtp-adaptive-verification-alpha
+  - '1.0'
+  - --scheduler-policy
+  - balanced
+  - --embedding-table-storage
+  - disk
+  - --embedding-table-workers
+  - '4'
+  - --embedding-table-resident-scales
+  - --embedding-table-cache-size
+  - 16GiB
+  - --memory-limit=-10G
+  - --kv-cache-limit
+  - memory
+  placement:
+    language: starlark
+    resolver: |
+      # One rank per DGX Spark, four nodes (the deployment's node count), TP4
+      # over RoCE. Each rank holds 74.3 GiB on the device and fills the rest of
+      # the unified memory with its KV pool, short of the 10 GiB host reserve.
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("this core runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=97280)
+  api:
+    # The core carries its tokenizer inside model.safetensors; benchmarks take
+    # the tokenizer from the model's own repository.
+    tokenizer_ref: ms://deepseek-ai/DeepSeek-V4.1-Flash-1214@71adb740d3f5f40f41592fe20bbcd31683f811da
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      map:
+        flare_active_requests: requests_running
+        flare_pending_requests: requests_waiting
+        flare_requests_completed_total: requests_success_total
+        flare_prefill_tokens_total: prompt_tokens_local_compute_total
+        flare_generated_tokens_total: generation_tokens_total
+        flare_total_kv_tokens: kv_capacity_tokens
+        flare_free_kv_tokens: kv_free_tokens
+        flare_verification_draft_tokens_total: spec_draft_tokens_total
+        flare_accepted_draft_tokens_total: spec_accepted_tokens_total
+# Two DGX Spark (GB10), TP2 over RoCE, one rank per Spark: Mia's AI Lab 1214 2x recipe
+# (MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks @ f0e2a37: ashhart/TensorFold 83b5b7f1 with
+# the recipe's 74 patches) on Mia-AiLab's EXL3 mul1 2.9 bpw checkpoint, with the Engram tables
+# packed per rank. The launcher (/opt/dsv41/serve.py) sets the recipe's engine environment from
+# the peers file, runs `tensorfold-dsv41 serve` and the image/video side-encoder on rank 0 and
+# `tf-dsv41 follow` on rank 1. Measured on 1214 with 4,096-token outputs, thinking off: 85-89
+# tok/s at one stream, 142 at four; GSM8K 98.5%, HumanEval 97.0%.
+- name: exl3-tensorfold-nvidia-gb10-tp2
+  display_name_zh_cn: DGX Spark (GB10) ×2 · EXL3 2.9bpw · TP2 · 图像
+  display_name_en: DGX Spark (GB10) ×2 · EXL3 2.9bpw · TP2 · images
+  scenario: balanced
+  engine: callable
+  # Published on SWR only: its base layers are the NVIDIA PyTorch 26.07 layers of
+  # the GLM-5.3 TensorFold image already there.
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/tensorfold-dsv41:mia1214-f0e2a37-r1
+  weights:
+    quantization: exl3
+    sources:
+    - modelscope:
+        repo_id: Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
+        revision: 3b8341b92043e730cc717d1744de137e6aec80d9
+    - huggingface:
+        repo_id: Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
+        revision: d6b31baf100cc5952ca854a1111f7bbf0bf7545f
+  weight_bytes: 212950926380
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  # The engine reads Engram rows with io_uring; Docker's default seccomp profile
+  # refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  dirs:
+  # prepared engine state (written on the first start, reused after), the
+  # session disk tier and the calibration/Triton caches
+  - name: tensorfold-state
+    mount_path: /state
+    limit_bytes: 274877906944
+  entrypoint:
+  - python3
+  - /opt/dsv41/serve.py
+  args:
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --nnodes
+  - ${GPUWORKS_NNODES}
+  - --peers
+  - ${GPUWORKS_PEERS_FILE}
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --engram
+  - /engram/rank${GPUWORKS_NODE_RANK}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --master-port
+  - ${GPUWORKS_MASTER_PORT}
+  components:
+  - name: primary
+    role: primary
+    weights:
+      quantization: exl3
+      sources:
+      - modelscope:
+          repo_id: Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
+          revision: 3b8341b92043e730cc717d1744de137e6aec80d9
+      - huggingface:
+          repo_id: Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
+          revision: d6b31baf100cc5952ca854a1111f7bbf0bf7545f
+    weight_bytes: 212950926380
+    mount_path: /model
+  # The Engram tables of the official checkpoint (shards 47 and 48), packed for
+  # two ranks with the recipe's tf-dsv41-engram-pack: rank<r>/ holds rank r's
+  # half (about 94 GiB).
+  - name: engram
+    role: auxiliary
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-engram-tensorfold-tp2
+          revision: 17ed7a6b49820069d39911286e37875e8a62d007
+          subfolder: rank${GPUWORKS_NODE_RANK}
+    weight_bytes: 101379730627
+    mount_path: /engram
+  placement:
+    language: starlark
+    resolver: |
+      # One rank per DGX Spark, two nodes, TP2 over RoCE. Each rank holds about
+      # 99 GiB of EXL3 weights and its 4.4 GiB share of the FP8 KV pool, and
+      # rank 0 the vision encoder, in the same unified memory; the recipe
+      # leaves 4-6 GiB free after load.
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("this recipe runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=108544, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    # TensorFold's /metrics (dsv41 family), read off this deployment on two
+    # GB10. Its kv_cache_usage gauges are per stream, so they stay unmapped.
+    # tensorfold:generation_tokens_total only grows when a request finishes, so
+    # its rate jumps; the scheduler's decode-token counter grows while replies
+    # stream (12,276 against 12,290 after a 4- and an 8-stream run).
+    metrics:
+      map:
+        'tensorfold:requests_running': requests_running
+        'tensorfold:requests_waiting': requests_waiting
+        'tensorfold:prompt_tokens_total': prompt_tokens_total
+        'tensorfold:scheduler_tokens_total{mode="decode"}': generation_tokens_total
+        'tensorfold:mtp_drafted_total': spec_draft_tokens_total
+        'tensorfold:mtp_accepted_total': spec_accepted_tokens_total
+        'tensorfold:time_to_first_token_seconds': ttft_seconds
+        'tensorfold:request_latency_seconds': e2e_seconds
+        'tensorfold:request_time_per_output_token_seconds': tpot_seconds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Project Maya v1.2.19 (maya-ds4) on consumer cards: Maya-XS IQ1_S GGUF (about
+# 1.6-bit routed experts, Q6_K dense layers and Engram tables), the 2-bit DSpark
+# drafter and the BF16 vision tower, 283.3 GB in all. The weights do not fit in
+# VRAM by design: the engine puts as many experts on the card as it holds, pins
+# the rest in host RAM (about 82-93 GB resident) and reads the 161 GB of Engram
+# tables (shards 4 and 5) from disk through the page cache for every new token.
+# Host RAM: at least 128 GB; 256 GB or more keeps the Engram tables cached, and
+# without that cold prefill of new text is several times slower. The catalog
+# spec has no host-memory admission field, so the requirement is in the README.
+# The placement resolvers therefore only gate the card, and their per-card value
+# is the VRAM the engine expects to fill, not a weight size.
+# Defaults measured on the RTX 4090 48G and 2 x RTX 3090: DSpark on, 4 parallel
+# conversations, 262144 tokens of context each, vision on. The engine's
+# own thinking switch is chat_template_kwargs.enable_thinking=false (or
+# reasoning_effort "none"); chat_template_kwargs.thinking is ignored.
+# The first start writes the engine's index of the model files to the managed
+# directory (about a minute), loading takes 30-70 s with a warm page cache and a
+# few minutes from a cold disk.
+- &maya_xs
+  name: maya-xs-nvidia-rtx4090-48g
+  display_name_zh_cn: RTX 4090 48G ×1 · IQ1_S · Maya · 图像
+  display_name_en: RTX 4090 48G ×1 · IQ1_S · Maya · images
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-maya1.2.19-r4@sha256:48d1d92b5e2a9eb2dc1e083374fe09ba6384bdd9919728cad8f3e0fbd81621bb
+  # The callable engine runs the template's entrypoint, not the image's: the
+  # adapter packs the model files once and starts the Maya server.
+  entrypoint:
+  - /opt/maya/gpuworks-entrypoint.sh
+  args:
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  # Context per conversation (KV is about 1126 B per token per card and slot).
+  - --max-context
+  - '262144'
+  - --parallel
+  - '4'
+  - --dspark
+  - 'on'
+  - --vision
+  - 'on'
+  # The Hugging Face repository holds more than one quant folder; the adapter
+  # is told which one to serve.
+  - --quant
+  - Maya-XS
+  weights:
+    quantization: maya-xs
+    sources:
+    # The ModelScope copy holds only the nine files this recipe reads (Maya-XS
+    # shards 1-5, the DSpark drafter and the vision tower), byte for byte the
+    # Hugging Face files below (SHA-256 checked), so the adapter sees a single
+    # quant folder. The Hugging Face repository also holds a partial Maya-S
+    # folder and refusal-directions/, which the platform downloads with it
+    # (a source selects a repository or one subfolder, not a file list); the
+    # adapter serves the Maya-XS folder named by --quant.
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 59e986b5ae298e95e8be3f8fa8027841afa7c185
+    - huggingface:
+        repo_id: peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 5e71ff63eef9af739a935b8577391a9487c625be
+  # Maya-XS 278,123,497,220 + dspark 4,251,824,714 + vision 970,556,746.
+  weight_bytes: 283345878680
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?4090
+  # The engine pins the experts it keeps in host RAM.
+  memlock_unlimited: true
+  # /health answers only after the engine is READY; the budget covers the first
+  # start from a cold disk (pack index, then the experts copied into pinned
+  # RAM).
+  start_timeout_sec: 3600
+  # The pack (the engine's index of the model files) and what the engine learns
+  # (expert profile, lane times) survive container re-creation here.
+  dirs:
+  - name: maya-state
+    mount_path: /var/cache/maya
+    limit_bytes: 1073741824
+  placement:
+    language: starlark
+    resolver: |
+      # One 48 GB card. The engine fills the card with experts (about 48 of
+      # 49 GB used) and keeps the remaining ones in host RAM, so the value is a
+      # floor for the card, not the weight size. It stays under the 90% of a
+      # card the scheduler counts for a callable engine, which still leaves no
+      # room for a second deployment on it.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on one RTX 4090 48G")
+          if gpu.min_memory_gib < 44:
+              return reject("This recipe needs the 48 GB RTX 4090 (at least 44 GiB)")
+          return accept(gpu_memory_mib_per_device=44032)
+  api:
+    # The server listens only once the model is loaded.
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics/prometheus
+      # `inherit` accepts only vllm and sglang, so the llama.cpp style names
+      # are mapped one by one.
+      map:
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'maya:requests_total': requests_success_total
+        'maya:drafts_offered_total': spec_draft_tokens_total
+        'maya:drafts_accepted_total': spec_accepted_tokens_total
+    # The last stream chunk carries timings, as in the Strata engine.
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+# Two RTX 3090 24G: the engine splits the layers over both cards (no NVLink, no
+# peer-to-peer; the cards exchange through host memory) and puts about 5,100
+# experts on them. One card also works, with a smaller share of the experts in
+# VRAM and about 110 GB of RAM, but decode is about 1.8x slower, so it is not
+# offered here. --tp 2 is not possible with this model's expert blocks.
+- name: maya-xs-nvidia-rtx3090-x2
+  display_name_zh_cn: RTX 3090 24G ×2 · IQ1_S · Maya · 图像
+  display_name_en: RTX 3090 24G ×2 · IQ1_S · Maya · images
+  <<: *maya_xs
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?3090
+  placement:
+    language: starlark
+    resolver: |
+      # Two 24 GB cards, both filled with experts by the engine.
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on two RTX 3090 24G in one node")
+          if gpu.min_memory_gib < 22:
+              return reject("This recipe needs 24 GB RTX 3090 cards (at least 22 GiB each)")
+          return accept(gpu_memory_mib_per_device=22016)
+# One stock RTX 5090 32G (PCIe Gen5): about 3,000 experts on the card, the other
+# 12,700 (about 91 GB) pinned in host RAM, so decode is bound by the CPU lane
+# and PCIe rather than by the card.
+- name: maya-xs-nvidia-rtx5090-32g
+  display_name_zh_cn: RTX 5090 32G ×1 · IQ1_S · Maya · 图像
+  display_name_en: RTX 5090 32G ×1 · IQ1_S · Maya · images
+  <<: *maya_xs
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?5090
+  placement:
+    language: starlark
+    resolver: |
+      # One 32 GB card; the 96 GB modded card has its own recipe.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on one RTX 5090 32G")
+          if gpu.min_memory_gib < 28:
+              return reject("This recipe needs the 32 GB RTX 5090 (at least 28 GiB)")
+          if gpu.min_memory_gib >= 64:
+              return reject("This card has more than 32 GB: use the RTX 5090 96G recipe")
+          return accept(gpu_memory_mib_per_device=28672)
+# The 96 GB modded RTX 5090: the same GB202 chip and memory bandwidth as the
+# stock card, three times the memory. Not yet measured with Maya; the engine
+# fills the card with experts and keeps the rest in host RAM.
+- name: maya-xs-nvidia-rtx5090-96g
+  display_name_zh_cn: RTX 5090 96G ×1 · IQ1_S · Maya · 图像
+  display_name_en: RTX 5090 96G ×1 · IQ1_S · Maya · images
+  <<: *maya_xs
+  gpus:
+    vendor: nvidia
+    name: RTX[ _-]?5090
+  placement:
+    language: starlark
+    resolver: |
+      # One 96 GB card; the engine fills it with experts.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("This recipe serves the model on one RTX 5090 96G")
+          if gpu.min_memory_gib < 90:
+              return reject("This recipe needs the 96 GB RTX 5090 (at least 90 GiB)")
+          return accept(gpu_memory_mib_per_device=88064)
+# 8x Hygon BW1000 (64 GiB each, gfx936) DP8 + EP8 + DSPARK (block 5) + Engram
+# host offload using W4A8 converted weights and runner image
+# dtk26.04-sglang0.5.23-r5 (zero-extra-VRAM Triton kernels: 1-warp VL
+# sqrtsoftplus MoE gate, non-power-of-2 D=2304 fused SwiGLU-clamp + INT8 quant
+# across all 43 shared-expert/draft layers, unlimited-M 358-370 TOPS wo_a and
+# tuned lm_head, BF16 extra-KV fold, inverse RoPE + INT8 quant, sparse MQA
+# prefill chunk guard, and 48-SM DeepEP config). Verified at 3,546.8 tok/s
+# sustained 64-conc decode, 3,750.1 tok/s Agent hot steady-state stream-sum
+# (B=32), 26,113.5 tok/s concurrent cold prefill (8K x 16), and 100% NIAH
+# recall up to 190K tokens.
+- name: w4a8-sglang-hygon-bw-dp8-dspark
+  display_name_zh_cn: 海光 BW · W4A8 · 8 卡 · Engram 卸载 · DSPARK
+  display_name_en: Hygon BW · W4A8 · 8 cards · Engram offload · DSPARK
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r5@sha256:e4e04a94acb8261606213fcc6ea9cc9d9e5978ffb11a0d19477c7b6d4191bea2
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8
+        revision: 2b0b18fe1e5552b175925e17bfb13c477c9d1b4f
+  weight_bytes: 492604353747
+  # Measured 48.34 GiB target + 1.68 GiB DSpark draft per card across 8 cards;
+  # the 189.13 GiB Engram tables live in host RAM.
+  runtime_weight_bytes: 429671196262
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --dp-size
+  - '8'
+  - --ep-size
+  - '8'
+  - --enable-dp-attention
+  - --enable-dp-lm-head
+  - --attention-backend
+  - dsv4
+  - --page-size
+  - '256'
+  - --skip-server-warmup
+  - --mem-fraction-static
+  - '0.87'
+  - --max-total-tokens
+  - '327680'
+  - --chunked-prefill-size
+  - '16384'
+  - --dist-timeout
+  - '1800'
+  - --max-running-requests
+  - '64'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --moe-runner-backend
+  - deep_gemm
+  - --moe-a2a-backend
+  - deepep
+  - --deepep-mode
+  - auto
+  - --deepep-config
+  - /opt/gpuworks/deepep_48sm.json
+  - --cuda-graph-max-bs-decode
+  - '8'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-dspark-block-size
+  - '5'
+  - --speculative-moe-a2a-backend
+  - deepep
+  - --speculative-moe-runner-backend
+  - deep_gemm
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    SGLANG_OPT_SWIGLU_CLAMP_FUSION: 'false'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_LIGHTOP_GROUP_FP8_QUANT: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_QUANT_K_CACHE: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_RMSNORM: '1'
+    SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+    SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
+    SGLANG_HCU_ENABLE_DSV41_W4A8_ENGRAM_LOAD_OPTIMIZATION: '1'
+    SGLANG_DSV4_SPLIT_PREFILL_DECODE_MLA: '1'
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_HCU_OPT_ENGRAM_GATE: '1'
+    SGLANG_USE_W4A8_MASKED_HIPC: '1'
+    SGLANG_USE_W4A8_CONTIGUOUS_HIPC: '1'
+    LIGHTOP_PREFILL_SPARSE_PREP_FUSION: '3'
+    SGLANG_DSV4_HC_BF16X3_MIN_ROWS: '4096'
+    SGLANG_DSV41_PAGED_MQA_LOGITS_FREE_MEM_FRACTION: '0.05'
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+    SGLANG_HCU_FUSED_MHC_BOUNDARY: '1'
+    SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    GPUWORKS_HCU_FAST_BF16_FOLD: '1'
+    GPUWORKS_HCU_FAST_DSV41_INT8: '1'
+    GPUWORKS_HCU_FAST_FUSIONS: '1'
+    GPUWORKS_HCU_FAST_MOE_GATE: '1'
+    SGLANG_ROCM_USE_MULTI_STREAM: '0'
+    SGLANG_OPT_DSV41_SMALL_OP_FUSION: '1'
+    SGLANG_USE_LIGHTOP_MOE_SUM_MUL_ADD: '1'
+    SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
+    SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '1'
+    SGLANG_OPT_DSV41_POST_FORWARD_CUDA_GRAPH: '1'
+    SGLANG_OPT_DSV41_SAMPLING_ACCEPT_GRAPH: '1'
+    SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '1'
+    SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '1'
+    SGLANG_OPT_DSV41_TARGET_VERIFY_METADATA_GLUE: '1'
+    SGLANG_OPT_SKIP_GLUED_REPLAY_VIEW: '1'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 8 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs eight cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=56320, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# K100 AI (gfx928) uses the Hygon 0.5.18 build and a TP-sharded MoE.
+# Keep the 1214 Engram tables in host memory. The BW DeepGEMM binaries
+# cannot launch mega_mhc on this generation.
+- name: w4a8-sglang-hygon-k100ai-tp8-dspark
+  display_name_zh_cn: K100 AI · W4A8 · 8 卡 · Engram 卸载 · DSPARK · 1M 上下文
+  display_name_en: K100 AI · W4A8 · 8 cards · Engram offload · DSPARK · 1M context
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.18-r1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8
+        revision: 2b0b18fe1e5552b175925e17bfb13c477c9d1b4f
+  weight_bytes: 492604353747
+  runtime_weight_bytes: 429671196262
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])K100[_ -]?AI([^A-Za-z0-9_-]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  args:
+  - --tp-size
+  - '${TP_SIZE}'
+  - --dp-size
+  - '1'
+  - --ep-size
+  - '1'
+  - --attention-backend
+  - dsv4
+  - --page-size
+  - '256'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --trust-remote-code
+  - --enable-metrics
+  - --mem-fraction-static
+  - '0.87'
+  - --dist-timeout
+  - '1800'
+  - --max-running-requests
+  - '8'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --moe-runner-backend
+  - triton
+  - --moe-a2a-backend
+  - none
+  - --chunked-prefill-size
+  - '8192'
+  - --context-length
+  - '1048576'
+  - --max-total-tokens
+  - '1114112'
+  - --cuda-graph-max-bs-decode
+  - '8'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-dspark-block-size
+  - '4'
+  - --speculative-moe-a2a-backend
+  - none
+  - --speculative-moe-runner-backend
+  - triton
+  - --max-queued-requests
+  - '16'
+  - --max-prefill-tokens
+  - '8192'
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '3'
+  - '4'
+  - '5'
+  - '6'
+  - '7'
+  - '8'
+  - --prefill-decode-interval
+  - '160'
+  env:
+    PYTORCH_ALLOC_CONF: 'per_process_memory_fraction:0.98,garbage_collection_threshold:0.85'
+    SGLANG_OPT_SWIGLU_CLAMP_FUSION: 'false'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_LIGHTOP_GROUP_FP8_QUANT: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_QUANT_K_CACHE: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_RMSNORM: '1'
+    SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+    # HCU reads its own switch. Per-rank lookup adds a reduction across TP ranks.
+    SGLANG_HCU_DSV41_ENGRAM_HOST_TABLE_LAYOUT: shared
+    SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: 'per_rank'
+    SGLANG_HCU_ENABLE_DSV41_W4A8_ENGRAM_LOAD_OPTIMIZATION: '1'
+    SGLANG_DSV4_SPLIT_PREFILL_DECODE_MLA: '1'
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_HCU_OPT_ENGRAM_GATE: '1'
+    SGLANG_USE_W4A8_MASKED_HIPC: '0'
+    SGLANG_USE_W4A8_CONTIGUOUS_HIPC: '0'
+    LIGHTOP_PREFILL_SPARSE_PREP_FUSION: '3'
+    SGLANG_DSV4_HC_BF16X3_MIN_ROWS: '4096'
+    SGLANG_DSV41_PAGED_MQA_LOGITS_FREE_MEM_FRACTION: '0.05'
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+    SGLANG_HCU_FUSED_MHC_BOUNDARY: '1'
+    SGLANG_USE_LIGHTOP_DSV41_PAGED_INDEXER: '1'
+    SGLANG_HCU_MEGA_MHC_OPT: '0'
+    SGLANG_HCU_OPT_DSV41_CANDIDATE_LOGITS: '0'
+    GPUWORKS_K100_WO_A: '1'
+    GPUWORKS_K100_ROUTE_GEMV: '1'
+    GPUWORKS_K100_LIGHTOP_MM: '1'
+  assets:
+  - file: assets/k100-engram.tar.gz
+    sha256: 0e6a1e51a88f24d56edacb39bb317adf53f4671ddb8e4df1e52ddf5f443c538b
+    size_bytes: 1159
+    unpack_to: /opt/gpuworks/k100-engram
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+    overlay=$(python -B /opt/gpuworks/k100-engram/prepare_engram.py)
+    if [ -n "$overlay" ]; then
+        export PYTHONPATH="$overlay${PYTHONPATH:+:$PYTHONPATH}"
+    fi
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("requires eight K100 AI cards on one node")
+          if gpu.min_memory_gib < 63:
+              return reject("requires 64 GB per K100 AI card")
+          return accept(gpu_memory_mib_per_device=56320, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight T-Head PPU-ZW810E (96 GiB HBM3, SM 8.0) on one node with official
+# FP8+MXFP4 weights, 189 GiB Engram tables in host memory, load-time BF16 dense
+# dequantization + MSE-clipped per-channel INT4 W4A8 MoE (PPU DeepGEMM
+# INT8xINT4, up to 225 TFLOPS), small-batch G=1 wo_a F.linear projection, and
+# DSpark (block size 5) with DSV4.1 graph-overlap and sparse-indexer tuning.
+# Capping --max-running-requests 64 matches the captured
+# --cuda-graph-max-bs-decode 64 ceiling so overload queues cleanly instead of
+# falling back to eager decode.
+- name: w4a8-sglang-ppu-810e-tp8-dspark
+  display_name_zh_cn: PPU 810E · 实时 W4A8 · 8 卡 · Engram 卸载 · DSPARK
+  display_name_en: PPU 810E · Load-time W4A8 · 8 cards · Engram offload · DSPARK
+  scenario: balanced
+  engine: sglang
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1
+  - quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1
+  weights:
+    quantization: fp4
+    sources:
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+  weight_bytes: 510296712944
+  # Measured 42.88 GB target + 0.92 GB DSpark draft per card across 8 cards;
+  # the 189 GiB Engram tables live in host memory.
+  runtime_weight_bytes: 376239128576
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  assets:
+  - file: assets/dsv41-ppu-sm80.tar.gz
+    sha256: 962686e3aba107716134702a7073e9c29a70691b09be7bd4c6b8dff4a75e9d35
+    size_bytes: 5588
+    unpack_to: /opt/gpuworks/dsv41-ppu-sm80
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --attention-backend
+  - dsv4
+  - --moe-runner-backend
+  - deep_gemm
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-dspark-block-size
+  - '5'
+  - --mem-fraction-static
+  - '0.80'
+  - --context-length
+  - '262144'
+  - --chunked-prefill-size
+  - '8192'
+  - --cuda-graph-max-bs-decode
+  - '64'
+  - --max-running-requests
+  - '64'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  # A cold start can keep rank 0 in DeepGEMM JIT long enough for the other
+  # ranks to time out waiting for it; both waits last start_timeout_sec.
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    PYTHONPATH: /opt/gpuworks/dsv41-ppu-sm80
+    GPUWORKS_PPU_SM80_BF16_DENSE: '1'
+    GPUWORKS_PPU_SM80_W4A8_MOE: '1'
+    GPUWORKS_PPU_SM80_WO_A_LINEAR: '1'
+    SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+    SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+    SGLANG_OPT_ENGRAM_EXTEND_HASH: '1'
+    SGLANG_SAIL_DEEPGEMM_MXFP4_W4A16: '1'
+    SGLANG_SAIL_DEEPGEMM_MOE_TP_FUSED: '0'
+    SGLANG_DSPARK_DEFER_CONTEXT_KV: '1'
+    SGLANG_DSPARK_FUSED_ACCEPT_TAIL: '1'
+    SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH: '1'
+    SGLANG_OPT_DSV41_DSPARK_DRAFT_PREP_FORK: '1'
+    SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '1'
+    SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '1'
+    SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
+    SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '1'
+    SGLANG_OPT_DSV41_DSPARK_ONE_LAUNCH_COMMIT_STAGE: '1'
+    SGLANG_OPT_DSV41_POST_FORWARD_CUDA_GRAPH: '1'
+    SGLANG_OPT_DSV41_TARGET_VERIFY_METADATA_GLUE: '1'
+    SGLANG_OPT_DSV41_TARGET_METADATA_EARLY: '1'
+    SGLANG_OPT_SKIP_GLUED_REPLAY_VIEW: '1'
+    SGLANG_SPARSE_INDEXER_MAX_LOGITS_MB: '2048'
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    NCCL_IB_DISABLE: '1'
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  placement:
+    language: starlark
+    resolver: |
+      # Each PPU-ZW810E holds ~43.8 GB (~40.8 GiB) of backbone + DSpark weights
+      # while the ~189 GiB Engram tables live in host memory. Reserve 64 GiB per
+      # card for startup weights, target/draft CUDA graphs, and baseline KV
+      # headroom inside the 0.80 mem-fraction-static ceiling (76.8 GiB on 96 GiB).
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe requires exactly 8 PPU-ZW810E cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("each card requires 96 GiB HBM (PPU-ZW810E)")
+          return accept(gpu_memory_mib_per_device=65536,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Native MXFP4 W4A16 on eight PPU-ZW810E cards with full 1M context and no
+# speculative decoding: 40.87 GB/card weights, 15.35M-token KV cache pool.
+- name: fp4-sglang-ppu-810e-tp8-1m
+  display_name_zh_cn: PPU 810E · 原生 FP4 · 8 卡 · Engram 卸载 · 1M 上下文
+  display_name_en: PPU 810E · Native FP4 · 8 cards · Engram offload · 1M context
+  scenario: throughput
+  engine: sglang
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1
+  - quay.io/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1
+  weights:
+    quantization: fp4
+    sources:
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+  weight_bytes: 510296712944
+  # Measured 40.87 GB per card across 8 cards; the 189 GiB Engram tables live in host memory.
+  runtime_weight_bytes: 351070633984
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  assets:
+  - file: assets/dsv41-ppu-sm80.tar.gz
+    sha256: 962686e3aba107716134702a7073e9c29a70691b09be7bd4c6b8dff4a75e9d35
+    size_bytes: 5588
+    unpack_to: /opt/gpuworks/dsv41-ppu-sm80
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --attention-backend
+  - dsv4
+  - --moe-runner-backend
+  - deep_gemm
+  - --mem-fraction-static
+  - '0.85'
+  - --cuda-graph-max-bs-decode
+  - '64'
+  - --max-running-requests
+  - '64'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  # A cold start can keep rank 0 in DeepGEMM JIT long enough for the other
+  # ranks to time out waiting for it; both waits last start_timeout_sec.
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    PYTHONPATH: /opt/gpuworks/dsv41-ppu-sm80
+    GPUWORKS_PPU_SM80_BF16_DENSE: '1'
+    GPUWORKS_PPU_SM80_W4A8_MOE: '0'
+    SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+    SGLANG_SAIL_DEEPGEMM_MXFP4_W4A16: '1'
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    NCCL_IB_DISABLE: '1'
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  placement:
+    language: starlark
+    resolver: |
+      # Each PPU-ZW810E holds ~40.87 GB (~38.1 GiB) of backbone weights while the
+      # ~189 GiB Engram tables live in host memory. Reserve 64 GiB per card for
+      # startup weights, bs=64 decode CUDA graphs, and baseline KV headroom inside
+      # the 0.85 mem-fraction-static ceiling (81.6 GiB on 96 GiB).
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe requires exactly 8 PPU-ZW810E cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("each card requires 96 GiB HBM (PPU-ZW810E)")
+          return accept(gpu_memory_mib_per_device=65536,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight T-Head ZW-M890P (144 GiB HBM3e, ~126.7 GiB visible/card, SM 8.9) on one
+# node running SGLang 0.5.23 (hggc13.0-sglang0.5.23-r6) with DP8 + EP8 +
+# DP-LM-Head, W4A4 MXFP4 MegaMoE, FlashMLA Mega, FP8 KV cache, DSPARK (block 5),
+# ~189.1 GiB INT8 Engram tables offloaded to host RAM (per_node), Track B
+# load-time channelwise FP8 repacking for [32,32] dense projections (zero extra
+# VRAM), v4.1 lossless pre-lm_head hidden-state sync (0/300 bad chars), 1M-context
+# DeepSelect row-chunking OOM guard (<=256 MiB), and loopback PCCL bootstrap
+# (PCCL_*_IFNAME=lo) with a 7,200 s cold-start readiness budget. Verified on
+# 8x ZW-M890P: 20.6 GiB free VRAM/card at mem-fraction-static=0.76 (~106.1 GiB
+# measured per-card footprint), c=1 196.9 tok/s, c=64 3,084.9 tok/s, c=256
+# 6,711.8 tok/s (peak 16,915), 209.5K prefill 10.34 s (18.4K tok/s/card),
+# GSP c=2048 24,641.5 tok/s, and 4/4 1M-context pass up to 1,027,066 tokens (0 OOM).
+# L2 HiCache is omitted from defaults so hosts with < 1 TiB RAM do not OOM.
+- name: fp8-sglang-ppu-m890p-dp8-dspark-1m
+  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 DP8 · 高并发 · DSPARK · 1M
+  display_name_en: ZW-M890P · FP8 · 8 cards DP8 · High-Throughput · DSPARK · 1M
+  scenario: throughput
+  engine: sglang
+  image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6
+  weights:
+    quantization: fp4
+    sources:
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+  weight_bytes: 510296712944
+  # ~189.1 GiB Engram tables live in host RAM; ~321.2 GiB backbone + experts + draft span 8 cards.
+  runtime_weight_bytes: 321166712944
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  # Includes cold DeepGEMM/Triton JIT compilation on first start without a warm cache.
+  start_timeout_sec: 7200
+  args:
+  - --trust-remote-code
+  - --context-length
+  - '1048576'
+  - --engram-config
+  - '{"placement":"cpu","replication":"per_node"}'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --disable-prefill-cuda-graph
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --attn-dp-size
+  - '8'
+  - --enable-dp-lm-head
+  - --enable-dp-attention-local-control-broadcast
+  - --load-balance-method
+  - total_requests
+  - --tokenizer-worker-num
+  - '8'
+  - --detokenizer-worker-num
+  - '8'
+  - --enable-http-worker-reuseport
+  - --moe-a2a-backend
+  - megamoe
+  - --moe-dense-tp-size
+  - '1'
+  - --enable-w4a4-mxfp4-megamoe
+  - --enable-deepseek-v4-fp4-indexer
+  - --enable-decoder-swa-bounded-replay
+  - --dsv4-attn-backend
+  - flashmla_mega
+  - --kv-cache-dtype
+  - fp8_e4m3
+  - --chunked-prefill-size
+  - '32768'
+  - --max-prefill-tokens
+  - '32768'
+  - --prefill-decode-interval
+  - '4'
+  - --cuda-graph-max-bs-decode
+  - '256'
+  - --cuda-graph-bs-decode
+  - '1'
+  - '2'
+  - '4'
+  - '8'
+  - '16'
+  - '24'
+  - '32'
+  - '48'
+  - '64'
+  - '80'
+  - '96'
+  - '112'
+  - '128'
+  - '160'
+  - '192'
+  - '224'
+  - '256'
+  - --mem-fraction-static
+  - '0.76'
+  - --max-running-requests
+  - '2048'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-attention-mode
+  - decode
+  - --speculative-dspark-block-size
+  - '5'
+  - --disable-custom-all-reduce
+  - --disable-shared-experts-fusion
+  - --enable-cache-report
+  - --enable-metrics
+  - --decode-log-interval
+  - '40'
+  - --stream-interval
+  - '16'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --limit-mm-data-per-request
+  - '{"image":20}'
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    PCCL_OOB_NET_IFNAME: lo
+    PCCL_SOCKET_IFNAME: lo
+    NCCL_CUMEM_ENABLE: '1'
+    SGLANG_WARMUP_TIMEOUT: '3600'
+    SGLANG_ENGRAM_SERIAL_HOST_REGISTER: auto
+    SGLANG_DSV4_KV_LAYOUT: auto
+    SGLANG_RAGGED_VERIFY_MODE: static
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_DECODE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
+    SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
+    SGLANG_ENABLE_JIT_DEEPGEMM: '1'
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_OPT_DEEPGEMM_HC_PRENORM: '1'
+    SGLANG_OPT_FUSE_MHC_POST_PRE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
+    SGLANG_DSV4_SAFE_FINAL_NORM: '1'
+    SGLANG_DSV4_SAFE_NORM_BCAST: '0'
+    SGLANG_LOGITS_SYNC_HIDDEN: '1'
+    SGLANG_DISABLE_MULTIMEM_LOGITS_AG: '1'
+    SGLANG_PPU_DEEPINFER: '1'
+    SGLANG_PPU_BLOCK32_MODE: channelwise
+    SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+    SGLANG_ENABLE_WEIGHT_LOADER_V2: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_LOCALIZE: '1'
+    SGLANG_OPT_FUSED_Q_A_RMSNORM_QUANT: '1'
+    SGLANG_OPT_FP8_WO_A_FUSED_INVROPE: '1'
+    SGLANG_OPT_ENGRAM_EXTEND_HASH: '1'
+    SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+    SGLANG_ENABLE_DP_GATHER_FP8: '1'
+    SGLANG_OPT_MASK_DP_PAD_MOE: '1'
+    SGLANG_ENABLE_MLP_SYNC_METADATA_FILL: '1'
+    SGLANG_SPARSE_INDEXER_MAX_LOGITS_MB: '512'
+    SGLANG_DEEPSELECT_FP32_CHUNK_MB: '256'
+  placement:
+    language: starlark
+    resolver: |
+      # Measured on 8x ZW-M890P (126.7 GiB visible/card): mem-fraction-static=0.76
+      # leaves 20.6 GiB free VRAM/card (~106.1 GiB per-card footprint including
+      # weights, graphs, and static KV pool; ~189.1 GiB Engram lives in host RAM).
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this ZW-M890P recipe requires exactly 8 cards on one node")
+          if gpu.min_memory_gib < 110:
+              return reject("each ZW-M890P card requires at least 126 GiB visible HBM")
+          return accept(gpu_memory_mib_per_device=108544,
+                        variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight T-Head ZW-M890P low-TTFT variant sharing the same r6 image, Engram CPU
+# offload, DSPARK (block 5), Track B channelwise FP8, 057 v4.1 lossless sync,
+# 1M DeepSelect OOM guard, and PCCL loopback bootstrap, substituting TP8 + CP8
+# (interleave) for DP8 to prioritize single-stream long-context TTFT. Derived
+# from the live-verified DP8 stack; TP8+CP8 long-context throughput pending
+# dedicated hardware verification.
+- name: fp8-sglang-ppu-m890p-tp8-cp8-dspark-1m
+  display_name_zh_cn: ZW-M890P · FP8 · 8 卡 TP8+CP8 · 低首字 · DSPARK · 1M（待实测）
+  display_name_en: ZW-M890P · FP8 · 8 cards TP8+CP8 · Low-TTFT · DSPARK · 1M (unverified)
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r6
+  weights:
+    quantization: fp4
+    sources:
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 71adb740d3f5f40f41592fe20bbcd31683f811da
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+        revision: 8108c1f477ea07125394e8be834696f6f9b13cfe
+  weight_bytes: 510296712944
+  runtime_weight_bytes: 321166712944
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 7200
+  args:
+  - --trust-remote-code
+  - --context-length
+  - '1048576'
+  - --engram-config
+  - '{"placement":"cpu","replication":"per_node"}'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --disable-prefill-cuda-graph
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ep-size
+  - '8'
+  - --enable-prefill-cp
+  - --cp-strategy
+  - interleave
+  - --attn-cp-size
+  - '8'
+  - --moe-a2a-backend
+  - megamoe
+  - --moe-dense-tp-size
+  - '1'
+  - --enable-w4a4-mxfp4-megamoe
+  - --enable-deepseek-v4-fp4-indexer
+  - --enable-decoder-swa-bounded-replay
+  - --dsv4-attn-backend
+  - flashmla_mega
+  - --kv-cache-dtype
+  - fp8_e4m3
+  - --chunked-prefill-size
+  - '32768'
+  - --max-prefill-tokens
+  - '32768'
+  - --prefill-decode-interval
+  - '4'
+  - --cuda-graph-max-bs-decode
+  - '128'
+  - --mem-fraction-static
+  - '0.76'
+  - --max-running-requests
+  - '128'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-attention-mode
+  - decode
+  - --speculative-dspark-block-size
+  - '5'
+  - --disable-custom-all-reduce
+  - --disable-shared-experts-fusion
+  - --enable-cache-report
+  - --enable-metrics
+  - --decode-log-interval
+  - '40'
+  - --stream-interval
+  - '4'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --limit-mm-data-per-request
+  - '{"image":20}'
+  - --dist-timeout
+  - '3600'
+  - --watchdog-timeout
+  - '3600'
+  env:
+    PCCL_OOB_NET_IFNAME: lo
+    PCCL_SOCKET_IFNAME: lo
+    NCCL_CUMEM_ENABLE: '1'
+    SGLANG_WARMUP_TIMEOUT: '3600'
+    SGLANG_ENGRAM_SERIAL_HOST_REGISTER: auto
+    SGLANG_DSV4_KV_LAYOUT: auto
+    SGLANG_RAGGED_VERIFY_MODE: static
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
+    SGLANG_OPT_DSV41_MEGA_MHC_DECODE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
+    SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
+    SGLANG_ENABLE_JIT_DEEPGEMM: '1'
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_OPT_DEEPGEMM_HC_PRENORM: '1'
+    SGLANG_OPT_FUSE_MHC_POST_PRE: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
+    SGLANG_DSV4_SAFE_FINAL_NORM: '1'
+    SGLANG_DSV4_SAFE_NORM_BCAST: '0'
+    SGLANG_LOGITS_SYNC_HIDDEN: '1'
+    SGLANG_DISABLE_MULTIMEM_LOGITS_AG: '1'
+    SGLANG_PPU_DEEPINFER: '1'
+    SGLANG_PPU_BLOCK32_MODE: channelwise
+    SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+    SGLANG_ENABLE_WEIGHT_LOADER_V2: '1'
+    SGLANG_OPT_DEEPGEMM_MEGA_MOE_LOCALIZE: '1'
+    SGLANG_OPT_FUSED_Q_A_RMSNORM_QUANT: '1'
+    SGLANG_OPT_FP8_WO_A_FUSED_INVROPE: '1'
+    SGLANG_OPT_ENGRAM_EXTEND_HASH: '1'
+    SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+    SGLANG_SPARSE_INDEXER_MAX_LOGITS_MB: '512'
+    SGLANG_DEEPSELECT_FP32_CHUNK_MB: '256'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this ZW-M890P TP8+CP8 recipe requires exactly 8 cards on one node")
+          return {"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight Ascend 910B (Atlas A2, 64 GiB HBM2e each, full HCCS interconnect)
+# Ascend 910B (Atlas A2, 8 × 64 GiB HBM2e, full HCCS interconnect) recipes
+# using the published Ascend W4A8 ModelScope weights
+# (gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend, 492.49 GiB total).
+#
+# 1. w4a8-vllm-ascend-910b-tp8-dspark (latency / single-stream & long prefill):
+#    TP8 + EP8 + DSpark (K=5), 1M context, host-offloaded INT8 Engram tables
+#    sharded across TP8 (~25.75 GiB per rank, ~206 GiB total host registration
+#    without dp_shared_memory). Verified on 8x 910B3: single-stream code
+#    109.5 tok/s, C=1 91.9 tok/s, Agent B=1/B=8/B=32 133.3/1,006/2,722 tok/s,
+#    C=64 2,848.9 tok/s (dec_p50 51.7), cold single prefill 32K/64K 7,513/7,331 tok/s.
+- name: w4a8-vllm-ascend-910b-tp8-dspark
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 TP8 · 低延迟 · DSPARK · 1M
+  display_name_en: Ascend 910B · W4A8 · 8 cards TP8 · DSPARK · 1M
+  scenario: latency
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend
+        revision: db4bc0fe208363a504b3bb7c4e3cd48ccdf54c7b
+  weight_bytes: 528805410396
+  # Backbone + DSpark shards total ~325.28 GB across 8 TP ranks (~40.66 GB /
+  # ~37.87 GiB per NPU); the ~189.42 GiB INT8 Engram tables live in host memory
+  # sharded 8 ways by TP (~25.75 GiB registered per rank, ~206 GiB total).
+  runtime_weight_bytes: 325280000000
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  assets:
+  - file: assets/dsv41-ascend-910b.tar.gz
+    sha256: 6d4eb4955843c362c45a440959b8e4871369c86f1c1466e3d4e810783a98516c
+    size_bytes: 5444
+    unpack_to: /opt/gpuworks/dsv41-ascend-910b
+  pre_start_script: |-
+    export PYTHONPATH="/opt/gpuworks/dsv41-ascend-910b${PYTHONPATH:+:$PYTHONPATH}"
+    if [ -f /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh ]; then
+      . /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh
+    fi
+    for jemalloc in /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+      if [ -f "$jemalloc" ]; then
+        export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+        break
+      fi
+    done
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-num-seqs
+  - '64'
+  - --gpu-memory-utilization
+  - '0.94'
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --block-size
+  - '128'
+  - --async-scheduling
+  - --swa-bounded-replay
+  - --safetensors-load-strategy
+  - lazy
+  - --tokenizer-mode
+  - deepseek_v41
+  - --reasoning-parser
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --speculative-config
+  - '{"method":"dspark","num_speculative_tokens":5}'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --engram-config
+  - '{"cpu_offload":true,"use_thp":true}'
+  - --additional-config
+  - '{"ascend_compilation_config":{"enable_npugraph_ex":true,"enable_static_kernel":false},"enable_cpu_binding":true,"enable_fused_mc2":2,"enable_flashcomm1":true,"multistream_engram_overlap":true}'
+  env:
+    VLLM_USE_FASTOKENS: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+    HCCL_BUFFSIZE: '1024'
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_OP_EXPANSION_MODE: AIV
+    HCCL_INTRA_ROCE_ENABLE: '1'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    OMP_NUM_THREADS: '1'
+    TASK_QUEUE_ENABLE: '1'
+  placement:
+    language: starlark
+    resolver: |
+      # Each Ascend 910B holds 1/8 of the W4A8 backbone + DSpark weights while
+      # the ~189.42 GiB INT8 Engram tables are sharded across TP8 in host RAM
+      # (~25.75 GiB pinned per rank, ~206 GiB total; compatible with 512 GiB /
+      # 1 TiB host memory). Reserve 58,982 MiB (57.6 GiB) per card for weights,
+      # FULL_DECODE_ONLY ACL graphs, HCCL buffers, and 1M KV cache.
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("each NPU requires at least 64 GiB HBM")
+          return accept(gpu_memory_mib_per_device=58982,
+                        variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# 2. w4a8-vllm-ascend-910b-dp8-dspark (balanced / high concurrency):
+#    DP8 + TP1 + EP8 with DSpark speculative decoding (K=5), 1M context
+#    (8.43M total KV cache tokens across 8 DP ranks), host-offloaded shared INT8
+#    Engram tables (~189.4 GiB in host RAM), lm_head TP8 sharding, and the
+#    reproducible dsv41-ascend-910b runtime hook asset (unlocks the A2 fused
+#    Triton ENGRAM_ROTATED_GATE kernel, phase-aware ALLTOALL prefill / ALLGATHER
+#    decode hybrid MoE with multistream_overlap_shared_expert, and automatic
+#    2 MiB-aligned SysV SHM fallback whenever /dev/shm is below 256 GiB or on
+#    4 KiB-page hosts whose Docker /dev/shm lacks huge= while shmem_enabled
+#    allows THP on internal shmem, preventing device-side devmm page-table OOM
+#    rc=207001). Verified on 8x 910B3: 8,507.9 tok/s at C=256 (512 out),
+#    4,034.5 tok/s at C=64 (dec_p50 77.8), 5,555.0 tok/s Agent code-edit hot
+#    steady-state (B=64), 98/100 GSM8K-100, and 100% NIAH recall 4K–285K.
+- name: w4a8-vllm-ascend-910b-dp8-dspark
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · Engram 卸载 · DSPARK · 1M 上下文
+  display_name_en: Ascend 910B · W4A8 · 8 cards · Engram offload · DSPARK · 1M context
+  scenario: balanced
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.34.0rc1-r1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend
+        revision: db4bc0fe208363a504b3bb7c4e3cd48ccdf54c7b
+  weight_bytes: 528805410396
+  # Measured 51.23 GiB loaded backbone + DSpark weights per NPU across 8 cards;
+  # the ~189.42 GiB INT8 Engram tables live in host memory (shared across DP8).
+  runtime_weight_bytes: 440062331126
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  assets:
+  - file: assets/dsv41-ascend-910b.tar.gz
+    sha256: 6d4eb4955843c362c45a440959b8e4871369c86f1c1466e3d4e810783a98516c
+    size_bytes: 5444
+    unpack_to: /opt/gpuworks/dsv41-ascend-910b
+  pre_start_script: |-
+    export PYTHONPATH="/opt/gpuworks/dsv41-ascend-910b${PYTHONPATH:+:$PYTHONPATH}"
+    if [ -f /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh ]; then
+      . /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh
+    fi
+    # CANN's jemalloc is built for 4 KiB pages; preloading it on a host with
+    # larger pages aborts Python initialization ("Unsupported system page size").
+    if [ "$(getconf PAGESIZE 2>/dev/null || echo 4096)" = 4096 ]; then
+      for jemalloc in /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+        if [ -f "$jemalloc" ]; then
+          export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+          break
+        fi
+      done
+    fi
+  args:
+  - --api-server-count
+  - '2'
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --data-parallel-size
+  - '8'
+  - --tensor-parallel-size
+  - '1'
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '4096'
+  - --max-num-seqs
+  - '32'
+  - --gpu-memory-utilization
+  - '0.96'
+  - --kv-cache-memory-bytes
+  - '4850000000'
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --block-size
+  - '128'
+  - --async-scheduling
+  - --no-swa-bounded-replay
+  - --safetensors-load-strategy
+  - lazy
+  - --tokenizer-mode
+  - deepseek_v41
+  - --reasoning-parser
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --speculative-config
+  - '{"method":"dspark","num_speculative_tokens":5}'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":true}'
+  - --additional-config
+  - '{"ascend_compilation_config":{"enable_npugraph_ex":true,"enable_static_kernel":false},"enable_cpu_binding":true,"enable_fused_mc2":0,"enable_flashcomm1":false,"multistream_overlap_shared_expert":true,"multistream_engram_overlap":true,"finegrained_tp_config":{"lmhead_tensor_parallel_size":8}}'
+  env:
+    VLLM_USE_FASTOKENS: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+    HCCL_BUFFSIZE: '512'
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_OP_EXPANSION_MODE: AIV
+    HCCL_INTRA_ROCE_ENABLE: '1'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    OMP_NUM_THREADS: '1'
+    TASK_QUEUE_ENABLE: '1'
+  placement:
+    language: starlark
+    resolver: |
+      # Each Ascend 910B holds ~51.23 GiB of W4A8 backbone + DSpark weights
+      # while the ~189.42 GiB INT8 Engram tables live in shared host RAM across
+      # all 8 DP ranks. Reserve 58,982 MiB (57.6 GiB) per card for weights,
+      # FULL_DECODE_ONLY ACL graphs, and 4.85 GB KV cache (1.05M tokens/rank,
+      # 8.43M tokens total).
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("each NPU requires at least 64 GiB HBM")
+          return accept(gpu_memory_mib_per_device=58982)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- &maya_xs_s4000
+  name: maya-xs-mthreads-s4000-tp4
+  display_name_zh_cn: MTT S4000 ×4 · IQ1_S · Maya · 图像
+  display_name_en: MTT S4000 ×4 · IQ1_S · Maya · images
+  scenario: throughput
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:musa5.2.0-s4000-maya1.2.35-r2@sha256:f2e4f10b85a865d512b837cde0058fcc235684e3b806a9be71aab11b1a8d5901
+  entrypoint:
+  - /bin/sh
+  - /opt/maya/gpuworks-entrypoint.sh
+  args:
+  - --engine
+  - maya-ds4
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --tp
+  - '4'
+  - --max-context
+  - '32768'
+  - --parallel
+  - '4'
+  - --dspark
+  - 'on'
+  - --quant
+  - Maya-XS
+  weights:
+    quantization: maya-xs
+    sources:
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 59e986b5ae298e95e8be3f8fa8027841afa7c185
+    - huggingface:
+        repo_id: peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF
+        revision: 5e71ff63eef9af739a935b8577391a9487c625be
+  weight_bytes: 283345878680
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: maya-state
+    mount_path: /var/cache/maya
+    limit_bytes: 1073741824
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("该档位需要单机同 PCIe Switch 下 4 张 MTT S4000 GPU（8 卡节点部署 2 副本即 DP2）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics/prometheus
+      map:
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'maya:requests_total': requests_success_total
+        'maya:drafts_offered_total': spec_draft_tokens_total
+        'maya:drafts_accepted_total': spec_accepted_tokens_total
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+- name: maya-xs-mthreads-s4000-tp8
+  display_name_zh_cn: MTT S4000 ×8 · IQ1_S · Maya · 图像
+  display_name_en: MTT S4000 ×8 · IQ1_S · Maya · images
+  <<: *maya_xs_s4000
+  scenario: latency
+  args:
+  - --engine
+  - maya-ds4
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --tp
+  - '8'
+  - --max-context
+  - '65536'
+  - --parallel
+  - '4'
+  - --dspark
+  - 'on'
+  - --quant
+  - Maya-XS
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("该档位需要单机正好 8 张 MTT S4000 GPU（TP8 低延迟与高速 Prefill）")
+          if gpu.min_memory_gib < 44:
+              return reject("单卡显存至少需要 48 GiB")
+          return accept(gpu_memory_mib_per_device=36864)
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md

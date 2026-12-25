@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net"
@@ -16,8 +17,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/clustermembers"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -39,12 +42,16 @@ func enrollmentMaterialHandler(bundle *enrollmentBundle, st *store.Store, public
 	return enrollmentMaterialHandlerWithReceiver(bundle, st, public, catalog, nil)
 }
 
-func enrollmentMaterialHandlerWithReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver) http.Handler {
+func enrollmentMaterialHandlerWithReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materials.Receiver) http.Handler {
 	return enrollmentMaterialHandlerWithTrackedReceiver(bundle, st, public, catalog, receiver, nil, nil)
 }
 
 // log receives the routes' own lines; nil logs through slog.Default.
-func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materialReceiver, requests *materialRequestTracker, log *slog.Logger) http.Handler {
+func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materials.Receiver, requests *materials.RequestTracker, log *slog.Logger) http.Handler {
+	return enrollmentMaterialHandlerWithMemberRoutes(bundle, st, public, catalog, receiver, requests, clusterMembershipService(st, bundle), nil, log)
+}
+
+func enrollmentMaterialHandlerWithMemberRoutes(bundle *enrollmentBundle, st *store.Store, public http.Handler, catalog *packages.Store, receiver *materials.Receiver, requests *materials.RequestTracker, memberSvc *clustermembers.Service, closure func() *messages.Refusal, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -68,13 +75,20 @@ func enrollmentMaterialHandlerWithTrackedReceiver(bundle *enrollmentBundle, st *
 	registerEnrollmentCatalog(router, bundle, st, catalog)
 	if receiver != nil {
 		if requests == nil {
-			requests = newMaterialRequestTracker()
+			requests = materials.NewRequestTracker()
 		}
-		registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)
+		materials.RegisterEnrollmentReceiver(router, bundle.materialBundle(), st.MaterialRepo(), receiver, requests)
 	}
-	registerEnrollmentTransportPolicy(router, bundle, st)
+	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, func() bool {
+		if closure == nil {
+			return false
+		}
+		refusal := closure()
+		return refusal != nil && refusal.Code() == messages.ErrorClusterDataSuperseded
+	})
 	registerEnrollmentTransportAuthorization(router, bundle, st)
 	registerEnrollmentMembership(router, bundle, st)
+	registerClusterMemberRoutes(router, bundle, st, memberSvc, receiver, closure)
 	registerEnrollmentOrigin(router, bundle, st)
 	registerCertificateRenewal(router, bundle, st, log)
 	router.Mount("/", public)
@@ -89,6 +103,30 @@ func authorizeEnrollmentMaterial(bundle *enrollmentBundle, st *store.Store, next
 // caller's hedged backup still has its own batch budget. The grant itself
 // remains a fresh majority-confirmed write; only the wait is shortened.
 const materialAuthorizationGrantTimeout = 1500 * time.Millisecond
+
+// materialMemberRequestShape answers whether r has the shape every member
+// material request has: no query, a client certificate on this TLS
+// connection and, when emptyBody, no body. It answers the request itself
+// when not.
+func materialMemberRequestShape(w http.ResponseWriter, r *http.Request, emptyBody bool) bool {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		http.Error(w, "invalid material request", http.StatusBadRequest)
+		return false
+	}
+	if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		http.Error(w, "member authentication required", http.StatusUnauthorized)
+		return false
+	}
+	if emptyBody {
+		// Bootstrap reads take no body, bearer token, CSR, or claimed fingerprint.
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1))
+		if err != nil || len(body) != 0 {
+			http.Error(w, "material request must be empty", http.StatusBadRequest)
+			return false
+		}
+	}
+	return true
+}
 
 func authorizeEnrollmentMember(bundle *enrollmentBundle, st *store.Store, emptyBody bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +161,7 @@ func authorizeEnrollmentMember(bundle *enrollmentBundle, st *store.Store, emptyB
 				status = http.StatusForbidden
 			} else {
 				// No bytes were read: the sender must not take this as a verdict.
-				w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
+				w.Header().Set(materials.MaterialRefusalHeader, materials.MaterialRefusalAuthorization)
 			}
 			http.Error(w, "material authorization unavailable", status)
 			return

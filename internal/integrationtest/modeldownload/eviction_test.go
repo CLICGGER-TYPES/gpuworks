@@ -171,7 +171,12 @@ func (f *evictionFixture) startDownload(t *testing.T) {
 
 func (f *evictionFixture) evict(t *testing.T) {
 	t.Helper()
-	resp, err := f.api.Delete(fmt.Sprintf("/api/v1/models/%d/nodes/%s", f.model.ID, f.node.UUID))
+	file, err := f.env.Store().ModelFileByModelNode(f.model.ID, f.node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := f.env.Store().LegacyModelsRoot(&f.node)
+	resp, err := f.api.Delete(fmt.Sprintf("/api/v1/models/%d/nodes/%s?file_id=%d&expected_path=%s&expected_root=%s", f.model.ID, f.node.UUID, file.ID, url.QueryEscape(file.Path), url.QueryEscape(root)))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("evict status=%v err=%v", responseStatus(resp), err)
 	}

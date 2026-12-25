@@ -18,16 +18,21 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	clusteridentity "gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // fakeMembership answers as the server's clustermembers.Service does: the
-// list, or a ProductError with the code the change was refused with.
+// list, or a ProductError with the code the change was refused with. With
+// changed, a removal or replacement got as far as sending the membership
+// change, which the Service marks on the request's write ledger before it
+// sends it (clustermembers TestTheMembershipChangeIsMarkedBeforeItIsSent).
 type fakeMembership struct {
 	list     dto.ClusterMembersResponse
 	result   dto.ClusterMembershipChangeResponse
 	err      error
+	changed  bool
 	removed  []dto.ClusterMemberRemoveRequest
 	replaced []dto.ClusterMemberReplaceRequest
 }
@@ -36,13 +41,19 @@ func (f *fakeMembership) Members(context.Context) (dto.ClusterMembersResponse, e
 	return f.list, f.err
 }
 
-func (f *fakeMembership) Remove(_ context.Context, req dto.ClusterMemberRemoveRequest) (dto.ClusterMembershipChangeResponse, error) {
+func (f *fakeMembership) Remove(ctx context.Context, req dto.ClusterMemberRemoveRequest) (dto.ClusterMembershipChangeResponse, error) {
 	f.removed = append(f.removed, req)
+	if f.changed {
+		rpccontext.Sending(ctx, rpccontext.CallSend)
+	}
 	return f.result, f.err
 }
 
-func (f *fakeMembership) Replace(_ context.Context, req dto.ClusterMemberReplaceRequest) (dto.ClusterMembershipChangeResponse, error) {
+func (f *fakeMembership) Replace(ctx context.Context, req dto.ClusterMemberReplaceRequest) (dto.ClusterMembershipChangeResponse, error) {
 	f.replaced = append(f.replaced, req)
+	if f.changed {
+		rpccontext.Sending(ctx, rpccontext.CallSend)
+	}
 	return f.result, f.err
 }
 
@@ -50,6 +61,7 @@ var membershipRigs atomic.Int64
 
 type membershipRig struct {
 	h       http.Handler
+	st      *store.Store
 	session string
 	member  string
 	fake    *fakeMembership
@@ -98,7 +110,7 @@ func newMembershipRig(t *testing.T, membership ClusterMembership) membershipRig 
 		t.Fatal(err)
 	}
 	fake, _ := membership.(*fakeMembership)
-	return membershipRig{h: h, session: session, member: member, fake: fake}
+	return membershipRig{h: h, st: st, session: session, member: member, fake: fake}
 }
 
 func (r membershipRig) do(t *testing.T, method, path, bearer, body string) *httptest.ResponseRecorder {
@@ -176,14 +188,14 @@ func TestClusterMembershipWireFormat(t *testing.T) {
 		list: dto.ClusterMembersResponse{ClusterID: "c1", Leader: "2", Voters: 3, AnsweringVoters: 2, Members: []dto.ClusterMember{
 			{ID: "2", Address: "10.0.0.2:9001", Role: "voter", Answers: true, KeyFingerprint: memberKey("a"), Admission: "active"},
 			{ID: "7", Address: "10.0.0.7:9001", Role: "spare", Answers: false, KeyFingerprint: "", Admission: "none"},
-		}},
+		}, AdmissionsOutsideMembership: []dto.ClusterAdmissionOutsideMembership{}},
 	}
 	fake.result = dto.ClusterMembershipChangeResponse{Steps: []string{"left_membership", "admission_revoked"}, RevocationUndelivered: []string{"7"}, Members: fake.list}
 	rig := newMembershipRig(t, fake)
 
 	listJSON := `{"cluster_id":"c1","leader":"2","voters":3,"answering_voters":2,"members":[` +
 		`{"id":"2","address":"10.0.0.2:9001","role":"voter","answers":true,"key_fingerprint":"` + memberKey("a") + `","admission":"active"},` +
-		`{"id":"7","address":"10.0.0.7:9001","role":"spare","answers":false,"key_fingerprint":"","admission":"none"}]}`
+		`{"id":"7","address":"10.0.0.7:9001","role":"spare","answers":false,"key_fingerprint":"","admission":"none"}],"admissions_outside_membership":[]}`
 	rec := rig.do(t, http.MethodGet, "/api/v1/cluster/members", rig.session, "")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != listJSON {
 		t.Fatalf("list: %d %s\nwant %s", rec.Code, rec.Body, listJSON)
@@ -235,8 +247,10 @@ func TestClusterMembershipWireFormat(t *testing.T) {
 	}
 }
 
-// Each membership code answers with its status, its code and its params;
-// an error without a code is the membership being unavailable.
+// Each membership code that refuses the request answers with its status,
+// its code and its params. The membership being unavailable, an error
+// without a code and a pending revocation are answered by whether the change
+// was sent (TestClusterMembershipUnavailableIsARefusalOnlyBeforeTheChange).
 func TestClusterMembershipRefusalsKeepTheirCodes(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
@@ -249,10 +263,6 @@ func TestClusterMembershipRefusalsKeepTheirCodes(t *testing.T) {
 		{messages.NewProductError(messages.ErrorClusterMemberRemovalTooFewMembers, "few", map[string]any{"members_after": 2}), http.StatusConflict, messages.ErrorClusterMemberRemovalTooFewMembers, map[string]any{"members_after": float64(2)}},
 		{messages.NewProductError(messages.ErrorClusterMemberReplacementRefused, "refused", map[string]any{"reason": "not_a_voter", "replacement_key_fingerprint": memberKey("b")}), http.StatusConflict, messages.ErrorClusterMemberReplacementRefused, map[string]any{"reason": "not_a_voter", "replacement_key_fingerprint": memberKey("b")}},
 		{messages.NewProductError(messages.ErrorClusterMemberRemovalSelf, "self", nil), http.StatusConflict, messages.ErrorClusterMemberRemovalSelf, nil},
-		{messages.NewProductError(messages.ErrorClusterMemberRevocationPending, "pending", map[string]any{"key_fingerprint": memberKey("a")}), http.StatusServiceUnavailable, messages.ErrorClusterMemberRevocationPending, map[string]any{"key_fingerprint": memberKey("a")}},
-		{messages.NewProductError(messages.ErrorClusterMembershipUnavailable, "unavailable", nil), http.StatusServiceUnavailable, messages.ErrorClusterMembershipUnavailable, nil},
-		{context.DeadlineExceeded, http.StatusServiceUnavailable, messages.ErrorClusterMembershipUnavailable, nil},
-		{messages.NewProductError("SOME_OTHER_CODE", "other", nil), http.StatusServiceUnavailable, messages.ErrorClusterMembershipUnavailable, nil},
 	} {
 		rig := newMembershipRig(t, &fakeMembership{err: tc.err})
 		for _, call := range []struct{ method, path, body string }{

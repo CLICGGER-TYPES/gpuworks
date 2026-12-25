@@ -216,11 +216,11 @@ func TestPagingThrottlingAndWire(t *testing.T) {
 			t.Fatalf("create %d = %d", i, resp.StatusCode)
 		}
 	}
-	resp, page := call(t, http.MethodGet, srv.URL+"/v2/droplets", testToken, nil)
+	resp, page := call(t, http.MethodGet, srv.URL+"/v2/droplets?type=gpus", testToken, nil)
 	if resp.StatusCode != 200 || len(page["droplets"].([]any)) != 20 || page["meta"].(map[string]any)["total"].(float64) != 205 {
 		t.Fatalf("default page = %d with %d droplets, meta %v; want 20 of 205", resp.StatusCode, len(page["droplets"].([]any)), page["meta"])
 	}
-	if next := page["links"].(map[string]any)["pages"].(map[string]any)["next"]; !strings.Contains(next.(string), "page=2") {
+	if next := page["links"].(map[string]any)["pages"].(map[string]any)["next"]; !strings.Contains(next.(string), "page=2") || !strings.Contains(next.(string), "type=gpus") {
 		t.Fatalf("next = %v", next)
 	}
 
@@ -266,6 +266,33 @@ func TestPagingThrottlingAndWire(t *testing.T) {
 	resp, _ = call(t, http.MethodPost, srv.URL+"/_fake/faults", "", map[string]any{"status": 200, "count": 1})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("a fault that is not an error = %d, want 400", resp.StatusCode)
+	}
+}
+
+// A droplet listing shows non-GPU droplets unless type=gpus asks for the GPU
+// ones, and refuses a type it does not know or one next to tag_name.
+func TestDropletListingByType(t *testing.T) {
+	srv, _, _ := startFake(t, 25)
+	for name, size := range map[string]string{"gpu": "gpu-h100x1-80gb", "plain": "s-2vcpu-4gb"} {
+		resp, body := call(t, http.MethodPost, srv.URL+"/v2/droplets", testToken, map[string]any{"name": name, "region": "nyc2", "size": size, "image": "ubuntu-24-04-x64", "tags": []string{"t"}})
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("create %s = %d %v", name, resp.StatusCode, body)
+		}
+	}
+	for query, want := range map[string]string{"": "plain", "?type=droplets": "plain", "?type=gpus": "gpu", "?tag_name=t": "plain"} {
+		resp, body := call(t, http.MethodGet, srv.URL+"/v2/droplets"+query, testToken, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list %q = %d %v", query, resp.StatusCode, body)
+		}
+		items := body["droplets"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["name"] != want || body["meta"].(map[string]any)["total"].(float64) != 1 {
+			t.Errorf("list %q = %v, want only %s", query, body, want)
+		}
+	}
+	for _, query := range []string{"?type=gpu", "?type=", "?type=gpus&tag_name=t"} {
+		if resp, body := call(t, http.MethodGet, srv.URL+"/v2/droplets"+query, testToken, nil); resp.StatusCode != http.StatusBadRequest || body["id"] != "bad_request" {
+			t.Errorf("list %q = %d %v, want 400", query, resp.StatusCode, body)
+		}
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -20,10 +19,7 @@ import (
 func accountDatabaseAt(t *testing.T, last int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
 	for _, m := range migrations {
 		if m.Version <= last {
@@ -50,10 +46,7 @@ func accountDatabaseAt(t *testing.T, last int) string {
 func legacyV1AccountDatabase(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	for _, stmt := range []string{
 		"CREATE TABLE `users` (`id` integer PRIMARY KEY AUTOINCREMENT,`username` text,`password_hash` text,`role` text,`created_at` datetime,`updated_at` datetime)",
 		"CREATE UNIQUE INDEX `idx_users_username` ON `users`(`username`)",
@@ -161,10 +154,7 @@ func assertTenantIsRequired(t *testing.T, db *gorm.DB) {
 // before the upgrade, and so is link 2.
 func TestTheUpgradeNeverGivesADeletedAccountsIDAgain(t *testing.T) {
 	path := accountDatabaseAt(t, 253)
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	for _, stmt := range []string{
 		`INSERT INTO users (id, username, role) VALUES (8, 'gone', 'user')`,
 		`INSERT INTO user_identities (id, user_id, source, subject) VALUES (2, 8, 'acme', 'corp:8')`,

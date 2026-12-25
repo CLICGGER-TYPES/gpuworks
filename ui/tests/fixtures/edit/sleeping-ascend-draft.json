@@ -1,4 +1,8 @@
 {
+  "gpu_selection": {
+    "editable": true,
+    "cloneable": false
+  },
   "deployment": {
     "model_id": 1,
     "placement_mode": "manual",
@@ -27,10 +31,10 @@
     "health_check": false,
     "health_check_threshold_sec": 60,
     "tokenize_enabled": true,
-    "priority_scheduling": false,
+    "priority_scheduling": true,
     "nnodes": 1
   },
-  "revision": "f02f7018ee1a76d4",
+  "revision": "8f550651adfe5155",
   "locked": [
     "model_id",
     "template_id",
@@ -39,10 +43,12 @@
     "scenario",
     "engine",
     "target_vendor",
-    "name",
     "served_name",
     "model_source",
     "nnodes"
-  ]
+  ],
+  "clone_eligible": {
+    "ok": true
+  }
 }
 

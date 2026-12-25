@@ -9,6 +9,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 // MaterialManifestRecord identifies an immutable path-to-digest inventory.
@@ -31,7 +33,78 @@ type MaterialManifestRecord struct {
 // a peer that answered with a difference fails the attempt with its own
 // error before the count is taken. A majority without the database leader,
 // for a source that is not the leader, is too few as well.
-var ErrMaterialManifestNoMajority = errors.New("material manifest lacks a freshly verified majority")
+var ErrMaterialManifestNoMajority = materialmodel.ErrMaterialManifestNoMajority
+
+// ErrMaterialManifestMembershipChanged reports a publication attempt whose
+// live membership no longer matches the peers it verified: a verified peer
+// left, moved or changed role (a spare promoted), or too few members remain.
+// The source itself is still a live admitted member; the attempt says
+// nothing about its bytes, and the next pass starts from the new list.
+var ErrMaterialManifestMembershipChanged = materialmodel.ErrMaterialManifestMembershipChanged
+
+// publicationVerifiedPeers checks a publication's verified peers against the
+// live members its grant observed. The source's own absence comes first: a
+// source gone from the list is refused as such, whatever is left of the
+// list, and never as a changed membership, which the pass takes for the
+// next pass's work. Only then a verified peer that left, moved or changed
+// role is a changed membership. The source alone is its own majority.
+func publicationVerifiedPeers(grant ClusterMembershipGrant, sourceMemberID uint64, sourceKey string, verifiedPeers []ClusterTransportMember) (map[uint64]bool, error) {
+	members := grant.Authorized()
+	counted := grant.Counted()
+	self := false
+	currentPeers := make(map[uint64]ClusterTransportMember, len(members))
+	for _, member := range members {
+		if member.ID == sourceMemberID {
+			self = member.KeyFingerprint == sourceKey
+			continue
+		}
+		currentPeers[member.ID] = member
+	}
+	if !self {
+		return nil, errors.New("material manifest source is not a live admitted member")
+	}
+	// Counting gate (ADR 0137 decision 21): a single-member cluster publishes
+	// alone; a multi-member cluster where no peer is bound fails with
+	// MATERIAL_PEERS_UNBOUND rather than silently publishing with zero peers.
+	if len(counted) < 2 {
+		return map[uint64]bool{}, nil
+	}
+	if len(members) < 2 {
+		return nil, &MaterialPeersUnboundError{Configured: len(counted), Bound: len(members)}
+	}
+	seen := make(map[uint64]bool, len(verifiedPeers))
+	for _, peer := range verifiedPeers {
+		if seen[peer.ID] {
+			return nil, errors.New("material manifest lists a verified peer twice")
+		}
+		current, ok := currentPeers[peer.ID]
+		if !ok {
+			return nil, ErrMaterialManifestMembershipChanged
+		}
+		// Role-only difference is an interrupt, never an untyped failure
+		// (ADR 0137 decision 21); any other field change is also a membership
+		// change interrupt.
+		if current != peer {
+			return nil, ErrMaterialManifestMembershipChanged
+		}
+		seen[peer.ID] = true
+	}
+	eligible, required := MaterialMajority(grant, sourceMemberID)
+	eligibleIDs := make(map[uint64]bool, len(eligible))
+	for _, m := range eligible {
+		eligibleIDs[m.ID] = true
+	}
+	matched := 0
+	for _, peer := range verifiedPeers {
+		if eligibleIDs[peer.ID] {
+			matched++
+		}
+	}
+	if matched < required {
+		return nil, ErrMaterialManifestNoMajority
+	}
+	return seen, nil
+}
 
 // PublishMaterialManifest follows a live membership grant and authenticated
 // remote byte readback. verifiedPeers contains only members whose complete
@@ -43,36 +116,15 @@ func (s *Store) PublishMaterialManifest(ctx context.Context, expected ClusterIde
 	if sourceMemberID == 0 || !validClusterDigest(sourceKey, 32) || !materialDigest(digest) || size <= 0 {
 		return errors.New("material manifest requires a source, digest and size")
 	}
-	_, members, err := s.GrantClusterMembership(ctx, expected, sourceKey)
+	_, grant, err := s.GrantClusterMembership(ctx, expected, sourceKey)
 	if err != nil {
 		return err
 	}
-	if len(members) < 2 {
-		return errors.New("material manifest needs another live member")
+	seen, err := publicationVerifiedPeers(grant, sourceMemberID, sourceKey, verifiedPeers)
+	if err != nil {
+		return err
 	}
-	self := false
-	currentPeers := make(map[uint64]ClusterTransportMember, len(members))
-	for _, member := range members {
-		if member.ID == sourceMemberID {
-			self = member.KeyFingerprint == sourceKey
-			continue
-		}
-		currentPeers[member.ID] = member
-	}
-	if !self {
-		return errors.New("material manifest source is not a live admitted member")
-	}
-	seen := make(map[uint64]bool, len(verifiedPeers))
-	for _, peer := range verifiedPeers {
-		if current, ok := currentPeers[peer.ID]; !ok || current != peer || seen[peer.ID] {
-			return errors.New("material manifest verified peer differs from live membership")
-		}
-		seen[peer.ID] = true
-	}
-	if 1+len(verifiedPeers) <= len(members)/2 {
-		return ErrMaterialManifestNoMajority
-	}
-	if err := s.requireLeaderVerifiedPublication(ctx, sourceMemberID, seen); err != nil {
+	if err := s.requireLeaderVerifiedPublicationForGrant(ctx, sourceMemberID, grant.Authorized(), seen); err != nil {
 		return err
 	}
 	// Acquire the writer before checking receipts. Concurrent publishers must
@@ -131,6 +183,10 @@ func (s *Store) PublishMaterialManifest(ctx context.Context, expected ClusterIde
 // Stores without a live leader observation (SQL fixtures, a single member)
 // have no other leader to wait for.
 func (s *Store) requireLeaderVerifiedPublication(ctx context.Context, sourceMemberID uint64, verified map[uint64]bool) error {
+	return s.requireLeaderVerifiedPublicationForGrant(ctx, sourceMemberID, nil, verified)
+}
+
+func (s *Store) requireLeaderVerifiedPublicationForGrant(ctx context.Context, sourceMemberID uint64, authorized []ClusterTransportMember, verified map[uint64]bool) error {
 	if s.currentClusterLeader == nil {
 		return nil
 	}
@@ -143,6 +199,22 @@ func (s *Store) requireLeaderVerifiedPublication(ctx context.Context, sourceMemb
 	}
 	if leader == sourceMemberID || verified[leader] {
 		return nil
+	}
+	// When an authorized membership grant is supplied, a leader absent from it
+	// (such as a revoked voter still in Raft before removal) cannot serve
+	// business and is excluded from material replication; requiring its receipt
+	// would deadlock the remaining admitted members.
+	if len(authorized) > 0 {
+		leaderAuthorized := false
+		for _, member := range authorized {
+			if member.ID == leader {
+				leaderAuthorized = true
+				break
+			}
+		}
+		if !leaderAuthorized {
+			return nil
+		}
 	}
 	return fmt.Errorf("%w: the database leader, member %d, has not verified it", ErrMaterialManifestNoMajority, leader)
 }

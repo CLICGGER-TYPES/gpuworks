@@ -1,6 +1,6 @@
 module gpuworks.ai/gpuworks/pkg/pluginsdk
 
-go 1.26.11
+go 1.26.12
 
 require gpuworks.ai/gpuworks/pkg/extapi v0.0.0
 

@@ -146,7 +146,7 @@ func TestUsageQueriesUseTheirIndexes(t *testing.T) {
 	for _, tc := range []struct {
 		hourly bool
 		want   string
-	}{{true, "idx_usage_hourly_tenant_hour"}, {false, "idx_usage_daily_tenant_day"}} {
+	}{{true, "idx_usage_hourly_tenant_page"}, {false, "idx_usage_daily_tenant_page"}} {
 		plan, err := st.explainKeyUsage(ctx, 2, tc.hourly)
 		if err != nil {
 			t.Fatal(err)

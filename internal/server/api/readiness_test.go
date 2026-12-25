@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -58,7 +59,9 @@ func TestReadinessRouteAnonymousReadSuccessAndFailures(t *testing.T) {
 			router := Router(deps)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
-			want, body := http.StatusServiceUnavailable, "{\"code\":\"SERVICE_UNAVAILABLE\",\"error\":\"business service is not ready\"}\n"
+			// Not ready is a non-persistent refusal carrying the refusal header
+			// and Retry-After (ADR 0153 decision 6).
+			want, body := http.StatusServiceUnavailable, "{\"code\":\"SERVICE_UNAVAILABLE\",\"error\":\"business service is not ready\",\"retry\":true}\n"
 			// One setting that does not parse is that setting's fault
 			// (GWKS-706): it is reported by GET /settings and its readers,
 			// and must not take the member out of the entry. A broken
@@ -68,6 +71,18 @@ func TestReadinessRouteAnonymousReadSuccessAndFailures(t *testing.T) {
 			}
 			if rec.Code != want || rec.Body.String() != body || rec.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("response=%d %s headers=%v", rec.Code, rec.Body.String(), rec.Header())
+			}
+			if want == http.StatusServiceUnavailable {
+				if got := rec.Header().Get(proto.RefusalHeader); got != proto.RefusalBusinessReadsUnavailable {
+					t.Fatalf("refusal header=%q, want %q", got, proto.RefusalBusinessReadsUnavailable)
+				}
+				if got := rec.Header().Get("Retry-After"); got != "2" {
+					t.Fatalf("Retry-After=%q, want 2", got)
+				}
+			} else {
+				if got := rec.Header().Get(proto.RefusalHeader); got != "" {
+					t.Fatalf("unexpected refusal header=%q on 200", got)
+				}
 			}
 			for _, private := range []string{"private-setting", "users", "SELECT", st.DB().Name()} {
 				if private != "" && strings.Contains(rec.Body.String(), private) {
@@ -113,18 +128,21 @@ func TestReadinessRouteIgnoresCredentials(t *testing.T) {
 	}
 }
 
-// A closed member and a follower asked for a leader-only write both answer
-// 503, so the cluster entry tries the next member.
-func TestWriteErrAnswersMemberRefusalsWithServiceUnavailable(t *testing.T) {
+// writeErr does not translate the store's bare sentinels into a 503: a
+// closed member and a follower asked for a leader-only write answer 503
+// because the store makes a refusal of them (ADR 0147 decision 3 A,
+// TestWriteErrAnswersAStoreRefusalAsOne); a bare sentinel keeps the status
+// its handler passed.
+func TestWriteErrDoesNotTranslateClusterSentinels(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
 		code int
 		want int
 	}{
-		{"closed business writes", store.ErrBusinessWritesClosed, http.StatusInternalServerError, http.StatusServiceUnavailable},
-		{"wrapped closed business writes", fmt.Errorf("save setting: %w", store.ErrBusinessWritesClosed), http.StatusBadRequest, http.StatusServiceUnavailable},
-		{"stale scheduling generation", fmt.Errorf("commit: %w", store.ErrStaleSchedulingGeneration), http.StatusInternalServerError, http.StatusServiceUnavailable},
+		{"closed business writes", store.ErrBusinessWritesClosed, http.StatusInternalServerError, http.StatusInternalServerError},
+		{"wrapped closed business writes", fmt.Errorf("save setting: %w", store.ErrBusinessWritesClosed), http.StatusBadRequest, http.StatusBadRequest},
+		{"stale scheduling generation", fmt.Errorf("commit: %w", store.ErrStaleSchedulingGeneration), http.StatusInternalServerError, http.StatusInternalServerError},
 		{"ordinary failure keeps its status", errors.New("boom"), http.StatusInternalServerError, http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

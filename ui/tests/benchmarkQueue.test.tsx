@@ -61,7 +61,7 @@ const { api } = await import("../src/api.ts");
 const { default: EvaluationsPage } = await import("../src/pages/EvaluationsPage.tsx");
 const { default: EvaluationDetailPage } = await import("../src/pages/evaluations/EvaluationDetailPage.tsx");
 import type { BenchmarkMeta, BenchmarkRun } from "../src/api";
-import { list } from "./helpers/listPage.ts";
+import { benchmarkRunsPage } from "./helpers/listPage.ts";
 
 const meta = {
 	modes: [{ value: "saturation", label: { en: "Saturation", zh: "饱和" }, description: { en: "d", zh: "d" } }],
@@ -111,7 +111,7 @@ const originals = { ...api };
 let canceled: number[] = [];
 function stubApi(runs: BenchmarkRun[], detail?: BenchmarkRun | (() => Promise<BenchmarkRun>)) {
 	canceled = [];
-	api.benchmarks = async () => list(runs);
+	api.benchmarksPage = async (query) => benchmarkRunsPage(runs, query);
 	api.benchmarkMeta = async () => meta;
 	api.benchmark = typeof detail === "function" ? detail : async () => detail ?? runs[0];
 	api.benchmarkCurve = async () => ({ points: [] }) as never;

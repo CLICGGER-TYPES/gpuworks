@@ -24,6 +24,56 @@ HTTPS 响应会带 HSTS，登录和退出 Cookie 使用 `Secure`；HTTP 本地�
 两种部署都返回防嵌套、MIME 嗅探、引用来源与权限策略头。全局 CSP 限制 `frame-ancestors`、`base-uri` 和
 `object-src`；Playground 的沙箱预览保留自己的脚本与网络策略，避免继承全局脚本限制而失效。
 
+以下为两种常见生产入口（七层 Nginx 反代与四层 HAProxy 透传）的速览配置，可按你的架构切换查看；详细说明见下方各小节：
+
+```nginx {tab="Nginx（七层反代）" group="proxy" value="nginx"}
+upstream gpuworks {
+    server 192.0.2.10:8800;
+}
+
+server {
+    listen 443 ssl;
+    server_name gpuworks.example.com;                  # 替换为实际域名
+    ssl_certificate /etc/gpuworks/fullchain.pem;
+    ssl_certificate_key /etc/gpuworks/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location / {
+        proxy_pass http://gpuworks;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;              # 带端口；$host 不带端口
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;        # agent 接入、Web 终端走 WebSocket
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location /v1/ {
+        proxy_pass http://gpuworks;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";                # 与 upstream 复用长连接
+        proxy_buffering off;                           # 关闭 SSE 缓冲，避免 TTFT 退化
+        proxy_request_buffering off;                   # 大请求体直接转发，不落 Nginx 盘
+        client_max_body_size 256m;                     # 与 --proxy-max-body-bytes 对齐
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+```
+
+```text {tab="HAProxy（四层透传）" value="haproxy"}
+backend gpuworks
+    mode tcp
+    option httpchk GET /healthz
+    # server 启用原生 TLS 时追加 check-ssl verify none（或 ca-file 校验）
+    server s1 192.0.2.10:8800 check send-proxy-v2 check-send-proxy
+```
+
 ### 原生 HTTPS
 
 配置前确认以下条件：
@@ -157,13 +207,27 @@ server 自身对 HTTP 连接不设读写超时（agent WebSocket 与 SSE 都是�
 - 七层入口（Nginx、七层负载均衡）在 `X-Forwarded-For` 里带上客户端（上文 Nginx 配置的 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`），并把入口连接 server 时用的源地址列入 `trusted_proxies`（`--trusted-proxies`）。
 - 四层入口发 PROXY protocol 头，并把入口的源地址列入 `proxy_protocol_from`（`--proxy-protocol-from`），见上一节。
 
+对应的 `server.yaml` 信任配置示例：
+
+```yaml {tab="Nginx（七层反代）" group="proxy" value="nginx"}
+# 填写 Nginx 连接 server 时的源地址或受控网段（切勿填 0.0.0.0/0）
+trusted_proxies:
+  - 192.0.2.20
+```
+
+```yaml {tab="HAProxy（四层透传）" value="haproxy"}
+# 填写 HAProxy 连接 server 时的源地址（非 VIP、非回环）
+proxy_protocol_from:
+  - 192.0.2.21
+  - 192.0.2.22
+```
+
 两者都没有时，server 把入口当作客户端：经这个入口的所有人共用一份限流计数：任何人的失败都累加在一起，只要 30 分钟内还有人登录就不会清零，累计 5 次之后所有人的登录都会被拒绝，起初 1 秒，此后每次失败加倍，最长 15 分钟，访问日志的 `client_addr` 也都是入口。这是部署要求，不是可选的优化。keepalived 这类只漂移地址、不转发连接的 VIP，以及保留客户端源地址的负载均衡（例如直接路由模式的 LVS），不改变源地址，不需要配置；`gpuworks expose` 的连接器与 server 同机，由同机信任覆盖，也不需要。控制面集群中，接受连接的成员解析出客户端后带给 leader，所以每个成员的 `server.yaml` 都要有同样的 `trusted_proxies` 或 `proxy_protocol_from`（[ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md) 决策 7、11）。
 
 ## 网关容量与主机调优
 
 `/v1` 数据面全部经过 server 进程：鉴权、选副本、经 agent 隧道转发请求体与流式响应。
-容量按下面三项估算（数据来自 [400 实例压测](../../artifacts/archive/2026-09-24-gateway-load-acceptance/gateway-load-gpu2-2026-09-24/README.md)，
-fake 引擎、同机回环；真实环境需重新测量）：
+容量按下面三项估算（数据来自 400 实例规模、fake 引擎、同机回环条件下的网关基准压测；真实生产环境需按实际流量模型重新测量）：
 
 | 负载特征 | server CPU | 参考点 |
 |---|---|---|
@@ -173,6 +237,51 @@ fake 引擎、同机回环；真实环境需重新测量）：
 
 例：400 个实例、每实例 16 路并发、每路 50 token/s，约 32 万 token/s，需要约 11 个核；
 在此之上再按请求体带宽加核。网卡需要承载请求体的**两倍**流量（客户端进、转发到节点出）。
+
+下图按上表经验公式（单流 50 token/s、约 35 µs / token CPU 开销与约 0.2 MB / 流在途连接内存）绘出不同并发流数下的网关资源估算参考：
+
+```echarts {height="320px"}
+title:
+  text: "网关流式并发资源估算（按 50 token/s / 流、35 µs/token、0.2 MB/流）"
+  left: center
+  textStyle:
+    fontSize: 13
+tooltip:
+  trigger: axis
+legend:
+  bottom: 0
+  data:
+    - "估算 CPU（核）"
+    - "在途连接内存增量（MB）"
+grid:
+  left: 60
+  right: 70
+  top: 50
+  bottom: 45
+xAxis:
+  type: category
+  name: "并发流数"
+  data: ["500", "1000", "2000", "4000", "6400"]
+yAxis:
+  - type: value
+    name: "CPU（核）"
+    min: 0
+    max: 14
+  - type: value
+    name: "内存（MB）"
+    min: 0
+    max: 1500
+series:
+  - name: "估算 CPU（核）"
+    type: bar
+    yAxisIndex: 0
+    data: [0.9, 1.8, 3.5, 7.0, 11.2]
+  - name: "在途连接内存增量（MB）"
+    type: line
+    yAxisIndex: 1
+    smooth: true
+    data: [100, 200, 400, 800, 1280]
+```
 
 先按当前并发和观测结果决定是否调优，不必照抄全部参数。以下命令在 **Linux server 主机**执行，systemd unit 名称示例为 `gpuworks`；自定义名称请替换。
 
@@ -230,7 +339,7 @@ API key：网关对校验通过的 key 在内存缓存 5 分钟，其间每 5 �
 在处理请求的 server 上立即失效，在其他 server 进程（控制面集群的其他成员）与绕过 server 直接改数据库时最多 5 秒后失效；某个 server 读不到数据库时最多 30 秒：它 30 秒内没有成功重读过的 key 按暂时不可用拒绝（503 `SERVICE_UNAVAILABLE`，带 `Retry-After`，不是 401），重读成功后恢复，不重做完整校验。每个调用方使用独立的 key，便于吊销和按 `last_used`
 （分钟粒度）排查。
 
-`/v1` 默认要求 API key，生产环境保持这个默认。不带 key 的访问是管理员显式打开的例外：**设置 → 安全**里的
+`/v1` 默认要求 API key，生产环境保持这个默认。不带 key 的访问是管理员显式打开的例外：**设置 → 网络与安全 → 安全**里的
 「接受不带令牌的 /v1 推理请求」（`inference_open_access`，默认关闭）。打开后任何能访问推理监听地址的人都能
 匿名调用已部署模型、占用它们的 GPU，所以只在确实需要（例如完全受控的内网试用）时打开，并在打开的同一变更里
 确认 `listen.gateway` 的暴露范围。不要在反代或防火墙层补一个「无 key 就放行」的规则来替代这个开关。规则与

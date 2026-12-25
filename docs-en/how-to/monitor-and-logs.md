@@ -8,6 +8,8 @@ After completing this guide, you can find the relevant replica from an incident 
 
 ## 1. View the Overview and Metrics
 
+![Monitor Center showing cluster GPU metrics, service status, latency, and throughput](../assets/screenshots/readme/monitor.webp)
+
 1. Open **Monitor Center** in the sidebar to view GPU utilization, GPU memory, temperature, and instance status. Select the time range when the issue occurred.
 2. First check “Data as of …” at the top. If no new sample has arrived in the last 30 seconds, “Stale — no fresh samples in the last 30s” appears and the charts show the last sample;
    “No samples yet” means no data has arrived yet. If a node is offline, restore its connection first. Do not use old values to judge its current load.
@@ -168,6 +170,12 @@ For API access, use `GET /api/v1/monitor/deployments/{id}/requests`, `GET /api/v
 
 Open instance details on the deployments page. Events (state changes, scheduling results, and errors) and logs appear in a single timeline. Live logs appear while the instance is running. After the container exits, persisted logs appear; you can also select a historical time range to review. Instances and logs are retained after startup failures. Check errors here before changing parameters and retrying.
 
+The top right of the log adjusts how it is shown and exports it:
+
+- **Wrap lines**: on by default. A long line folds into rows, indented from the second one. Turn it off for output aligned in columns, such as an `nvidia-smi` table, and the log scrolls sideways instead; the browser remembers the choice. Only the display changes: what you copy or export stays the same.
+- **Full screen**: the log fills the browser page, which makes a long stack trace easier to read; a live log is not interrupted, and Esc returns to the place you were reading.
+- **Export logs** (administrators): packages the instance, node and server logs of the whole deployment, with the related records, and downloads them when ready. Choose the time in its menu: since instance startup, the last 15 minutes up to the last week, or a custom start and end, 7 days at most. A deployment without instances can be exported too, since its creation. Instance logs are kept for 3 days by default (**Settings → Data retention**); earlier ones cannot be exported, and the page says so. For what the archive holds and how to read it, see [Instance Startup Failure](troubleshooting.md#实例启动失败反复重启或-oom).
+
 ## 4. Search on the Logs Page
 
 After identifying a time range and instance ID in instance details, open **Logs** in the sidebar to search historical records. You can also query node, agent, and server logs here.
@@ -182,7 +190,7 @@ After identifying a time range and instance ID in instance details, open **Logs*
    | **Time range** | The page provides presets from the last 30 minutes to 7 days, all time, and more. Select **Custom** to specify start and end times to the second |
    | **Keyword** | Full-text search, for example, `CUDA out of memory` |
 
-2. **View results**. Leaving the keyword blank returns recent logs (equivalent to tail). Click **Load more** if results span multiple pages. Hit counts are capped at 1 million; above the counting limit, they appear as `N+`, not an exact total.
+2. **View results**. Leaving the keyword blank returns recent logs (equivalent to tail). Results are ordered newest first by the time stamped on each line: a line sent late after a disconnection stands at its own time, not at the top, and the lines of a node whose clock is off sort by the time it stamped. With a keyword, lines within a (UTC) day come newest first in the order the server received them. Click **Load more** if results span multiple pages. Hit counts are capped at 1 million; above the counting limit, they appear as `N+`, not an exact total.
 3. **Expand context**. Click **Context** on a hit to view several lines before and after it (up to 1000 per side). For agent and server logs, restrict the scope by node and source; do not reuse the instance filter.
 4. **View the histogram**. Above the search results, log volume is counted by time bucket × level using the current filters (red for error/fatal, blue for other levels, including lines without a level). Click a bar to narrow the time range to that bucket (switching to Custom); the new range is redrawn with finer buckets, so you can keep clicking to drill down.
 5. **Return to the original event**. Match the level, time, source, and instance UUID in a hit to the corresponding event in instance details.
@@ -243,7 +251,7 @@ For startup methods without automatic injection, reasons multi-GPU logs may stil
 
 <!-- translation-source-sha256: e41e34fb33ab5bf1dc6201328ecbdbaf543043d7059757911bb12faf77d6c12b # View Metrics and Search Logs -->
 
-<!-- translation-source-sha256: fdb8cd51a1157c6e61b6daa239e5fe598d10da979aead4bd6dc6212d7fe58951 ## 1. View the Overview and Metrics -->
+<!-- translation-source-sha256: 36853e3c23ccddde222c5b13839e818c559ce2f125962fea805206ba93168beb ## 1. View the Overview and Metrics -->
 
 <!-- translation-source-sha256: 68ada8e41a9583db8cf5ca36b92d9ffb38d5181ab01e7a4e9b176f34280050a7 ## 2. View Requests and Request Distributions -->
 
@@ -259,9 +267,9 @@ For startup methods without automatic injection, reasons multi-GPU logs may stil
 
 <!-- translation-source-sha256: 7d5e2242c0ef91ec54ea427f20d7ba12e20e07cfaa81e7b560b10e8211a2476e ### Missing Requests or Data -->
 
-<!-- translation-source-sha256: 20f57df85784d9abef676e890be3828bbb9ee6110699342e44023e5a6e88dcca ## 3. View Instance Events and Live Logs -->
+<!-- translation-source-sha256: 85a020d49bfeb8a009a2ffee997a88ade7548281def21794a00ddd98dbb94900 ## 3. View Instance Events and Live Logs -->
 
-<!-- translation-source-sha256: d2ffb34ff581b92d76de436caf9b1a862e414904a40536cf5996749228dfaf92 ## 4. Search on the Logs Page -->
+<!-- translation-source-sha256: d14a1e56807746052a36ac5a0657ad59d647974acb85f756dce8aa2eafc104a1 ## 4. Search on the Logs Page -->
 
 <!-- translation-source-sha256: db212308b5b95188dc2d3ec72c2905f359d657cf24e11aa6b31ebdd04d01d37f ### The server's and agent's own logs -->
 

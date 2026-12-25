@@ -42,6 +42,15 @@ func (s *Store) CheckModelFileEviction(ref FileRef) error {
 // active deployment on that node still references it. The caller is expected
 // to remove the corresponding filesystem path before invoking this method.
 func (s *Store) EvictModelFile(ref FileRef) (ModelFileEviction, error) {
+	return s.evictModelFile(ref, nil)
+}
+
+// EvictConfirmedModelFile finalizes the specific row removed by the agent.
+func (s *Store) EvictConfirmedModelFile(ref FileRef, removed *ModelFile) (ModelFileEviction, error) {
+	return s.evictModelFile(ref, removed)
+}
+
+func (s *Store) evictModelFile(ref FileRef, removed *ModelFile) (ModelFileEviction, error) {
 	ref = s.resolveRef(ref)
 	var out ModelFileEviction
 	var deletedID uint
@@ -56,6 +65,9 @@ func (s *Store) EvictModelFile(ref FileRef) (ModelFileEviction, error) {
 		}
 		if err != nil {
 			return err
+		}
+		if removed != nil && (mf.ID != removed.ID || mf.Path != removed.Path) {
+			return ErrStateChanged
 		}
 		out.LogicalBytes = mf.SizeBytes
 		out.PhysicalBytes = mf.Downloaded
@@ -76,7 +88,7 @@ func checkModelFileEviction(db *gorm.DB, ref FileRef) error {
 	} else if err != nil {
 		return err
 	}
-	return referencedBy(db, []ModelFile{row})
+	return checkEvictionRows(db, []ModelFile{row})
 }
 
 // CheckModelFileRowEviction is CheckModelFileEviction for a row by id, for
@@ -88,18 +100,48 @@ func (s *Store) CheckModelFileRowEviction(id uint) error {
 	} else if err != nil {
 		return err
 	}
-	return referencedBy(s.db, []ModelFile{row})
+	return checkEvictionRows(s.db, []ModelFile{row})
 }
 
 // CheckModelFilesInStorage refuses removing a model from a storage while any
 // of its rows there is used: the storage's own copy and, for an nfs_cache
 // storage, every node's cache of it.
 func (s *Store) CheckModelFilesInStorage(modelID, storageID uint) error {
+	_, err := s.ModelFilesForStorageEviction(modelID, storageID)
+	return err
+}
+
+func (s *Store) ModelFilesForStorageEviction(modelID, storageID uint) ([]ModelFile, error) {
 	var rows []ModelFile
-	if err := s.db.Where("model_id = ? AND storage_id = ?", modelID, storageID).Find(&rows).Error; err != nil {
+	if err := s.db.Where("model_id = ? AND storage_id = ?", modelID, storageID).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	// This endpoint alone can resume a durable shared removal. Its pending
+	// row cannot be read by a deployment, and its target is checked again
+	// before dispatch.
+	active := make([]ModelFile, 0, len(rows))
+	for _, row := range rows {
+		if row.State == proto.MFDeleting && row.RemovalNodeID != 0 && row.RemovalMount != "" {
+			continue
+		}
+		active = append(active, row)
+	}
+	return rows, checkEvictionRows(s.db, active)
+}
+
+func checkEvictionRows(db *gorm.DB, rows []ModelFile) error {
+	if err := referencedBy(db, rows); err != nil {
 		return err
 	}
-	return referencedBy(s.db, rows)
+	for _, row := range rows {
+		if row.NodeID != 0 && row.Path != "" {
+			ref := FileRef{ModelID: row.ModelID, NodeID: row.NodeID, StorageID: row.StorageID}
+			if err := checkNodeDirectoryOverlap(db, ref, row.Path, row.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func referencedBy(db *gorm.DB, rows []ModelFile) error {

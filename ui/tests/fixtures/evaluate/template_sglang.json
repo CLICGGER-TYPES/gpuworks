@@ -252,7 +252,9 @@
     "capacity_bytes": 75591424409,
     "kv_pool_bytes": 57487927542,
     "kv_estimate_reason": "kv_no_measurement",
-    "fits": true
+    "fits": true,
+    "tp": 1,
+    "pp": 1
   },
   "plan": {
     "plan": {
@@ -379,6 +381,20 @@
           "compatible": true,
           "engine": "sglang",
           "engine_version": "0.5.19"
+        },
+        {
+          "image": "gpuworks/gpuworks-runner:cuda13.0-sglang0.5.19.dsv41.1214.20260911-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "sglang",
+          "engine_version": "0.5.19.dsv41.1214.20260911"
+        },
+        {
+          "image": "gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "sglang",
+          "engine_version": "1.0.0.dsv41.1214.20261214"
         }
       ]
     },
@@ -423,11 +439,13 @@
   },
   "eligible_nodes": [
     {
+      "selectable": true,
       "uuid": "fixture-peer",
       "name": "fixture-peer",
       "eligible": true
     },
     {
+      "selectable": false,
       "uuid": "fixture-chip-old",
       "name": "fixture-chip-old",
       "eligible": false,
@@ -451,6 +469,7 @@
       ]
     },
     {
+      "selectable": true,
       "uuid": "fixture-node",
       "name": "fixture-node",
       "eligible": true
@@ -478,6 +497,7 @@
     "kv_cache_dtype": "auto",
     "log_level": "info"
   },
+  "manual_command_draft": "set -eu\nexport HF_HUB_OFFLINE=1\nexport SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION=0\nexport SGLANG_LOGGING_CONFIG_PATH=/tmp/gpuworks-sglang-logging.json\nexport TRANSFORMERS_OFFLINE=1\n# gpuworks: SGLang stamps no severity by default; give it a dictConfig that does.\ncat \u003e \"$SGLANG_LOGGING_CONFIG_PATH\" \u003c\u003c'GPUWORKS_SGLANG_LOGGING'\n{\n  \"version\": 1,\n  \"disable_existing_loggers\": false,\n  \"formatters\": {\n    \"gpuworks\": {\n      \"format\": \"[%(asctime)s %(process)d] %(levelname)s %(message)s\",\n      \"datefmt\": \"%Y-%m-%d %H:%M:%S\"\n    }\n  },\n  \"handlers\": {\n    \"gpuworks\": {\n      \"class\": \"logging.StreamHandler\",\n      \"stream\": \"ext://sys.stderr\",\n      \"formatter\": \"gpuworks\"\n    }\n  },\n  \"loggers\": {\n    \"httpx\": {\"level\": \"WARNING\"},\n    \"httpcore\": {\"level\": \"WARNING\"},\n    \"flashinfer.jit\": {\"level\": \"ERROR\"}\n  },\n  \"root\": {\"level\": \"INFO\", \"handlers\": [\"gpuworks\"]}\n}\nGPUWORKS_SGLANG_LOGGING\nexec python -m sglang.launch_server --model-path /model --tp-size 1 --host 127.0.0.1 --port ${GPUWORKS_API_PORT} --served-model-name /model --enable-priority-scheduling --default-priority-value 0 --log-level info --enable-metrics --mem-fraction-static 0.88 --enable-cache-report",
   "yield_policy_eligible": {
     "ok": false,
     "reason": "SLEEP_NOT_ENABLED"

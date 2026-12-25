@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/batch"
+	"gpuworks.ai/gpuworks/internal/server/batch/consoleapi"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -24,7 +25,7 @@ func TestConsoleBatchErrorKeepsTheClusterFileCodes(t *testing.T) {
 		{&batch.Error{Status: 503, Code: messages.ErrorBatchFileMemberUnavailable, Message: "m", Params: map[string]any{"file_id": "file-1", "members_tried": 2}}, 503, messages.ErrorBatchFileMemberUnavailable},
 	} {
 		var out *api.BatchError
-		if !errors.As(consoleBatchError(tc.in), &out) || out.Status != tc.status || out.Code != tc.code {
+		if !errors.As(consoleapi.MapError(tc.in), &out) || out.Status != tc.status || out.Code != tc.code {
 			t.Fatalf("%s = %+v", tc.code, out)
 		}
 		if tc.in.Params != nil && (out.Params["file_id"] != "file-1" || out.Params["members_tried"] != tc.in.Params["members_tried"]) {

@@ -133,6 +133,16 @@ func maintainSSHConnection(done <-chan struct{}, client *ssh.Client, interval ti
 	}
 }
 
+// keepaliveReplyIntervals is how many keepalive intervals a reply may take
+// before the connection counts as dead.
+const keepaliveReplyIntervals = 3
+
+// sendSSHKeepalives sends a keepalive every interval until done, and returns
+// the error that ends the connection. A keepalive waits for its reply, and a
+// connection that has silently died (one through a SOCKS proxy gets no reset)
+// never answers and never fails: SendRequest just blocks. So a reply that has
+// not come within keepaliveReplyIntervals intervals is an error too, which
+// makes the caller close the client and, for a tunnel, reconnect.
 func sendSSHKeepalives(done <-chan struct{}, sender sshRequestSender, interval time.Duration) error {
 	if interval <= 0 {
 		return errors.New("SSH keepalive interval must be positive")
@@ -144,8 +154,23 @@ func sendSSHKeepalives(done <-chan struct{}, sender sshRequestSender, interval t
 		case <-done:
 			return nil
 		case <-ticker.C:
-			if _, _, err := sender.SendRequest("keepalive@openssh.com", true, nil); err != nil {
-				return err
+			replied := make(chan error, 1)
+			go func() {
+				_, _, err := sender.SendRequest("keepalive@openssh.com", true, nil)
+				replied <- err
+			}()
+			deadline := time.NewTimer(keepaliveReplyIntervals * interval)
+			select {
+			case <-done:
+				deadline.Stop()
+				return nil
+			case err := <-replied:
+				deadline.Stop()
+				if err != nil {
+					return err
+				}
+			case <-deadline.C:
+				return fmt.Errorf("no keepalive reply within %s", keepaliveReplyIntervals*interval)
 			}
 		}
 	}

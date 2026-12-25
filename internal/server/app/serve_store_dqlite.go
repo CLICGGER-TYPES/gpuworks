@@ -70,6 +70,11 @@ func openClosedMember(cfg Config, events *bus.Bus, log *slog.Logger) (*App, erro
 	if err != nil {
 		return nil, err
 	}
+	options := storeOptions(cfg, policy)
+	options.Backend = ServingBackend()
+	if err := options.ValidateRuntime(); err != nil {
+		return nil, err
+	}
 	member := closedMember{cfg: cfg, log: log, events: events, policy: policy}
 	if joining {
 		runtime, err := newJoiningMemberRuntime(member)

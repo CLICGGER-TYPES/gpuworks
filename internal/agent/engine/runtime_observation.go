@@ -39,12 +39,18 @@ func (e *Engine) collectAndPublishRuntimeObservation(ctx context.Context, spec p
 		return false
 	}
 	e.mu.Lock()
-	current, desired := e.desired[spec.UUID]
+	current, desired := e.desiredLocked(spec.UUID)
 	valid := e.runtimeEpoch[spec.UUID] == epoch && desired && current.DesiredState != "stopped"
 	e.mu.Unlock()
 	if !valid {
 		return false
 	}
+	// The local retagged-image guard needs the digest the runtime inspection
+	// found even when the ctrl connection fails midway through reporting: an
+	// outdated L2 order must still be refused. The container ID for a terminal
+	// report remains tied to delivery, because the server can only compare it
+	// with an observation it actually received.
+	e.rememberInspectedImage(spec.UUID, epoch, observation)
 	// A reporter can reach a blocked ctrl connection, so it must not run under
 	// Engine.mu. An inspect that finishes after removal invalidation is rejected
 	// above; the observation-specific NodeRuntime path sends once on the current
@@ -62,6 +68,28 @@ func (e *Engine) collectAndPublishRuntimeObservation(ctx context.Context, spec p
 	return sent
 }
 
+// rememberInspectedImage records the image of the process this epoch inspected
+// independently of whether the server received the observation. The container
+// inspection may not have read the container's image identity; an observed
+// image inspection carries the same digest and is enough for the local guard.
+func (e *Engine) rememberInspectedImage(uuid string, epoch uint64, observation proto.InstanceRuntimeObservation) {
+	imageID := ""
+	switch {
+	case observation.Container.Status == proto.ObservationObserved && observation.Container.ImageID != "":
+		imageID = observation.Container.ImageID
+	case observation.Image.Status == proto.ObservationObserved && observation.Image.ImageID != "":
+		imageID = observation.Image.ImageID
+	}
+	if imageID == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.runtimeEpoch[uuid] == epoch {
+		e.processLocked(uuid).imageID = imageID
+	}
+}
+
 // rememberReportedContainer records the container an observation the server
 // was sent identified, for the terminal report of its process. Only a sent
 // one: the server compares a terminal report with the container it has on
@@ -74,7 +102,8 @@ func (e *Engine) rememberReportedContainer(uuid string, epoch uint64, container 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.runtimeEpoch[uuid] == epoch {
-		e.processLocked(uuid).containerID = container.ContainerID
+		process := e.processLocked(uuid)
+		process.containerID = container.ContainerID
 	}
 }
 

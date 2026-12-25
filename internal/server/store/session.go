@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -14,6 +16,15 @@ import (
 // and that the account may hold a session now: ErrUserDisabled, or an
 // AccountLockedError, when it may not.
 func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duration) (string, *ManagementSession, error) {
+	return s.CreateManagementSessionContext(context.Background(), user, idleTTL, maxTTL)
+}
+
+// CreateManagementSessionContext is CreateManagementSession bounded by ctx.
+// On a replicated store it writes in a plain transaction guarded by the
+// replicated writer guard (not the business write barrier), so a member whose
+// business is closed can still issue a local admin session while its admission
+// is valid and a database majority commits it (ADR 0109 decision 19).
+func (s *Store) CreateManagementSessionContext(ctx context.Context, user *User, idleTTL, maxTTL time.Duration) (string, *ManagementSession, error) {
 	if user == nil {
 		return "", nil, ErrNotFound
 	}
@@ -28,7 +39,7 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 	// The session is made in its account's tenant and records it, so its
 	// later reads find the account there (ADR 0094 decision 4).
 	t := s.InTenant(user.TenantID)
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current User
 		if err := t.users(t.mark(tx)).Where("id = ? AND password_hash = ?", user.ID, user.PasswordHash).First(&current).Error; err != nil {
 			return sessionLookupError(err)
@@ -58,6 +69,15 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 	return raw, &session, nil
 }
 
+// UserByUsernameContext reads one account in t by username on ctx.
+func (t *TenantStore) UserByUsernameContext(ctx context.Context, username string) (*User, error) {
+	var u User
+	if err := t.users(t.reader().WithContext(ctx)).Where("username = ?", username).First(&u).Error; err != nil {
+		return nil, sessionLookupError(err)
+	}
+	return &u, nil
+}
+
 // ManagementSessionByHash reads the account and session in one database
 // snapshot. Roles and revocations are always read from authoritative storage.
 //
@@ -66,13 +86,35 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 // whatever status-update write was in flight (see Store.readDB). WAL readers
 // see every committed revocation, so nothing is served stale.
 func (s *Store) ManagementSessionByHash(hash string) (*User, *ManagementSession, error) {
+	return s.ManagementSessionByHashContext(context.Background(), hash)
+}
+
+// ManagementSessionByHashContext is ManagementSessionByHash on ctx, the
+// request's. It is a read-only transaction: it commits nothing, so a route
+// handler that checks its sign-in again (the console's own account, the
+// event stream's re-checks) stays a read route (ADR 0147 decision 3 B).
+func (s *Store) ManagementSessionByHashContext(ctx context.Context, hash string) (*User, *ManagementSession, error) {
+	return s.ManagementSessionByHashAt(ctx, hash, time.Now().UTC())
+}
+
+// ManagementSessionByHashAt is ManagementSessionByHashContext with session
+// expiry and account lock deadlines evaluated as of now (in UTC). Cluster
+// followers with a measured clock offset from the leader pass the
+// leader-adjusted time so replicated sessions are judged against the leader's
+// clock rather than a skewed local wall clock.
+func (s *Store) ManagementSessionByHashAt(ctx context.Context, hash string, now time.Time) (*User, *ManagementSession, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
 	var user *User
 	var session *ManagementSession
-	err := s.reader().Transaction(func(tx *gorm.DB) error {
+	err := s.reader().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		user, session, err = managementSessionByHash(tx, hash, time.Now().UTC())
+		user, session, err = managementSessionByHash(tx, hash, now)
 		return err
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -112,11 +154,17 @@ func sessionLookupError(err error) error {
 // RenewManagementSession extends an existing live session without exceeding
 // its absolute deadline. A deleted or expired session can never be renewed.
 func (s *Store) RenewManagementSession(hash string, idleTTL time.Duration) (*ManagementSession, error) {
+	return s.RenewManagementSessionContext(context.Background(), hash, idleTTL)
+}
+
+// RenewManagementSessionContext is RenewManagementSession bounded by ctx so a
+// management request's pre-work wait budget applies to session renewal too.
+func (s *Store) RenewManagementSessionContext(ctx context.Context, hash string, idleTTL time.Duration) (*ManagementSession, error) {
 	if idleTTL <= 0 {
 		return nil, errors.New("session lifetime must be positive")
 	}
 	var session *ManagementSession
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		var err error
 		_, session, err = managementSessionByHash(tx, hash, now)

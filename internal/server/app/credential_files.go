@@ -74,7 +74,7 @@ func protectedCredentialPolicy(cfg Config, log *slog.Logger) (securefile.Policy,
 
 // storeOptions are the options every store of this server opens with.
 func storeOptions(cfg Config, policy securefile.Policy) store.OpenOptions {
-	return store.OpenOptions{Policies: []securefile.Policy{policy}, Extensions: MigrationSets(cfg.Extensions)}
+	return store.OpenOptions{Policies: []securefile.Policy{policy}, Extensions: MigrationSets(cfg.Extensions), Audit: AuditEnabled(cfg.Extensions)}
 }
 
 // admitCredentialStore is the part of openCredentialStore that follows the
@@ -82,23 +82,10 @@ func storeOptions(cfg Config, policy securefile.Policy) store.OpenOptions {
 // first administrator. It writes, so a store whose business is closed is
 // admitted only once it opens.
 func admitCredentialStore(cfg Config, st *store.Store, log *slog.Logger, policy securefile.Policy) error {
-	if err := checkStoredPluginState(st); err != nil {
+	if err := checkStoredPluginState(cfg, st); err != nil {
 		return err
 	}
 	return bootstrapAdminAccount(cfg, st, log, policy)
-}
-
-// configuredInstallLayout identifies the installation that owns this binary.
-// A standalone configuration file does not authorize scanning its neighbours.
-func configuredInstallLayout(cfg Config, executable string) (selfinstall.Layout, string) {
-	if cfg.ConfigPath == "" {
-		return selfinstall.Layout{}, "not_installed"
-	}
-	layout := selfinstall.NewLayout(selfinstall.DirOfConfig(cfg.ConfigPath), cfg.DataDir, "")
-	if !sameFile(executable, layout.Binary()) {
-		return selfinstall.Layout{}, "not_installed_binary"
-	}
-	return layout, ""
 }
 
 func startupCredentialPolicy(cfg Config) (securefile.Policy, error) {
@@ -109,7 +96,7 @@ func startupCredentialPolicy(cfg Config) (securefile.Policy, error) {
 	if err != nil {
 		return securefile.Policy{}, fmt.Errorf("identify installation for credential protection: %w", err)
 	}
-	layout, reason := configuredInstallLayout(cfg, executable)
+	layout, reason := selfinstall.LayoutOfRunning(cfg.ConfigPath, cfg.DataDir, executable)
 	if reason != "" {
 		return securefile.Policy{}, nil
 	}
@@ -127,7 +114,7 @@ func protectStartupCredentials(cfg Config, log *slog.Logger, policies ...securef
 	if err != nil {
 		return fmt.Errorf("identify installation for credential protection: %w", err)
 	}
-	layout, reason := configuredInstallLayout(cfg, executable)
+	layout, reason := selfinstall.LayoutOfRunning(cfg.ConfigPath, cfg.DataDir, executable)
 	if reason != "" {
 		return nil
 	}
@@ -157,11 +144,12 @@ func forgetInitialCredentials(cfg Config) func(username string) error {
 // checkStoredPluginState refuses to start a server older than the plugin
 // state a newer server persisted (PLUGIN_STATE_TOO_NEW, naming the version
 // to run instead): a downgrade is detected, never migrated (ADR 0071,
-// decision 16).
-func checkStoredPluginState(st *store.Store) error {
+// decision 16). It refuses a database that keeps audit events the same way
+// when this build records none.
+func checkStoredPluginState(cfg Config, st *store.Store) error {
 	markers, err := st.PluginMarkers()
 	if err != nil {
 		return fmt.Errorf("read plugin state markers: %w", err)
 	}
-	return compat.CheckStartup(markers)
+	return compat.CheckStartup(markers, AuditEnabled(cfg.Extensions))
 }

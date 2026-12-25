@@ -11,7 +11,10 @@ const { cleanup, render, screen, waitFor } = await import("@testing-library/reac
 const apiModule = await import("../src/api.ts");
 const { consoleManifestApi } = await import("../src/consoleManifest.ts");
 const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
-const { GeneralSettingsCards } = await import("../src/pages/SettingsPage.tsx");
+const settingsPage = await import("../src/pages/SettingsPage.tsx");
+const { GeneralSettingsCards } = settingsPage;
+const userEvent = (await import("@testing-library/user-event")).default;
+const { MemoryRouter } = await import("react-router-dom");
 
 const m = locale.settings.experience as Record<string, string>;
 
@@ -21,6 +24,8 @@ const original = {
   agentFleetSummary: apiModule.api.agentFleetSummary,
   serverListen: apiModule.api.serverListen,
   experience: apiModule.api.experience,
+  me: apiModule.api.me,
+  settings: apiModule.api.settings,
   manifest: consoleManifestApi.manifest,
 };
 
@@ -63,6 +68,8 @@ afterEach(() => {
     agentFleetSummary: original.agentFleetSummary,
     serverListen: original.serverListen,
     experience: original.experience,
+    me: original.me,
+    settings: original.settings,
   });
   consoleManifestApi.manifest = original.manifest;
 });
@@ -70,16 +77,34 @@ after(() => closeChannels());
 
 test("omitted experience_available in manifest skips GET /api/v1/experience and hides the card", async () => {
   const calls = stubAPIs(false);
-  render(<I18nextProvider i18n={i18n}><GeneralSettingsCards active /></I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><GeneralSettingsCards /></I18nextProvider>);
   await waitFor(() => assert.equal(calls.manifestCalls(), 1));
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(calls.experienceCalls(), 0);
-  assert.equal(screen.queryByText(m.title), null);
+  assert.equal(screen.queryByText(m.title) === null, true);
 });
 
 test("experience_available:true in manifest mounts ExperienceCard immediately without waiting on updates", async () => {
   const calls = stubAPIs(true);
-  render(<I18nextProvider i18n={i18n}><GeneralSettingsCards active /></I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><GeneralSettingsCards /></I18nextProvider>);
   await waitFor(() => assert.equal(calls.experienceCalls(), 1));
   await waitFor(() => assert.ok(screen.getByText(m.title)));
 });
+
+// The settings search finds only cards the page shows: where the server does not offer the experience
+// environment (a control-plane cluster member, a build without a launcher), searching for it finds nothing.
+for (const available of [false, true]) {
+  test(`the settings search ${available ? "finds" : "does not find"} the experience card when experience_available is ${available}`, async () => {
+    const calls = stubAPIs(available);
+    apiModule.api.me = (async () => ({ id: 1, username: "admin", role: "admin" })) as typeof apiModule.api.me;
+    apiModule.api.settings = (async () => ({})) as typeof apiModule.api.settings;
+    const user = userEvent.setup();
+    render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/settings"]}><settingsPage.default /></MemoryRouter></I18nextProvider>);
+    await waitFor(() => assert.equal(calls.manifestCalls() >= 1, true));
+    const page = locale.settings.page as Record<string, any>;
+    await user.type(screen.getByRole("combobox", { name: page.search.label }), m.title);
+    if (available) await screen.findByRole("option", { name: new RegExp(m.title) });
+    else await screen.findByText(page.search.empty);
+    assert.equal(screen.queryByRole("option", { name: new RegExp(m.title) }) !== null, available);
+  });
+}

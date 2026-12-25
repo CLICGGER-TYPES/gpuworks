@@ -23,10 +23,16 @@ const (
 	KVOffloadSchema = 5
 	// OmniSchema carries the optional vLLM-Omni declaration on each image version.
 	OmniSchema = 6
-	// RunnerSchema is the schema the runner catalog generator writes.
-	RunnerSchema = CapabilitiesSchema
 	// CapabilitiesSchema adds per-image capabilities, starting with dGPU.
 	CapabilitiesSchema = 7
+	// MooncakeSchema carries the image's Mooncake transfer engine declaration.
+	MooncakeSchema = 8
+	// PDIPCSchema carries the optional same-host PD IPC declaration.
+	PDIPCSchema = 9
+	// DownloadSizeSchema adds per-release compressed registry download bytes.
+	DownloadSizeSchema = 10
+	// RunnerSchema is the schema the runner catalog generator writes.
+	RunnerSchema = DownloadSizeSchema
 )
 
 type Manifest struct {
@@ -64,6 +70,7 @@ type ManifestVersion struct {
 	RegistrySources  []string `json:"registry_sources,omitempty"`
 	BlobSHA256       string   `json:"blob_sha256,omitempty"`
 	SizeBytes        int64    `json:"size_bytes,omitempty"`
+	DownloadBytes    int64    `json:"download_size_bytes,omitempty"`
 	// BlobSHA256, SizeBytes and Blob are written by older catalogs (the
 	// retired offline package). They are still parsed so such a manifest's
 	// sha256 verifies; the generator no longer produces them.
@@ -85,7 +92,9 @@ type ManifestVersion struct {
 // ImageCapabilities declares optional capabilities of one image version.
 type ImageCapabilities struct {
 	// DGPU is nil when admission should rely on the node's capabilities.
-	DGPU *bool `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`
+	DGPU     *bool `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`
+	Mooncake *bool `json:"mooncake,omitempty" yaml:"mooncake,omitempty"`
+	PDIPC    *bool `json:"pd_ipc,omitempty" yaml:"pd_ipc,omitempty"`
 }
 
 // KVOffload is one image version's KV offload declaration (ADR 0098). Each
@@ -148,6 +157,18 @@ func (m Manifest) Validate() error {
 		for _, v := range s.Versions {
 			if m.SchemaVersion < SelectionSchema && (v.AutoSelect != "" || v.RegistryDigest != "") {
 				return fmt.Errorf("%s: selection policy and registry digest require schema %d", v.ImageRef, SelectionSchema)
+			}
+			if v.DownloadBytes < 0 {
+				return fmt.Errorf("%s: download_size_bytes must be non-negative", v.ImageRef)
+			}
+			if v.DownloadBytes != 0 && m.SchemaVersion < DownloadSizeSchema {
+				return fmt.Errorf("%s: download_size_bytes requires schema %d", v.ImageRef, DownloadSizeSchema)
+			}
+			if v.Capabilities.PDIPC != nil && m.SchemaVersion < PDIPCSchema {
+				return fmt.Errorf("%s: capabilities.pd_ipc requires schema %d", v.ImageRef, PDIPCSchema)
+			}
+			if v.Capabilities.Mooncake != nil && m.SchemaVersion < MooncakeSchema {
+				return fmt.Errorf("%s: capabilities.mooncake requires schema %d", v.ImageRef, MooncakeSchema)
 			}
 			if v.Capabilities.DGPU != nil && m.SchemaVersion < CapabilitiesSchema {
 				return fmt.Errorf("%s: capabilities.dgpu requires schema %d", v.ImageRef, CapabilitiesSchema)

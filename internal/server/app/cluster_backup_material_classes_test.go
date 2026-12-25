@@ -35,6 +35,7 @@ var clusterBackupMaterialCases = map[MaterialClass][]clusterBackupMaterialCase{
 	MaterialSSHHostKeys:     {{path: "ssh-hostkeys.json"}},
 	MaterialAgentOverride:   {{path: "dl/gpuworks-agent-linux-amd64"}},
 	MaterialBatchFile:       {{path: "batch-files/file-0123456789abcdef01234567"}},
+	MaterialCatalogOriginal: {{path: "catalog-packages/received/" + strings.Repeat("d", 64)}},
 }
 
 // Every class of material a member replicates is also in a cluster backup,

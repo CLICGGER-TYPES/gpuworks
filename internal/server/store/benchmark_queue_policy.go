@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -29,12 +30,23 @@ func (p BenchmarkQueuePolicy) MaxWait() time.Duration {
 // BenchmarkQueuePolicy returns the site's queue policy; a missing or refused
 // value is the default.
 func (s *Store) BenchmarkQueuePolicy() BenchmarkQueuePolicy {
-	if raw := s.GetSetting(SettingBenchmarkQueue); raw != "" {
-		if policy, err := decodeBenchmarkQueuePolicy(raw); err == nil {
-			return policy
+	policy, _ := s.BenchmarkQueuePolicyContext(context.Background())
+	return policy
+}
+
+// BenchmarkQueuePolicyContext returns the site's queue policy bounded by ctx,
+// surfacing storage errors instead of swallowing them into the default.
+func (s *Store) BenchmarkQueuePolicyContext(ctx context.Context) (BenchmarkQueuePolicy, error) {
+	raw, err := s.LookupSettingContext(ctx, SettingBenchmarkQueue)
+	if err != nil {
+		return BenchmarkQueuePolicy{MaxWaitSeconds: BenchmarkQueueDefaultWaitSeconds}, err
+	}
+	if raw != "" {
+		if policy, decodeErr := decodeBenchmarkQueuePolicy(raw); decodeErr == nil {
+			return policy, nil
 		}
 	}
-	return BenchmarkQueuePolicy{MaxWaitSeconds: BenchmarkQueueDefaultWaitSeconds}
+	return BenchmarkQueuePolicy{MaxWaitSeconds: BenchmarkQueueDefaultWaitSeconds}, nil
 }
 
 func decodeBenchmarkQueuePolicy(raw string) (BenchmarkQueuePolicy, error) {

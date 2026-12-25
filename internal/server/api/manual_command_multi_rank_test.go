@@ -8,10 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // manualOverrides is the container_overrides a form in manual mode sends: the
@@ -231,48 +229,42 @@ func TestSingleNodeManualCommandUnchanged(t *testing.T) {
 	r.mustCreate(t, body)
 }
 
-// Only a rank that serves the API is checked for a taken port: in a two-node
-// group the headless follower binds none, so the port taken on its node says
-// nothing, and the same port taken on the leader's node is named.
-func TestMultiNodeManualCommandPortTakenOnlyOnTheServingRank(t *testing.T) {
-	script := "case \"${GPUWORKS_HEADLESS}\" in\n  0) exec vllm serve /model --port 30000 ;;\n  *) exec vllm serve /model --headless ;;\nesac"
-	for _, holder := range []string{"au-1", "au-2"} {
-		t.Run(holder, func(t *testing.T) {
+// A multi-node or PD deployment's ranks share one command while the platform
+// gives each its own port: a port the user's command states is refused at
+// evaluate and create - a number in a manual command, or --port in the
+// extra arguments - and the port variable is accepted.
+func TestMultiRankCommandStatingAPIPortIsRefused(t *testing.T) {
+	literal := manualOverrides(t, "case \"${GPUWORKS_HEADLESS}\" in\n  0) exec vllm serve /model --port 30000 --node-rank ${GPUWORKS_NODE_RANK} ;;\n  *) exec vllm serve /model --headless --node-rank ${GPUWORKS_NODE_RANK} ;;\nesac")
+	variable := manualOverrides(t, "case \"${GPUWORKS_HEADLESS}\" in\n  0) exec vllm serve /model --port ${GPUWORKS_API_PORT} --node-rank ${GPUWORKS_NODE_RANK} ;;\n  *) exec vllm serve /model --headless --node-rank ${GPUWORKS_NODE_RANK} ;;\nesac")
+	pdLiteral := manualOverrides(t, "exec vllm serve /model --port 30000 --role ${GPUWORKS_PD_ROLE}")
+	for name, tc := range map[string]struct {
+		body    func(r *autoRig) string
+		field   string
+		refused bool
+	}{
+		"multi-node manual number":   {body: func(r *autoRig) string { return r.pinnedMultiBody("multi", literal) }, field: "container_cmd", refused: true},
+		"multi-node extra arguments": {body: func(r *autoRig) string { return r.pinnedMultiBody("multi", `,"extra_args":"--port 8000"`) }, field: "extra_args", refused: true},
+		"multi-node manual variable": {body: func(r *autoRig) string { return r.pinnedMultiBody("multi", variable) }},
+		"PD manual number":           {body: func(r *autoRig) string { return r.pinnedPDBody("pd", pdLiteral) }, field: "container_cmd", refused: true},
+		"PD extra arguments":         {body: func(r *autoRig) string { return r.pinnedPDBody("pd", `,"extra_args":"--port=8000"`) }, field: "extra_args", refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			r := newAutoRig(t, 2)
-			node, err := r.st.NodeByUUID(holder)
-			if err != nil {
-				t.Fatal(err)
+			body := tc.body(r)
+			resp := r.evaluateBody(t, body)
+			refused := false
+			for _, item := range resp.Errors {
+				refused = refused || (item.Code == messages.ErrorAPIPortMultiRank && item.Field == tc.field)
 			}
-			held, err := createDeployment(r.st, &store.Deployment{Name: "holder", ModelID: r.modelID, NodeID: node.ID, Replicas: 1, PlacementStrategy: store.PlacementSpread})
-			if err != nil {
-				t.Fatal(err)
+			if refused != tc.refused {
+				t.Fatalf("evaluate refused %t, want %t: %+v", refused, tc.refused, resp.Errors)
 			}
-			if _, err := r.st.CreateInstance(&store.Instance{UUID: "holder-0", DeploymentID: held.ID, NodeID: node.ID, State: proto.InstRunning,
-				Image: "example/engine:1", GPUIndexes: "[1]", Ports: "[30000]"}); err != nil {
-				t.Fatal(err)
+			if !tc.refused {
+				return
 			}
-			resp := r.evaluateBody(t, r.pinnedMultiBody("multi", manualOverrides(t, script)))
-			leader := ""
-			for _, rank := range resp.RankCommands {
-				if !rank.Headless {
-					leader = rank.NodeUUID
-				}
-			}
-			if !resp.OK || leader == "" {
-				t.Fatalf("evaluate ok %t leader %q errors %+v", resp.OK, leader, resp.Errors)
-			}
-			var named []string
-			for _, warning := range resp.Warnings {
-				if warning.Code == messages.WarningManualCommandPortTaken {
-					named = append(named, fmt.Sprint(warning.Params["node"]))
-				}
-			}
-			var want []string
-			if holder == leader {
-				want = []string{node.DisplayName()}
-			}
-			if !slices.Equal(named, want) {
-				t.Fatalf("port taken on %s (leader %s) named %v, want %v", holder, leader, named, want)
+			rec, _ := r.create(t, body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), messages.ErrorAPIPortMultiRank) {
+				t.Fatalf("create = %d %s, want 400 %s", rec.Code, rec.Body, messages.ErrorAPIPortMultiRank)
 			}
 		})
 	}

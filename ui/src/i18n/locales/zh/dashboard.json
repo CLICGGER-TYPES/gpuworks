@@ -126,7 +126,7 @@
     "cardsCenter": "张卡",
     "cardsAria": "{{total}} 张卡按状态的分布",
     "cardState": {
-      "awake": "提供服务",
+      "awake": "使用中",
       "asleep": "休眠",
       "free": "空闲",
       "held_outside": "平台外进程占用",
@@ -136,7 +136,7 @@
     "yieldsLastHour": "近 1 小时让位",
     "yieldsUnit": "{{count}} 次",
     "allocationRate": "分配率",
-    "allocationTip": "被推理服务占用（提供服务或休眠）的卡数 ÷ 卡总数，与左侧卡的占用口径一致。",
+    "allocationTip": "使用中和休眠的卡数 ÷ 卡总数。使用中包括启动时已占用显存的实例。",
     "cardsOf": "{{used}} / {{total}} 张",
     "gpuUtilization": "GPU 利用率",
     "gpuUtilizationTip": "在线节点上平台管理的卡的平均计算利用率。",

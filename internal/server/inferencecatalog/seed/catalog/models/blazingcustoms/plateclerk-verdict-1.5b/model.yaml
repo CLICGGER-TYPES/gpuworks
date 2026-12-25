@@ -22,7 +22,7 @@ specs:
         repo_id: BlazingCustoms/plateclerk-verdict-1.5b
         revision: 7f92966a2e73e770bb4f92bc24dc35e3e027d03b
   weight_bytes: 3087467144
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code]
   api:
     health_endpoint: /health

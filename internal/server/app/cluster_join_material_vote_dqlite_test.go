@@ -40,7 +40,7 @@ func materialVotePeer(t *testing.T, memberID uint64, holds map[string][]byte) (s
 			http.NotFound(w, r)
 			return
 		}
-		serveMaterialBatch(w, r, receiver)
+		serveMaterialBatch(w, r, receiver, servesEveryDigest)
 	}))
 	t.Cleanup(server.Close)
 	transport := server.Client().Transport.(*http.Transport).Clone()

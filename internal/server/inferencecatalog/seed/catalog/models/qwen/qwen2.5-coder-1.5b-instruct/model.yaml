@@ -18,7 +18,7 @@ specs:
     - huggingface: {repo_id: Qwen/Qwen2.5-Coder-1.5B-Instruct, revision: 2e1fd397ee46e1388853d2af2c993145b0f1098a}
     - modelscope: {repo_id: Qwen/Qwen2.5-Coder-1.5B-Instruct, revision: de689ce6d8c48de3453cdcc8c3851588ba149468}
   weight_bytes: 3087467144
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code]
   api:
     health_endpoint: /health

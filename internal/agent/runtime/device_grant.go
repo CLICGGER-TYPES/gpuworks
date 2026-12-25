@@ -57,7 +57,8 @@ type DeviceGrant struct {
 	// the grant's vendor's runtime reads (ADR 0129 decision 8). A driver
 	// writes it for each key the workload does not state (GrantedEnv), so
 	// that an image's own cannot turn one on; it is part of the grant, not
-	// of the workload's environment.
+	// of the workload's environment. A key the vendor has no safe off value
+	// for is not in the map at all, and the image's own value stands.
 	OffEnv map[string]string
 	// Devices are the device nodes handed over, in the backend's order.
 	Devices []Device
@@ -162,19 +163,37 @@ func (s WorkloadSpec) DockerRunEnv() map[string]string {
 	return env
 }
 
-// GrantedEnv is the workload's environment with the grant's off values
-// (DeviceGrant.OffEnv) for the keys it does not state; a key it states
-// keeps its value, an empty one included. The workload's own map is not
-// edited: with no off values it is returned as it is, otherwise a copy.
+// GrantedEnv is the workload's effective environment with the grant's off
+// values (DeviceGrant.OffEnv) for the keys it does not state. A key the
+// workload states keeps its value, an empty one included, except that empty or
+// whitespace-only platform-owned keys are dropped from the effective copy: the
+// runtime rejects them even when empty (GWKS-965). The workload's own map is
+// never edited, so stored source layers remain intact.
 func (s WorkloadSpec) GrantedEnv() map[string]string {
-	if len(s.Grant.OffEnv) == 0 {
-		return s.Env
+	env := s.Env
+	if len(s.Grant.OffEnv) > 0 {
+		env = make(map[string]string, len(s.Env)+len(s.Grant.OffEnv))
+		maps.Copy(env, s.Env)
+		for key, value := range s.Grant.OffEnv {
+			if _, stated := s.Env[key]; !stated {
+				env[key] = value
+			}
+		}
 	}
-	env := make(map[string]string, len(s.Env)+len(s.Grant.OffEnv))
-	maps.Copy(env, s.Env)
-	for key, value := range s.Grant.OffEnv {
-		if _, stated := s.Env[key]; !stated {
-			env[key] = value
+	if env == nil {
+		return nil
+	}
+	cleaned := false
+	for name, value := range env {
+		if strings.TrimSpace(value) != "" {
+			continue
+		}
+		if declared, ok := accelerator.RuntimeEnvOf(name); ok && declared.Class == accelerator.RuntimeEnvPlatformOwned {
+			if !cleaned {
+				env = maps.Clone(env)
+				cleaned = true
+			}
+			delete(env, name)
 		}
 	}
 	return env

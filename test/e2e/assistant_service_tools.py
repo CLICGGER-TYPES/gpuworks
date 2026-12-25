@@ -204,12 +204,17 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
     authenticated = True
     report["preflight"] = "PASS"
-    integrations = page.get_by_role("tab", name=settings["page"]["tabs"]["integrations"], exact=True)
+    # The AI service card lives in the Integrations category; entering through the real menu
+    # entry puts its key in the URL fragment, so every reload below reopens that category.
+    menu = page.get_by_role("navigation", name=settings["page"]["nav"], exact=True)
+    integrations = menu.get_by_role("link", name=settings["page"]["tabs"]["integrations"], exact=True)
     integrations.click()
-    expect(integrations).to_have_attribute("aria-selected", "true")
-    report["last_step"] = "integrations-tab-selected"
+    expect(integrations).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    report["last_step"] = "integrations-category-current"
 
-    card = page.locator(".ant-card").filter(has_text=settings["ai"]["service"]).first
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["ai"]["service"], exact=True))
     expect(card.get_by_text(settings["ai"]["empty"], exact=True)).to_be_visible()
     # Without an AI service the core product stays usable and the assistant
     # states that an AI service must be configured first. The ask itself is
@@ -229,10 +234,10 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
     asks.clear()
     page.reload()
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    integrations = page.get_by_role("tab", name=settings["page"]["tabs"]["integrations"],
-                                    exact=True)
-    expect(integrations).to_have_attribute("aria-selected", "true")
-    card = page.locator(".ant-card").filter(has_text=settings["ai"]["service"]).first
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    expect(integrations).to_have_attribute("aria-current", "page")
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["ai"]["service"], exact=True))
     expect(card.get_by_text(settings["ai"]["empty"], exact=True)).to_be_visible()
     report["last_step"] = "no-config-assistant-state"
 
@@ -508,7 +513,8 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
     # silently succeeding - that visible failure with the dialog still open is the recovery entry.
     page.reload()
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    card = page.locator(".ant-card").filter(has_text=settings["ai"]["service"]).first
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["ai"]["service"], exact=True))
     ui_name = f"e2e-{report['run_id']}-ui-raced"
     ui_created = page.request.post(server.base + CONFIGS, data={
         "name": ui_name, "preset": "custom", "base_url": fixture.base,
@@ -724,9 +730,10 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
     panel.get_by_role("button", name=ai["panel"]["close"], exact=True).click()
     page.reload()
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    expect(page.get_by_role("tab", name=settings["page"]["tabs"]["integrations"], exact=True)
-           ).to_have_attribute("aria-selected", "true")
-    card = page.locator(".ant-card").filter(has_text=settings["ai"]["service"]).first
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    expect(integrations).to_have_attribute("aria-current", "page")
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["ai"]["service"], exact=True))
     expect(card.get_by_text(config_name, exact=True)).to_be_visible()
     configs = page.request.get(server.base + CONFIGS)
     check(configs.status == 200, f"AI config GET HTTP {configs.status}")
@@ -776,7 +783,8 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
     check(set(off_created_doc) == {"id"}, "off-switch create response was not an id")
     page.reload()
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    card = page.locator(".ant-card").filter(has_text=settings["ai"]["service"]).first
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["ai"]["service"], exact=True))
     expect(card.get_by_text(off_name, exact=True)).to_be_visible()
     expect(card.get_by_text(config_name, exact=True)).to_be_visible()
     off_row = card.locator("tr.ant-table-row").filter(has_text=off_name)
@@ -855,7 +863,8 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
           "omitted is_default was not stored as false beside the existing default")
     page.reload()
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    card = page.locator(".ant-card").filter(has_text=settings["ai"]["service"]).first
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["ai"]["service"], exact=True))
     omit_row = card.locator("tr.ant-table-row").filter(has_text=omit_name)
     expect(omit_row).to_have_count(1, timeout=12000)
     expect(omit_row.locator(".ant-tag")).to_have_count(0, timeout=12000)
@@ -917,7 +926,7 @@ def test_assistant_service_tools(page, context, server, artifacts, report, local
     report["last_step"] = "browser-errors-clear"
 
     report["evidence"].extend([
-        {"layer": "ui", "page": "/settings", "tab": settings["page"]["tabs"]["integrations"],
+        {"layer": "ui", "page": "/settings#integrations", "category": settings["page"]["tabs"]["integrations"],
          "card": settings["ai"]["service"], "config": config_name,
          "assistant": ai["title"], "no_config_notice": True,
          "tool_step": ai["tool"]["cluster_overview"], "tool_answer": expected_answer,

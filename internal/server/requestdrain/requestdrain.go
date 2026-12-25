@@ -19,10 +19,11 @@ import (
 // response header is answered with the owner's refusal, not with whatever
 // its handler makes of the cancellation (a proxy's bare 502).
 type Set struct {
-	cut     context.Context
-	cutNow  context.CancelFunc
-	session func(*http.Request) bool
-	refuse  func(http.ResponseWriter, *http.Request)
+	cut        context.Context
+	cutNow     context.CancelFunc
+	session    func(*http.Request) bool
+	refuse     func(http.ResponseWriter, *http.Request)
+	prepareCut func(*http.Request) (*http.Request, func(http.ResponseWriter, *http.Request))
 
 	mu       sync.Mutex
 	busy     int
@@ -45,6 +46,17 @@ func New(session func(*http.Request) bool, refuse func(http.ResponseWriter, *htt
 	}
 	cut, cutNow := context.WithCancel(context.Background())
 	return &Set{cut: cut, cutNow: cutNow, session: session, refuse: refuse, idle: make(chan struct{})}
+}
+
+// OnCut installs a per-request hook for admitted requests that the drain later
+// cuts before their response begins. prepare runs once an admitted request
+// enters the set (never for a request refused at admission) and returns the
+// request passed to next together with the answer function to call if the
+// drain cuts it; a nil answer function falls back to refuse. Call before
+// serving requests. Returns q.
+func (q *Set) OnCut(prepare func(*http.Request) (*http.Request, func(http.ResponseWriter, *http.Request))) *Set {
+	q.prepareCut = prepare
+	return q
 }
 
 // Drain stops admitting and waits until every admitted request has ended
@@ -144,16 +156,25 @@ func (q *Set) Serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		return
 	}
 	defer q.leave()
+	served := r.WithContext(ctx)
+	answerCut := q.refuse
+	if q.prepareCut != nil {
+		var cutFn func(http.ResponseWriter, *http.Request)
+		served, cutFn = q.prepareCut(served)
+		if cutFn != nil {
+			answerCut = cutFn
+		}
+	}
 	out := &response{inner: w, before: w.Header().Clone()}
 	stop := context.AfterFunc(q.cut, func() {
 		out.markCut()
 		cancel()
 	})
 	defer stop()
-	next.ServeHTTP(out, r.WithContext(ctx))
+	next.ServeHTTP(out, served)
 	// The handler has returned: a cut from now on leaves its answer alone.
 	out.passes()
-	out.finish(func(w http.ResponseWriter) { q.refuse(w, r) })
+	out.finish(func(w http.ResponseWriter) { answerCut(w, served) })
 }
 
 // response passes a request's response through until the

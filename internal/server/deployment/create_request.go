@@ -47,23 +47,27 @@ func (c *createState) checkRequest() error {
 	if err := ValidateHealthCheckThreshold(c.req); err != nil {
 		return invalid(err)
 	}
+	if err := ValidateRequestContainerOverrides(c.req.ContainerOverrides, ""); err != nil {
+		return invalid(err)
+	}
 	if err := c.s.ValidateMountModels(c.req); err != nil {
 		return invalid(err)
 	}
 	if err := checkManualCommandRanks(c.req); err != nil {
 		return invalid(err)
 	}
-	// Host access in the deployment's own container options (ADR 0129). An
-	// override the type cannot read is refused with its own code when the
-	// launch is materialized.
-	if overrides, err := RequestContainerOverrides(c.req.ContainerOverrides); err == nil {
-		if err := c.s.CheckContainerHostAccess(overrides, nil); err != nil {
-			return err
-		}
+	// Reject conflicting env/env_unset before automatic node picking and
+	// distributed parallelism calculation, and check host access (ADR 0129).
+	overrides, err := RequestContainerOverrides(c.req.ContainerOverrides)
+	if err != nil {
+		return invalid(DockerArgErrorFor(c.caller.Tenant, err))
+	}
+	if err := c.s.CheckContainerHostAccess(c.caller.Tenant, overrides, nil); err != nil {
+		return err
 	}
 	c.pdReq, err = c.s.preparePDDeployRequest(c.req, "")
 	if err == nil && c.pdReq != nil {
-		_, _, err = c.s.pdGroup(c.pdReq)
+		c.pdReq.group, _, err = c.s.pdGroup(c.pdReq)
 	}
 	if err != nil {
 		return invalid(err)
@@ -103,5 +107,8 @@ func (c *createState) resolveTemplate() error {
 		return invalid(err)
 	}
 	trimServedName(c.req)
+	if err := c.s.CheckRequestedAPIPort(c.req, c.selection.ExtraArgs, 0); err != nil {
+		return invalid(err)
+	}
 	return nil
 }

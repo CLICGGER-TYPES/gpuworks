@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
@@ -145,6 +146,24 @@ func (s *Session) handleStorageStatus(raw json.RawMessage) {
 	s.hub.storageQ.submit(s.NodeUUID, queuedStorageStatus{report: report, session: s})
 }
 
+// handleInstanceLogFollow queues the agent's report of how its log follow of
+// an instance ended; the write is the session's own, fenced like its other
+// reports.
+func (s *Session) handleInstanceLogFollow(raw json.RawMessage) {
+	var report proto.InstanceLogFollow
+	if err := json.Unmarshal(raw, &report); err != nil {
+		s.hub.log.Warn("bad "+proto.TInstanceLogFollow, "node", s.NodeUUID, "err", err)
+		return
+	}
+	s.submitReport(func() {
+		if _, err := s.applyCurrent(func(nodeID uint) error {
+			return s.hub.store.RecordInstanceLogFollow(nodeID, report)
+		}); err != nil {
+			s.hub.log.Warn("instance log follow report not recorded", "node", s.NodeUUID, "instance", report.UUID, "code", report.End.Code, "err", err)
+		}
+	})
+}
+
 func (s *Session) handleBenchmarkStatus(raw json.RawMessage) {
 	var st proto.BenchmarkStatus
 	if err := json.Unmarshal(raw, &st); err != nil {
@@ -160,7 +179,10 @@ func (s *Session) handleBenchmarkStatus(raw json.RawMessage) {
 			if len(st.Sample) > 0 && st.PointIndex > 0 {
 				var sample metrics.ProcessSample
 				if json.Unmarshal(st.Sample, &sample) == nil {
-					_ = s.hub.store.AppendBenchmarkCurveSample(st.ID, st.PointIndex, time.Now().UTC(), sample)
+					_ = s.hub.store.AppendBenchmarkCurveSample(st.ID, st.PointIndex, time.Now().UTC(), store.BenchmarkCurveSample{
+						OutputTput: sample.OutputTput, TotalTput: sample.TotalTput, RequestTput: sample.RequestTput,
+						TTFTP50: sample.TTFTP50, TPOTP50: sample.TPOTP50, LatencyP99: sample.LatencyP99,
+					})
 				}
 			}
 			return nil

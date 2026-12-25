@@ -8,8 +8,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -84,11 +86,34 @@ func (a *App) routeClusterMemberSessions(ctx context.Context, sessions memberSes
 		}
 		sessions.SetMemberRoute(peer.ID, peer.Address)
 	}
-	go func() {
-		if err := sessions.ServeMemberSessions(ln); err != nil && a.log != nil {
-			a.log.Warn("member session listener stopped", "err", err)
+	if route.Secure {
+		if starter, ok := sessions.(interface {
+			prepareMemberSessions(net.Listener) (func() error, error)
+		}); ok {
+			serve, err := starter.prepareMemberSessions(ln)
+			if err != nil {
+				_ = ln.Close()
+				return nil, err
+			}
+			go func() {
+				if err := serve(); err != nil && a.log != nil {
+					a.log.Warn("member session listener stopped", "err", err)
+				}
+			}()
+		} else {
+			go func() {
+				if err := sessions.ServeMemberSessions(ln); err != nil && a.log != nil {
+					a.log.Warn("member session listener stopped", "err", err)
+				}
+			}()
 		}
-	}()
+	} else {
+		go func() {
+			if err := sessions.ServeMemberSessions(ln); err != nil && a.log != nil {
+				a.log.Warn("member session listener stopped", "err", err)
+			}
+		}()
+	}
 	return func() error {
 		shutdownErr := sessions.CloseMemberSessions(context.Background())
 		listenerErr := ln.Close()
@@ -96,6 +121,59 @@ func (a *App) routeClusterMemberSessions(ctx context.Context, sessions memberSes
 			listenerErr = nil
 		}
 		return errors.Join(shutdownErr, listenerErr)
+	}, nil
+}
+
+// prepareMemberSessions registers the member route's server and starts its
+// background loops synchronously, returning the blocking Serve function.
+// routeClusterMemberSessions calls this before spawning its goroutine so
+// routed() is true as soon as the route is started (GWKS-971).
+func (f *memberForward) prepareMemberSessions(ln net.Listener) (func() error, error) {
+	f.mu.Lock()
+	if f.serverTLS == nil || f.server != nil {
+		f.mu.Unlock()
+		return nil, errors.New("member route is not configured, or is already served")
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	server := &http.Server{
+		Handler:           http.HandlerFunc(f.serveForwarded),
+		ReadHeaderTimeout: 15 * time.Second,
+		ConnContext:       memberRouteConnContext,
+		// HTTP/2 cannot hand a connection over to an upgrade.
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
+	}
+	f.server, f.stop, f.done = server, stop, make(chan struct{})
+	config, done := f.serverTLS, f.done
+	f.mu.Unlock()
+	var loops sync.WaitGroup
+	loops.Go(func() { f.observeLeader(ctx) })
+	loops.Go(func() { f.followMembership(ctx) })
+	if !f.withoutReach {
+		loops.Go(func() { f.probeLeaderRoute(ctx) })
+	}
+	if f.readiness.begin() {
+		loops.Go(func() { f.readiness.run(ctx) })
+	}
+	go func() {
+		defer close(done)
+		loops.Wait()
+	}()
+	return func() error {
+		routeLn := memberRouteListener{Listener: ln, log: func(err error) {
+			if f.log != nil {
+				f.log.Warn("member route connection refused: its socket could not take the route's keepalive", "err", err)
+			}
+		}}
+		err := server.Serve(tls.NewListener(routeLn, config))
+		// The loops end with the route, also when it stops without
+		// CloseMemberSessions (a listener closed before this call took the
+		// server): they write the member's shared verdicts, and a loop left
+		// running would probe beside the next generation's.
+		stop()
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
 	}, nil
 }
 
@@ -113,8 +191,8 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 	// One grant at a time serves both ends: the connections this member
 	// accepts and the ones it dials.
 	grants := newMemberRouteGrants(func(ctx context.Context) ([]store.ClusterTransportMember, error) {
-		_, members, err := a.store.GrantClusterMembership(ctx, expected, localKey)
-		return members, err
+		_, grant, err := a.store.GrantClusterMembership(ctx, expected, localKey)
+		return grant.Authorized(), err
 	})
 	authorize := func(ctx context.Context, cert *x509.Certificate) error {
 		key, err := bundle.trust.VerifyMember(cert, time.Now().UTC())
@@ -200,7 +278,7 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 // keeps this member's own business open on the cluster's storage tier, and
 // renewed by that proof.
 func memberRouteMembershipAge() time.Duration {
-	return processMaterialProofTiming().window()
+	return processMaterialProofTiming().Window()
 }
 
 // memberRouteUnansweredAge is how old that list may be when a fresh grant
@@ -211,7 +289,7 @@ func memberRouteMembershipAge() time.Duration {
 // peers for up to this long. The member that commits the revocation drops
 // its list at once, and so does a member whose own admission closes.
 func memberRouteUnansweredAge() time.Duration {
-	return processMaterialProofTiming().unconfirmedLimit()
+	return processMaterialProofTiming().UnconfirmedLimit()
 }
 
 func sessionMemberAddress(databaseAddress string) string {

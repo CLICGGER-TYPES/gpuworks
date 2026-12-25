@@ -63,6 +63,14 @@ type TopologyAwareInjector interface {
 	RuntimeInjectionForLaunch(ctx context.Context, req InjectionRequest) RuntimeInjection
 }
 
+// LaunchFallbackInjector is an optional Prober extension for backends with a
+// preferred container runtime plugin (such as Ascend Docker Runtime) that can
+// fall back to direct device passthrough under the plain runtime when a launch
+// using that plugin fails at container creation.
+type LaunchFallbackInjector interface {
+	FallbackInjectionOnRunError(req InjectionRequest, failedGrant runtime.DeviceGrant, runErr error) (RuntimeInjection, bool)
+}
+
 // InjectionRequest is what the caller knows about the workload whose devices
 // it is asking for. Runtime is the container runtime that will start
 // it, NNodes its rank count, and DockerArgs the options already resolved for
@@ -124,6 +132,28 @@ func ResolveInjection(ctx context.Context, p Prober, req InjectionRequest) Runti
 	return inj
 }
 
+// ResolveLaunchFallback asks a prober whether a failed container launch can be
+// retried with a fallback device injection (for example Ascend Docker falling
+// back from --runtime ascend to plain runc direct device passthrough).
+func ResolveLaunchFallback(p Prober, req InjectionRequest, failedGrant runtime.DeviceGrant, runErr error) (RuntimeInjection, bool) {
+	if p == nil || runErr == nil || len(req.Indexes) == 0 {
+		return RuntimeInjection{}, false
+	}
+	fallback, ok := p.(LaunchFallbackInjector)
+	if !ok {
+		return RuntimeInjection{}, false
+	}
+	inj, ok := fallback.FallbackInjectionOnRunError(req, failedGrant, runErr)
+	if !ok {
+		return RuntimeInjection{}, false
+	}
+	if inj.UnsupportedReason == "" && inj.Failure == nil {
+		inj.Grant.Vendor = accelerator.NormalizeVendor(p.Vendor())
+		inj.Grant.OffEnv = offRuntimeEnv(inj.Grant.Vendor)
+	}
+	return inj, true
+}
+
 // UngrantedLaunch is what a launch granted no cards carries where the
 // vendor's cards reach this target through the NVIDIA Container Toolkit
 // (accelerator.RuntimeGPUPlugin): a grant that says so, so that the
@@ -140,11 +170,17 @@ func UngrantedLaunch(p Prober, target runtime.Target) (inj RuntimeInjection, ok 
 }
 
 // offRuntimeEnv is the value written for each of the vendor's device
-// switches and platform-owned keys a workload does not state.
+// switches and platform-owned keys a workload does not state. A key with no
+// safe off value is left alone: Ascend's runtime rejects its
+// ASCEND_VNPU_SPECS beside ASCEND_VISIBLE_DEVICES even when empty
+// (GWKS-965).
 func offRuntimeEnv(vendor string) map[string]string {
 	var env map[string]string
 	for _, key := range accelerator.VendorRuntimeEnv(vendor) {
 		if key.Prefix || (key.Class != accelerator.RuntimeEnvDeviceSwitch && key.Class != accelerator.RuntimeEnvPlatformOwned) {
+			continue
+		}
+		if key.Off == "" && key.Class == accelerator.RuntimeEnvPlatformOwned {
 			continue
 		}
 		if env == nil {
@@ -153,6 +189,11 @@ func offRuntimeEnv(vendor string) map[string]string {
 		env[key.Key] = key.Off
 	}
 	return env
+}
+
+// CrossHostDeviceProber reports the presence of device paths needed for cross-host collectives.
+type CrossHostDeviceProber interface {
+	CrossHostDevices() map[string]bool
 }
 
 // AcceleratorPortProber is an optional Prober extension for accelerators
@@ -177,7 +218,7 @@ type AcceleratorPortPinger interface {
 // accelerator fabrics that have a vendor-specific reachability command. The
 // legacy AcceleratorPortPinger remains the RoCE default for older probers.
 type AcceleratorPortProtocolPinger interface {
-	PingAcceleratorPortProtocol(ctx context.Context, card, target, protocol string, timeout time.Duration) (rttMS float64, err error)
+	PingAcceleratorPortProtocol(ctx context.Context, probe proto.AcceleratorPingProbe, protocol string, timeout time.Duration) (rttMS float64, err error)
 }
 
 var (
@@ -219,6 +260,17 @@ type Prober interface {
 	Topology(ctx context.Context) string
 	Metrics(ctx context.Context) ([]Metric, error)
 	RuntimeInjection(indexes []int) RuntimeInjection
+}
+
+// CollectMetrics lets a prober add telemetry-only queries without delaying
+// the engine's memory checks during startup and sleep.
+func CollectMetrics(ctx context.Context, p Prober) ([]Metric, error) {
+	if collector, ok := p.(interface {
+		TelemetryMetrics(context.Context) ([]Metric, error)
+	}); ok {
+		return collector.TelemetryMetrics(ctx)
+	}
+	return p.Metrics(ctx)
 }
 
 // New returns the first accelerator backend whose CLI can actually query the

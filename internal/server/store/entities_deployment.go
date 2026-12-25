@@ -46,9 +46,12 @@ type Deployment struct {
 	// QuickParams is the deployment's complete launch configuration
 	// (deploy.LaunchConfig) as JSON. The column keeps its original name.
 	QuickParams string `gorm:"type:text"`
-	// ExtraArgs is the user's residual argv: the tokens the parameter dictionary
-	// does not describe. Anything it does describe lives in QuickParams. It is
-	// argument text, not JSON (deploy.FormatArgsText / deploy.ParseArgsText).
+	// GeneratedTaskArgs identifies the platform-owned suffix of ExtraArgs.
+	// An empty marker leaves every argument under the deployer's control.
+	GeneratedTaskArgs string `gorm:"size:64;not null;default:''"`
+
+	// ExtraArgs is the complete residual launch argv, including any generated
+	// task. It is argument text (deploy.FormatArgsText / deploy.ParseArgsText).
 	ExtraArgs          string `gorm:"type:text"`
 	Env                string `gorm:"type:text"` // JSON map[string]string
 	ContainerOverrides string `gorm:"type:text"` // JSON deploy.ContainerOverrides
@@ -225,6 +228,16 @@ type Instance struct {
 	BytesTotal int64
 	RateBPS    int64
 	SleepLevel int
+	// DesiredSleepGen is the monotonic generation of the sleep/wake order
+	// currently written into DesiredStateJSON (proto.InstanceDesiredState.SleepGen):
+	// 0 before any sleep/wake order is issued, incremented on each change to
+	// DesiredSleep. Compared against ObservedSleepGen by the ledger so a stale
+	// report from before a wake never reads as confirming a newer sleep order.
+	DesiredSleepGen uint64 `gorm:"not null;default:0"`
+	// ObservedSleepGen is the SleepGen the agent last echoed in its status
+	// report (proto.InstanceStatus.SleepGen), 0 until an agent advertising
+	// CapSleepOrderGen reports one.
+	ObservedSleepGen uint64 `gorm:"not null;default:0"`
 	// SleepResidueBytes is the per-GPU memory the agent measured the engine
 	// still holding after its last sleep, 0 when it could not measure (the
 	// card was shared, or the agent predates the measurement): the ledger
@@ -265,7 +278,7 @@ type Instance struct {
 	// other instance. A pool deployment's replicas are interchangeable, so
 	// this is the only record of which one replaces which: the count limits
 	// credit one replacement per replica and release the replica once it
-	// runs (ADR 0102, 实施状态 item 8).
+	// runs (ADR 0102, 实施状态 item 7).
 	ReplacesInstance string `gorm:"size:64;not null;default:''"`
 
 	CreatedAt time.Time

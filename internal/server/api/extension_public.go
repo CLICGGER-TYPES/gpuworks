@@ -25,7 +25,7 @@ func (a *apiHandlers) notePublic(spec RouteSpec) {
 func (a *apiHandlers) publicRouteLimit(spec RouteSpec, h http.Handler) http.Handler {
 	key := "module " + spec.Method + " " + spec.Pattern
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if wait := a.publicLimits.takeKey(key, 0, 0, a.loginClientIP(r), a.publicNow().UTC()); wait > 0 {
+		if wait := a.publicLimits.takeKey(key, 0, 0, a.loginClientIP(r), a.clock().UTC()); wait > 0 {
 			retryAfter(w, int((wait+time.Second-1)/time.Second))
 			writeProductError(w, http.StatusTooManyRequests, messages.ErrorTooManyRequests, "too many requests to this route; try again later", nil)
 			return
@@ -39,7 +39,7 @@ func (a *apiHandlers) publicRouteLimit(spec RouteSpec, h http.Handler) http.Hand
 // under key. The limiter is the router's, made before any request.
 func (a *apiHandlers) publicLimit(key string, perMinute, burst int, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if wait := a.publicLimits.takeKey(key, perMinute, burst, a.loginClientIP(r), a.publicNow().UTC()); wait > 0 {
+		if wait := a.publicLimits.takeKey(key, perMinute, burst, a.loginClientIP(r), a.clock().UTC()); wait > 0 {
 			retryAfter(w, int((wait+time.Second-1)/time.Second))
 			writeProductError(w, http.StatusTooManyRequests, messages.ErrorTooManyRequests, "too many requests to this route; try again later", nil)
 			return

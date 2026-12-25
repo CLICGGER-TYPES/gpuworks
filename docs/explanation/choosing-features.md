@@ -10,6 +10,24 @@
 
 ## 决策表
 
+```mermaid
+flowchart TD
+  Start["确定模型与负载形态"] --> FitSingle{"单张卡放得下模型吗？"}
+  FitSingle -->|"放不下"| FitNode{"单台机器的多张卡放得下吗？"}
+  FitNode -->|"放得下"| TP["单机多卡 TP"]
+  FitNode -->|"放不下"| MultiNode["多机推理（配置参数网络）"]
+
+  FitSingle -->|"放得下"| MultiModel{"需要多个模型共用同一张卡吗？"}
+  MultiModel -->|"不需要"| Traffic{"吞吐不够或需要高可用？"}
+  MultiModel -->|"需要，且必须同时在线"| DGPU["dGPU 显存配额"]
+  MultiModel -->|"需要，可轮流使用"| Sleep["sleep/wake 轮流用卡"]
+
+  Traffic -->|"否"| FullGPU["整卡独占（默认）"]
+  Traffic -->|"是"| LongPrompt{"长提示高并发且 prefill 打断 decode？"}
+  LongPrompt -->|"否"| Replicas["多副本 + 网关路由策略"]
+  LongPrompt -->|"是"| PD["PD 分离（建议配 RDMA 参数网络）"]
+```
+
 | 你的情况 | 首选 | 备选 / 叠加 | 详见 |
 |---|---|---|---|
 | 一个模型要吃满一张卡，追求单实例性能 | [整卡独占](#整卡独占默认)（默认） | — | [部署模型](../how-to/deploy-models.md) |
@@ -61,15 +79,14 @@
 
 | 厂商 | dGPU | 成熟度 | 需要满足的条件 | 语义与已知边界 |
 |---|---|---|---|---|
-| NVIDIA | 支持 | stable | x86_64、glibc ≥ 2.17，宿主机驱动提供 `libcuda.so.1` 与 `libnvidia-ml.so.1` | 显存是硬上限；不提供算力上限（HAMi 的限流管不住 vLLM，见[语义](dgpu.md)） |
+| NVIDIA | 支持 | stable | amd64、arm64，glibc ≥ 2.17，宿主机驱动提供 `libcuda.so.1` 与 `libnvidia-ml.so.1` | 显存是硬上限；不提供算力上限（HAMi 的限流管不住 vLLM，见[语义](dgpu.md)） |
 | 昇腾 | 支持 | experimental | 宿主机的 device-share 权限满足要求；推理镜像需 glibc ≥ 2.33 | 在自有环境的 910B4 上，Docker 通过了平台 dGPU 推理与超配拒绝验证，nerdctl 只通过了节点级 dGPU 行为探针；云租机（矩阵中的 Gitee 环境）无权限执行 device-share，只能证明探测和整卡对话，不能当作 dGPU 通过；`aicore-quota` 不能据此承诺 20/80 吞吐比例 |
-| PPU | 支持 | experimental | HGGC 13.x、x86_64，且**只在 Docker 运行时**可用 | 20/80 配置在繁忙时表现为加权 QoS（对端空闲时会借用余量），不是硬 SM 分区 |
+| PPU | 支持 | experimental | HGGC 13.x、x86_64，Docker 或 Kubernetes 运行时 | 20/80 配置在繁忙时表现为加权 QoS（对端空闲时会借用余量），不是硬 SM 分区 |
 | 海光（DTK） | 支持 | experimental | Z100 / K100_AI / BW、x86_64，Docker 或 runveil/udocker；需原生 helper、宿主库和逐卡行为探针 | 原生 vdev，每实例一张卡；CU 随显存比例分配，不支持独立算力配额；仅报告 K100 或其他未适配型号时仍只支持整卡 |
-| AMD（ROCm） | 支持 | experimental | x86_64，Docker、nerdctl 或 runveil；需 libvrocm 资产 | 用户态硬显存上限，不提供算力上限；dGPU 已在 MI300X（gfx942）的 Docker 和 runveil 下实测，其他型号与组合未验证 |
+| AMD（ROCm） | 支持 | experimental | x86_64，Docker、nerdctl、Kubernetes 或 runveil；需 libvrocm 资产 | 用户态硬显存上限，不提供算力上限；dGPU 已在 MI300X（gfx942）的 Docker/runveil 与 MI325X 的 Kubernetes 下实测，其他型号与组合未验证 |
 
-能力是否可用由 server 推导成 `ready` 或 `unavailable`（附 `reason`），agent 自己不宣布。不满足
-条件时节点仍可整卡部署，但带 dGPU 显存限额的请求会明确失败（如 `partition_unavailable`），
-**不会静默退回无限显存**。
+> [!IMPORTANT]
+> 能力是否可用由 server 推导成 `ready` 或 `unavailable`（附 `reason`），agent 自己不宣布。不满足条件时节点仍可整卡部署，但带 dGPU 显存限额的请求会明确失败（如 `partition_unavailable`），**不会静默退回无限显存**。
 
 **代价与限制**：
 
@@ -81,7 +98,7 @@
 
 - 需要硬算力隔离、独立故障域或固定带宽——dGPU 都不保证。
 - 模型本来就要吃满整卡。
-- 该卡的 dGPU 能力为 `unavailable`，例如海光型号未适配、缺少资产或探针未通过，或 PPU 运行时不是 Docker。
+- 该卡的 dGPU 能力为 `unavailable`，例如海光型号未适配、缺少资产或探针未通过，或 PPU 运行时不是 Docker 或 Kubernetes。
 - 只是想让几个模型"轮流"用一张卡、不要求同时在线——sleep/wake 更省心，也没有固定配额的碎片问题。
 
 **详见**：[启用和排查 dGPU](../how-to/dgpu.md)、[一张 GPU 跑两个模型](../tutorials/one-gpu-two-models.md)、
@@ -123,7 +140,10 @@
 - **海光 K100**：vLLM 0.18.1 在 Docker 和 nerdctl 下的 L1/L2 均通过。平台在声明"可休眠"时为 Hygon 注入 `VLLM_CUDART_SO_PATH`，已有模板或用户环境值仍可覆盖。udocker/PRoot 路径未通过基础 Torch kernel 验证，不能用于证明此组合可用。
 - **AMD Instinct MI300X**：gpuworks-runner ROCm 档（vLLM 0.30.0、ROCm 7.2.3）的 L1/L2 均通过：休眠后另一进程可申请到约 185 GiB 中的 150 GiB，L2 按分步唤醒（先恢复权重缓冲、重载权重、再恢复 KV 并清空前缀缓存）后推理正确。`amd-smi` 报告的已用显存在该 VF 上不随休眠更新，以 sysfs `mem_info_vram_used` 为准。Ryzen AI Max（gfx1151）未验证。
 
-海光 ROCm sleep allocator 还需要宿主内存后备：在 62 GiB RAM、无 swap 的 K100 上，`gpu_memory_utilization=0.9` 曾导致 EngineCore 被 OOM killer 杀掉，降到 `0.25` 后通过。平台目前**没有针对该后备内存的专门准入**，创建前必须自行评估节点 RAM、其他实例和系统保留。以上结论均绑定所测镜像与配置；自定义镜像仍不做能力探测。
+> [!WARNING]
+> **宿主机内存占用约束**：开启“可休眠”的部署，从启动预热起就会钉住约 **1.4–1.9 倍权重大小**的主机内存，唤醒后及 L2 休眠均不释放（详见[为什么平台选的休眠默认用 L1](service-levels.md#为什么平台选的休眠默认用-l1)）。
+>
+> **海光宿主机后备内存准入**：海光 ROCm sleep allocator 在启动时需要主机内存支持显存池分配（例如 62 GiB RAM、无 swap 的 K100 上 `gpu_memory_utilization=0.9` 曾触发 OOM killer，降到 `0.25` 后通过）。平台已在**评估、创建、可休眠编辑以及启动已停止的可休眠部署**阶段检查节点最近一次内存采样：空间不足时评估给出原因，创建/编辑/启动返回 409 `SLEEP_HOST_BACKING_INSUFFICIENT`（已开启可休眠的部署留在原节点且每卡份额不变大时不重复检查）。可降低 `gpu_memory_utilization` 或切片配额，或关闭可休眠。以上结论均绑定所测镜像与配置；自定义镜像仍不做能力探测。
 
 **什么时候不该用**：
 
@@ -152,9 +172,13 @@
   （`PUT /api/v1/deployments/{id}/replicas`）按副本列出各自的节点，扩到多个多机副本。可以休眠。
 - RDMA 参数网络强制走 IB 传输：容器看不到 verbs 设备时启动直接失败，而不是静默退回 TCP（退回 TCP
   会让吞吐腰斩，这是设计成"大声失败"的原因，见 [ADR 0030](../adr/0030-network-objects.md)）。
-- **厂商边界**：参数网络分四种类型——主机以太网、主机 RDMA（NVIDIA，NCCL/UCX）、加速器 RDMA（昇腾 RoCE）和加速器 HCCS（昇腾 A3/910C 灵衢）；
-  昇腾多机必须共用一个加速器 RDMA 或加速器 HCCS 网络（`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`）。主机 RDMA 参数网络不能用在 runveil
-  （`udocker` driver）节点上（`COMPUTE_NETWORK_RUNTIME`）。其他厂商的多机推理没有验证结论。
+- **厂商边界**：参数网络分五种类型——主机以太网、主机 RDMA（NVIDIA、AMD、PPU、海光与昆仑芯，NCCL/RCCL/UCX/BKCL）、加速器 RDMA（昇腾 RoCE）、加速器 HCCS（昇腾 A3/910C 灵衢）和加速器 UB（同一 SuperPod 内的 1DMESH 直连）。
+  - **NVIDIA**：主机以太网或主机 RDMA 参数网络均已验证。
+  - **AMD（ROCm）**：支持 vLLM 多机与 PP（走 vLLM `mp` 后端，RCCL 沿用 `NCCL_*` 网络变量）；已在两台 MI325X 上实测 `PP=2` 与跨机 `TP=2`，其余卡型与 RDMA 组合以[支持矩阵](../reference/support-matrix.md)为准。
+  - **PPU / 海光**：平台已开放多机推理能力并走主机以太网或主机 RDMA 参数网络；实际组合与镜像要求以[支持矩阵](../reference/support-matrix.md)和部署评估为准。
+  - **昇腾**：多机必须共用一个加速器 RDMA、HCCS 或 UB 网络（`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`）。
+  - **昆仑芯**：支持整卡多机，跨机 TP 需主机 RDMA 参数网络与宿主机 XDR 设备（见[昆仑 P800 部署](../how-to/kunlun-p800.md)）。
+  - 主机 RDMA 参数网络不能用在 runveil（`udocker` driver）节点上（`COMPUTE_NETWORK_RUNTIME`）；Apple、沐曦、天数智芯、摩尔线程暂不开放多机推理。
 - 一个 rank 所在节点离线会让整组失败并重建，跨机越多故障面越大。节点离线超过部署的重调度等待时间（默认 10 分钟）后，平台会只换掉失联的 rank、不消耗重试次数，见[节点失联重调度](../how-to/node-failover.md)。
 
 **什么时候不该用多机**：单机放得下。跨机只应在显存或算力确实不够时使用。
@@ -199,27 +223,30 @@
 
 **各厂商的支持边界**（依据：`internal/server/pdmode` 与 [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)）：
 
+模式名按「引擎-厂商-连接器-传输方式」排列。跨厂商模式省略厂商，由启动配置选择传输协议的模式省略传输方式。旧部署和已导出的模板可以继续使用旧名称。
+
 | PD 模式 | 引擎 / 厂商 | KV 传输 | 验证状态 |
 |---|---|---|---|
-| `vllm-nixl` | vLLM / NVIDIA | UCX（走参数网络） | 已验证：同机、跨机以太、角色内跨机 |
-| `vllm-ascend-mooncake` | vLLM / 昇腾 | NPU 自带 RoCE 口（HCCL） | 已验证：两台 910B4 跨机；P、D 的 NPU 必须在 NPU 网络上互通 |
-| `vllm-mooncake` | vLLM 0.21 / 海光 | Mooncake 传输引擎（走参数网络，RDMA 或 TCP） | 已验证：海光 K100 同机两卡、TP 1，含 GDN 混合模型（需 r4 镜像）；跨机与 RDMA 未验证 |
-| `sglang-mooncake` | SGLang / 海光 | Mooncake RDMA（走主机 RDMA 参数网络） | **未验证** |
-| `sglang-nixl` | SGLang / NVIDIA | UCX（走参数网络） | 已验证：SGLang 0.5.21，两台 L20 跨机以太，prefill TP 2 跨两台（角色内跨机）、decode TP 1 |
-| `sglang-ppu-ipc` | SGLang / PPU | 同机卡间 IPC（Mooncake NVLink 传输） | 已验证：PPU ZW810E 同机两卡、TP 1；P、D 必须在同一节点 |
-| `sglang-ppu-mooncake` | SGLang / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | 已验证：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
-| `vllm-ppu-mooncake` | vLLM / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | 已验证：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
+| `vllm-nixl-ucx` | vLLM / NVIDIA、AMD | UCX（走参数网络） | 已验证：NVIDIA 同机、跨机以太、角色内跨机；AMD MI300X 以太网 UCX TCP（AMD RDMA 路径未经真机验证） |
+| `vllm-ascend-mooncake-hccl` | vLLM / 昇腾 | NPU 自带 RoCE 口（HCCL） | **已验证**：两台 910B4 跨机；P、D 的 NPU 必须在 NPU 网络上互通 |
+| `vllm-mooncake` | vLLM 0.21 / 海光、vLLM 0.28.1 / 摩尔线程 | Mooncake 传输引擎（走参数网络，RDMA 或 TCP） | **已验证**：海光 K100 同机两卡、TP 1，含 GDN 混合模型（需 r4 镜像）；跨机与 RDMA 未验证 |
+| `sglang-hygon-mooncake-rdma` | SGLang / 海光 | Mooncake RDMA（走主机 RDMA 参数网络） | **未验证** |
+| `sglang-nvidia-nixl-ucx` | SGLang / NVIDIA | UCX（走参数网络） | **已验证**：SGLang 0.5.21，两台 L20 跨机以太，prefill TP 2 跨两台（角色内跨机）、decode TP 1 |
+| `sglang-nvidia-mooncake-rdma` | SGLang / NVIDIA | Mooncake RDMA（走主机 RDMA 参数网络） | **未验证**：待跨机实测，需手动配置 |
+| `sglang-ppu-mooncake-ipc` | SGLang / PPU | Mooncake IPC（同机卡间） | **已验证**：PPU ZW810E 同机两卡、TP 1；P、D 必须在同一节点 |
+| `sglang-ppu-mooncake-rdma` | SGLang / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | **已验证**：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
+| `vllm-ppu-mooncake-rdma` | vLLM / PPU | Mooncake RDMA（走主机 RDMA 参数网络） | **已验证**：PPU ZW810E 经 RoCE 网卡，TP 1；节点须加载 `alixpu_peermem` |
 
-`sglang-ppu-ipc` 只在一台主机的卡之间传 KV，放置到多个节点会被拒绝（`PD_SAME_NODE_REQUIRED`）；
+`sglang-ppu-mooncake-ipc` 只在一台主机的卡之间传 KV，放置到多个节点会被拒绝（`PD_SAME_NODE_REQUIRED`）；
 它需要带 PD 补丁的 PPU SGLang 镜像（`hggc13.0-sglang0.5.13-r3` 起），并关闭重叠调度。
-`sglang-ppu-mooncake`、`vllm-ppu-mooncake` 经 RoCE 网卡传 KV，可以跨机：节点必须在主机 RDMA 参数网络上（单机也一样，
+`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 经 RoCE 网卡传 KV，可以跨机：节点必须在主机 RDMA 参数网络上（单机也一样，
 否则拒绝 `PD_NETWORK_RDMA_REQUIRED`），并加载 PPU 的 peer memory 模块 `alixpu_peermem`，让网卡能注册卡的显存。
 没加载的节点在节点详情「健康检查」的 **GPUDirect RDMA** 一列显示警告并给出修复命令，诊断报告同样列出；
 手动选到这样的节点会被拒绝（`PD_PEER_MEMORY_MISSING`），自动放置跳过它们，一个都不剩时返回 `PD_PEER_MEMORY_NONE`。
 海光只有 vLLM 0.21 的镜像带 Mooncake，0.18.1 的镜像不能用于 PD。
-`sglang-mooncake` 在海光上经 RDMA 网卡传 KV，节点必须在主机 RDMA 参数网络上（单机也一样，否则拒绝 `PD_NETWORK_RDMA_REQUIRED`）。
-TP 规则按模式不同：`vllm-nixl` 要求 decode TP ≥ prefill TP，`vllm-ascend-mooncake` 要求
-prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SGLang 按注意力 TP 配对）；`sglang-mooncake` 另要求 decode 的 PP 等于 prefill 的 PP 或为 1。
+`sglang-hygon-mooncake-rdma` 在海光上经 RDMA 网卡传 KV，节点必须在主机 RDMA 参数网络上（单机也一样，否则拒绝 `PD_NETWORK_RDMA_REQUIRED`）。
+TP 规则按模式不同：`vllm-nixl-ucx` 要求 decode TP ≥ prefill TP，`vllm-ascend-mooncake-hccl` 要求
+prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SGLang 按注意力 TP 配对）；`sglang-hygon-mooncake-rdma` 和 `sglang-nvidia-mooncake-rdma` 另要求 decode 的 PP 等于 prefill 的 PP 或为 1。
 
 **代价与限制**：
 
@@ -231,12 +258,12 @@ prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SG
 - KV Offload 只在 prefill 上生效；不能在自定义参数里写 `--kv-transfer-config` 或
   `--kv-offloading-size`。
 - 与 sleep、dGPU 叠加时评估会给"未验证"警告（`PD_UNVERIFIED_COMBINATION`）。
-- `sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake` 的 decode 不能独立计算 prefill，所以没有降级、也不能把 prefill 缩到 0；
-  `vllm-ppu-mooncake` 也只支持返回 503（降级未验证）；其余模式默认
+- `sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma` 的 decode 不能独立计算 prefill，所以没有降级、也不能把 prefill 缩到 0；
+  `vllm-ppu-mooncake-rdma` 也只支持返回 503（降级未验证）；其余模式默认
   在 prefill 不可用时降级到 decode 本地完成（`fallback: decode`），也可设为直接返回 503。
-- 已知缺陷：引擎进程在实例就绪后退出时，平台暂时不会发现（`todo.md` T26），PD 下表现为网关持续降级。
+- 已知缺陷：引擎进程在实例就绪后退出时，平台暂时不会发现，PD 下表现为网关持续降级。
 
-**什么时候不该用**：提示很短；只有一张卡或一台机器的卡不够分成两组；硬件不是 NVIDIA、昇腾、PPU 或海光；想要
+**什么时候不该用**：提示很短；只有一张卡或一台机器的卡不够分成两组；硬件不是 NVIDIA、AMD、昇腾、PPU 或海光；想要
 靠"副本数"扩容（PD 忽略 `Replicas`）。
 
 **怎么确认真的在分离**：每个 prefill 实例首次就绪后平台自动做一次交接自检，在时间线里记
@@ -248,7 +275,7 @@ prefill TP ≥ decode TP，其余模式平台不比较 TP，由引擎配对（SG
 
 ## 云厂商租机与自有节点
 
-**云厂商租机**解决"现在就要算力、不想买机器"：在"外部平台"页配置 provider 凭证（RunPod、CompShare、
+**云厂商租机**解决"现在就要算力、不想买机器"：在"外部平台"页配置 provider 凭证（阿里云、DigitalOcean、RunPod、CompShare、
 AutoDL、Vast、ZStack），列出实例、确认型号/卡数/区域/价格后，创建、做 SSH 预检查并自动安装 agent。
 凭证由 server 加密存储，不写入 install script 或日志。
 
@@ -302,18 +329,31 @@ AutoDL、Vast、ZStack），列出实例、确认型号/卡数/区域/价格后�
 
 ## 组合速查
 
+先看五个核心特性的二维兼容速览（单元格表示两者叠加时的平台结论）：
+
+| 特性 | dGPU | sleep/wake | 多机推理 | 多副本 | PD 分离 |
+|---|---|---|---|---|---|
+| **dGPU** | — | 支持（按限额+预留准入） | 无验证结论 | 支持（同卡多副本各占配额） | 允许但警告（未验证） |
+| **sleep/wake** | 支持（按限额+预留准入） | — | 支持（仅手动休眠，不支持自动出让） | 支持 | 允许但警告；主机 RDMA 拒绝 |
+| **多机推理** | 无验证结论 | 支持（leader 带动 follower） | — | 创建限 1 副本，之后可扩 | 支持（角色内跨机） |
+| **多副本** | 支持（同卡多副本各占配额） | 支持 | 创建限 1 副本，之后可扩 | — | 不适用（改用 `placement.pd`） |
+| **PD 分离** | 允许但警告（未验证） | 允许但警告；主机 RDMA 拒绝 | 支持（角色内跨机） | 不适用（改用 `placement.pd`） | — |
+{.matrix}
+
+具体规则与错误码对照：
+
 | 组合 | 结果 | 依据 |
 |---|---|---|
 | dGPU + sleep（同一实例） | 可以；唤醒按"显存上限加预留"的完整占用做准入。已有 NVIDIA 教程 | [一张 GPU 跑两个模型](../tutorials/one-gpu-two-models.md) |
 | dGPU + 多副本（同卡） | 可以，每个副本各占自己的显存上限；昇腾自有池有同卡双副本的验证 | [昇腾支持矩阵](../reference/ascend-support-matrix.md) |
 | sleep + SGLang | 拒绝（`SLEEP_ENGINE_UNSUPPORTED`） | [sleep / wake](../how-to/sleep-wake.md) |
-| sleep + 多机 | 可以；leader 的引擎带着 follower 一起睡醒 | 同上 |
+| sleep + 多机 | 可以（仅手动休眠，不支持自动出让）；leader 的引擎带着 follower 一起睡醒 | 同上 |
 | sleep + PD 且 KV 走主机 RDMA | 拒绝（`PD_SLEEP_RDMA_UNSUPPORTED`） | 同上 |
 | 多机 + 副本数 > 1 | 创建时拒绝（`DISTRIBUTED_REPLICA_COUNT`）；创建后经"调整副本"增加 | [API 参考](../reference/api.md) |
 | 多机 + RDMA 参数网络 + runveil 节点 | 拒绝（`COMPUTE_NETWORK_RUNTIME`） | [配置节点网络](../how-to/configure-networks.md) |
-| 多机 + NVIDIA / 昇腾以外的厂商 | 没有验证结论（参数网络只建模了 NVIDIA 主机网络与昇腾加速卡网口） | 同上 |
+| 多机 + 不支持多机的厂商（Apple / 沐曦 / 天数智芯 / 摩尔线程） | 拒绝（`ACCELERATOR_FEATURE_UNSUPPORTED`）；NVIDIA、AMD（MI325X 已实测）、昇腾、PPU、海光与昆仑芯支持多机 | [支持矩阵](../reference/support-matrix.md) |
 | PD + sleep / dGPU | 允许但评估给"未验证"警告 | [PD 分离部署](../how-to/pd-disaggregation.md) |
 | PD + `Replicas` | `Replicas` 不生效，实例数在 `placement.pd` | [ADR 0028](../adr/0028-pd-disaggregated-deployment.md) |
-| dGPU + PPU 非 Docker 运行时 | 能力 `unavailable` | [支持矩阵](../reference/support-matrix.md) |
+{.matrix}
 
 组合之外的"能否一起用"，以部署页评估返回的错误和警告为准：评估不预留资源，可以反复试。

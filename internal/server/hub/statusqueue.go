@@ -213,13 +213,38 @@ func newStorageQueue(h *Hub) *nodeQueue[queuedStorageStatus] {
 	})
 }
 
+// noteSeenAt records the highest UTC wall-clock timestamp this session stamped
+// (or queued) as last_seen_at so a backward wall-clock jump before deregister
+// cannot make SetNodesOfflineAt skip marking this session's node offline.
+func (s *Session) noteSeenAt(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	ns := at.UTC().UnixNano()
+	for {
+		cur := s.maxSeenUnixNano.Load()
+		if ns <= cur || s.maxSeenUnixNano.CompareAndSwap(cur, ns) {
+			return
+		}
+	}
+}
+
+func (s *Session) maxSeenAt() time.Time {
+	ns := s.maxSeenUnixNano.Load()
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns).UTC()
+}
+
 // handleHeartbeat records the liveness timestamp and queues the persisted
 // bump: a fleet's heartbeats must never queue behind the store on the read
 // loop.
 func (s *Session) handleHeartbeat() {
-	sawHeartbeat := time.Now()
+	sawHeartbeat := s.hub.clusterNow()
 	s.lastSeen.Store(sawHeartbeat.UnixMilli())
-	s.hub.touchQ.submit(s.NodeUUID, sawHeartbeat.UTC())
+	s.noteSeenAt(sawHeartbeat)
+	s.hub.touchQ.submit(s.NodeUUID, sawHeartbeat)
 }
 
 // handleStatusNode queues the report for the status queue: a report storm
@@ -240,10 +265,12 @@ func (s *Session) handleStatusNode(raw json.RawMessage) {
 	}
 	// Every report, in memory: the card checks are never queued behind the
 	// store, and a report the queue coalesces away still counts.
+	observedAt := s.hub.clusterNow()
+	s.noteSeenAt(observedAt)
 	if s.hub.onCardChecks != nil {
-		s.hub.onCardChecks(s.NodeUUID, s.nodeID, s.hub.now(), st.GPUs)
+		s.hub.onCardChecks(s.NodeUUID, s.nodeID, observedAt, st.GPUs)
 	}
 	s.hub.statusQ.submit(s.NodeUUID, queuedNodeStatus{
-		status: st, session: s, imageRevision: s.imageStatusRevision.Load(),
+		status: st, session: s, imageRevision: s.imageStatusRevision.Load(), observedAt: observedAt,
 	})
 }

@@ -106,7 +106,7 @@ func TestStorageDeleteIdentityFailure(t *testing.T) {
 			identity := controlPlaneIdentityOf(t, f.st)
 			failure := "injected identity " + operation + " failure"
 			if operation == "read" {
-				if err := f.st.DB().Callback().Query().Before("gorm:query").Register("test:identity-read", func(tx *gorm.DB) {
+				if err := f.st.ReadDB().Callback().Query().Before("gorm:query").Register("test:identity-read", func(tx *gorm.DB) {
 					if tx.Statement.Table == "settings" {
 						tx.AddError(errors.New(failure))
 					}
@@ -127,7 +127,7 @@ func TestStorageDeleteIdentityFailure(t *testing.T) {
 				t.Errorf("committed delete must log identity failure and return empty 204: body=%s log=%s", body, logs.String())
 			}
 			if operation == "read" {
-				if err := f.st.DB().Callback().Query().Remove("test:identity-read"); err != nil {
+				if err := f.st.ReadDB().Callback().Query().Remove("test:identity-read"); err != nil {
 					t.Fatal(err)
 				}
 				if got := controlPlaneIdentityOf(t, f.st); got != identity {
@@ -254,10 +254,12 @@ func TestStoragePeersNeedTheInstallationsIdentity(t *testing.T) {
 		fail   string // "read lost", "read", "write"
 		status int
 	}{
-		{"list, connection lost", false, "read lost", http.StatusServiceUnavailable},
+		// A bare driver error is not a refusal: 500 (ADR 0147 decision 3;
+		// a cluster member's store makes CLUSTER_LEADER_CHANGING of it).
+		{"list, connection lost", false, "read lost", http.StatusInternalServerError},
 		{"list, read fails", false, "read", http.StatusInternalServerError},
 		{"list, save fails", false, "write", http.StatusInternalServerError},
-		{"model copy delete, connection lost", true, "read lost", http.StatusServiceUnavailable},
+		{"model copy delete, connection lost", true, "read lost", http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -280,14 +282,14 @@ func TestStoragePeersNeedTheInstallationsIdentity(t *testing.T) {
 				if tc.fail == "read lost" {
 					injected = fmt.Errorf("injected identity read failure: %w", driver.ErrBadConn)
 				}
-				if err := f.st.DB().Callback().Query().Before("gorm:query").Register(t.Name(), func(tx *gorm.DB) {
+				if err := f.st.ReadDB().Callback().Query().Before("gorm:query").Register(t.Name(), func(tx *gorm.DB) {
 					if tx.Statement.Table == "settings" {
 						tx.AddError(injected)
 					}
 				}); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _ = f.st.DB().Callback().Query().Remove(t.Name()) })
+				t.Cleanup(func() { _ = f.st.ReadDB().Callback().Query().Remove(t.Name()) })
 			case "write":
 				sql := fmt.Sprintf("CREATE TRIGGER reject_query_identity BEFORE INSERT ON settings WHEN NEW.key = '%s' BEGIN SELECT RAISE(ABORT, 'injected identity write failure'); END", store.SettingControlPlane)
 				if err := f.st.DB().Exec(sql).Error; err != nil {
@@ -307,7 +309,7 @@ func TestStoragePeersNeedTheInstallationsIdentity(t *testing.T) {
 				t.Fatalf("the refusal does not say why: %s", body)
 			}
 			if tc.delete {
-				_ = f.st.DB().Callback().Query().Remove(t.Name())
+				_ = f.st.ReadDB().Callback().Query().Remove(t.Name())
 				f.expectModel(m, true)
 			}
 		})

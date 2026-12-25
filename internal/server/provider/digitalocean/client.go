@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // httpDoer is the part of *http.Client the driver uses.
@@ -152,6 +153,9 @@ func (d *Driver) do(ctx context.Context, creds provider.Credentials, method, pat
 			req.Header.Set("Content-Type", "application/json")
 		}
 		wait := time.Duration(attempt) * time.Second
+		// A call that is not a read is marked on the request's write ledger
+		// before it is sent (ADR 0147 decision 3 B).
+		rpccontext.MarkRequest(req)
 		resp, err := d.client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("digitalocean: %s %s: %w", method, path, err)
@@ -211,11 +215,17 @@ const pageSize = 200
 const maxPages = 1000
 
 // listAll reads every page of a collection. decode appends one page's items
-// and says whether the response names a next page and how many items the
-// collection has in all (meta.total). The result is complete or an error:
-// callers (the instance sync) remove what a listing does not show.
+// and says whether the response names a next page, how many items the
+// collection has in all (meta.total) and how many the page added.
+//
+// Callers (the instance sync) remove what a listing does not show, so a
+// listing known to be incomplete is an error: fewer items than meta.total, or
+// a meta.total that changed between pages, as items then moved across page
+// borders and one may have been skipped. The API has no snapshot to page
+// through: an item created and another removed between two page reads leave the
+// total as it was, and are noticed only if an item is then counted short.
 func (d *Driver) listAll(ctx context.Context, creds provider.Credentials, path string, query url.Values, decode func(body []byte) (hasNext bool, total int, count int, err error)) error {
-	seen := 0
+	seen, firstTotal := 0, 0
 	for page := 1; page <= maxPages; page++ {
 		q := url.Values{}
 		for k, v := range query {
@@ -231,6 +241,11 @@ func (d *Driver) listAll(ctx context.Context, creds provider.Credentials, path s
 		if err != nil {
 			return fmt.Errorf("digitalocean: decode %s page %d: %w", path, page, err)
 		}
+		if page == 1 {
+			firstTotal = total
+		} else if total != firstTotal {
+			return fmt.Errorf("digitalocean: %s changed while it was listed: %d items on page 1, %d on page %d", path, firstTotal, total, page)
+		}
 		seen += count
 		if !hasNext {
 			if total > 0 && seen < total {
@@ -239,7 +254,7 @@ func (d *Driver) listAll(ctx context.Context, creds provider.Credentials, path s
 			return nil
 		}
 		if count == 0 {
-			return fmt.Errorf("digitalocean: %s page %d is empty but names a next page", path, page)
+			return fmt.Errorf("digitalocean: %s page %d adds no items but names a next page", path, page)
 		}
 	}
 	return fmt.Errorf("digitalocean: %s has more than %d pages", path, maxPages)

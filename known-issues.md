@@ -35,7 +35,7 @@
 
 ### 现状
 
-- `store.Model.WeightBytes`（`internal/server/store/entities_model.go:22`）只在模型注册/绑定目录档位时写入一次：`persistCatalogWeight`（`internal/server/deployment/evaluate.go:37-48`，由 `evaluate_plan.go` 调用）只在 `model.WeightBytes` 当前为 0 时，才把目录档位声明的 `selection.Spec.WeightBytes` 回填进去，之后不再覆盖；`model_url_register.go`、`model_local_register.go`、`model_quick_register.go` 同样只在注册时各写一次估算/声明值。
+- `store.Model.WeightBytes`（`internal/server/store/entities_model.go:22`）只在模型注册/绑定目录档位时写入一次：`persistCatalogWeight`（`internal/server/deployment/evaluate.go:37-48`，由 `evaluate_plan.go` 调用）只在 `model.WeightBytes` 当前为 0 时，才把目录档位声明的 `selection.Spec.WeightBytes` 回填进去，之后不再覆盖；`internal/server/deployment/model_register.go`、`model_register_directory.go` 与 `internal/server/api/model_local_register.go` 同样只在注册时各写一次估算/声明值。
 - 节点侧其实有更接近真实的字节数：`store.ModelFile.SizeBytes`（`entities_model.go:48`）在下载过程中随 agent 上报的 `st.BytesTotal` 更新（`internal/server/store/deploy.go:335-336`），下载完成后落在该节点该模型的 `ModelFile` 行上；但这个值只喂给该节点的磁盘占用/驱逐核算（`internal/server/store/model_eviction.go`），从未回写到全局的 `Model.WeightBytes`。
 - 结果：`Model.WeightBytes` 一旦声明错误（目录 spec 写错、HTTP 导入的目录列举估算偏差、HF/ModelScope index 与实际 shard 不一致等），会一直错下去；`internal/server/planning/planning.go:124-141` 的显存与磁盘需求估算全程读这个声明值，不会拿 `ModelFile.SizeBytes` 交叉核对，也不产生任何告警或不一致记录。
 
@@ -369,3 +369,20 @@
 ### 验收条件
 
 - 编辑多机或 PD 部署时，改成无法区分 rank 的命令被拒绝并指向命令字段；命令未变的存量部署照常保存；有对应的 API 测试。
+
+
+## T144. udocker 运行时下程序被信号杀死，只显示「退出码 0、无输出」
+
+**搁置记录**：2026-12-22 确认、决定暂不修：只影响用 udocker 运行、且崩溃前没有打印任何内容的程序，频率低；平台仍会把实例报为失败，不会误判为正常。
+
+**现象与原因**：proot 直接运行的程序被信号杀死时，proot 自己返回 0。agent 只看得到退出码 0 和空日志，于是报 `container exited (code 0) with no output`，看不出是崩溃。Python 引擎崩溃前通常有日志可查，受影响的主要是 llama.cpp 这类原生程序。2026-12-22 在没有 AVX-512 的主机上，按 AVX-512 编译的 llama.cpp 因非法指令退出，就是这个表现。
+
+**规避方式**：看到「退出码 0、无输出」时，在同一容器根目录里用 `sh -c '<启动命令>; echo $?'` 重跑，shell 会打印信号名称并给出 128 加信号编号的退出码（非法指令为 132）。
+
+### 建议
+
+- 让 proot 把被跟踪主进程的信号转成 128 加信号编号的退出码，或由启动包装层记录真实退出状态；实例失败信息据此写明信号。
+
+### 验收条件
+
+- udocker 工作负载被 SIGILL、SIGSEGV、SIGKILL 杀死时，实例失败信息包含对应信号；正常退出的退出码不变；有对应的离线测试。

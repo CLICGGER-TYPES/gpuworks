@@ -114,7 +114,7 @@ func TestKeywordQueriesStartWithFTS(t *testing.T) {
 	}
 	f := Filter{Query: "CUDA", Source: SourceInstance, FromMS: 1}
 	pq := compile(days[0], f)
-	for _, query := range []string{pq.countSQL(TotalCap), pq.selectSQL(201, true), pq.selectSQL(201, false)} {
+	for _, query := range []string{pq.countSQL(TotalCap), pq.matchSQL(201)} {
 		assertFTSFirstPlan(t, s.reader, query, pq.args)
 	}
 }
@@ -189,52 +189,4 @@ func planDetails(t *testing.T, db *sql.DB, query string, args []any) []string {
 		out = append(out, detail)
 	}
 	return out
-}
-
-// The console's default first screen - instance lines, newest first, from an
-// open-ended start - walks the partition from its newest row instead of
-// sorting every matching line; a selective filter keeps its index. Both read
-// the same rows as the indexed form of the same query.
-func TestBroadNewestFirstPageStreamsFromTheTail(t *testing.T) {
-	s := newStore(t).(*sqliteStore)
-	seed(t, s)
-	days, err := listPartitions(s.reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []Filter{{Source: SourceInstance, FromMS: 1}, {FromMS: 1}, {Source: SourceInstance}} {
-		pq := compile(days[0], f)
-		if pq.tailWhere == nil {
-			t.Fatalf("%+v: not read from the tail", f)
-		}
-		for _, detail := range planDetails(t, s.reader, pq.selectSQL(201, true), pq.args) {
-			if strings.Contains(detail, "TEMP B-TREE") || strings.HasPrefix(detail, "SEARCH") {
-				t.Fatalf("%+v: broad page plan %q", f, detail)
-			}
-		}
-		tail, err := scanEntries(s.reader.Query(pq.selectSQL(201, true), pq.args...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		indexed := pq
-		indexed.tailWhere = nil
-		want, err := scanEntries(s.reader.Query(indexed.selectSQL(201, true), indexed.args...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(tail) == 0 || len(tail) != len(want) {
-			t.Fatalf("%+v: tail read %d rows, indexed %d", f, len(tail), len(want))
-		}
-		for i := range want {
-			if tail[i].ID != want[i].ID {
-				t.Fatalf("%+v: row %d id %d, want %d", f, i, tail[i].ID, want[i].ID)
-			}
-		}
-	}
-	for _, f := range []Filter{{Instance: "inst-a", Source: SourceInstance, FromMS: 1}, {Node: "n1", FromMS: 1},
-		{Source: SourceAgent, FromMS: 1}, {Source: SourceInstance, FromMS: 1, ToMS: 1 << 62}, {Query: "CUDA", Source: SourceInstance}} {
-		if pq := compile(days[0], f); pq.tailWhere != nil {
-			t.Fatalf("%+v: a selective filter must keep its index", f)
-		}
-	}
 }

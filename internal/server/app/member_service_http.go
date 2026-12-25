@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 )
@@ -55,12 +56,18 @@ func memberServiceHandler(next http.Handler, member *App, refusals *businessRefu
 			refusals.refuse(w, r, reason)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, withAdmittedRefusalEpoch(r, refusals))
 	})
 }
 
+// healthSchedulingWait bounds the fallback LocalSchedulingLeader probe when a
+// store does not expose an in-memory local database leadership view.
+var healthSchedulingWait = 250 * time.Millisecond
+
 // memberService reads the facts this process already has. Scheduling leadership
-// is consulted only when the caller is presenting that answer. Business
+// is consulted only when the caller is presenting that answer, preferring the
+// zero-I/O local database leadership view so a partitioned or minority member
+// never blocks /api/v1/healthz waiting on a quorum RPC (GWKS-963). Business
 // admission does not need it, so a follower can serve without a leader query.
 func (a *App) memberService(ctx context.Context, scheduling bool) MemberService {
 	if a == nil || a.store == nil {
@@ -68,16 +75,23 @@ func (a *App) memberService(ctx context.Context, scheduling bool) MemberService 
 	}
 	leader := false
 	if scheduling {
-		local, err := a.store.LocalSchedulingLeader(ctx)
-		if err == nil {
-			leader = local
+		if local := a.store.DatabaseLocalLeadership(); local.Known {
+			leader = local.Leading
+		} else {
+			leaderCtx, cancel := context.WithTimeout(ctx, healthSchedulingWait)
+			defer cancel()
+			if ok, err := a.store.LocalSchedulingLeader(leaderCtx); err == nil {
+				leader = ok
+			}
 		}
 	}
 	return EvaluateMemberService(true, a.materialsSurviveFault(), leader, a.sessionsRoutable(), a.targetsCurrent())
 }
 
-// materialsSurviveFault is true until this process installs a material proof.
-// An installed proof counts only while it is still eligible.
+// materialsSurviveFault is true until this process installs a material proof
+// or single-member trust-root closure state. An installed proof counts only
+// while it is still eligible; a single-member runtime counts while not closed
+// by a trust-root verdict (GWKS-1160).
 func (a *App) materialsSurviveFault() bool {
 	if a == nil {
 		return false
@@ -85,10 +99,13 @@ func (a *App) materialsSurviveFault() bool {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility
 	a.materialEligibilityMu.Unlock()
-	if eligibility == nil {
-		return true
+	if eligibility != nil {
+		return eligibility.Eligible()
 	}
-	return eligibility.Eligible()
+	if a.singleMemberTrust != nil {
+		return a.singleMemberTrust.open()
+	}
+	return true
 }
 
 // proofRefusedAs is the refusal code of the database's refusal this member's
@@ -100,7 +117,7 @@ func (a *App) proofRefusedAs() string {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility
 	a.materialEligibilityMu.Unlock()
-	return eligibility.refusedAs()
+	return eligibility.RefusedAs()
 }
 
 // sessionsRoutable is true when this process serves its own sessions. A noted
@@ -130,13 +147,14 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 		return nil
 	}
 	return func(ctx context.Context) dto.MemberAnswers {
-		service := a.memberService(ctx, true)
+		nodeLost := runtime.forward.readinessNodeLost()
+		service := a.memberService(ctx, !nodeLost)
 		// The member does not say it is ready while its readiness says it
 		// is not (GWKS-674): readiness refuses for the forward path, inside
 		// the proof's readiness margin, while its database node has lost the
 		// majority, and while its background business read is not ready
 		// (ADR 0109 decisions 3, 10 and 14).
-		ready := service.BusinessReady && runtime.forward.businessRefusal() == "" && runtime.gate.proofReady() && !runtime.forward.readinessNodeLost() && runtime.forward.readsReady()
+		ready := service.BusinessReady && !a.heldInProofGrace() && runtime.forward.businessRefusal() == "" && runtime.gate.proofReady() && !nodeLost && runtime.forward.readsReady()
 		answers := dto.MemberAnswers{
 			Live:           service.Live,
 			BusinessReady:  ready,
@@ -151,12 +169,32 @@ func (a *App) memberHealthAnswers() func(context.Context) dto.MemberAnswers {
 			answers.CertificateExpiresAt = &expires
 		}
 		answers.ClockOffset = runtime.forward.clockAnswer()
-		if stalls := memberStorageStalls(a.cfg.DataDir); stalls != nil {
-			converted := dto.MemberStorageStalls(*stalls)
-			answers.StorageStalls = &converted
+		if runtime.clusterMember() {
+			if stalls := memberStorageStalls(a.cfg.DataDir); stalls != nil {
+				converted := dto.MemberStorageStalls(*stalls)
+				answers.StorageStalls = &converted
+			}
 		}
+		answers.StorageHeadroom = runtime.storageHeadroomAnswer(a)
+		answers.MaterialDigests = a.materialDigestsAnswer()
+		answers.MaterialReplicas = a.materialReplicasAnswer()
+		answers.ProofRenewals = a.proofRenewalsAnswer()
+		answers.Materials = a.memberMaterialsAnswer(time.Now())
+		answers.CatalogReplay = a.catalogReplay.snapshot()
 		return answers
 	}
+}
+
+// memberClusterClock returns this member's best estimate of the leader's UTC
+// wall clock (member_clock_skew.go), used to evaluate replicated credential
+// lifetimes on local routes such as authenticated /api/v1/healthz. Nil on an
+// App with no member runtime.
+func (a *App) memberClusterClock() func() time.Time {
+	runtime, ok := a.ha.(*memberRuntime)
+	if !ok {
+		return nil
+	}
+	return runtime.clusterClock
 }
 
 type capturingResponse struct {

@@ -139,10 +139,23 @@ func TestDiagnosticsBundlesAcrossClusterMembers(t *testing.T) {
 		`],`+limits+`,"partial":true,"unavailable_members":["member-c:9001"]}` {
 		t.Fatalf("list with a member down = %d %s", rec.Code, rec.Body.String())
 	}
-	unavailable := `{"code":"DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE","error":"the collection is kept on a control-plane member that did not answer","params":{"bundle":"bundle-c","member":"member-c:9001"}}`
+	// A refusal before work on both routes, registered for each, in the
+	// refusal's one shape with retry (ADR 0147 decisions 2 and 3 A): the
+	// handler's ledger opened and nothing was sent inside it.
+	unavailable := `{"code":"DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE","error":"the collection is kept on a control-plane member that did not answer","params":{"bundle":"bundle-c","member":"member-c:9001"},"retry":false}`
+	watch := watchLedgers(t)
 	for _, path := range []string{"/api/v1/diagnostics/bundles/bundle-c", "/api/v1/diagnostics/bundles/bundle-c/download"} {
+		watch.reset()
 		if rec := call(path); rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != unavailable {
 			t.Fatalf("%s with its member down = %d %s", path, rec.Code, rec.Body.String())
+		}
+		if opened, _, _, inside, _ := watch.seen(); opened != 1 || len(inside) != 0 {
+			t.Fatalf("%s: ledgers opened %d, sent %v before the refusal", path, opened, inside)
+		}
+	}
+	for _, route := range []string{"GET /api/v1/diagnostics/bundles/{id}", "GET /api/v1/diagnostics/bundles/{id}/download"} {
+		if !refusalsBeforeWork[route]["DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE"] {
+			t.Errorf("(%s, DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE) is not registered", route)
 		}
 	}
 	peers.down[3] = false

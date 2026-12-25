@@ -107,7 +107,7 @@ func TestReadinessRejectionDiagnosticsPreserveAdmission(t *testing.T) {
 				}
 				return
 			}
-			if rec.Body.String() != "member business service is not ready\n" {
+			if rec.Body.String() != memberNotReadyWire+"\n" {
 				t.Fatal("rejection response changed")
 			}
 			// The rejection names its reason; the log line keeps the gate's own word.
@@ -116,7 +116,7 @@ func TestReadinessRejectionDiagnosticsPreserveAdmission(t *testing.T) {
 			if refusal == "" {
 				t.Fatalf("no refusal code expected for the reason %q", tc.reason)
 			}
-			wantHeaders := map[string]string{"Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff",
+			wantHeaders := map[string]string{"Cache-Control": "no-store", "Connection": "close", "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",
 				"Retry-After": closedRetryAfter, businessRefusalHeader: refusal}
 			if len(rec.Header()) != len(wantHeaders) {
 				t.Fatalf("diagnostic changed rejection headers: %v", rec.Header())

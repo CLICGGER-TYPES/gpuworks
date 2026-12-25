@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"gpuworks.ai/gpuworks/internal/securefile"
+	"gpuworks.ai/gpuworks/internal/server/auditlog"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/sqliteutil"
 )
@@ -20,6 +21,15 @@ import (
 // Files are owner-only unless the caller supplies a verified service-group policy.
 func Open(dsn string, b *bus.Bus, policies ...securefile.Policy) (*Store, error) {
 	return OpenWith(dsn, b, OpenOptions{Policies: policies})
+}
+
+// writerBusyTimeout is how long a write waits for another process to release
+// the write lock.
+const writerBusyTimeout = 5 * time.Second
+
+// busyTimeout is the statement that makes a connection wait that long.
+func busyTimeout(d time.Duration) string {
+	return fmt.Sprintf("PRAGMA busy_timeout=%d", d.Milliseconds())
 }
 
 // OpenOptions are what OpenWith takes beyond the database and the bus.
@@ -35,6 +45,13 @@ type OpenOptions struct {
 	// OpenExpandedRuntimeWith) run on; the zero value is SQLite. Open and
 	// OpenWith are SQLite whatever it says.
 	Backend RuntimeBackend
+	// Audit makes the store keep audit events (ADR 0104): its database gets
+	// the audit table and marker, and from then on opens only with Audit.
+	// SQLite only: the runtime opens refuse it on a replicated Backend.
+	Audit bool
+	// AuditStorage keeps the audit events instead of the main database; nil
+	// is the main database. It needs Audit.
+	AuditStorage auditlog.Storage
 	// Release runs once a Store that OpenMaintenance (or a maintenance read)
 	// returned has closed, or when the open fails: the command line hangs the
 	// data directory's server.lock on it, so the lock outlives the database.
@@ -45,7 +62,7 @@ type OpenOptions struct {
 // OpenWith is Open with extension schemas.
 func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) {
 	defer func() { err = sqliteutil.WrapOpenError(dsn, err) }()
-	if err := validateMigrationSets(o.Extensions); err != nil {
+	if err := errors.Join(validateMigrationSets(o.Extensions), o.validateAudit()); err != nil {
 		return nil, err
 	}
 	if err := refuseBesideReplica(dsn); err != nil {
@@ -53,7 +70,7 @@ func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) 
 	}
 	policies := o.Policies
 	inMemory := isInMemoryDSN(dsn)
-	s := &Store{Bus: b, storeState: &storeState{}}
+	s := &Store{Bus: b, storeState: &storeState{audit: newAuditState(o)}}
 	defer func() {
 		if result == nil {
 			err = errors.Join(err, s.Close())
@@ -88,7 +105,10 @@ func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) 
 	// a disk flush, which is what let progress traffic block node heartbeats.
 	// The observability stores (tsdb, logstore) already run this way.
 	gdb.Exec("PRAGMA synchronous=NORMAL;")
-	gdb.Exec("PRAGMA busy_timeout=5000;")
+	gdb.Exec(busyTimeout(writerBusyTimeout))
+	if err := checkAuditMarker(gdb, o.Audit); err != nil {
+		return nil, err
+	}
 
 	if !inMemory {
 		// Opened with mode=ro (belt) and query_only (braces, see readOnlyDSN)
@@ -166,6 +186,14 @@ func (s *Store) DB() *gorm.DB { return s.db }
 // DB's (store_db_accessor_callers).
 func (s *Store) ReadinessDB() *gorm.DB { return s.readinessHandle() }
 
+// ReadDB exposes to tests the handle pure-read Store methods read through:
+// the dedicated read pool (SQLite WAL mode=ro or replicated db.Read), or the
+// store's own handle where there is none (in-memory SQLite). Like DB and
+// ReadinessDB, it is for tests only: production code outside the store goes
+// through Store's methods and never calls it; the architecture check holds its
+// non-test callers at zero with DB's (store_db_accessor_callers).
+func (s *Store) ReadDB() *gorm.DB { return s.reader() }
+
 // Close releases the underlying SQLite connection pool. Applications usually
 // keep a Store for their entire process lifetime, while tests may create
 // several in-memory stores with the same named shared-cache DSN (for example
@@ -181,6 +209,7 @@ func (s *Store) Close() error {
 	state := s.storeState != nil
 	// A stopping member's summary of what its stop gave up.
 	if state {
+		s.platformTokens.close()
 		s.writerGuard.reportStop()
 	}
 	// A replicated store has a third pool; the pools may also be shared.

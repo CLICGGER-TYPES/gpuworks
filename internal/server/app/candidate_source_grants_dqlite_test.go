@@ -28,7 +28,8 @@ func TestNativeCandidateProofBracketsEachSourceWithFreshGrants(t *testing.T) {
 	}
 	// The local copy and one fully verified remote form a majority. A backup
 	// may start within the existing proof budget if the primary is slow.
-	completeSetBytes := f.pointers[0].Bytes + f.pointers[1].Bytes + int64(len("shared tiny master")+len("tiny agent override"))
+	// A peer serves no copy of the master key (ADR 0148 decision 1).
+	completeSetBytes := f.pointers[0].Bytes + f.pointers[1].Bytes + int64(len("tiny agent override"))
 	if metrics.MembershipGrant.Calls != 2 || f.requests.Load() < 1 || f.requests.Load() > 2 || metrics.RemoteBatch.Calls < 1 || metrics.RemoteBatch.Calls > 2 || metrics.RemoteBatch.VerifiedBytes < completeSetBytes || metrics.InstalledPaths.Calls != 1 {
 		t.Errorf("proof/grant HTTP cost changed: grant=%d batch=%d verified=%d, want 2/1..2/at least %d", metrics.MembershipGrant.Calls, f.requests.Load(), metrics.RemoteBatch.VerifiedBytes, completeSetBytes)
 	}

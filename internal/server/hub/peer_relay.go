@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
+
+type archiveRelay func(context.Context, string, string, any) (json.RawMessage, error)
 
 // archiveRelayFor captures both current sessions. A reconnection must obtain new
 // receiver credentials rather than silently moving an authorized transfer.
@@ -124,16 +127,21 @@ func relayPeerArchive(ctx context.Context, source, target *Session, kind, method
 	// EOF alone never confirms a transfer. Close and join both pumps on all paths.
 	targetStream.Close()
 	bridge.Wait()
+	if err != nil && ctx.Err() != nil && messages.PeerSourceRefusalCode(err) == "" {
+		// The copy was cancelled (term end, StopSessions, or operator cancel)
+		// without a source refusal to preserve; skip waiting on target release
+		// so shutdown does not stall for 10s.
+		return nil, relaySendFailure(ctx, err)
+	}
 	// Wait for the receiver attachment to be released on the remote agent, not
 	// merely for local pumps to stop. A probe can then safely reuse its receiver.
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	releaseCtx, stopEpoch := target.hub.withSessionEpoch(releaseCtx)
+	defer stopEpoch()
 	defer cancel()
 	_, releaseErr := target.Call(releaseCtx, proto.RPCPeerRelayWaitClosed, proto.PeerRelayWaitClosedParams{Kind: kind, TransferID: transferID})
 	if err != nil {
-		if context.Cause(ctx) != nil {
-			return nil, context.Cause(ctx)
-		}
-		return nil, err
+		return nil, relaySendFailure(ctx, err)
 	}
 	if releaseErr != nil {
 		return nil, fmt.Errorf("peer receiver release: %w", releaseErr)
@@ -165,4 +173,22 @@ func readPeerRelayReady(ctx context.Context, raw net.Conn) error {
 		line = append(line, b[0])
 	}
 	return errors.New("peer receiver readiness exceeds frame limit")
+}
+
+// relaySendFailure is what a relayed send that failed with err returns: the
+// cause of a context that ended meanwhile, as whoever ended it owns the
+// outcome. The exception is the source's refusal for a failure of its own
+// copy (messages.PeerSourceRefusalCode): it was answered before the relay
+// waited for the target's release, so it arrived before any cancel in that
+// wait, and the caller records it only where it explains the row (a model
+// copy's conditional write; an image copy that was cancelled writes
+// nothing).
+func relaySendFailure(ctx context.Context, err error) error {
+	if messages.PeerSourceRefusalCode(err) != "" {
+		return err
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return err
 }

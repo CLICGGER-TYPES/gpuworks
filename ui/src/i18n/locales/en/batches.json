@@ -89,6 +89,10 @@
     },
     "noMetadata": "No metadata.",
     "failureCode": "Reason code",
+    "failureReasons": {
+      "input_file_not_on_member": "Input file is unavailable on reachable cluster members; resuming when one returns.",
+      "results_replication_lagging": "Dispatch paused while partial results catch up across a cluster majority."
+    },
     "download": {
       "input": "Download input",
       "output": "Download output",

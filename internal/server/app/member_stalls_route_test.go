@@ -15,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The stall question crosses the member route to any member, leading or not,
@@ -124,7 +127,7 @@ func TestStallAnswerWire(t *testing.T) {
 		status int
 		body   string
 	}{
-		{http.StatusServiceUnavailable, "member business service is not ready\n"},
+		{http.StatusServiceUnavailable, memberNotReadyWire + "\n"},
 		{http.StatusOK, "not json"},
 		{http.StatusOK, `{"stalled":true,"since_ms":-1}`},
 	} {
@@ -134,6 +137,16 @@ func TestStallAnswerWire(t *testing.T) {
 	}
 	if _, err := readStallsAnswer(2, http.StatusBadGateway, nil); !errors.Is(err, ErrMemberUnreachable) {
 		t.Fatalf("502: err=%v", err)
+	}
+	// An unobserved member (startup or upgrade grace) serializes unobserved:true
+	// and round-trips it; when observed, the key stays omitted.
+	rec = httptest.NewRecorder()
+	(&memberForward{stallStatus: func() cluster.PeerStalls { return cluster.PeerStalls{Unobserved: true} }}).serveStalls(rec, httptest.NewRequest(http.MethodGet, memberStallsPath, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"stalled":false,"since_ms":0,"unobserved":true}`+"\n" {
+		t.Fatalf("unobserved answer = %d %q", rec.Code, rec.Body.String())
+	}
+	if got, err := readStallsAnswer(3, rec.Code, rec.Body.Bytes()); err != nil || !got.Unobserved || got.Stalled || got.Since != 0 {
+		t.Fatalf("unobserved round trip: %+v err=%v", got, err)
 	}
 }
 
@@ -259,4 +272,54 @@ func TestTheStallQuestionIsAnsweredWhileBothEndsWaitOnStalledGrants(t *testing.T
 		}
 	}
 	t.Logf("answered in %s; admissions of the question's connection: leader %+v, asked member %+v", waited, admitted[1], admitted[2])
+}
+
+// The note of a handover crosses the member route: to the member it names,
+// or to every other member; one whose program does not know the note keeps
+// it from nobody else.
+func TestMembersTellTheNoteOfALeadershipHandover(t *testing.T) {
+	const following = "at=%d event=following leader=1 leader_address=192.0.2.1:9443 term=5"
+	const won = "at=%d event=state old=CANDIDATE new=LEADER term=6 id=%d address=192.0.2.%d:9443"
+	changes := map[uint64]*cluster.LeaderChanges{}
+	c := newForwardClusterWith(t, func(m *forwardMember) {
+		changes[m.id] = cluster.NewLeaderChangesForTest(
+			fmt.Sprintf("at=%d event=state old=UNAVAILABLE new=FOLLOWER term=1 id=%d address=192.0.2.%d:9443", time.Now().UnixNano(), m.id, m.id),
+			fmt.Sprintf(following, time.Now().UnixNano()))
+		if m.id == 3 {
+			return // an older program: the route answers 404
+		}
+		st, err := store.Open(memdb.DSN(t, fmt.Sprintf("handover_note_%d", m.id)), bus.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		st.SetDatabaseHandoverNode(cluster.HandoverNode{Self: m.id, Changes: changes[m.id]})
+		m.forward.answers = (&App{store: st}).memberAnswerer
+	}, 1, 2, 3)
+	c.lead(1)
+	route := &memberRoute{}
+	note := []byte(`{"member":1,"term":5,"code":"CLUSTER_LEADERSHIP_HANDED_OVER"}`)
+	if err := route.tellHandover(t.Context(), 2, note); !errors.Is(err, ErrMemberRouteNotReady) {
+		t.Fatalf("no generation serves: err=%v", err)
+	}
+	route.current.Store(c.members[1].forward)
+	if err := route.tellHandover(t.Context(), 0, note); !errors.Is(err, ErrMemberAskNotFound) {
+		t.Fatalf("to all, one of them an older program: err=%v", err)
+	}
+	changes[2].RecordForTest(fmt.Sprintf("at=%d event=election_start reason=transfer_requested term=5 from=1", time.Now().UnixNano()), fmt.Sprintf(won, time.Now().UnixNano(), 2, 2))
+	if got, ok := changes[2].Current(); !ok || got.Code != messages.ErrorClusterLeadershipHandedOver || got.From != "192.0.2.1" || got.To != "192.0.2.2" {
+		t.Fatalf("member 2 leads because of %+v ok=%v", got, ok)
+	}
+	if err := route.tellHandover(t.Context(), 2, note); err != nil {
+		t.Fatalf("to member 2: %v", err)
+	}
+	if err := route.tellHandover(t.Context(), 2, []byte("not json")); !errors.Is(err, ErrMemberUnreachable) {
+		t.Fatalf("a note that cannot be read: err=%v", err)
+	}
+	if err := route.tellHandover(t.Context(), 9, note); !errors.Is(err, ErrMemberUnreachable) {
+		t.Fatalf("a member with no route: err=%v", err)
+	}
+	if (&App{}).memberAnswerer(cluster.HandoverNoteName) != nil {
+		t.Fatal("a store without a cluster node takes notes")
+	}
 }

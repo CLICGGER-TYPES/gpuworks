@@ -55,15 +55,15 @@ func TestTemplateExportCarriesTheMigratedMemoryLimit(t *testing.T) {
 			f.update(t, "template_snapshot", tc.launched)
 			f.persistRuntimeLaunch(t)
 			f.update(t, "template_snapshot", migrated)
-			source, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+			source, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 			if err != nil {
 				t.Fatalf("export of the migrated deployment: %v", err)
 			}
-			if spec := source.input.TemplateSpec; spec == nil || spec.MemoryLimitBytes != 32<<30 || spec.CPULimitMillis != 0 || len(spec.DockerArgs) != 0 {
-				t.Fatalf("exported spec = %+v", source.input.TemplateSpec)
+			if spec := source.Input.TemplateSpec; spec == nil || spec.MemoryLimitBytes != 32<<30 || spec.CPULimitMillis != 0 || len(spec.DockerArgs) != 0 {
+				t.Fatalf("exported spec = %+v", source.Input.TemplateSpec)
 			}
 			f.update(t, "template_snapshot", lost)
-			_, err = loadTemplateSource(f.st, f.deployment.ID, nil)
+			_, err = f.deployments().TemplateSource(f.deployment.ID, nil)
 			assertTemplateReason(t, err, templateexport.ReasonLaunchChanged)
 		})
 	}

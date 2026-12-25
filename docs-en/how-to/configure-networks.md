@@ -13,7 +13,7 @@ For deployment steps, see [Multi-Node Inference](multi-node-inference.md) and [P
 ## Listen Addresses and How Others Connect
 
 The server neither stores nor infers its external address (see [ADR 0025](../adr/0025-server-holds-no-external-address.md)).
-The **Listen addresses** card under Settings → General (the `listen.*` settings in `server.yaml`; see the [configuration reference](../reference/configuration.md#在控制台修改监听地址) for how to change them) only determines which `IP:port` addresses the server binds to **locally**. Callers choose whether to connect through a domain name, reverse proxy, or NAT forwarding.
+The **Listen addresses** card under Settings → Network & security (the `listen.*` settings in `server.yaml`; see the [configuration reference](../reference/configuration.md#在控制台修改监听地址) for how to change them) only determines which `IP:port` addresses the server binds to **locally**. Callers choose whether to connect through a domain name, reverse proxy, or NAT forwarding.
 UI fields that require a server address are prefilled with the address currently used by your browser. You can change it to a domain name or reverse proxy address; the corresponding API field, `server_url`, must be supplied explicitly.
 Changing `listen.agent` affects **already installed** agents: they only dial the address in their installation command. If that address no longer forwards to the new listen address, they go offline until forwarding is fixed or the agents are reinstalled.
 
@@ -23,7 +23,9 @@ The Attached to column shows names for up to five attachments. For larger sets, 
 
 ## Networks
 
-1. Open **Compute → Networks**, click **New network**, enter a name, select the roles and type, and configure selectors as described below. A network can carry multiple roles; Accelerator RDMA and Accelerator HCCS can only carry the Compute role.
+![Node network management and topology view](../assets/screenshots/readme/network.webp)
+
+1. Open **Compute → Networks**, click **New network**, enter a name, select the roles and type, and configure selectors as described below. A network can carry multiple roles; Accelerator RDMA, HCCS and UB can only carry the Compute role.
 2. Click **Save** to open the new network's details page. Attach it to the target nodes as described in [Attach to Nodes or Labels](#加载到节点或标签).
 3. In the node list on the details page, check the actual IP addresses and interfaces; for RDMA networks, also check the bootstrap addresses and HCAs. An orange exclamation mark indicates configuration that is not in effect or is unavailable. Check the reason and correct it first.
 4. To verify paths between nodes, run an [internal test](#内部测试). Successfully saving a network declaration does not mean the physical links work. Running instances continue to use the network they started with; changes apply the next time they start.
@@ -31,9 +33,9 @@ The Attached to column shows names for up to five attachments. For larger sets, 
 Fields used when creating a network:
 
 - **Roles** (multiple selections allowed): **Storage sync** (synchronizes models and images between nodes), **Compute** (NCCL/Gloo for multi-node inference and KV transfer for PD disaggregation), and **Serving** (gateway access to inference instances). Select all three for an all-in-one network.
-- **Type**: **Host Ethernet** (`host_ethernet`), **Host RDMA** (`host_rdma`), **Accelerator RDMA** (`accelerator_rdma`), or **Accelerator HCCS** (`accelerator_hccs`). Host RDMA covers both InfiniBand and RoCE. Each node's type is detected automatically from the link layer of its RDMA ports and shown on its row; an orange exclamation mark appears if different link layers are detected within the same network. Accelerator RDMA uses the RoCE ports built into accelerator cards (Ascend NPUs); Accelerator HCCS uses the HCCS/HIXL fabric on A3/910C; see [the sections below](#加速器-hccs-网络a3910c-灵衢链路). The type determines the NCCL/UCX/HCCL settings and device injection for the compute network. Only nodes on the same network object are considered mutually reachable.
+- **Type**: **Host Ethernet** (`host_ethernet`), **Host RDMA** (`host_rdma`), **Accelerator RDMA** (`accelerator_rdma`), **Accelerator HCCS** (`accelerator_hccs`), or **Accelerator UB** (`accelerator_ub`). Host RDMA covers both InfiniBand and RoCE. Each node's type is detected automatically from the link layer of its RDMA ports and shown on its row; an orange exclamation mark appears if different link layers are detected within the same network. Accelerator RDMA uses the RoCE ports built into accelerator cards (Ascend NPUs); Accelerator HCCS uses the HCCS/HIXL fabric on A3/910C; see [the sections below](#加速器-hccs-网络a3910c-灵衢链路). The type determines the NCCL/UCX/HCCL settings and device injection for the compute network. Only nodes on the same network object are considered mutually reachable.
 - **Default selector** (required only for Host Ethernet): Enter a **Default CIDR**. Traffic uses an interface whose address falls within it. An interface name (supports the `*`, `?`, and `[...]` wildcards) is needed only when the subnet alone cannot distinguish interfaces.
-- Host RDMA, Accelerator RDMA, and Accelerator HCCS networks **require no selectors**; see the next three sections. **Advanced** contains only an optional bootstrap CIDR.
+- Host RDMA and all accelerator networks **require no selectors**; see below. **Advanced** contains only an optional bootstrap CIDR.
 
 ### RDMA Networks: Automatic Bootstrap and HCA Inference
 
@@ -61,7 +63,7 @@ Inferred nodes show the following warnings (orange exclamation marks): no usable
 
 ### Accelerator RDMA Networks: Ports Built Into Accelerator Cards
 
-Each Ascend 910 card has a built-in RoCE port that the host kernel cannot see (it is absent from both the interfaces and RDMA ports in the network inventory) and that can only be accessed with `hccn_tool`. Ascend collective communication across machines (HCCL) uses only these ports. There is no setting to redirect it to host interfaces, and it does not fall back automatically. Therefore, **Ascend multi-node deployments must use an Accelerator RDMA network**; otherwise, they are rejected (`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`).
+Each Ascend 910 card has a built-in RoCE port that the host kernel cannot see (it is absent from both the interfaces and RDMA ports in the network inventory) and that can only be accessed with `hccn_tool`. HCCL over RoCE uses these ports for cross-host collectives. There is no setting to redirect it to host interfaces, and it does not fall back automatically. Therefore, **Ascend multi-node deployments must share an accelerator network**; otherwise, they are rejected (`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`).
 
 Each node on an Accelerator RDMA network also uses two things:
 
@@ -94,11 +96,21 @@ RDMA. The network type is the fabric declaration; it does not require editing
 state automatically. HCCS networks can carry only Compute and are selected
 automatically by deployment and card tests once the network is attached.
 
+### Direct Accelerator UB networks
+
+For a 1DMESH fabric within one SuperPod, check that `hccn_tool -g -dev_info -i <card index>` lists UP UB ports on each host. The agent reads the domain, device IDs and endpoint identifiers (EIDs) from `/etc/hccl_rootinfo.json` and matches peers using the driver topology. Ethernet ports and UBoE uplinks are excluded.
+
+Create an **Accelerator UB** network with the **Compute** role and attach both nodes in the same domain. The host handshake can still use the management address. Seeing UB in a single node's topology does not attach a multi-host network. Each participating agent must report UB endpoints.
+
+Cross-host preflight matches endpoints for card pairs that communicate. Multi-host TP requires links between all participating nodes. Cross-host P/D requires links between prefill and decode and between ranks of each multi-host instance. Independent instances of the same role need no direct links to each other. P/D on a single host requires no cross-host UB links.
+
+Cross-host P/D preflight verifies that every pinned card belongs to the selected network. For a rank with automatic card selection, it checks all candidate cards against the rank's peers. If an endpoint is missing or ports disagree, inspect the reported cards and topology on both hosts. When you pin network cards, use those cards for deployment. Matching topology alone cannot establish collective or KV transfer success. Transfers also depend on the container's communication libraries and endpoint configuration.
+
 ### Attach to Nodes or Labels
 
 In the network details, click **Attach nodes** in the node table toolbar, select one or more nodes, and click **Save**.
 
-The **Overview** tab lists the nodes of a dedicated network in a paginated table. **Loaded nodes** shows the total number of nodes in the table. The configured label count and **Manage labels** appear below the heading. Each row shows the roles, attachment source and attachment time. For host RDMA networks, the summary shows the node’s resolved bootstrap IP for this network and its HCA port count. Accelerator networks show the bootstrap IP and card count. Use the button before the node name or click the row background to expand it. The expanded row shows the bootstrap interface, per-port addresses and configured overrides, and lets you add or remove HCAs. Ethernet rows show the interface and IP address and indicate when no IP was resolved. Expanded accelerator rows show the RoCE or HCCS address for the selected network type. The port count includes manually assigned ports that are currently unusable. Expand the row to check their status.
+The **Overview** tab lists the nodes of a dedicated network in a paginated table. **Loaded nodes** shows the total number of nodes in the table. The configured label count and **Manage labels** appear below the heading. Each row shows the roles, attachment source and attachment time. For host RDMA networks, the summary shows the node’s resolved bootstrap IP for this network and its HCA port count. Accelerator networks show the bootstrap IP and card count. Use the button before the node name or click the row background to expand it. The expanded row shows the bootstrap interface, per-port addresses and configured overrides, and lets you add or remove HCAs. Ethernet rows show the interface and IP address and indicate when no IP was resolved. Expanded accelerator rows show the RoCE or HCCS address or the directly connected UB card, depending on the selected network type. The port count includes manually assigned ports that are currently unusable. Expand the row to check their status.
 
 Search across pages by part of a node name, UUID, interface name, HCA name, IP address or node label (for example, `rack=east`). The role and attachment source columns each support multiple selections and can be combined with the search. The management network’s resolved nodes table also supports cross-page search and label filtering. Use the row actions to edit or detach a direct node attachment. For nodes attached by label, the source column shows the matching rule. Edit the rule in **Manage labels** above the table. Changing an attachment label affects all nodes matched by that rule.
 
@@ -113,13 +125,13 @@ Detaching a direct node attachment removes its overrides and causes the node to 
 
 **Attach nodes** lets you select multiple nodes at once. Failure for an individual node (for example, a deleted node) does not affect the others. Results are listed for each node, and nodes that are already attached count as successful.
 
-When attaching a Host Ethernet network to a node, you can override the default selector by specifying an interface or IP. For Host RDMA, Accelerator RDMA, and Accelerator HCCS networks, you can specify a bootstrap interface or IP on the node (see the previous sections) and add or remove rails in the node list. Overrides are validated against the agent's reported network inventory; values absent from the inventory also show an orange exclamation mark. You can save even when the node is offline.
+When attaching a Host Ethernet network to a node, you can override the default selector by specifying an interface or IP. For Host RDMA and all accelerator networks, you can specify a bootstrap interface or IP on the node (see the previous sections) and add or remove rails in the node list. Overrides are validated against the agent's reported network inventory; values absent from the inventory also show an orange exclamation mark. You can save even when the node is offline.
 
 **Loaded networks** on the node details page lists the network, interface, IP, and HCAs actually used by this node for each role. **Network inventory** contains the interfaces, addresses, speeds, and RDMA ports the agent reads from sysfs, plus the accelerator ports read with `hccn_tool` on Ascend nodes. Only physical interfaces and virtual interfaces with addresses (bridges, bonds, and VLANs) are reported.
 
 ### Management Network
 
-Every node is on the built-in **Management network**. Its address is the local address the node uses to connect to the server (when connecting through 127.0.0.1 or an HTTP proxy, the address of the default-route interface is used instead), reported automatically by the agent. The management network has no corresponding network object and cannot be deleted, modified, or attached; it appears as the first row in the network list. It carries any role without an attached network. On each node, you can separately disable the management network's permission to carry storage sync, compute traffic, or serving. All are enabled by default, and changes apply only to new instances (administrator access required):
+Every node is on the built-in **Management network**. Its address is the local address the node uses to connect to the server (when connecting through 127.0.0.1 or an HTTP proxy, the address of the default-route interface is used instead), reported automatically by the agent. The management network has no corresponding network object and cannot be deleted, modified, or attached; it appears as the first row in the network list. The list and detail header show only the roles the management network carries on at least one node. It carries any role without an attached network. On each node, you can separately disable the management network's permission to carry storage sync, compute traffic, or serving. All are enabled by default, and changes apply only to new instances (administrator access required):
 
 - The node table on the management network details page has a switch column for each role, allowing individual changes. If a role is enabled but already carried by a dedicated network, the switch is marked **Carried by a dedicated network**.
 - On the same page, search by name or address, filter by node label, and select nodes (or **Select filtered**) for a bulk edit. For each role, select **Keep / Allow / Deny**. Only the selected roles are changed, and the update succeeds or fails for all nodes together.
@@ -156,13 +168,14 @@ Behavior and restrictions by type:
 
 - **Host Ethernet**: Sets `NCCL_IB_DISABLE=1` and uses TCP.
 - **Host RDMA**: Sets `NCCL_NET=IB`, provides all HCAs to NCCL and the first HCA to UCX, and exposes `/dev/infiniband` and the required locked-memory permissions to the container. Startup fails if the container cannot see the verbs devices; it does not silently fall back to TCP. Environment variables of the same name set by a template or user still take precedence. runveil (runtime identifier `udocker`) cannot expose RDMA devices to containers and cannot use this type of compute network (`COMPUTE_NETWORK_RUNTIME`).
-- **Accelerator RDMA**: Provides HCCL with the bootstrap IP and interface, and mounts the host's `/etc/hccn.conf` read-only. It uses accelerator ports and does not inject `/dev/infiniband`. Ascend multi-node deployments must share this type of network (`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`), with at least one usable card on each node (`COMPUTE_NETWORK_NO_CARDS`).
+- **Accelerator RDMA**: Provides HCCL with the bootstrap IP and interface, and mounts the host's `/etc/hccn.conf` read-only. It uses accelerator ports and does not inject `/dev/infiniband`. Ascend multi-node deployments must share an accelerator network (`COMPUTE_NETWORK_ACCELERATOR_REQUIRED`), with at least one usable card on each node (`COMPUTE_NETWORK_NO_CARDS`).
 - **Accelerator HCCS**: Selects Mooncake/HIXL's `hccs:device` path for A3/910C, and automatically sets the HCCS initialization and Fabric Memory parameters. It still mounts `/etc/hccn.conf` read-only for the Ascend runtime, while the KV path uses HCCS rather than RoCE.
+- **Accelerator UB** mounts `/etc/hccl_rootinfo.json` and `/usr/local/Ascend/driver/topo` read-only for HCCL and selects the `PEER2PEER` link priority. It does not generate or replace HiXLEP configuration required by the image.
 
 PD disaggregation also checks the KV transfer network according to the mode:
 
-- Cross-machine `vllm-ascend-mooncake` requires an Accelerator RDMA or Accelerator HCCS network (`PD_NETWORK_ACCELERATOR_REQUIRED`).
-- Modes that use UCX or the Mooncake transfer engine (`vllm-nixl`, `sglang-nixl`, `vllm-mooncake`) cannot use an Accelerator RDMA network (`PD_NETWORK_HOST_REQUIRED`).
+- Cross-machine `vllm-ascend-mooncake-hccl` requires an Accelerator RDMA, HCCS or UB network (`PD_NETWORK_ACCELERATOR_REQUIRED`).
+- Modes that use UCX or the Mooncake transfer engine (`vllm-nixl-ucx`, `sglang-nvidia-nixl-ucx`, `vllm-mooncake`) cannot use an accelerator network (`PD_NETWORK_HOST_REQUIRED`).
   `vllm-mooncake` uses Mooncake's `rdma` protocol on a Host RDMA network and `tcp` on other networks.
 - PD deployments that support sleep cannot use a Host RDMA network for KV transfer (`PD_SLEEP_RDMA_UNSUPPORTED`); creation is rejected. If an RDMA network is attached after creation, the deployment remains unschedulable with the same reason. Ordinary multi-node deployments that use RDMA for collective communication are not subject to this restriction; see the limitations in [sleep / wake](sleep-wake.md).
 
@@ -185,7 +198,7 @@ After networks, attachments, or node labels change, the server sends updated con
 
 ## Node Proxies and Download Addresses
 
-Node outbound proxies (`http_proxy` / `https_proxy` / `no_proxy`) and model/image download addresses (mirrors, internal proxies, and disabling origin fallback) are not configured here. They are separate from the storage-sync, compute, and serving networks described above. Configure them by node label under Settings → Image & model pulls, in **Proxy** and **Source rules**, respectively. Node details include a read-only **Pull proxy** card showing the proxy this node actually uses and its dockerd status. For rules, proxies, examples, and troubleshooting, see [Configure Image and Model Pulls](configure-pull-settings.md). For the dockerd proxy on Docker nodes, see the [dockerd section](configure-pull-settings.md#dockerd).
+Node outbound proxies (`http_proxy` / `https_proxy` / `no_proxy`) and model/image download addresses (mirrors, internal proxies, and disabling origin fallback) are not configured here. They are separate from the storage-sync, compute, and serving networks described above. Configure them by node label under Settings → Online pulls, in **Proxy** and **Source rules**, respectively. Node details include a read-only **Pull proxy** card showing the proxy this node actually uses and its dockerd status. For rules, proxies, examples, and troubleshooting, see [Configure Image and Model Pulls](configure-pull-settings.md). For the dockerd proxy on Docker nodes, see the [dockerd section](configure-pull-settings.md#dockerd).
 
 Every 10 seconds, the agent collects transmit and receive rates, errors, and congestion for each interface and RDMA port, as well as node traffic by role. For metric names, labels, and measurement definitions, see [Network Metrics](../reference/network-metrics.md).
 
@@ -234,9 +247,11 @@ TCP and RDMA bandwidth tests run on the agent host, covering the actual paths fo
 
 The agent runs `hccn_tool -i <card-index> -ping` for Accelerator RDMA or
 `hccn_tool -i <card-index> -hccs_ping` for Accelerator HCCS to test
-reachability, not bandwidth. A reply proves bidirectional reachability, so
+reachability. UB probes use `hccn_tool -t -ub_ping` with the two facing EIDs. These tests do not measure bandwidth. A reply proves bidirectional reachability, so
 each pair of nodes is tested only once: N×(N−1)÷2 pairs for All pairs and N
 pairs for Ring.
+
+UB tests probe only card pairs with matching direct endpoints. Pairs without a match appear as “Not tested” and do not count toward the probe total. Empty rounds are skipped.
 
 Tests stagger nodes and cards across rounds, with each card sending only one ping at a time. An unreachable probe waits up to 3 seconds per round. Estimated duration is based on the number of rounds, not the sum of all individual probes. Use the following table to choose the scope:
 
@@ -246,6 +261,8 @@ Tests stagger nodes and cards across rounds, with each card sending only one pin
 | Ring + full card matrix | 1536 | 8 | 24 seconds |
 | All pairs + same-named cards | 2208 | 12 | 36 seconds |
 | All pairs + full card matrix | 17664 | 96 | 4.8 minutes |
+
+When the selected nodes have no card pairs to probe, both estimation and start return `NETWORK_TEST_NO_PROBES`. No run is created. Check the accelerator ports and network attachments. If card names do not match, try the full card matrix.
 
 The form shows the node count, probe count, round count, and estimated maximum duration. A combination cannot start if rounds × 3 seconds exceeds 10 minutes (`NETWORK_TEST_TOO_LONG`). Reduce the scope or switch to Ring or same-named cards.
 
@@ -277,11 +294,12 @@ The full card matrix helps you decide which cards to select for deployment. When
 |---|---|---|
 | All cards | Every card pair is reachable | Any combination of card numbers can be used |
 | Same-named only | Only cards with matching numbers are reachable (direct wiring by card number, or separate planes by card number) | Select the same card numbers at both ends |
-| Partly reachable | Any other case | Wiring is irregular; select cards based on each node pair's results |
-| None | No card pair is reachable | Check accelerator port links and addresses |
-| Not tested | A node is offline, has no cards, or has no matching card numbers to test | Check the reason for that node pair |
+| Partly tested | Some UB card pairs lacked matching endpoints and at least one tested pair answered | Check both inventories and the measured results |
+| Partly reachable | Only some pairs answered, without a same-name pattern | Wiring is irregular; select cards based on each node pair's results |
+| None | No tested card pair answered. Skipped pairs remain untested | Check accelerator port links and addresses |
+| Not tested | A node is offline, has no cards, has no matching card numbers, or has no matching UB endpoints | Check the reason for that node pair |
 
-Node-pair status is determined by shape: All cards and Same-named only both support deployment and count as **Passed**; Partly reachable counts as **Partial**; None and Not tested count as **Failed**.
+Node-pair status is determined by shape: All cards and Same-named only both support deployment and count as **Passed**; Partly reachable and Partly tested count as **Partial**; None and Not tested count as **Failed**.
 
 If most node pairs have the same shape, the results give the corresponding conclusion and identify pairs that differ to help locate wiring or configuration problems. In the node-pair overview, All pairs shows a node × node table, and Ring shows a list; each cell displays that pair's shape.
 
@@ -289,23 +307,25 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: 51bfbaa0eaf8df0684e8466c9fe4f5b46218c11fcba5b700eacd9ddf07af8e52 # Configure Node Networks -->
 
-<!-- translation-source-sha256: 87da0dcda82bf17a5b4c55f56d6365e68bb937e3db156e9b7f16883a19f80cf5 ## Listen Addresses and How Others Connect -->
+<!-- translation-source-sha256: f86ca878e35d506706467b3701dd69cea29e7f8d9eb2cb5292bfe1c53eeef018 ## Listen Addresses and How Others Connect -->
 
-<!-- translation-source-sha256: 122f3ee7f865413c75fa818965a19469e6408d3d5f56954de59fd76e43d9453c ## Networks -->
+<!-- translation-source-sha256: 398803ab117d7ca6d95410e3b3f2a631375fd2dd42acb3a3c864504c64fa7fc0 ## Networks -->
 
 <!-- translation-source-sha256: e29db6c90ea54bf69cc9862576dd61beb68a020bc9f3e886444f89f88ad7ef9a ### RDMA Networks: Automatic Bootstrap and HCA Inference -->
 
-<!-- translation-source-sha256: 6935e75bb6d73ecb608f2481c66a507cd625cd31b7dedc0bc184b2f8214b2e01 ### Accelerator RDMA Networks: Ports Built Into Accelerator Cards -->
+<!-- translation-source-sha256: 2720319769851e50cdba66e5751c0889f113636e1555450f7b373cea1191e52a ### Accelerator RDMA Networks: Ports Built Into Accelerator Cards -->
 
 <!-- translation-source-sha256: 0fb560905054db1c05783b855f3deccc5bbc6f01dde86d695b7f4cb8d682a258 ### Accelerator HCCS Networks: A3/910C LingQu Fabric -->
 
-<!-- translation-source-sha256: 14a367a134ba3d1ba1735c6f7d4997ec7cbe2e1f1e303dbea25f1905a1ac18e5 ### Attach to Nodes or Labels -->
+<!-- translation-source-sha256: 9dfcfc987fdac30603a8991644a005c42c863787c297351bdb6131b0a33a5854 ### Direct Accelerator UB networks -->
 
-<!-- translation-source-sha256: f6bfe43f4ce1306cc5cb73d27db28f6000e49479849dd2190e9ad508617bc3dd ### Management Network -->
+<!-- translation-source-sha256: f68edbf2f301185dff62c96d90f43e534330ed9a2d512db6135bc599392ac7b8 ### Attach to Nodes or Labels -->
 
-<!-- translation-source-sha256: 9894ba3099a8fa0448bcef68e8ea1c90f3b25fe775a3b5d7d3a346116c678050 ### How Each Role Takes Effect -->
+<!-- translation-source-sha256: c3136ed3923b073bb6353e84976ce0b3ad560b20d3fae18cea73d0b5e16c6f61 ### Management Network -->
 
-<!-- translation-source-sha256: 5fbaa5d7f8afa3598722cfde78023df76f941e7c3728fcf3f0b96d9cd9b8adfe ## Node Proxies and Download Addresses -->
+<!-- translation-source-sha256: 0134ce7f926e34f382f2f6a41bb83a087125cf04b38b11b879c313ace7226e82 ### How Each Role Takes Effect -->
+
+<!-- translation-source-sha256: f4d28139b4d5ffe22f969a2e82a105e335f04b849682783557daaad2bce9e1a6 ## Node Proxies and Download Addresses -->
 
 <!-- translation-source-sha256: a5c5abd191d70bdb36cbf7f045ffdaf9fbffe1630fb73a230dabe788485b6c7f ## Internal Tests -->
 
@@ -313,10 +333,10 @@ Click or press Enter to open a node pair: the full card matrix shows a source-ca
 
 <!-- translation-source-sha256: 2fc0ec62b4c6a3be0ed677ccb932ec77b792f2a7acd690bd1242bee457a2641f ### Prepare TCP or Host RDMA Tests -->
 
-<!-- translation-source-sha256: 32a81b1ea984a99ce5e64583cb669bb526668b1b03d3ad4aaf0385913293f164 ### Prepare Accelerator RDMA Tests -->
+<!-- translation-source-sha256: b11a758a7e4dbf2ba80059bc8173641ac1c58e3a84956091027f2723876412ae ### Prepare Accelerator RDMA Tests -->
 
 <!-- translation-source-sha256: 6e819baf37cc033ab44953d750e83cbb810249809470476402dae3eb094ec5b1 ### Start a Test -->
 
 <!-- translation-source-sha256: e3d1fe28d0b35e820330c39f628e2dc6ace0adcb28a2ea1c6383e929acf5e5dd ### View TCP and RDMA Bandwidth Results -->
 
-<!-- translation-source-sha256: afcd2fda5c505c0e13a02d0e06059aa97cf7e801f8a1a2033e0e31635766d6a4 ### View Accelerator Card Reachability Results -->
+<!-- translation-source-sha256: 4af56421dadd370bc5a29bf5161ea4951e2fb49d8bb27c1ee3f1fe8631cbf6e5 ### View Accelerator Card Reachability Results -->

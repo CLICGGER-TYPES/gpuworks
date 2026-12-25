@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import React from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
-import type { NetworkNode } from "../src/networkTypes";
+import type { NetworkList, NetworkNode, NetworkRole } from "../src/networkTypes";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 import { closeNodePicker, findNodeOption, unavailable } from "./helpers/nodePicker.ts";
 
@@ -69,11 +69,12 @@ function NetworkDetailPage() {
 const NodeNetworksCard = (await import("../src/components/NodeNetworksCard.tsx")).default;
 
 const detailFixture = JSON.parse(fs.readFileSync(new URL("./fixtures/network-detail.json", import.meta.url), "utf8"));
-const typeRoles = {
+const typeRoles: NetworkList["type_roles"] = {
   host_ethernet: ["storage_sync", "compute", "serving"],
   host_rdma: ["storage_sync", "compute", "serving"],
   accelerator_rdma: ["compute"],
   accelerator_hccs: ["compute"],
+  accelerator_ub: ["compute"],
 };
 const n = networksLocale;
 
@@ -378,6 +379,53 @@ test("the list reads again on network and node changes but not on a node's routi
   await waitFor(() => assert.equal(listReads, 3, "a network change reads the list"));
 });
 
+test("an open management drawer follows other sessions, even when the role union stays the same", async () => {
+  // The store publishes one node event per changed node after a management role batch.
+  // GET /networks/0 contains the switches; the list only carries their resolved union.
+  let enabled = 2;
+  let reads = 0;
+  let finishRead: (() => void) | undefined;
+  const roles: NetworkRole[] = ["storage_sync", "compute", "serving"];
+  const item = () => listItem({ id: 0, builtin: true, name: "management", type: "host_ethernet",
+    attachments: [], roles, carried_roles: enabled ? ["compute"] : [], resolved_node_count: 2 });
+  stub("networks", async () => ({ items: [item()], roles, types: detailFixture.type_options, type_roles: typeRoles }));
+  stub("me", async () => ({ id: 2, username: "reader", role: "member" }));
+  stub("network", async () => {
+    reads++;
+    const nodes: NetworkNode[] = ["a", "b"].map((key, index) => ({
+      ...detailFixture.nodes[index], node_uuid: key, node_name: key, source: "management", attachment_id: 0,
+      roles: index < enabled ? ["compute"] : [], roles_off: index < enabled ? ["storage_sync", "serving"] : roles,
+    }));
+    const snapshot = { ...detailFixture, ...item(), nodes, latest_test: null };
+    if (reads === 3) await new Promise<void>(resolve => { finishRead = resolve; });
+    return snapshot;
+  });
+  renderAt("/networks?network=0", <NetworksPage />, "/networks");
+  const checked = (key: string) => screen.getByRole("switch", { name: key + " " + n.management.roleSwitch.compute }).getAttribute("aria-checked");
+  const badges = () => screen.queryAllByText(n.role.compute, { selector: '[data-slot="badge-label"]' }).length;
+  await waitFor(() => assert.equal(badges(), 2));
+  await act(async () => Events.emit("node", { key: "b", reason: "status" }));
+  assert.equal(reads, 1, "routine status reports leave the drawer alone");
+  enabled = 1;
+  Events.emit("node", { key: "b", reason: "management_roles" });
+  await waitFor(() => assert.equal(checked("b"), "false"));
+  assert.equal(checked("a"), "true");
+  assert.equal(badges(), 2);
+  assert.equal(reads, 2);
+
+  Events.emit("network", { key: "1", reason: "attached" });
+  await waitFor(() => assert.equal(typeof finishRead, "function"));
+  enabled = 0;
+  for (const key of ["a", "b"]) {
+    await act(async () => Events.emit("node", { key, reason: "management_roles" }));
+  }
+  assert.equal(reads, 3, "only one detail read is in flight");
+  finishRead!();
+  await waitFor(() => assert.equal(badges(), 0));
+  assert.equal(checked("a"), "false");
+  assert.equal(reads, 4, "events during one pending read share a single subsequent read");
+});
+
 test("network list surfaces load errors", async () => {
   stub("networks", async () => { throw new Error("boom 500"); });
   renderAt("/networks", <NetworksPage />);
@@ -471,10 +519,27 @@ test("an RDMA network is created with nothing filled in", async () => {
   assert.deepEqual(bodies[0], { name: "weiw1", description: "", roles: ["compute"], type: "host_rdma", cidr: "", interface: "" });
 });
 
-for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
+test("network type choices expose every label and support keyboard selection", async () => {
+  const types = ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"] as const;
+  stub("networks", async () => ({ items: [], roles: ["compute"], types: [...types], type_roles: typeRoles }));
+  const user = userEvent.setup();
+  renderAt("/networks", <NetworksPage />);
+  await user.click(await screen.findByRole("button", { name: n.actions.create }));
+  const dialog = within(await modalDialog());
+  const group = dialog.getByRole("radiogroup", { name: n.form.type });
+  const choices = within(group).getAllByRole("radio");
+  assert.deepEqual(choices.map(choice => choice.textContent), types.map(type => n.type[type]));
+  choices[0].focus();
+  await user.keyboard("{End}");
+  const last = choices[choices.length - 1];
+  assert.equal(last.getAttribute("aria-checked"), "true");
+  assert.equal(document.activeElement === last, true, "focus follows the selected type");
+});
+
+for (const networkType of ["accelerator_rdma", "accelerator_hccs", "accelerator_ub"] as const) {
   test(`an accelerator network carries compute traffic only and asks for a bootstrap subnet at most (${networkType})`, async () => {
     const bodies: unknown[] = [];
-    stub("networks", async () => ({ items: [], roles: ["storage_sync", "compute", "serving"], types: ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs"], type_roles: typeRoles }));
+    stub("networks", async () => ({ items: [], roles: ["storage_sync", "compute", "serving"], types: ["host_ethernet", "host_rdma", "accelerator_rdma", "accelerator_hccs", "accelerator_ub"], type_roles: typeRoles }));
     stub("createNetwork", async (body) => { bodies.push(body); return { ...detailFixture, id: 7 }; });
     const user = userEvent.setup();
     renderAt("/networks", <NetworksPage />);
@@ -493,11 +558,11 @@ for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
     assert.equal((within(dialog).getByRole("checkbox", { name: n.role.serving }).getAttribute("aria-disabled") === "true"), true);
     assert.equal(within(dialog).getByRole("checkbox", { name: n.role.storage_sync }).getAttribute("aria-checked") == "true", false);
     assert.equal((within(dialog).getByRole("checkbox", { name: n.role.compute }).getAttribute("aria-checked") === "true"), true);
-    assert.ok(within(dialog).getByLabelText(`${n.role.serving}: ${i18n.t("networks:form.roleNotOnType")}`), "the reason is reachable by keyboard and screen reader");
-    assert.ok(within(dialog).getByText(n.form.acceleratorInferred));
-    assert.equal(within(dialog).queryByLabelText(n.form.interface), null);
+    assert.equal(Boolean(within(dialog).queryByLabelText(`${n.role.serving}: ${i18n.t("networks:form.roleNotOnType")}`)), true, "the reason is reachable by keyboard and screen reader");
+    assert.equal(Boolean(within(dialog).queryByText(n.form.acceleratorInferred)), true);
+    assert.equal(Boolean(within(dialog).queryByLabelText(n.form.interface)), false);
     await user.click(within(dialog).getByText(n.form.advanced));
-    assert.ok(within(dialog).getByText(n.form.acceleratorBootstrapCidrHint));
+    assert.equal(Boolean(within(dialog).queryByText(n.form.acceleratorBootstrapCidrHint)), true);
     await user.type(within(dialog).getByLabelText(n.form.bootstrapCidr), "198.51.100.0/24");
     await user.click(within(dialog).getByRole("button", { name: n.actions.save }));
     await waitFor(() => assert.equal(bodies.length, 1));
@@ -551,7 +616,9 @@ for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
     assert.equal(within(cards).getByRole("img", { name: n.rail.gap.inactive }).style.color, "var(--warning)");
     assert.equal(within(row).queryByText(fabric, { exact: true }), null, "the field label already names the fabric");
     assert.ok(screen.getByText(`${n.node.card.name} · npu3`));
-    await user.click(within(row).getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu3" }) }));
+    const remove = within(row).getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu3" }) });
+    assert.equal(remove.textContent, i18n.t("common:actions.remove"), "show the action beside the card");
+    await user.click(remove);
     assert.ok(await screen.findByText(i18n.t("networks:rail.removeCardTitle", { hca: "npu3" })));
     await user.click(screen.getByRole("button", { name: n.actions.cancel }));
     await user.click(within(row).getByRole("button", { name: new RegExp(n.rail.addCard) }));
@@ -567,6 +634,28 @@ for (const networkType of ["accelerator_rdma", "accelerator_hccs"] as const) {
     assert.deepEqual((calls[0] as [number, { op: string; hca: string }])[1].hca, "npu4");
   });
 }
+
+test("UB cards have visible remove actions and cancelling leaves the network unchanged", async () => {
+  // TestUBNetworkAttachmentAndTP in internal/server/api/network_ub_test.go resolves UB cards without IPs.
+  const hcas = ["npu0", "npu1"].map(name => ({ name, link_layer: "ub", ip: "", netdev: "", state: "UP", speed_gbps: 400 }));
+  const node = { ...detailFixture.nodes[0], link_layer: "ub", hcas, warnings: [] };
+  const network = { ...detailFixture, type: "accelerator_ub", nodes: [node], resolved_node_count: 1 };
+  stub("network", async () => network);
+  let writes = 0;
+  stub("editNetworkHCAs", async () => { writes++; return network; });
+  const user = userEvent.setup();
+  renderAt("/networks/1", <NetworkDetailPage />, "/networks/:id");
+  await expandNodeRows();
+  for (const { name } of hcas) {
+    const action = screen.getByRole("button", { name: i18n.t("networks:rail.remove", { hca: name }) });
+    assert.equal(action.textContent, i18n.t("common:actions.remove"));
+    assert.equal(action.classList.contains("text-fg-danger"), true, "match the node removal action");
+  }
+  await user.click(screen.getByRole("button", { name: i18n.t("networks:rail.remove", { hca: "npu1" }) }));
+  await screen.findByText(i18n.t("networks:rail.removeCardTitle", { hca: "npu1" }));
+  await user.click(screen.getByRole("button", { name: n.actions.cancel }));
+  assert.equal(writes, 0);
+});
 
 test("network detail lists each node's bootstrap and HCAs with their IPs", async () => {
   stub("network", async () => detailFixture);

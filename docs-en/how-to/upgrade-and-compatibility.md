@@ -13,13 +13,16 @@ This guide covers console, command-line, and offline upgrades, along with limita
 
 ## Upgrade the Server
 
+> [!IMPORTANT]
+> **Upgrade order**: Always **upgrade the server first, then the agents**. If an agent upgrade batch still holds active slots or queued nodes, the console blocks server upgrades so the target version does not shift mid-rollout.
+
 Use the console or command line for an online upgrade. If the control plane cannot access the release source, use an offline package. Choose one of the following methods, then continue to [Upgrade the Agent](#升级-agent). If the server already runs the target version, check the agents directly.
 
 ### Upgrade Through the Console
 
 Sign in to the console with an administrator account.
 
-1. Open **Settings → General → Version and updates**, and check the current **Server** version.
+1. Open **Settings → Version & updates**, and check the current **Server** version.
 2. Choose **release** or **nightly**. Switching channels checks the server and both catalogs. Installing a server version requires separate confirmation.
 3. In the **Server** row, click **Select upgrade version**. The running channel lists the installed version and newer builds. Switching channels lists builds published in the selected channel. The drawer initially shows the five most recent entries. For a longer list, click **View all** to search by version or Git commit. Choose a published build, review the running version, target and restart impact, then confirm. Older indexes may list only one build. Each catalog has its own update and upload actions.
 4. Wait for the selected version to respond. After five minutes the page checks every 15 seconds. You can also click **Recheck running version**. A confirmed rollback can be acknowledged. If Agents need attention, open **Compute Nodes** and verify their target against the running server.
@@ -28,7 +31,7 @@ If the page indicates that console upgrades are unsupported, follow its guidance
 
 ### Upgrade Through the Command Line
 
-Run commands in the control plane host's **actual installation directory**, using an account authorized to maintain the installation. For a systemd installation, obtain group permissions as described in the installation summary; stopping and starting the service still requires sudo. If the server is the main process of a container, first read [Container Limitations](install-server.md#在容器里运行); do not run upgrade commands inside the container.
+Run commands in the control plane host's **actual installation directory**, using an account authorized to maintain the installation. On default Linux systemd installations, the installation directory and binary belong to `root:root` (`0755`), so run upgrades with `sudo` (for example `sudo ./gpuworks upgrade`). If the server is the main process of a container, first read [Container Limitations](install-server.md#在容器里运行); do not run upgrade commands inside the container.
 
 1. Check for updates and verify the target installation and version:
 
@@ -46,13 +49,13 @@ Run commands in the control plane host's **actual installation directory**, usin
 
 To change the update channel, use an internal release site, or constrain the target version, set the [CLI Options](../reference/cli.md#gpuworks-upgrade) and use the same options for both checking and upgrading. To downgrade from a release channel or replace a local build, explicitly use `--force`. Before downgrading, check [Version Compatibility](#版本不一致时会怎样) below.
 
-If an older installer put the control plane directly in `/opt/gpuworks` (the directory owned by the service account, mode `2775`), run the command-line upgrade as root (`sudo ./gpuworks upgrade`): it first makes that directory root-owned and not writable by its group or others, then continues. Without root privileges the command refuses and prints the command to run. Such an install cannot upgrade from the console, whether or not the directory is writable at the moment: the update card in settings shows why and offers a copyable `sudo /opt/gpuworks/gpuworks upgrade`. See [Installation Layout](../reference/install-layout.md#控制面装在-agent-共享根目录时).
+If an older installer created the installation with the directory owned by the service account (mode `2775`, whether in `/opt/gpuworks/server` or the shared root `/opt/gpuworks`), run the command-line upgrade as root (`sudo ./gpuworks upgrade`): without ever executing a service-account-writable binary as root, the upgrade first changes the install directory to `root:root` `00755`, isolates the configuration directory, and replaces the binary via a fresh root-owned inode before continuing. Without root privileges the command refuses and prints the exact repair command. Because the install directory is root-owned, the console update card on default Linux systemd installs shows the command-line upgrade command (`shared_root` for `/opt/gpuworks`, `not_writable` for other root-owned install directories). See [Installation Layout](../reference/install-layout.md#权限模型).
 
 ### Upgrade With an Offline Package
 
 1. On a machine with internet access, download a release package matching the control plane OS and architecture, along with `SHA256SUMS` for the same version. Verify the package's SHA-256.
 2. Choose an execution method:
-   - **Console upload**: Under **Settings → General → Version and updates → Server**, click **Upload release** and select the verified release package. **Selecting the file starts the upload and upgrade immediately, with no second confirmation.**
+   - **Console upload**: Under **Settings → Version & updates → Server**, click **Upload release** and select the verified release package.
    - **Command line**: Transfer the release package and checksum file to the control plane host. Verify them again, then enter the installation directory as described above. Replace the placeholder below with the package's absolute path, and first check the version inside the package:
 
      ```bash
@@ -65,13 +68,27 @@ If an older installer put the control plane directly in `/opt/gpuworks` (the dir
      ./gpuworks upgrade --archive '<absolute-path-to-release-archive>'
      ```
 
+> [!CAUTION]
+> **Console upload has no second confirmation**: selecting the file immediately begins upload, backup, and restart upgrade. Always verify the OS, architecture, and `SHA256SUMS` beforehand. Do not use `./gpuworks install` from the new package in place of `upgrade`, because that creates no upgrade backup and provides no automatic rollback.
+
 3. Wait for service recovery, then verify in the console or at `/healthz` that the running version matches the target.
 
-You do not need to extract the release package. Do not use `install` from the new package in place of an upgrade, because that provides no upgrade backup or rollback. For verification commands, see [Offline Package Verification](install-server.md#离线升级).
+You do not need to extract the release package. For verification commands, see [Offline Package Verification](install-server.md#离线升级).
 
 ## Upgrade the Agent
 
 Upgrading the control plane does not automatically update agents. Upgrades from the nodes page support Linux and macOS, and the installed version comes from the current server.
+
+```mermaid
+flowchart LR
+    Start["Start bulk Agent upgrade"] --> Canary["1. Canary first\nUpgrade 1 node and verify"]
+    Canary -->|Target version confirmed| Wave["2. Controlled concurrency\nMax 8 global slots / same-deployment mutex"]
+    Wave --> Drain["3. Preference drain\nUp to 60s when other replicas are awake"]
+    Drain --> Swap["4. In-place replace & restart Agent\n(inference containers usually stay up)"]
+    Swap -->|Reconnects on target| OK["Marked succeeded"]
+    Swap -->|Timeout| Unknown["Marked unknown outcome\n(5-min slot hold; Agent auto-rolls back)"]
+    Unknown -->|2 consecutive unknowns| Pause["Batch auto-pauses\nInvestigate then resume remaining"]
+```
 
 **When you upgrade nodes used for multi-node inference and PD disaggregation by hand with the install script or the offline package, upgrade them one at a time, waiting for each node to come back online; through the console, the system never upgrades nodes that serve the same deployment together (see below).** A multi-node deployment node being offline for more than 2 minutes fails the entire current generation of instances.
 
@@ -146,6 +163,8 @@ With a **new server + old agent**, each feature uses the following conditions. I
 
 With an **old server + new agent**, new features may not be available. Avoid keeping this combination long term; upgrade the server first. New agents have removed `model.register_path`, so a server that still calls that RPC cannot register node model directories or import shared-storage models. During a rolling control-plane upgrade, finish upgrading all control-plane members before upgrading agents; pause these registration and import operations while versions are mixed, and pause deleting the files of registered or imported models too: an older server does not check again before deleting, and would remove a parent directory registered with force as a whole.
 
+**Stop every member of a control-plane cluster before upgrading it to this release from an earlier one**: the manifest format members use to replicate key files changes in this release ([ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md) decision 2), and members of the two versions cannot run together, so a rolling upgrade is not possible; stop them all, then start each on the new release. If a member does not come back, the manifest of the earlier format it left behind neither closes the other members nor gives their readiness proofs a negative result, and they keep and serve the trust-root files it lists; once that member is upgraded and publishes again, or is removed, the manifest is no longer used.
+
 **A server or agent older than v26.11.0** is outside the support window ([ADR 0122](../adr/0122-compat-code-support-window.md)), and mixing it with the current release is not supported. The current server sends model file tasks with `path` or `rel_path` only, no longer with `target_path`, which only agents older than v26.11.0 read. The current agent checks the model name on an engine's port only against the `served_model_name` the server sends, and no longer parses `--served-model-name` out of the launch command; when the server gives no name (for example a `$variable` in the arguments, or a launch script the server cannot parse) it skips the check. Upgrade both sides to v26.11.0 or later first.
 
 The node list shows **Agent version** by default. Users with a saved layout can enable it in column settings. An offline Agent shows its stored version with a **Last known version** badge. If it has never reported a version, it shows only a **Not reported** badge. Reconnecting updates the classification.
@@ -154,7 +173,34 @@ On **Compute nodes**, an eligible older Agent shows **Upgrade available**, a new
 
 After a successful console upgrade, including an uploaded offline release, **Version and updates** shows counts below the Server row if any online Agents fall into these groups. Select **View compute nodes** to open the list filtered to those nodes, and upgrade them all there or choose which nodes to maintain. If every Agent is offline or already current, the notice stays hidden. It lasts up to 30 minutes, and refreshing preserves the remaining time. Closing it, leaving the page, or confirming an empty or entirely up-to-date fleet ends it. After a CLI upgrade, open Compute nodes to review Agent versions. Use the same page after upgrading from an older console that did not yet offer this notice. The batch preview shows each eligible node’s current and target versions or build IDs and explains skipped offline or up-to-date nodes.
 
-Database migrations run automatically when the server starts; no separate command is needed. **Migrations only go forward; reverse migrations are unsupported.** To downgrade, restore a pre-upgrade snapshot instead of merely replacing the binary with an old one. Once accounts carry a tenant, the database carries the core version marker `tenancy`: moving to an older release from v26.12.0 on that does not know it (for example with `gpuworks upgrade --force`), that release refuses to start with `PLUGIN_STATE_TOO_NEW` (marker `tenancy`), and `upgrade` rolls back automatically when its health probe fails; moving to a release older than v26.12.0, it starts, but creating accounts, connectors creating accounts and linking external identities all fail. Once a second tenant has existed, `tenancy` is at version 2, and a release older than v26.12.0, which reads no marker, would serve every tenant's accounts as one tenant's, so moving to such a release is always refused (`SERVER_RELEASE_TOO_OLD_FOR_DATA`, with parameters `release`, `needs` (v26.12.0), `marker` and `version`): `gpuworks upgrade` refuses before it stops the service, `--force` and `--check` alike; the console's version list marks those releases "Too old for this server's data" and does not let you choose them, and an uploaded upgrade package is refused too. A nightly build has no version number and is judged by its build time: a build from before the commit v26.12.0 was tagged from (2026-11-26) is refused as well. When the database's markers cannot be read, none of these releases is allowed; a single-member replicated database cannot be read while the service runs, so stop the service before switching to such a release. Once accounts can be locked, the database also carries the core version marker `account_states` (version 1; [ADR 0100](../adr/0100-account-and-tenant-states.md) decision 9): it means the database may hold locked accounts, and a release that does not know locks would let them sign in, so a release from v26.12.0 on that does not know it likewise refuses to start with `PLUGIN_STATE_TOO_NEW` (marker `account_states`); once written, the marker is never deleted or lowered, even when no account is locked any more. Once tenants can be disabled (migration 318), it goes to version 2: the database may hold disabled tenants, whose accounts a release that knows only version 1 would let sign in and start new work, so such a release likewise refuses to start with `PLUGIN_STATE_TOO_NEW` (marker `account_states`); this is written on every database, whether or not a tenant was ever disabled. A release older than v26.12.0 reads no marker, and locked accounts can sign in again there. In all these cases, restore the pre-upgrade snapshot as in [Rollback](#回滚); the snapshot holds no lock written after the upgrade. The refused release writes a `msg="server exited"` line to the server log carrying the code and its parameters (`code=PLUGIN_STATE_TOO_NEW params.marker=tenancy params.needs=<release to run>`). On v26.12.0 and earlier that line has only the English text; to see the code and parameters, run the read-only `gpuworks plugin compat` on that release (see the [CLI reference](../reference/cli.md)). `gpuworks migrate`, `reset-password`, the `plugin` subcommands and the support bundle make the same check as the server's start when they open the database: a core version marker this build does not know is refused with `PLUGIN_STATE_TOO_NEW`, and the change the command was to make does not happen (except the read-only `gpuworks plugin compat`, which is there to list those markers). The observability database `ux.db` and the statistics database `stats.db` are not included in upgrade backups and need separate handling if incompatible with the old version; see [Rollback](#回滚). Each records the version of the main database's `tenancy` marker it was written under; when the main database is restored to a snapshot from before that version, the server refuses to start with `DATA_FILE_AHEAD_OF_DATABASE` (parameters `file`, `version` and `database_version`), because the file may hold another tenant's records under ids the restored database will give out again. A restore to a snapshot from after the second tenant was created records the same version on both sides and starts as usual: every time the server starts, before it records a request or gives out an id, it reads the highest deployment, API key and account id the two stores' records use and raises the main database's next ids of those three kinds above them, so the restored database does not give those ids out again, with nothing for you to do. While there is only the default tenant the two stores keep their schema versions and an earlier release opens them; once a second tenant has been created their schema versions go up and earlier releases refuse them.
+### Database Migrations and Core Version Markers
+
+> [!CAUTION]
+> **Database migrations only go forward; reverse migrations are unsupported.** To downgrade, you must restore a pre-upgrade backup snapshot as described in [Rollback](#回滚) rather than replacing the binary with an older release; running an older binary directly is either refused on startup or, on releases older than v26.12.0, breaks account permissions and tenant isolation. Restoring a snapshot loses data written after the snapshot.
+
+Database migrations run automatically when the server starts; no separate command is needed. As security and multi-tenancy features evolve, the database records irreversible **core version markers** (once written, a marker is never deleted or lowered):
+
+| Core version marker | When written & version | Older release behavior & refusal code | Notes |
+|---|---|---|---|
+| `tenancy` (v1) | Once accounts carry a tenant | Releases from v26.12.0 on that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW` and roll back automatically; releases older than v26.12.0 start, but creating accounts, connector account creation, and linking external identities fail | Restore a pre-upgrade snapshot to downgrade |
+| `tenancy` (v2) | Once a second tenant has existed | Releases older than v26.12.0 (or nightly builds before 2026-11-26) are always refused before stopping the service (`SERVER_RELEASE_TOO_OLD_FOR_DATA`, params `release`, `needs`, `marker`, `version`), across `--force`, `--check`, console selection, and uploaded packages | Prevents older builds from serving multi-tenant accounts as one tenant; a single-member replicated DB cannot be read while running, so stop the service first |
+| `account_states` (v1) | Once accounts can be locked ([ADR 0100](../adr/0100-account-and-tenant-states.md) decision 9) | Releases from v26.12.0 on that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 read no marker and let locked accounts sign in again | Never removed even if no account remains locked |
+| `account_states` (v2) | Once tenants can be disabled (migration 318) | Releases that know only v1 refuse to start with `PLUGIN_STATE_TOO_NEW`, preventing disabled tenants' accounts from signing in or starting new work | Written on every database, whether or not a tenant was ever disabled |
+| `mfa` (v1) | Once accounts can enroll a second factor (migration 319, [ADR 0143](../adr/0143-multi-factor-sign-in.md)) | Releases that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 read no marker and let enrolled accounts sign in with password alone | Written on every database regardless of enrollment, and never removed |
+| `metering` (v1) | Once metering facts are recorded ([ADR 0103](../adr/0103-metering-facts.md) decision 7) | Releases from v26.12.0 on that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 read no marker and add tokens to metering hours already closed | Written on every database, and never removed |
+| `audit` (v1) | Once a build with a compiled module that keeps audit events has opened the database (migration 340, [ADR 0104](../adr/0104-audit-events.md) decision 1) | Builds that know it but record no audit events refuse to start with `AUDIT_REQUIRED` (params `marker`, `stored_version`); releases from v26.12.0 on that do not know it refuse to start with `PLUGIN_STATE_TOO_NEW`; releases older than v26.12.0 are refused before stopping the service with `SERVER_RELEASE_TOO_OLD_FOR_DATA`, however many tenants there are | Prevents writes that go unrecorded; a build without such a module never writes it, and once written it is never removed |
+{.full-width}
+
+Diagnostics and auxiliary database compatibility rules:
+
+- **Identifying the refusal cause**: The refused release writes a `msg="server exited"` line to the server log with the code and parameters (`code=PLUGIN_STATE_TOO_NEW params.marker=tenancy params.needs=<release to run>`). On v26.12.0 and earlier that line has only the English text; run the read-only `gpuworks plugin compat` on that release to list the markers and parameters (see the [CLI Reference](../reference/cli.md)).
+- **Offline maintenance commands perform the same check**: `gpuworks migrate`, `reset-password`, `plugin` subcommands, and support bundles run the same core version marker check when opening the database; an unknown marker is refused with `PLUGIN_STATE_TOO_NEW`, and a database that keeps audit events with `AUDIT_REQUIRED` when the build records none, without making changes (except the read-only `gpuworks plugin compat`).
+- **Observability (`ux.db`) and statistics (`stats.db`) databases**: Neither is included in upgrade backups; handle them separately during [Rollback](#回滚) if incompatible with the older release.
+  - Each records the main database's `tenancy` marker version it was written under. If the main database is restored to a snapshot from before that version, the server refuses to start with `DATA_FILE_AHEAD_OF_DATABASE` (parameters `file`, `version`, and `database_version`) so the restored database cannot reuse IDs belonging to another tenant.
+  - Restoring a snapshot from after the second tenant was created keeps both sides on the same version and starts normally. On every startup, before recording requests or issuing IDs, the server reads the highest deployment, API key, and account IDs used in those two stores and raises the main database's next IDs above them automatically.
+  - While only the default tenant exists, both stores retain their schema versions and earlier releases open them; once a second tenant has been created, their schema versions increase and earlier releases refuse them.
+
+After upgrading to a release that records metering facts ([ADR 0103](../adr/0103-metering-facts.md)), three things change even without any extension: every server process commits one write transaction to the main database each minute, also when there are no requests, to state which hours it has finished writing; card time is recorded a second time in the main database, even when the data retention settings switch card time statistics off, and is included in upgrade backups; and the database carries the core version marker `metering` (see the table above), so an older release that does not know it (for example after `gpuworks upgrade --force`) refuses to start, `upgrade` rolls back automatically after the health probe fails, and to downgrade you restore the pre-upgrade snapshot as described in [Rollback](#回滚). For now the metered card time and the metering periods in the main database are not managed by the data retention settings yet and keep growing over time (one row per deployment and card model each hour).
 
 ## If Problems Occur
 
@@ -166,7 +212,8 @@ Database migrations run automatically when the server starts; no separate comman
 
 ### Rollback
 
-Use this only if the service does not recover after a failed upgrade, or the new version has problems. **Restoring a snapshot loses data written after the snapshot.**
+> [!CAUTION]
+> **Restoring a snapshot loses all data written after the snapshot**, and neither `ux.db` nor `stats.db` is included in upgrade backups. Use rollback only when the service does not recover after a failed upgrade or the new release has critical issues, and confirm the server process has fully exited before modifying database files.
 
 <details>
 <summary>Restore the control plane to a pre-upgrade snapshot</summary>
@@ -191,21 +238,35 @@ Run the following commands in the actual installation directory on the control p
 
 </details>
 
+## Import an Inference Template From Another Channel
+
+You can reuse a model spec from another release channel without changing the platform’s update channel.
+
+If the management node can reach the release source, open **Inference templates → My Templates** or **Built-in Catalog** and choose **Import Templates → Online templates**. Select Release or Nightly and search by model, spec or engine. Choose **Details** to check the image, hardware requirements, API, monitoring, assets and documentation, then choose **Import**. Only the chosen user spec and its dependencies are added, and the platform keeps its update channel. Deployment details record the channel and version used at creation.
+
+Opening **Online templates** can contact the release source even when automatic update checks are off. Each channel's index is cached for one hour. After an index, download or parsing failure, wait five minutes before retrying. If the catalog changed during import, reload it and review the spec again.
+
+If the release source is out of reach, open the model details in the source installation and choose **Export template** to download a package containing all specs or a single spec. If names overlap, select by source. The package includes configurations, documentation, assets and component model metadata.
+
+In the target installation, an administrator can open **Inference Templates → My Templates** or **Built-in Catalog**, choose **Import Templates → Import local template**, and upload the `.gpuworks-catalog.tar.gz` package or a YAML file.
+
+For a signed original from the marketplace, choose **Import offline package**. When marketplace access is enabled, you can also choose **Import from a marketplace link**, paste the import link and check the exact release. Prepare runtime images and model weights separately and check the node and GPU memory requirements before deploying.
+
 For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuworks-upgrade) and [Installation Layout](../reference/install-layout.md). For the connection mechanism, see [Architecture](../explanation/architecture.md#连接与流).
 
 <!-- translation-source-sha256: de2240a874585c961e840533e91144c4d6f6039756425b0f0dd21e7418ef79ae # Upgrades and Version Compatibility -->
 
 <!-- translation-source-sha256: 8cd0f224807fa6819be174b85d72455d526c1394a3c2701f29e2107922d2b2d7 ## Pre-Upgrade Checks -->
 
-<!-- translation-source-sha256: d3c9334b1193b33f73d15d643c0fc0a84dbfe407dc60d6509f306a1ec080600a ## Upgrade the Server -->
+<!-- translation-source-sha256: 9217dd8a2a748c2bff60f62d9d98aaf57c5f7a068c8737e4150e32f67d94ff54 ## Upgrade the Server -->
 
-<!-- translation-source-sha256: 21cba7bcb764e82261eb76fe4d35a73d7535a71723d0699f2e9e7f7591e8eead ### Upgrade Through the Console -->
+<!-- translation-source-sha256: 96c845eb42de685c28ce3bc5de13b6212c5866b95f21776d7805b05883cc5412 ### Upgrade Through the Console -->
 
-<!-- translation-source-sha256: de52b39146a57ad2b5fac8b3419c1ef24af4a29e5b182f6add0d7f6f8cb84fd7 ### Upgrade Through the Command Line -->
+<!-- translation-source-sha256: 339c018c525132db23cdfb29328c0c103b3cb202a0187f2e9111b00f81705053 ### Upgrade Through the Command Line -->
 
-<!-- translation-source-sha256: e90327acb77fca6e3aa7955d4195c7cbd27106f7e0781aa5b0275184eb93df22 ### Upgrade With an Offline Package -->
+<!-- translation-source-sha256: cf3b0d7c8b8d5435c83c056e86c28c334ef81e6ced530832cebe8414dc9020ac ### Upgrade With an Offline Package -->
 
-<!-- translation-source-sha256: 1468cebea97855b9e56a8a28f48c19d816dba40c6fb03e3f92ac200f5eebf513 ## Upgrade the Agent -->
+<!-- translation-source-sha256: de835c2f3eba95307ebc29da8019517b44c037ba94828788320b79e96c70a7dd ## Upgrade the Agent -->
 
 <!-- translation-source-sha256: 708e4d867256804234fdd7c46dbcc4324b82c0c8045f232206a13a2c65e4b8b3 ### Upgrade Through the Console -->
 
@@ -217,12 +278,18 @@ For options and backup layout, see the [CLI Reference](../reference/cli.md#gpuwo
 
 <!-- translation-source-sha256: b5ab0107e2535151e567e4efbd1b31c757bffd26351231b62c5b96cf27896339 ## Verify the Results -->
 
-<!-- translation-source-sha256: 55351804ba2e332e22656656de740e9db20fe23fad3fcbcd1b9a88e9e9c5ce6e ## What Happens When Versions Differ -->
+<!-- translation-source-sha256: d50c098e8bd86b2f810ce3af5bb83c9ae3544718dab1e2e892996bc37ce51aa8 ## What Happens When Versions Differ -->
+
+<!-- translation-source-sha256: 81f80ac4778abf55d19074c8e60be3da264cd30f02b758ff07e7dfeb74949a49 ### Database Migrations and Core Version Markers -->
 
 <!-- translation-source-sha256: 570412a6e5299ba41f2cb3d2e18c0acfc3e666baa9aeb579b840a82bf7f397d7 ## If Problems Occur -->
 
-<!-- translation-source-sha256: 8be512c11df19e252ca31b254934d7cff7b2815eadcc430114ac468dbee9c00d ### Rollback -->
+<!-- translation-source-sha256: 7c03f26b70c06db46693728108f4bcbd28a32584f98a42db728a005751222e07 ### Rollback -->
+
+<!-- translation-source-sha256: 474c51073c99722bc8e43e4dccd9720cf3e2cae8f7df759a9eeb51b3a808395f ## Import an Inference Template From Another Channel -->
 
 <!-- translation-localized-code-block: 3922c94b253dd971ff8ee6ae0ddcc7cfd4f7c28127fe2cdc7a322efe51808c1c 4afd6537a965876c65d49343fb5e1f684063bc8ac4f4c50eda0eac4ed077140b Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 
 <!-- translation-localized-code-block: a55f0c19bcc94075a6148de522ad5e9559f13d4ecac8b070a5d0483f303608ab 853eb242efd6c57c33a48c52b2dee9bb32684441a0c5dd7ebbe8746ce3a92f39 Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
+
+<!-- translation-localized-code-block: b2c1048706bee5d32e153e9ef36e3ce7b42189bca090523e1ed7c1b50d88da6c f3acaa01db464cba6c9dfff4136dad43ac4309fa6a45a601adc0e28bc3fec61c -->

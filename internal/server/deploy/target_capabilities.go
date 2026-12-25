@@ -12,6 +12,12 @@ import (
 )
 
 func ProfileForTarget(engine, vendor string) (Profile, error) {
+	return ProfileForTargetImage(engine, vendor, ImageKVOffload{}, false)
+}
+
+// ProfileForTargetImage adds the native memory parameter only when the
+// image and topology permit it. Callers without an image keep the base profile.
+func ProfileForTargetImage(engine, vendor string, image ImageKVOffload, pd bool) (Profile, error) {
 	p, err := ProfileForEngine(engine)
 	if err != nil {
 		return Profile{}, err
@@ -40,7 +46,7 @@ func ProfileForTarget(engine, vendor string) (Profile, error) {
 		p.PDModes = modes
 	}
 	p.KVBackends = kvBackendProfiles(p.Name, vendor)
-	return p, nil
+	return kvParamsForTarget(p, vendor, image, pd), nil
 }
 
 // ResolveRequestedFeatures runs after all command overrides and engine hooks.
@@ -159,21 +165,18 @@ func ValidateTargetFeatures(engine string, launch ResolvedLaunch, p Params) erro
 	if snapshot.MultiNode && nodes == 1 {
 		nodes = 2
 	}
-	kvParams := p
+	target := requestedTopology{nodes: nodes, pp: snapshot.PipelineParallel, dp: snapshot.DataParallel, pd: snapshot.PD || p.PD != nil}
+	var command []string
 	if engine == EngineVLLM {
-		active := nativeKVOffloadInArgs(append(append([]string{}, launch.Entrypoint...), launch.Argv...))
-		if snapshot.CommandKnown {
-			kvParams.Quick.KVOffloadingSize = 0
-			kvParams.Quick.KVDiskOffload = active
-		} else if active {
-			kvParams.Quick.KVDiskOffload = true
-		}
+		command = append(append([]string{}, launch.Entrypoint...), launch.Argv...)
+		target.commandKnown = snapshot.CommandKnown
+		target.native = nativeKVTiers(command)
 	}
-	if err := validateKVBackendTarget(engine, requestedTopology{nodes: nodes, pp: snapshot.PipelineParallel, dp: snapshot.DataParallel}, kvParams); err != nil {
+	if err := validateKVBackendTarget(engine, target, p); err != nil {
 		return err
 	}
 	if engine == EngineVLLM {
-		if err := validateImageKVOffload(append(append([]string{}, launch.Entrypoint...), launch.Argv...), p); err != nil {
+		if err := validateImageKVOffload(command, target.native, p); err != nil {
 			return err
 		}
 	}
@@ -194,6 +197,6 @@ func ValidateTargetFeatures(engine string, launch ResolvedLaunch, p Params) erro
 // declaration is judged (nativeKVTiers), so the vendor gate and the image
 // gate never disagree about what the launch asks for.
 func nativeKVOffloadInArgs(args []string) bool {
-	memory, disk := nativeKVTiers(args)
-	return memory || disk
+	tiers := nativeKVTiers(args)
+	return tiers.memory || tiers.disk
 }

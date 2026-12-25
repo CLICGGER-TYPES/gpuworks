@@ -103,6 +103,29 @@ func TestGenerateProducesSmallValidRepositoryWithLargeDeclaredIndex(t *testing.T
 	}
 }
 
+func TestGenerateFromSourceWithDecimalTotalSize(t *testing.T) {
+	src, out := t.TempDir(), t.TempDir()
+	const name = "model.safetensors.index.json"
+	index := `{"metadata":{"total_size":9007199254740993.0},"weight_map":{"x":"part.safetensors"}}`
+	if err := os.WriteFile(filepath.Join(src, name), []byte(index), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := generate(src, out); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc indexDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Metadata.TotalSize != 9007199254740993 {
+		t.Fatalf("generated total = %d, want 9007199254740993", doc.Metadata.TotalSize)
+	}
+}
+
 func TestGenerateFromSourceRewritesShardsButPreservesMetadata(t *testing.T) {
 	src, out := t.TempDir(), t.TempDir()
 	index := `{"metadata":{"total_size":123456789},"weight_map":{"z":"old-a.safetensors","a":"old-b.safetensors","m":"old-c.safetensors","n":"old-c.safetensors"}}` + "\n"

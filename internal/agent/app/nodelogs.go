@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	agentjournald "gpuworks.ai/gpuworks/internal/agent/journald"
 	"gpuworks.ai/gpuworks/internal/agent/logline"
 	"gpuworks.ai/gpuworks/internal/logtext"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -27,11 +30,36 @@ const (
 )
 
 // NodeLogSource streams the node's infrastructure log lines for the given
-// systemd units: the single OS touchpoint of the node-log follower.
-// Config.NodeLogs injects one; nil follows the host's journal (journald).
+// systemd units, from a position: the single OS touchpoint of the node-log
+// follower. Config.NodeLogs injects one; nil follows the host's journal
+// (journald). A source the node does not have returns ErrNoNodeLogs.
 type NodeLogSource interface {
-	Stream(ctx context.Context, units []string) (io.ReadCloser, error)
+	Stream(ctx context.Context, units []string, from NodeLogPosition) (io.ReadCloser, error)
 }
+
+// ErrNoNodeLogs is the error of a NodeLogSource the node does not have (no
+// journalctl: a container, a node without systemd). Such a node has no node
+// logs; the follower stops instead of trying again.
+var ErrNoNodeLogs = errors.New("the node has no log source to follow")
+
+// NodeLogPosition is where a node-log stream starts. The zero position is a
+// follower's first stream: the source's own start (journalctl -f shows the
+// last 10 entries, then follows). Cursor starts after the entry it names;
+// Since, used when no cursor is known, at that time.
+type NodeLogPosition struct {
+	Cursor string
+	Since  time.Time
+	// at is when Cursor was learned.
+	at time.Time
+}
+
+// nodeLogCursorPrefix starts the line journalctl --show-cursor ends its
+// output with: the cursor of the last entry it showed.
+const nodeLogCursorPrefix = "-- cursor: "
+
+// nodeLogNoEntries is what journalctl prints in place of entries when it
+// ends having none to show.
+const nodeLogNoEntries = "-- No entries --"
 
 // NoNodeLogs is the node-log source of an agent that does not stand for the
 // machine it runs on (a test or process-test agent): a stream that carries no
@@ -42,36 +70,26 @@ var NoNodeLogs NodeLogSource = noNodeLogs{}
 
 type noNodeLogs struct{}
 
-func (noNodeLogs) Stream(ctx context.Context, _ []string) (io.ReadCloser, error) {
+func (noNodeLogs) Stream(ctx context.Context, _ []string, _ NodeLogPosition) (io.ReadCloser, error) {
 	pr, pw := io.Pipe()
 	context.AfterFunc(ctx, func() { _ = pw.Close() })
 	return pr, nil
 }
 
-// journald tails systemd journal units via journalctl. A missing or
-// non-functional journalctl (containers, non-systemd nodes) disables the
-// follower instead of erroring forever.
+// journald tails systemd journal units via internal/agent/journald.
 type journald struct{}
 
-func (journald) Stream(ctx context.Context, units []string) (io.ReadCloser, error) {
-	bin, err := exec.LookPath("journalctl")
-	if err != nil {
-		return nil, fmt.Errorf("journalctl not available: %w", err)
+// journalctlArgs is the journalctl command line of a stream from a position.
+func journalctlArgs(units []string, from NodeLogPosition) []string {
+	return agentjournald.Args(units, from.Cursor, from.Since)
+}
+
+func (journald) Stream(ctx context.Context, units []string, from NodeLogPosition) (io.ReadCloser, error) {
+	stream, err := agentjournald.Open(ctx, units, from.Cursor, from.Since)
+	if errors.Is(err, agentjournald.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %w", ErrNoNodeLogs, err)
 	}
-	args := []string{"-f", "-p", "warning", "--merge"}
-	for _, u := range units {
-		args = append(args, "-u", u)
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	go func() { _ = cmd.Wait() }()
-	return stdout, nil
+	return stream, err
 }
 
 // nodeLogUnits lists the units whose warnings matter for the node's health,
@@ -87,31 +105,24 @@ func nodeLogUnits(vendor string) []string {
 	return units
 }
 
-// shipNodeLogs follows node infrastructure logs for the agent's lifetime. A
-// dead or missing journalctl disables the follower quietly — nodes without
-// systemd simply have no node logs — while a stream that ends later
-// (journal rotation, journald restart) reconnects after a pause.
-func (n *NodeRuntime) shipNodeLogs(ctx context.Context) {
-	if n.journal == nil {
+// shipNodeLogs follows node infrastructure logs for the agent's lifetime
+// (nodeLogFollower).
+func (l *nodeLogs) shipNodeLogs(ctx context.Context) {
+	// An agent that does not stand for its machine has no node log: there
+	// is nothing to follow and no position to keep.
+	if l.journal == nil || l.journal == NoNodeLogs {
 		return
 	}
-	units := nodeLogUnits(n.prober.Vendor())
-	for {
-		rc, err := n.journal.Stream(ctx, units)
-		if err == nil {
-			n.followNodeLogs(ctx, rc)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(30 * time.Second):
-		}
-	}
+	f := &nodeLogFollower{source: l.journal, units: nodeLogUnits(l.deps.prober().Vendor()), log: l.deps.log(), ship: l.followNodeLogs,
+		positionFile: filepath.Join(l.deps.stateDir(), nodeLogPositionFile)}
+	f.run(ctx)
 }
 
 // followNodeLogs consumes one journald stream: severity stamps, a rolling
-// per-minute rate cap, and node-source batches.
-func (n *NodeRuntime) followNodeLogs(ctx context.Context, rc io.ReadCloser) {
+// per-minute rate cap, and node-source batches. It reports how the stream
+// ended, and calls lasting (when set) once the stream has stayed open for
+// lastingAfter and shipped (when set) after each batch it hands on.
+func (l *nodeLogs) followNodeLogs(ctx context.Context, rc io.ReadCloser, lastingAfter time.Duration, lasting, shipped func()) (end nodeLogStreamEnd) {
 	defer rc.Close()
 	sc := logtext.NewScanner(rc)
 
@@ -130,6 +141,12 @@ func (n *NodeRuntime) followNodeLogs(ctx context.Context, rc io.ReadCloser) {
 
 	flush := time.NewTicker(2 * time.Second)
 	defer flush.Stop()
+	var lastingC <-chan time.Time
+	if lasting != nil {
+		timer := time.NewTimer(lastingAfter)
+		defer timer.Stop()
+		lastingC = timer.C
+	}
 	lineCh := make(chan string, 128)
 	go func() {
 		for sc.Scan() {
@@ -146,25 +163,40 @@ func (n *NodeRuntime) followNodeLogs(ctx context.Context, rc io.ReadCloser) {
 		if len(batch) == 0 {
 			return
 		}
-		n.emit(proto.TLogs, proto.LogBatch{Lines: batch})
+		l.deps.emit(proto.TLogs, proto.LogBatch{Lines: batch})
 		// Hand over ownership: the connection may marshal the batch
 		// asynchronously, so the next lines must append into a fresh slice
 		// instead of reusing the handed-off backing array.
 		batch = make([]proto.LogLine, 0, 32)
+		if shipped != nil {
+			shipped()
+		}
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			send()
-			return
+			return end
+		case <-lastingC:
+			lasting()
 		case line, ok := <-lineCh:
 			if !ok {
 				send()
-				return
+				return end
 			}
+			end.spoke = true
+			// journalctl's own last lines are not the node's.
+			if cursor, ok := strings.CutPrefix(line, nodeLogCursorPrefix); ok {
+				end.cursor = strings.TrimSpace(cursor)
+				continue
+			}
+			if line == nodeLogNoEntries {
+				continue
+			}
+			end.lines++
 			if !admit(time.Now()) {
-				if dropped := n.logNodeDropped.Add(1); dropped%1000 == 1 {
-					n.log.Info("dropping node log lines over the rate cap", "dropped", dropped)
+				if dropped := l.nodeDropped.Add(1); dropped%1000 == 1 {
+					l.deps.log().Info("dropping node log lines over the rate cap", "dropped", dropped)
 				}
 				continue
 			}

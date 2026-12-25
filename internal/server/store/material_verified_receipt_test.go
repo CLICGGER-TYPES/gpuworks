@@ -42,10 +42,11 @@ func newVerifiedReceiptFixture(t *testing.T) *verifiedReceiptFixture {
 		f.live = append(f.live, cluster.Member{ID: uint64(i + 1), Address: admission.Address, Role: "voter"})
 	}
 	f.bind(func(int32) ([]cluster.Member, error) { return slices.Clone(f.live), nil })
-	_, members, err := st.GrantClusterMembership(t.Context(), id, f.sender)
+	_, grant, err := st.GrantClusterMembership(t.Context(), id, f.sender)
 	if err != nil {
 		t.Fatal(err)
 	}
+	members := grant.Authorized()
 	for _, member := range members {
 		if member.ID == 2 {
 			f.peer = member

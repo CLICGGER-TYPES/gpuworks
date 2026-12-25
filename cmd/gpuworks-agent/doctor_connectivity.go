@@ -94,6 +94,9 @@ func doctor(ctx context.Context, log *slog.Logger, args []string, out, stderr io
 		}
 		putConnectionFact(&report, "server_source", connectionServerSource(launch, conf.Server, fromFile, os.Getenv))
 		addConnectionHistory(&report, state, conf.Token)
+		if f := agentconn.AccessAddressStrandedFinding(state); f != nil {
+			report.Findings = append(report.Findings, *f)
+		}
 	}
 	renderConnectionReport(&report)
 	if *asJSON {

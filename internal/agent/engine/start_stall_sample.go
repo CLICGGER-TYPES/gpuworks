@@ -85,8 +85,8 @@ func (e *Engine) sampleStartStall(ctx context.Context, spec proto.InstanceDesire
 func (e *Engine) otherInstanceInFlight(uuid string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for other, busy := range e.inFlight {
-		if busy && other != uuid {
+	for other, r := range e.instances {
+		if r.inFlight && other != uuid {
 			return true
 		}
 	}
@@ -294,17 +294,20 @@ func (e *Engine) startAborted(ctx context.Context, spec proto.InstanceDesiredSta
 	if err != nil {
 		return proto.RuntimeFailure{}, "", false
 	}
-	cause, aborted := enginelog.StartAborted(spec.LogDialect, text)
-	if !aborted {
+	if _, aborted := enginelog.StartAborted(spec.LogDialect, text); !aborted {
 		return proto.RuntimeFailure{}, "", false
 	}
-	out := exitOutput{causes: enginelog.ClassifyWithLimit(text, spec.VRAMLimitBytes), root: commandlog.Redact(cause)}
+	mask := e.outputMask(spec)
+	out := exitOutput{causes: maskCauses(enginelog.ClassifyWithLimit(text, spec.VRAMLimitBytes), mask)}
+	text = mask.Values(text) // the lines quoted below leave the node (readExitOutput)
+	cause, _ := enginelog.StartAborted(spec.LogDialect, text)
+	out.root = commandlog.Redact(cause)
 	if out.root == "" {
 		out.root = commandlog.Redact(enginelog.RootCause(text))
 	}
 	failure := proto.RuntimeFailure{Code: proto.ErrorEngineStartAborted, Phase: proto.PhaseHealthCheck}
 	out.attach(&failure)
-	return failure, out.message("engine reported a failed process during start and did not exit"), true
+	return failure, out.message("engine reported a failed process during start and did not exit", spec), true
 }
 
 // startMakesNoProgress is the once-a-sample check of a newly created
@@ -330,6 +333,6 @@ func (e *Engine) startMakesNoProgress(ctx context.Context, spec proto.InstanceDe
 		return proto.RuntimeFailure{}, "", false
 	}
 	failure = proto.RuntimeFailure{Code: proto.ErrorEngineStartStalled, Phase: proto.PhaseHealthCheck, Detail: stall.detail(now)}
-	e.attachOutput(ctx, id, spec.VRAMLimitBytes, &failure, true)
+	e.attachOutput(ctx, id, spec, &failure, true)
 	return failure, fmt.Sprintf("engine start stalled: %s", failure.Detail), true
 }

@@ -75,3 +75,20 @@ print(translate("GPU clusters make it easy to deploy and serve large language mo
 ## License
 
 PLaMo community license. Commercial use requires contacting Preferred Networks through their form first; see the [model page](https://huggingface.co/pfnet/plamo-2-translate).
+
+## GPUWorks benchmark results
+
+### PPU · BF16 (`bf16-vllm-ppu-cae8da34`) · PPU-ZW810E × 1 (96.0 GiB per device)
+
+Measurement recorded on 2026-12-08 (UTC+8). Engine `vllm` (image version label `0.23.0`), image `gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2`, runtime image ID `sha256:50452109e67a5d12439d52fab90083d9d9c0c867f6239d8d4601070ac84fd7c7`. Deployment parallelism was `TP=1`. Profile launch options include `--tensor-parallel-size 1`, `--max-model-len 2048`, `--gpu-memory-utilization 0.90`, `--enforce-eager`.
+
+Weights came from `pfnet/plamo-2-translate` on ModelScope. The recorded weight revision was `7ccab6f71e98`. Requests went through the GPUWorks gateway. A successful probe preceded the per-point warm-ups (1 at concurrency 1, 4 at concurrency 4).
+
+Text completion (128-token output cap)
+
+| Client concurrency | Valid requests | End-to-end latency p50 | End-to-end throughput | Mean end-to-end latency | Max end-to-end latency | Batch wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 3.138 s | 0.313 req/s | 3.199 s | 3.802 s | 15.995 s |
+| 4 | 8 | 3.209 s | 1.246 req/s | 3.208 s | 3.288 s | 6.423 s |
+
+In the measurement, concurrency 1 submitted 5 and kept 5, concurrency 4 submitted 8 and kept 8. All measured requests succeeded. P50 summarizes the small samples shown in the table.

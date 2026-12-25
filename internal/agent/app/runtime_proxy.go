@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -24,17 +25,21 @@ const runtimeProxyApplyTimeout = 2 * time.Minute
 
 // dockerProxy is the manager for the active runtime, or nil when that runtime
 // is not Docker or the node has no manager (not Linux, or a test).
-func (n *NodeRuntime) dockerProxy() runtimeProxyManager {
-	if n.runtimeProxy == nil || n.RuntimeDriverName() != "docker" {
+func (r *nodeRuntimeControl) dockerProxy() runtimeProxyManager {
+	if r.proxy == nil || r.deps.driverName() != "docker" {
 		return nil
 	}
-	return n.runtimeProxy
+	return r.proxy
 }
 
 // RuntimeProxyStatus is what the node reports as NodeStatus.RuntimeProxy: nil
 // for a runtime that has no daemon proxy.
 func (n *NodeRuntime) RuntimeProxyStatus(ctx context.Context) *proto.RuntimeProxyStatus {
-	m := n.dockerProxy()
+	return n.runtimeWork().proxyStatus(ctx)
+}
+
+func (r *nodeRuntimeControl) proxyStatus(ctx context.Context) *proto.RuntimeProxyStatus {
+	m := r.dockerProxy()
 	if m == nil {
 		return nil
 	}
@@ -43,8 +48,8 @@ func (n *NodeRuntime) RuntimeProxyStatus(ctx context.Context) *proto.RuntimeProx
 
 // daemonProxy is the proxy the Docker daemon reports, for ranking sources the
 // way the daemon will reach them.
-func (n *NodeRuntime) daemonProxy(ctx context.Context) (httpProxy, httpsProxy, noProxy string, ok bool) {
-	m := n.dockerProxy()
+func (r *nodeRuntimeControl) daemonProxy(ctx context.Context) (httpProxy, httpsProxy, noProxy string, ok bool) {
+	m := r.dockerProxy()
 	if m == nil {
 		return "", "", "", false
 	}
@@ -55,8 +60,8 @@ func (n *NodeRuntime) daemonProxy(ctx context.Context) (httpProxy, httpsProxy, n
 // node's network config. It runs in the background, because it may run sudo and
 // systemctl, and a failure only shows in the node's status: a state sync is
 // never refused over it.
-func (n *NodeRuntime) applyRuntimeProxy() {
-	m := n.dockerProxy()
+func (r *nodeRuntimeControl) applyRuntimeProxy() {
+	m := r.dockerProxy()
 	if m == nil {
 		return
 	}
@@ -67,25 +72,25 @@ func (n *NodeRuntime) applyRuntimeProxy() {
 		// newest one.
 		// The drop-in derives its own NO_PROXY from the configured list
 		// (dockerproxy.NoProxyFor), the same one network() applies.
-		if err := m.Apply(ctx, n.configuredNetwork(), n.serverURL); err != nil {
-			n.log.Warn("docker daemon proxy not applied", "err", err)
+		if err := m.Apply(ctx, r.deps.configuredNetwork(), r.deps.serverURL()); err != nil {
+			r.deps.log().Warn("docker daemon proxy not applied", "err", err)
 		}
 	}()
 }
 
 // rpcRuntimeRestart restarts the Docker daemon so a changed proxy takes
 // effect. The caller chose to; the agent never does it by itself.
-func (n *NodeRuntime) rpcRuntimeRestart(ctx context.Context) (any, error) {
-	name := n.RuntimeDriverName()
+func (r *nodeRuntimeControl) rpcRuntimeRestart(ctx context.Context, _ json.RawMessage) (any, error) {
+	name := r.deps.driverName()
 	switch {
 	case name == "":
 		return nil, errors.New("this node has no container runtime")
 	case name != "docker":
 		return nil, fmt.Errorf("the %s runtime has no daemon to restart; only Docker does", name)
-	case n.runtimeProxy == nil:
+	case r.proxy == nil:
 		return nil, errors.New("this agent cannot manage the Docker daemon on this platform")
 	}
-	proxy, err := n.runtimeProxy.Restart(ctx)
+	proxy, err := r.proxy.Restart(ctx)
 	if err != nil {
 		return nil, err
 	}

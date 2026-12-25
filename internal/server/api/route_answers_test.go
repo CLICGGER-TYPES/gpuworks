@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
 var update = flag.Bool("update", false, "rewrite what a test generates from the router instead of comparing with it")
@@ -35,10 +36,13 @@ const routeAnswerFields = 10
 // pathParamValues fill a route's parameters with values no row has, so a
 // request reaches the handler and changes nothing that the next one reads.
 var pathParamValues = map[string]string{
-	"{id}": "999999", "{uuid}": "no-such-uuid", "{prefix}": "gw-nosuchkey", "{name}": "no-such-class",
+	"{plan_id}": "no-such-plan",
+	"{id}":      "999999", "{uuid}": "no-such-uuid", "{prefix}": "gw-nosuchkey", "{name}": "no-such-class",
 	"{key}": "no-such-key", "{digest}": "no-such-digest", "{kind}": "input", "{seq}": "1",
 	"{sid}": "999999", "{storage_id}": "999999", "{externalID}": "no-such-instance",
-	"{attachmentID}": "999999", "{identityID}": "999999", "{oid}": "999999",
+	"{attachmentID}": "999999", "{identityID}": "999999", "{oid}": "999999", "{method}": "no-such-method",
+
+	"{channel}": "no-such-channel",
 }
 
 func routePath(t *testing.T, pattern string) string {
@@ -105,7 +109,10 @@ func routeAnswerAs(t *testing.T, rig *tokenRig, bearer, method, pattern string, 
 	if method != http.MethodGet && method != http.MethodHead {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	rec := httptest.NewRecorder()
+	// A stream (server-sent events, a log follow) answers, flushes and then
+	// stays open: this caller reads the answer and hangs up, as a console
+	// tab that is closed does, instead of holding each one to the deadline.
+	rec := &hangsUpOnceAnswered{ResponseRecorder: httptest.NewRecorder(), hangUp: cancel}
 	rig.h.ServeHTTP(rec, req)
 	var product struct {
 		Code string `json:"code"`
@@ -117,11 +124,24 @@ func routeAnswerAs(t *testing.T, rig *tokenRig, bearer, method, pattern string, 
 	return fmt.Sprintf("%d %s", rec.Code, code)
 }
 
+// hangsUpOnceAnswered is a client that closes its connection at the first
+// flush of the response: the status and the first bytes are in by then.
+type hangsUpOnceAnswered struct {
+	*httptest.ResponseRecorder
+	hangUp context.CancelFunc
+}
+
+func (r *hangsUpOnceAnswered) Flush() {
+	r.ResponseRecorder.Flush()
+	r.hangUp()
+}
+
 // routeAnswers asks every core route as each caller of routeAnswersGolden,
 // in inventory order.
 func routeAnswers(t *testing.T) []string {
 	t.Helper()
-	rig := newTokenRig(t, withEveryCoreMount)
+	// The bus is the store's, as the app wires it: /events subscribes to it.
+	rig := newTokenRig(t, withEveryCoreMount, withPublishedChannel(t), func(d *Deps) { d.Bus = d.Store.Bus })
 	t.Cleanup(func() { _ = rig.st.Close() })
 	read, recoverable, write := rig.mint("read"), rig.mint("recoverable"), rig.mint("write")
 	memberRead := mintAs(t, rig, sessionFor(t, rig, "user"), "read")
@@ -182,6 +202,15 @@ func readRouteAnswers(t *testing.T) map[string][2]string {
 //	go test -tags tenantguard ./internal/server/api -run '^TestEveryRouteAnswersTheDefaultTenantAsBefore$' -update
 func TestEveryRouteAnswersTheDefaultTenantAsBefore(t *testing.T) {
 	got := routeAnswers(t)
+	// A 500 that names no code is not a route's answer: the handler
+	// panicked (the router recovers into a bare 500), usually on a
+	// collaborator this rig did not give it. Give the rig the collaborator;
+	// the golden must not pin the panic (GWKS-923).
+	for _, line := range got {
+		if strings.Contains(line, "=500 -") {
+			t.Errorf("a 500 with no code, the handler panicked: %s", line)
+		}
+	}
 	if *update {
 		if err := os.WriteFile(routeAnswersGolden, []byte(strings.Join(got, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -218,4 +247,18 @@ func TestEveryRouteAnswersTheDefaultTenantAsBefore(t *testing.T) {
 func withEveryCoreMount(d *Deps) {
 	nop := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	d.AgentConnect, d.InstallSh, d.ProxyV1, d.PlaygroundV1, d.UIHandler = nop, nop, nop, nop, nop
+}
+
+// withPublishedChannel gives d a distribution channel served on this
+// machine that publishes a server release, an image catalog and an
+// inference template catalog package, as the public one does: a test that
+// asks every route reads the channel routes' answers from it, the same on
+// any machine and whatever the public channel publishes that day.
+func withPublishedChannel(t *testing.T) func(*Deps) {
+	t.Helper()
+	channel := newTestChannel(t)
+	channel.publishImageCatalog([]byte(upstreamManifest))
+	archive, digest := templateUpdateFixture(t)
+	channel.publishTemplateCatalog(archive, digest, inferencecatalog.PackageSchemaVersion)
+	return func(d *Deps) { d.Outside = channel.sources() }
 }

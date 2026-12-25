@@ -11,7 +11,7 @@ import (
 
 func (a *apiHandlers) deleteProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))

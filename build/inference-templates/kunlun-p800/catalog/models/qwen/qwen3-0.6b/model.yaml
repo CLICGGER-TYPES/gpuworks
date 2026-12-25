@@ -38,18 +38,23 @@ specs:
   - --dtype
   - float16
   - --max-model-len
-  - '2048'
-  - --max-num-seqs
-  - '1'
-  - --max-num-batched-tokens
-  - '256'
+  - auto
   - --gpu-memory-utilization
   - '0.7'
-  - --enforce-eager
+  - --compilation-config
+  - |-
+    {
+      "mode": 3,
+      "cudagraph_mode": "PIECEWISE",
+      "backend": "eager",
+      "cudagraph_capture_sizes": [1, 2, 4],
+      "pass_config": {"fuse_norm_quant": false, "fuse_act_quant": false}
+    }
   - --enable-chunked-prefill
-  - --no-enable-prefix-caching
+  - --enable-prefix-caching
   env:
     BKCL_CHECK_AW: '0'
+    VLLM_USE_V2_MODEL_RUNNER: '0'
     CUDA_VISIBLE_DEVICES: ${LOCAL_VISIBLE_DEVICES}
   placement:
     language: starlark

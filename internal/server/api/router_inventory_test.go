@@ -80,9 +80,12 @@ CONNECT /api/v1/playground/v1/* [action=playground.use]
 CONNECT /serve/*
 CONNECT /v1/*
 DELETE /*
+DELETE /api/v1/access-address [action=server.configure]
 DELETE /api/v1/ai/configs/{id} [action=ai.configure]
 DELETE /api/v1/apikeys/{prefix} [action=apikeys.manage]
 DELETE /api/v1/benchmarks/{id} [action=benchmarks.delete]
+DELETE /api/v1/community/copies/{id} [action=templates.manage]
+DELETE /api/v1/community/stages/{id} [action=templates.manage]
 DELETE /api/v1/deployments/{id} [action=deployments.delete]
 DELETE /api/v1/deployments/{id}/schedule/{sid} [action=deployments.update]
 DELETE /api/v1/deployments/{id}/wake-waiting [action=deployments.operate]
@@ -121,6 +124,7 @@ DELETE /serve/*
 DELETE /v1/*
 GET /*
 GET /api/v1/accelerator-vendors
+GET /api/v1/access-address [action=server.configure]
 GET /api/v1/agent-upgrades [action=agent_upgrades.read]
 GET /api/v1/agent-upgrades/summary [action=agent_upgrades.read]
 GET /api/v1/agent-upgrades/{id} [action=agent_upgrades.read]
@@ -141,6 +145,7 @@ GET /api/v1/analytics/usage [action=usage.read]
 GET /api/v1/apikeys [action=apikeys.read]
 GET /api/v1/auth/complete
 GET /api/v1/auth/me
+GET /api/v1/auth/mfa
 GET /api/v1/auth/sign-in-options
 GET /api/v1/auth/sign-in/start
 GET /api/v1/batches [action=batches.read]
@@ -155,6 +160,9 @@ GET /api/v1/benchmarks/{id}/points/{seq}/detail [action=benchmarks.read]
 GET /api/v1/benchmarks/{id}/points/{seq}/timeline [action=benchmarks.read]
 GET /api/v1/benchmarks/{id}/report [action=benchmarks.read]
 GET /api/v1/branding
+GET /api/v1/community/copies [action=templates.read]
+GET /api/v1/community/plans [action=templates.read]
+GET /api/v1/community/plans/{plan_id} [action=templates.read]
 GET /api/v1/console/manifest
 GET /api/v1/dashboard/attention [action=fleet.read]
 GET /api/v1/dashboard/summary [action=fleet.read]
@@ -163,7 +171,7 @@ GET /api/v1/data-retention/status [action=settings.read]
 GET /api/v1/deployments [action=deployments.read]
 GET /api/v1/deployments/{id} [action=deployments.read]
 GET /api/v1/deployments/{id}/candidates [action=deployments.read]
-GET /api/v1/deployments/{id}/draft [action=deployments.read]
+GET /api/v1/deployments/{id}/draft [action=deployments.update]
 GET /api/v1/deployments/{id}/events [action=deployments.read]
 GET /api/v1/deployments/{id}/example [action=deployments.read]
 GET /api/v1/deployments/{id}/schedule [action=deployments.read]
@@ -173,6 +181,7 @@ GET /api/v1/diagnostics/bundles/{id} [action=diagnostics.manage]
 GET /api/v1/diagnostics/bundles/{id}/download [action=diagnostics.manage]
 GET /api/v1/diagnostics/debug-session [action=diagnostics.manage]
 GET /api/v1/engines
+GET /api/v1/entry-proof
 GET /api/v1/events
 GET /api/v1/experience [action=server.configure]
 GET /api/v1/gpus [action=fleet.read]
@@ -185,8 +194,12 @@ GET /api/v1/images/nodes/{uuid}/runtime-images [action=images.manage]
 GET /api/v1/images/versions [action=images.read]
 GET /api/v1/images/{id} [action=images.read]
 GET /api/v1/inference-templates [action=templates.read]
+GET /api/v1/inference-templates/channels [action=templates.read]
+GET /api/v1/inference-templates/channels/{channel} [action=templates.read]
+GET /api/v1/inference-templates/channels/{channel}/spec [action=templates.read]
 GET /api/v1/inference-templates/chips [action=templates.read]
 GET /api/v1/inference-templates/chips/resolve [action=templates.read]
+GET /api/v1/inference-templates/export [action=templates.manage]
 GET /api/v1/inference-templates/export/{digest} [action=templates.manage]
 GET /api/v1/inference-templates/index [action=templates.read]
 GET /api/v1/inference-templates/model/* [action=templates.read]
@@ -280,6 +293,7 @@ GET /api/v1/scheduling/yield-policies [action=deployments.read]
 GET /api/v1/security/settings [action=settings.read]
 GET /api/v1/server/listen [action=server.configure]
 GET /api/v1/server/outbound-policy [action=server.configure]
+GET /api/v1/server/template-repository [action=server.configure]
 GET /api/v1/settings [action=settings.read]
 GET /api/v1/slurm/clusters [action=clusters.read]
 GET /api/v1/slurm/clusters/{uuid}/script [action=clusters.manage]
@@ -342,6 +356,8 @@ PATCH /api/v1/tenants/{id} [action=tenants.manage]
 PATCH /serve/*
 PATCH /v1/*
 POST /*
+POST /api/v1/access-address/check [action=server.configure]
+POST /api/v1/access-address/retry [action=server.configure]
 POST /api/v1/agent-upgrades [action=agent_upgrades.manage]
 POST /api/v1/agent-upgrades/preview [action=agent_upgrades.manage]
 POST /api/v1/agent-upgrades/{id}/continue-preview [action=agent_upgrades.manage]
@@ -353,7 +369,11 @@ POST /api/v1/ai/configs/test [action=ai.configure]
 POST /api/v1/apikeys [action=apikeys.manage]
 POST /api/v1/auth/activity
 POST /api/v1/auth/login
+POST /api/v1/auth/login/mfa
 POST /api/v1/auth/logout
+POST /api/v1/auth/mfa/totp
+POST /api/v1/auth/mfa/totp/enrollment
+POST /api/v1/auth/mfa/{method}/remove
 POST /api/v1/auth/password
 POST /api/v1/batches [action=batches.create]
 POST /api/v1/batches/{id}/cancel [action=batches.cancel]
@@ -363,6 +383,10 @@ POST /api/v1/benchmarks/models [action=benchmarks.run]
 POST /api/v1/benchmarks/probe [action=benchmarks.run]
 POST /api/v1/benchmarks/tokenizers/import [action=benchmarks.run]
 POST /api/v1/benchmarks/{id}/cancel [action=benchmarks.run]
+POST /api/v1/community/copies/{id}/clone [action=templates.manage]
+POST /api/v1/community/imports [action=templates.manage]
+POST /api/v1/community/imports/preview [action=templates.manage]
+POST /api/v1/community/imports/resolve-link [action=templates.read]
 POST /api/v1/deployments [action=deployments.create]
 POST /api/v1/deployments/preflight [action=deployments.create]
 POST /api/v1/deployments/{id}/catalog-template [action=deployments.read]
@@ -392,6 +416,7 @@ POST /api/v1/images/{id}/nodes/{uuid}/inspect [action=images.manage]
 POST /api/v1/images/{id}/nodes/{uuid}/sync [action=images.distribute]
 POST /api/v1/images/{id}/nodes/{uuid}/sync/probe [action=images.distribute]
 POST /api/v1/images/{id}/nodes/{uuid}/sync/retry [action=images.distribute]
+POST /api/v1/inference-templates/channels/{channel} [action=templates.manage]
 POST /api/v1/inference-templates/clone [action=templates.manage]
 POST /api/v1/inference-templates/evaluate [action=templates.manage]
 POST /api/v1/inference-templates/import [action=templates.manage]
@@ -498,6 +523,7 @@ POST /api/v1/users/{id}/enable [action=users.manage]
 POST /api/v1/users/{id}/grant-admin [action=users.manage]
 POST /api/v1/users/{id}/identities [action=users.manage]
 POST /api/v1/users/{id}/lock [action=users.manage]
+POST /api/v1/users/{id}/mfa/reset [action=users.manage]
 POST /api/v1/users/{id}/password [action=users.manage]
 POST /api/v1/users/{id}/revoke-admin [action=users.manage]
 POST /api/v1/users/{id}/revoke-api-keys [action=users.manage]
@@ -505,6 +531,7 @@ POST /api/v1/users/{id}/unlock [action=users.manage]
 POST /serve/*
 POST /v1/*
 PUT /*
+PUT /api/v1/access-address [action=server.configure]
 PUT /api/v1/apikeys/{prefix}/priority [action=priority_classes.assign]
 PUT /api/v1/apikeys/{prefix}/scope [action=apikeys.manage]
 PUT /api/v1/auth/display-name
@@ -549,6 +576,7 @@ PUT /api/v1/pull/source-rules/{id} [action=pull.manage]
 PUT /api/v1/pull/sync-groups/{id} [action=pull.manage]
 PUT /api/v1/server/listen [action=server.configure]
 PUT /api/v1/server/outbound-policy [action=server.configure]
+PUT /api/v1/server/template-repository [action=server.configure]
 PUT /api/v1/settings/{key} [action=settings.manage]
 PUT /api/v1/slurm/clusters/{uuid} [action=clusters.manage]
 PUT /api/v1/ssh-key [action=nodes.access]

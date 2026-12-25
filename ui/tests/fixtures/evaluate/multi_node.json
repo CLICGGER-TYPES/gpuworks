@@ -200,6 +200,10 @@
   "shm_bytes": 17179869184,
   "rank_commands": [
     {
+      "gpu_indexes": [
+        0
+      ],
+      "network_interface": "eth0",
       "node_uuid": "fixture-node",
       "node_name": "fixture-node",
       "rank_address": "10.0.0.1",
@@ -298,6 +302,10 @@
       }
     },
     {
+      "gpu_indexes": [
+        0
+      ],
+      "network_interface": "eth0",
       "node_uuid": "fixture-peer",
       "node_name": "fixture-peer",
       "rank_address": "10.0.0.2",
@@ -416,7 +424,9 @@
     "capacity_bytes": 77309411328,
     "kv_pool_bytes": 63485824205,
     "kv_estimate_reason": "kv_no_measurement",
-    "fits": true
+    "fits": true,
+    "tp": 2,
+    "pp": 1
   },
   "plan": {
     "plan": {
@@ -541,6 +551,13 @@
           "engine_version": "0.30.0"
         },
         {
+          "image": "gpuworks/gpuworks-runner:cuda13.2-vllm0.35.0-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "vllm",
+          "engine_version": "0.35.0"
+        },
+        {
           "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-qwen4fast0.4.0-r1",
           "reason": "catalog_match",
           "compatible": true,
@@ -589,6 +606,14 @@
           "selects_engine": "callable"
         },
         {
+          "image": "gpuworks/gpuworks-runner:cuda13.0-sglang0.5.19.dsv41.1214.20260911-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "sglang",
+          "engine_version": "0.5.19.dsv41.1214.20260911",
+          "selects_engine": "sglang"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2",
           "reason": "catalog_match",
           "compatible": true,
@@ -619,6 +644,22 @@
           "engine": "callable",
           "engine_version": "0.5.3",
           "selects_engine": "callable"
+        },
+        {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.7.5-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.7.5",
+          "selects_engine": "callable"
+        },
+        {
+          "image": "gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "sglang",
+          "engine_version": "1.0.0.dsv41.1214.20261214",
+          "selects_engine": "sglang"
         }
       ]
     },
@@ -725,16 +766,19 @@
   },
   "eligible_nodes": [
     {
+      "selectable": true,
       "uuid": "fixture-peer",
       "name": "fixture-peer",
       "eligible": true
     },
     {
+      "selectable": true,
       "uuid": "fixture-chip-old",
       "name": "fixture-chip-old",
       "eligible": true
     },
     {
+      "selectable": true,
       "uuid": "fixture-node",
       "name": "fixture-node",
       "eligible": true

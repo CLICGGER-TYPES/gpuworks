@@ -375,7 +375,16 @@ func rowOwnerReason(tx *gorm.DB, table string, row reflect.Value, want TenantID)
 		if !found || tenant != want {
 			return fmt.Sprintf("an insert into instances in tenant %d of deployment %v, which is not a deployment of that tenant", want, dep)
 		}
-	case "management_sessions", "platform_tokens", "sign_in_tickets":
+	case "mfa_totp_factors":
+		factor, _ := rowValue(tx.Statement, row, "FactorID", "factor_id")
+		tenant, found, err := read("SELECT tenant_id FROM mfa_factors WHERE id = ?", factor)
+		if err != nil {
+			return "reading a new TOTP factor's factor: " + err.Error()
+		}
+		if !found || tenant != want {
+			return fmt.Sprintf("an insert into mfa_totp_factors in tenant %d for factor %v, which is not a factor of that tenant", want, factor)
+		}
+	case "management_sessions", "platform_tokens", "sign_in_tickets", "mfa_factors", "mfa_challenges":
 		account, _ := rowValue(tx.Statement, row, "UserID", "user_id")
 		tenant, found, err := read("SELECT tenant_id FROM users WHERE id = ?", account)
 		if err != nil {

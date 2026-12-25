@@ -5,20 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
 func TestCatalogGCBarrierMigrationAtomicAndIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	db := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "migration.db"), nil)
 	verifyCatalogGCBarrierMigration(t, db)
 }
 
@@ -108,23 +99,15 @@ func TestFreshDatabaseHasTheCatalogGCBarrier(t *testing.T) {
 	if err := st.DB().Where("version = ?", 245).First(&marker).Error; err != nil || marker.Name != "catalog_gc_barrier" {
 		t.Fatalf("marker = %+v err = %v, want version 245 catalog_gc_barrier", marker, err)
 	}
-	if LatestMigration() < 245 {
-		t.Fatalf("LatestMigration() = %d, want at least 245", LatestMigration())
+	if LatestMigration(false) < 245 {
+		t.Fatalf("LatestMigration(false) = %d, want at least 245", LatestMigration(false))
 	}
 }
 
 // A failure in the middle of the migration, after the table exists, leaves
 // neither the table nor the marker.
 func TestCatalogGCBarrierMigrationRollsBackAMidwayFailure(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "midway.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	db := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "midway.db"), nil)
 	if err := db.AutoMigrate(&SchemaMigration{}); err != nil {
 		t.Fatal(err)
 	}

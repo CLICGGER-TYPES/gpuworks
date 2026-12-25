@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -20,11 +22,28 @@ import (
 // from, and why: migration bookkeeping, and rows only their writer
 // replaces.
 var tablesNoDeletionOwns = map[string]string{
-	"schema_migrations":      "migration bookkeeping, never deleted",
-	"data_steps":             "migration bookkeeping, never deleted",
-	"debug_session_records":  "a debug session as every member reads it: it names no node, deployment or instance, and only its writer drops rows (OpenDebugSession keeps the last debugSessionRecordsKept)",
-	"pstate_count_limit":     "an owner's count limits per tenant: only pushed state writes and deletes them (a push replaces or clears them, deleteCountLimitEntries and clearPushedTable; the owner's uninstall deletes them, deleteOwnerRows), and tenants are never deleted",
-	"pstate_tenant_capacity": "an owner's tenant capacity, one row per owner: only pushed state writes and deletes it (a push replaces or clears it, clearPushedTable; the owner's uninstall deletes it, deleteOwnerRows); it names no resource",
+	"audit_events":              "the record of who did what (ADR 0104): it outlives the accounts, deployments and nodes it names, and only its retention deletes rows",
+	"schema_migrations":         "migration bookkeeping, never deleted",
+	"data_steps":                "migration bookkeeping, never deleted",
+	"debug_session_records":     "a debug session as every member reads it: it names no node, deployment or instance, and only its writer drops rows (OpenDebugSession keeps the last debugSessionRecordsKept)",
+	"metering_periods":          "one row per metering hour: it names no node, deployment or instance, and only the metering writes change it (ADR 0103 decision 2)",
+	"metering_writers":          "one row per server process that writes metering facts: it names no node, deployment or instance, and only its writer and the closer, which forgets a silent one, change it (ADR 0103 decision 2)",
+	"pstate_count_limit":        "an owner's count limits per tenant: only pushed state writes and deletes them (a push replaces or clears them, deleteCountLimitEntries and clearPushedTable; the owner's uninstall deletes them, deleteOwnerRows), and tenants are never deleted",
+	"mfa_factors":               "an account's second factors (ADR 0143): accounts are disabled, never deleted; a factor goes only when it is removed or reset (deleteFactorsTx, with its method's material)",
+	"mfa_totp_factors":          "what a TOTP factor keeps, keyed by the factor: deleted with its factor (deleteTOTPMaterial through deleteFactorsTx), never on its own",
+	"mfa_challenges":            "a sign-in waiting for its second factor: deleted when used, at its attempt limit, or swept once expired (BeginMFAChallenge); it names an account, and accounts are never deleted",
+	"pstate_tenant_capacity":    "an owner's tenant capacity, one row per owner: only pushed state writes and deletes it (a push replaces or clears it, clearPushedTable; the owner's uninstall deletes it, deleteOwnerRows); it names no resource",
+	"gpu_model_hourly":          "fleet-wide GPU utilization rolled up per card model: names no node, deployment or instance; retention removes it (RetainStats)",
+	"gpu_model_daily":           "fleet-wide GPU utilization rolled up per card model: names no node, deployment or instance; retention removes it (RetainStats)",
+	"sched_reason_hourly":       "fleet-wide scheduling event counts per reason: names no node, deployment or instance; retention removes it (RetainStats)",
+	"sched_reason_daily":        "fleet-wide scheduling event counts per reason: names no node, deployment or instance; retention removes it (RetainStats)",
+	"stats_rolled_days":         "ledger of days rolled up for replicated statistics: names no resource; retention removes old days (RetainStats)",
+	"stats_rollup_state":        "single bookkeeping row for quality backfill and scheduling recomputation state: names no resource, never deleted",
+	"stats_local_imports":       "idempotency ledger of one-time member-local stats.db imports: names no resource, never deleted",
+	"batch_result_segments":     "replicated partial-result segments of a running batch (ADR 0120 decision 1.4): batches are never deleted, and FinishBatch deletes a batch's segments in the same transaction that commits its output and error files (decision 1.6)",
+	"provider_ssh_host_keys":    "replicated TOFU SSH host-key pins keyed by cloud provider kind and vendor instance ID (ADR 0120 decision 9, GWKS-832): deleting a cloud account or node does not destroy the remote instance, so retaining its pin prevents silent re-TOFU if the account is re-added",
+	"community_sync":            "the catalog verifier owns each Hub stream's high-water mark independently of its plans",
+	"community_release_digests": "a Hub release keeps its original digest after catalog refresh or removal of all local copies",
 }
 
 // deleteRegistryPending are the tables whose resource is not in the
@@ -113,10 +132,12 @@ var deleteRegistryPending = []string{
 //
 //	go test -tags tenantguard -count=1 -run '^TestDeleteRegistryCoversEveryTable$' ./internal/server/store/
 func TestDeleteRegistryCoversEveryTable(t *testing.T) {
-	s := newTestStore(t)
-	var tables []string
-	if err := s.DB().Raw("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").Scan(&tables).Error; err != nil {
-		t.Fatal(err)
+	// A build that keeps audit events has every table; one that does not
+	// lacks that single table, so the registry covers it too.
+	s := newAuditStore(t)
+	tables := tableNames(t, s.DB())
+	if got, want := tableNames(t, newTestStore(t).DB()), slices.DeleteFunc(slices.Clone(tables), func(table string) bool { return table == "audit_events" }); !slices.Equal(got, want) || len(got) != len(tables)-1 {
+		t.Errorf("tables without audit events = %v, want %v", got, want)
 	}
 	exists := map[string]bool{}
 	for _, table := range tables {
@@ -209,6 +230,36 @@ type deleteCase struct {
 // deleteCases are the cases of the registered resources; a resource
 // registered without one fails the rule test.
 var deleteCases = map[string]deleteCase{
+	"community_release": {
+		seed: func(t *testing.T, s *Store, n int) ([]string, []string) {
+			t.Helper()
+			// The parent is shared with a visible copy that must survive.
+			if _, _, err := s.StoreCommunitySpec(communityInput("visible", "current")); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for i := range n {
+				in := communityInput(fmt.Sprint("plan", i), fmt.Sprint("release", i))
+				in.DeploymentOnly = true
+				rel, _, err := s.StoreCommunitySpec(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := fmt.Sprint(rel.ID)
+				op := CommunityOperation{TenantID: 1, OwnerAccountID: 1, Operation: stageOperation, ObjectID: id,
+					IdempotencyKey: id, Result: []byte("{}"), ConsumedAt: time.Unix(1, 0), ExpiresAt: time.Unix(2, 0)}
+				if err := s.InTenant(1).mark(s.DB()).Create(&op).Error; err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, id)
+			}
+			return ids, nil
+		},
+		del: func(s *Store, keys []string) ([]error, error) {
+			return make([]error, len(keys)), s.PruneCommunityStages(context.Background())
+		},
+		topics: []string{InferenceTemplateTopic},
+	},
 	"node": {
 		seed: func(t *testing.T, s *Store, n int) ([]string, []string) {
 			nodes := seedNodeDeleteFleet(t, s, n+1, n)

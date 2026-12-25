@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -59,8 +60,8 @@ func newClusterUpgradeHold(log *slog.Logger) *clusterUpgradeHold {
 // an older sender reads only the label, and a new label would be a verdict
 // to it.
 const (
-	materialAwaitingHeader         = "X-Gpuworks-Material-Awaiting"
-	materialAwaitingClusterUpgrade = "cluster-upgrade"
+	materialAwaitingHeader         = materials.MaterialAwaitingHeader
+	materialAwaitingClusterUpgrade = materials.MaterialAwaitingClusterUpgrade
 )
 
 // proofRefusalsOfAnUpgrade are the refusals a stalled proof gives: rule 2
@@ -153,6 +154,8 @@ func (h *clusterUpgradeHold) awaitsUpgrade() bool {
 	return h.awaiting
 }
 
+func (h *clusterUpgradeHold) AwaitsUpgrade() bool { return h.awaitsUpgrade() }
+
 // reopening reports rule 3's state; a reopening past its window ends here.
 func (h *clusterUpgradeHold) reopening() bool {
 	if h == nil {
@@ -241,7 +244,7 @@ func (h *clusterUpgradeHold) isBlocked() bool {
 // renewed records what the proof worker made of a renewal: blocked when only
 // peers awaiting the upgrade held it up, and a verdict, which also ends a
 // reopening. peers is each asked peer's outcome, for the log.
-func (h *clusterUpgradeHold) renewed(blocked, verdict bool, peers []renewalPeerOutcome) {
+func (h *clusterUpgradeHold) renewed(blocked, verdict bool, peers []materials.RenewalPeerOutcome) {
 	if h == nil {
 		return
 	}
@@ -254,10 +257,18 @@ func (h *clusterUpgradeHold) renewed(blocked, verdict bool, peers []renewalPeerO
 	h.mu.Unlock()
 	switch {
 	case blocked && !was:
-		h.log.Warn("material proof is blocked by a cluster upgrade: the peers that did not vote await it; business answers as upgrading", "peers", renewalPeersAttr(peers))
+		h.log.Warn("material proof is blocked by a cluster upgrade: the peers that did not vote await it; business answers as upgrading", "peers", materials.RenewalPeersAttr(peers))
 	case !blocked && was:
-		h.log.Info("material proof is no longer blocked by a cluster upgrade", "verdict", verdict, "peers", renewalPeersAttr(peers))
+		h.log.Info("material proof is no longer blocked by a cluster upgrade", "verdict", verdict, "peers", materials.RenewalPeersAttr(peers))
 	}
+}
+
+func (h *clusterUpgradeHold) Renewed(blocked, verdict bool, peers []materials.RenewalPeerOutcome) {
+	h.renewed(blocked, verdict, peers)
+}
+
+func (h *clusterUpgradeHold) Verdict(cause admissionCloseCause) {
+	h.verdict(cause)
 }
 
 // verdictCloseCauses are the closes that are verdicts on this member: a
@@ -286,6 +297,10 @@ func (h *clusterUpgradeHold) verdict(cause admissionCloseCause) {
 	}
 }
 
+// clusterUpgradeRetryAfter is when a client refused for a cluster upgrade
+// asks again.
+const clusterUpgradeRetryAfter = 5 * time.Second
+
 // answerClusterUpgrade is the answer of a member closed by a cluster
 // upgrade: a browser gets the progress page, anything else 503 with the
 // upgrade's code. The status is any closed member's, so an entry keeps
@@ -293,6 +308,7 @@ func (h *clusterUpgradeHold) verdict(cause admissionCloseCause) {
 // will change without its doing anything.
 func answerClusterUpgrade(w http.ResponseWriter, r *http.Request, refusals *businessRefusals) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "close")
 	// The page is a refusal like any other answer in the window: an entry
 	// or a diagnosis counts it under its code.
 	refusals.mark(w, r, refusalClusterUpgrade)
@@ -300,9 +316,10 @@ func answerClusterUpgrade(w http.ResponseWriter, r *http.Request, refusals *busi
 		serveClusterUpgradePage(w)
 		return
 	}
-	w.Header().Set("Retry-After", "5")
-	messages.WriteHTTPError(w, http.StatusServiceUnavailable, messages.NewProductError(api.ErrorClusterUpgradeInProgress,
-		"the control-plane cluster is being upgraded; the request was not processed", nil))
+	// A refusal: code, header and Retry-After as before, in the refusal's
+	// one shape (ADR 0147 decision 3 A).
+	messages.WriteRefusal(w, messages.Retryable(api.ErrorClusterUpgradeInProgress, clusterUpgradeRetryAfter, nil,
+		"the control-plane cluster is being upgraded; the request was not processed").Because(w.Header().Get(businessRefusalHeader)))
 }
 
 // refusePublic refuses a request on the public path: as the cluster upgrade
@@ -317,17 +334,27 @@ func (f *memberForward) refusePublic(w http.ResponseWriter, r *http.Request, rea
 }
 
 // routeReadyForReopening is the forwarder's half of rule 3's clear: true on
-// a member that does not forward (no member route, or it leads by a fresh
-// observation); otherwise its verdict on the leader it observes exists,
-// counts no failure, is not down, and was last counted by this generation's
-// own probe. This is stricter than readiness, for which no verdict yet is
-// reachable (ADR 0106 decision 3), and a member with no fresh observation
-// forwards nowhere and is not ready. A verdict a rebuilt generation carried
-// over keeps a route that is down closed, but does not reopen it: the stack
-// that reopens has not had an answer through the route yet (GWKS-969).
+// a member that does not forward (no member route configured, or it leads by
+// a fresh observation); otherwise its route must be serving and its verdict on
+// the leader it observes must exist, count no failure, not be down, and have
+// been last counted by this generation's own probe. A member configured for
+// the member route whose ServeMemberSessions has not registered its server yet
+// (or already stopped) is not ready, not "not forwarding" (GWKS-971). This is
+// stricter than readiness, for which no verdict yet is reachable (ADR 0106
+// decision 3), and a member with no fresh observation forwards nowhere and is
+// not ready. A verdict a rebuilt generation carried over keeps a route that is
+// down closed, but does not reopen it: the stack that reopens has not had an
+// answer through the route yet (GWKS-969).
 func (f *memberForward) routeReadyForReopening() bool {
-	if !f.routed() {
+	f.mu.Lock()
+	configured := f.id != 0 && f.peerTLS != nil
+	serving := f.server != nil
+	f.mu.Unlock()
+	if !configured {
 		return true
+	}
+	if !serving {
+		return false
 	}
 	leader, known := f.observedLeader()
 	if !known {
@@ -350,17 +377,43 @@ var refusalsRelayedInAReopening = []string{refusalNoKnownLeader, refusalNotTheLe
 // the proxy's error handler.
 var errRelayedReopening = errors.New("the leader's refusal is answered as the cluster upgrade while this member reopens")
 
+// isClosedForRecovery reports whether this member is currently closed to new
+// business requests (clock skew, unreachable leader, proof closure, upgrade).
+// While closed, a pre-closure in-flight request finishing must not report that
+// business is served again (GWKS-897).
+func (f *memberForward) isClosedForRecovery() bool {
+	if f == nil {
+		return false
+	}
+	if f.businessClosed != nil && f.businessClosed() {
+		return true
+	}
+	return f.businessRefusal() != ""
+}
+
 // relayedAnswer is the proxy's view of the leader's answer. Any answer but a
-// refusal ends a run of refusals, and a reopening: business is served. A
-// refusal of the leader's settling, while this member reopens, is replaced
-// by the upgrade's answer; every other refusal reaches the client as the
-// leader gave it.
+// refusal ends a run of refusals, and a reopening: business is served, unless
+// this member is currently closed or the request was admitted before the latest
+// refusal (GWKS-897). A refusal of the leader's settling, while this member
+// reopens, is replaced by the upgrade's answer; every other refusal reaches the
+// client as the leader gave it.
 func (f *memberForward) relayedAnswer(resp *http.Response) error {
 	reason := resp.Header.Get(businessRefusalHeader)
 	if reason == "" {
-		f.refusals.served()
-		if f.hold.reopening() {
-			f.hold.endReopening("relayed_served", "")
+		if !f.isClosedForRecovery() {
+			var recovered bool
+			if resp.Request != nil {
+				if admitted, ok := admittedRefusalEpoch(resp.Request.Context()); ok {
+					recovered = f.refusals.servedAt(admitted)
+				} else {
+					recovered = f.refusals.servedAt(f.refusals.currentEpoch())
+				}
+			} else {
+				recovered = f.refusals.servedAt(f.refusals.currentEpoch())
+			}
+			if recovered && f.hold.reopening() {
+				f.hold.endReopening("relayed_served", "")
+			}
 		}
 		return nil
 	}
@@ -372,9 +425,10 @@ func (f *memberForward) relayedAnswer(resp *http.Response) error {
 		return nil
 	}
 	if slices.Contains(refusalsRelayedInAReopening, reason) && f.hold.reopening() {
-		// Read the short refusal so that the connection to the leader is
-		// kept: the leader decides admission once per connection, and a new
-		// one would ask again (forward_peer_undecided).
+		// Drain the short refusal body cleanly before ReverseProxy closes the
+		// response (answerNotReady sets Connection: close on the refusal, so
+		// the transport will not reuse the socket; draining keeps EOF tidy
+		// when talking to an older leader that omits Connection: close).
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, relayedRefusalDrain))
 		return errRelayedReopening
 	}

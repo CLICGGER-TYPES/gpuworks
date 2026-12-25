@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -29,21 +30,48 @@ func JoinCluster(ctx context.Context, cfg Config, target ClusterJoinTarget) (_ *
 	if err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
+	lRemoved := false
+	step2Initiated := false
 	defer func() {
 		if resultErr != nil {
-			// A join that did not finish leaves no voting role behind: an
-			// offline voter would count against the majority it was meant to
-			// strengthen (docs/adr/0137, decision 10).
-			leaveCtx, cancel := context.WithTimeout(context.Background(), joinLeaveVotingBound)
-			resultErr = errors.Join(resultErr, NewMembershipChange(session.db, nil, nil, nil).GiveUpVotingRole(leaveCtx, session.db.ID, slog.Default()))
-			cancel()
+			shouldRollback := !lRemoved
+			if shouldRollback && session.snapshot.ReplacesKeyFingerprint != "" {
+				// ADR 0137 decision 22: never roll back J after L has been
+				// removed from live Raft membership (or if live membership
+				// cannot be verified after Step 2 was initiated).
+				checkCtx, cancel := context.WithTimeout(context.Background(), joinLeaveVotingBound)
+				stillInRaft, verified := replacementTargetStillInRaft(checkCtx, session)
+				cancel()
+				shouldRollback = shouldRollbackFailedReplacementJoin(lRemoved, step2Initiated, stillInRaft, verified)
+				if !shouldRollback {
+					slog.Warn("suppressing join rollback because replacement target is absent or unverified",
+						"replaces_key_fingerprint", session.snapshot.ReplacesKeyFingerprint,
+						"step2_initiated", step2Initiated,
+						"target_verified", verified,
+						"target_still_in_raft", stillInRaft,
+						"own_id", session.db.ID)
+				}
+			}
+			if shouldRollback {
+				// A join that did not finish (and has not removed its
+				// replacement target) gives up its voting role and asks the
+				// leader to remove it from membership and revoke its admission
+				// so it does not linger as a spare (docs/adr/0137, decisions 20, 22).
+				leaveCtx, cancel := context.WithTimeout(context.Background(), joinLeaveVotingBound)
+				if err := NewMembershipChange(session.db, nil, nil, nil).GiveUpVotingRole(leaveCtx, session.db.ID, slog.Default()); err != nil {
+					resultErr = errors.Join(resultErr, err)
+				} else if err := leaveFailedJoinMembership(leaveCtx, session); err != nil {
+					resultErr = errors.Join(resultErr, fmt.Errorf("failed join gave up voting role and remains a spare; remove it with members/remove: %w", err))
+				}
+				cancel()
+			}
 			resultErr = errors.Join(resultErr, session.Close())
 		}
 	}()
 	if err := session.WaitReady(ctx); err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
-	refresh, err := store.JoinedTransportAuthorizationRefresher(ctx, session.Database())
+	refresh, err := store.JoinedTransportAuthorizationRefresherWithObserver(ctx, session.Database(), newPeerOriginsPersister(cfg.DataDir, slog.Default()))
 	if err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
@@ -63,15 +91,98 @@ func JoinCluster(ctx context.Context, cfg Config, target ClusterJoinTarget) (_ *
 	if _, err := committedJoinMaterialDigest(cfg); err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
+	materialsReady, err := awaitJoinedMaterials(ctx, session, cfg)
+	if err != nil {
+		return nil, ClusterCatchUp{}, err
+	}
+	if session.snapshot.ReplacesKeyFingerprint != "" {
+		// If the joining process itself holds leadership, transfer leadership
+		// to another answering voter first so an established member serving
+		// /_cluster/replacement leads (ADR 0137 decision 22).
+		if leader, err := session.db.Leader(ctx); err == nil && leader.ID == session.db.ID {
+			online := func(checkCtx context.Context, m cluster.Member) bool {
+				probeCtx, cancel := context.WithTimeout(checkCtx, 2*time.Second)
+				defer cancel()
+				return session.db.Answers(probeCtx, m.Address) == nil
+			}
+			if _, _, err := NewMembershipChange(session.db, online, nil, nil).TransferLeadershipAway(ctx, session.db.ID, 0); err != nil {
+				return nil, ClusterCatchUp{}, err
+			}
+		}
+		step2Initiated = true
+		resp, err := advanceJoinReplacement(ctx, session.info, []byte(session.snapshot.CertificatePEM), session.key, session.db.ID)
+		if err != nil {
+			return nil, ClusterCatchUp{}, err
+		}
+		if resp.Completed {
+			lRemoved = true
+			slog.InfoContext(ctx, "cluster one-shot replacement completed; replaced member removed and revoked",
+				"replaces_key_fingerprint", resp.ReplacesKeyFingerprint,
+				"replaced_member_id", resp.TargetMemberID,
+				"own_id", session.db.ID)
+		}
+	}
 	observed, err := observeClusterCatchUp(ctx, session.Database())
 	if err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
-	observed.MaterialsReady, err = awaitJoinedMaterials(ctx, session, cfg)
-	if err != nil {
-		return nil, ClusterCatchUp{}, err
-	}
+	observed.MaterialsReady = materialsReady
 	return session, observed, nil
+}
+
+// replacementTargetStillInRaft checks live membership to determine whether the
+// replacement target (L) is still present in Raft. It returns (present,
+// verified). Callers MUST NOT roll back the joiner unless L is confirmed still
+// present (ADR 0137 decision 22).
+func replacementTargetStillInRaft(ctx context.Context, session *ClusterRaftSession) (present bool, verified bool) {
+	if session == nil || session.info.EnrollmentURL == "" || session.snapshot.ReplacesKeyFingerprint == "" {
+		return false, false
+	}
+	client, err := enrollment.NewClient(session.info.EnrollmentURL, session.info.ClusterID, session.info.CAFingerprint, session.info.Protocol)
+	if err != nil {
+		return false, false
+	}
+	defer client.Close()
+	snap, err := client.FetchClusterMembership(ctx, []byte(session.snapshot.CertificatePEM), session.key)
+	if err != nil {
+		return false, false
+	}
+	for _, m := range snap.Members {
+		if m.KeyFingerprint == session.snapshot.ReplacesKeyFingerprint {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+func shouldRollbackFailedReplacementJoin(lRemoved, step2Initiated, targetStillInRaft, targetVerified bool) bool {
+	if lRemoved {
+		return false
+	}
+	if !targetVerified && step2Initiated {
+		return false
+	}
+	if targetVerified && !targetStillInRaft {
+		return false
+	}
+	return true
+}
+
+func leaveFailedJoinMembership(ctx context.Context, session *ClusterRaftSession) error {
+	if session == nil || session.db == nil || session.db.ID == 0 || session.info.EnrollmentURL == "" {
+		return nil
+	}
+	var known []enrollment.ClusterMember
+	if c, err := enrollment.NewClient(session.info.EnrollmentURL, session.info.ClusterID, session.info.CAFingerprint, session.info.Protocol); err == nil {
+		if snap, snapErr := c.FetchClusterMembership(ctx, []byte(session.snapshot.CertificatePEM), session.key); snapErr == nil {
+			known = snap.Members
+		}
+		c.Close()
+	}
+	return callMemberRouteOnLeader(ctx, session.info.EnrollmentURL, session.info.ClusterID, session.info.CAFingerprint, session.info.Protocol, []byte(session.snapshot.CertificatePEM), session.key, known, func(c *enrollment.Client) error {
+		_, err := c.LeaveClusterMembership(ctx, []byte(session.snapshot.CertificatePEM), session.key, session.db.ID)
+		return err
+	})
 }
 
 // joinSpareSettle is how long a joined member must be seen as a spare
@@ -143,7 +254,7 @@ func observeJoinedRole(ctx context.Context, db joinMembers, id uint64, votersAns
 			switch {
 			case observed.Address == "":
 				spareSince = time.Time{}
-			case len(members) < 3 || (observed.Role == "voter" && observed.Voters >= 3):
+			case len(members) < 3 || (observed.Role == "voter" && observed.Voters >= 3 && (observed.Voters == 3 || votersAnswer(ctx, members))):
 				return observed, nil
 			case observed.Role != "voter" && observed.Voters >= 3:
 				// A voter that does not answer is being replaced by this

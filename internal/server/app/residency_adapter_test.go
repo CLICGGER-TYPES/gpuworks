@@ -2,12 +2,15 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/lifecycle"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/placewait"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
@@ -52,6 +55,77 @@ func (noServingNetworks) ServingEndpoints() (map[string]network.ServingEndpoint,
 	return nil, nil
 }
 
+func TestResidencyBlocksAnAffectedHolderBeforeYielding(t *testing.T) {
+	res, auto, st, dep, holder := residencyFixture(t)
+	policy := yieldpolicy.Build(yieldpolicy.Anytime, yieldpolicy.Overrides{SleepLevel: yieldpolicy.LevelL2})
+	if err := st.SetDeploymentYieldPolicy(holder.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.Instance{}).Where("uuid = ?", "batch-1").
+		Update("image", "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if result, err := auto.Wake(dep.ID, false, nil); err != nil || len(result.Waiting) != 1 {
+		t.Fatalf("wake has to wait for room: %+v %v", result, err)
+	}
+	blocking, err := res.Blocking(dep.ID)
+	if err != nil || !blocking.Blocked || len(blocking.Holders) != 1 || intentOf(t, st, "batch-1") != 0 {
+		t.Fatalf("affected occupant: %+v %v", blocking, err)
+	}
+	policy.SleepLevel = yieldpolicy.LevelL1
+	if err := st.SetDeploymentYieldPolicy(holder.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	blocking, err = res.Blocking(dep.ID)
+	if err != nil || blocking.Blocked || len(blocking.Holders) != 1 {
+		t.Fatalf("L1 occupant: %+v %v", blocking, err)
+	}
+}
+
+func TestYieldGroupRereadsEachPolicyAndNeverPartiallySleeps(t *testing.T) {
+	res, _, st, _, affected := residencyFixture(t)
+	ordinary, err := createDeployment(st, &store.Deployment{
+		Name: "ordinary", ServedName: "ordinary", ModelID: affected.ModelID, NodeID: affected.NodeID,
+		Engine: "vllm", State: store.DeployActive, Sleepable: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateInstance(&store.Instance{
+		UUID: "ordinary-1", DeploymentID: ordinary.ID, NodeID: ordinary.NodeID, State: proto.InstRunning,
+		DesiredStateJSON: `{"uuid":"ordinary-1","desired_state":"running","sleepable":true}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.Instance{}).Where("uuid = ?", "batch-1").
+		Update("image", "gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2").Error; err != nil {
+		t.Fatal(err)
+	}
+	orders := []automation.YieldOrder{
+		{DeploymentID: ordinary.ID, Instances: []string{"ordinary-1"}},
+		{DeploymentID: affected.ID, Instances: []string{"batch-1"}},
+	}
+	policy := yieldpolicy.Build(yieldpolicy.Anytime, yieldpolicy.Overrides{SleepLevel: yieldpolicy.LevelL2})
+	if err := st.SetDeploymentYieldPolicy(affected.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	_, failed, err := res.YieldGroup(orders)
+	var refusal *messages.ProductError
+	if failed != 1 || !errors.As(err, &refusal) || refusal.Code() != messages.ErrorSleepL2ImageUnsupported ||
+		intentOf(t, st, "ordinary-1") != 0 || intentOf(t, st, "batch-1") != 0 {
+		t.Fatalf("one invalid holder should refuse the group: index=%d err=%v", failed, err)
+	}
+	policy.SleepLevel = yieldpolicy.LevelL1
+	if err := st.SetDeploymentYieldPolicy(affected.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	levels, _, err := res.YieldGroup(orders)
+	if err != nil || !slices.Equal(levels, []int{proto.SleepLevelL1, proto.SleepLevelL1}) ||
+		intentOf(t, st, "ordinary-1") != proto.SleepLevelL1 || intentOf(t, st, "batch-1") != proto.SleepLevelL1 {
+		t.Fatalf("current L1 policy should let both yield: levels=%v err=%v", levels, err)
+	}
+}
+
 func TestResidencyAdapterFindsTheHolderAndPutsItToSleep(t *testing.T) {
 	res, auto, st, dep, other := residencyFixture(t)
 	if policy, ok := res.Wakeable(dep.ID); !ok || policy.Yield != yieldpolicy.Never {
@@ -76,7 +150,7 @@ func TestResidencyAdapterFindsTheHolderAndPutsItToSleep(t *testing.T) {
 		t.Fatalf("holder = %+v", h)
 	}
 
-	level, err := res.Yield(other.ID, h.Instances, true)
+	level, err := res.Yield(other.ID, h.Instances, true, nil)
 	if err != nil || level != proto.SleepLevelL1 || intentOf(t, st, "batch-1") != proto.SleepLevelL1 {
 		t.Fatalf("yield = %d err=%v intent=%d", level, err, intentOf(t, st, "batch-1"))
 	}
@@ -213,7 +287,7 @@ func TestResidencyAdapterYieldsAtL2WhenTheHostCannotHoldTheWeights(t *testing.T)
 	if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	level, err := res.Yield(other.ID, []string{"batch-1"}, false)
+	level, err := res.Yield(other.ID, []string{"batch-1"}, false, nil)
 	if err != nil || level != proto.SleepLevelL2 || intentOf(t, st, "batch-1") != proto.SleepLevelL2 {
 		t.Fatalf("yield = %d err=%v intent=%d, want L2", level, err, intentOf(t, st, "batch-1"))
 	}
@@ -247,7 +321,7 @@ func TestResidencyAdapterYieldFollowsTheHoldersSleepLevelPreference(t *testing.T
 			if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 				t.Fatal(err)
 			}
-			level, err := res.Yield(other.ID, []string{"batch-1"}, false)
+			level, err := res.Yield(other.ID, []string{"batch-1"}, false, nil)
 			if c.refused {
 				if err == nil || intentOf(t, st, "batch-1") != 0 {
 					t.Fatalf("yield = %d err=%v intent=%d, want a refusal that changes nothing", level, err, intentOf(t, st, "batch-1"))

@@ -8,21 +8,25 @@
 
 ## 当前实测矩阵
 
+> [!WARNING]
+> **请勿将已通过组合外推至未测试的芯片、CANN 版本或容器运行时。** 外层 CANN 与内层 CANN 不可混为一谈，Docker 实测通过的档位也不代表 `runveil` / PRoot 可用；未列入下表的组合须先经节点行为探针与实机验证。
+
 | 环境 | 架构 / NPU | 外层 CANN | 内层 CANN / runtime | 已通过的最高层级 | 结论 |
 |---|---|---:|---|---|---|
 | Gitee x86_64 | x86_64 / 910B2C | 9.0 | 9.1（`gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2`）/ udocker | 平台整卡部署 + `/v1/chat/completions` | 支持（2026-11-13）；测试显式断言 `runtime_driver=udocker`；更早以内层 9.0 通过 |
-| Gitee x86_64 | x86_64 / 910B2C | 8.5.1 | 8.5 / udocker | 平台部署到 healthy；dGPU 能力探针正确返回云侧拒绝 | 外 8.5 + 内 8.5 可启动；尚缺一份可重复 CI 的成功 chat 证据 |
+| Gitee x86_64 | x86_64 / 910B2C | 8.5.1 | 8.5 / udocker | 平台部署到 healthy；dGPU 能力探针正确返回云侧拒绝 | 外 8.5 + 内 8.5 可启动；尚缺一份可重复的成功 chat 验证记录 |
 | Gitee ARM | arm64 / 910B2 | 9.0 | 9.1（`gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2`）/ udocker | 平台整卡部署 + `/v1/chat/completions` | 支持（2026-11-13）；真实预取 arm64 manifest/layers。该机型的共享设备节点为 `root:root 0600`，由 agent 交给 `gpuworks-runtime` 组后以非 root 运行；此前在 910B1 上以内层 9.0 通过，Gitee 已不再提供 910B1 |
 | Gitee ARM | arm64 / 910B1 | 9.0 | 8.5 / udocker | 容器启动到 CANN FE | 旧 PRoot 下未通过；`platform_config` realpath 失败。ARM64 `faccessat2` 已修复，该云端组合尚未复测 |
-| Gitee ARM 目录项 | arm64 / 910B1 | 8.5 | 未进入内层 | 租机前置校验 | 云市场实际返回“镜像和主机不匹配”，不能作为 CI fixture；这不等于外 8.5 + 内 8.5 已被判定不兼容 |
+| Gitee ARM 目录项 | arm64 / 910B1 | 8.5 | 未进入内层 | 租机前置校验 | 云市场实际返回“镜像和主机不匹配”；这不等于外 8.5 + 内 8.5 已被判定不兼容 |
 | 自有池 Docker 成员 | arm64 / 910B4 | 9.0/驱动 | 9.0 / Docker | 平台 API 双副本同卡 dGPU、真实推理/chat、超配拒绝、整卡 chat | 支持；完整平台 dGPU 主验收 |
-| 自有 910C / Docker | arm64 / 910C | 9.0/驱动 | A3 镜像 / Docker | 下表标明 Docker 的档完成平台部署、health/模型发现和真实 chat | 只支持下表逐项列出的模型、拓扑与运行时；不把结果外推到 runveil 或未测档。`910c_1` 的 Phy-ID 0 已被逐 die 检查排除 |
+| 自有 910C / Docker | arm64 / 910C | 9.0/驱动 | A3 镜像 / Docker | 下表标明 Docker 的档完成平台部署、health/模型发现和真实 chat | 只支持下表逐项列出的模型、拓扑与运行时；不把结果外推到 runveil 或未测档。验证主机上异常的物理 die 已被逐 die 检查自动排除 |
 | 自有池 nerdctl 成员 | arm64 / 910B4 | driver-only，26.1.1 | 内嵌 probe v2 / nerdctl | 生产 Engine + Driver：物理卡 1→容器逻辑卡 0，精确返回 4 GiB；关闭钩子返回 32 GiB 并判失败 | 节点级 dGPU 探针通过；本次不加载业务镜像、模型或推理引擎 |
 | 自有裸机临时 Docker daemon | arm64 / 910B4 | driver-only，26.1.1 | 内嵌 probe v2 / Docker 27.5.1 + Ascend runtime | 生产 Engine + Driver：物理卡 1→容器逻辑卡 0，4 GiB 配额与关闭钩子的 32 GiB 负向对照均符合预期 | 补验 v2 的容器内 DSMI 映射；本次未重跑平台推理 |
 | 直通 VM / runveil | arm64 / 910B4 | driver-only，25.5.1 | 内嵌 probe v2 / runveil，无 vcann-rt 钩子 | 物理卡 7→逻辑卡 1，与生产推理注入一致；HBM 查询返回真实整卡 32 GiB，4 GiB 预期判失败 | 仅验证设备映射；device-share 为 False，驱动不支持 VM 开启，不能记为 dGPU 通过 |
 | 自有裸机 runveil（物理卡号 2–7） | arm64 / 910B4 | driver-only，26.0.rc1 | 内嵌 probe v2 / runveil | 生产 Engine + Runner 在物理卡 7 上返回 4 GiB；关闭 DSMI 钩子返回整卡 32 GiB 并判失败 | 节点级 dGPU 探针通过；旧 v1 可复现 `rc=87 total_kb=0` |
 | 同一自有裸机 runveil | arm64 / 910B4 | driver-only，26.0.rc1 | 8.5.1 / vLLM 0.18.0 / runveil | 默认 agent 路径：平台 API 同卡双副本 dGPU、网关 chat、逐实例超配拒绝，随后整卡部署及 chat | 已通过；每份配额 8 GiB，9 GiB 申请均拒绝。使用 `gpuworks/gpuworks-runner:cann8.5-910b-vllm0.18.0-r2`，自动兼容仅适用于下述已校验的 ARM64 TSD 库 |
 | 同一自有裸机 runveil | arm64 / 910B4 | driver-only，26.0.rc1 | 9.0 / vLLM 0.20.2 / runveil | 生产 Engine + runveil Driver 自动选卡，Qwen3-0.6B、8 GiB 配额，真实 chat 返回 HTTP 200 | 通过单实例 dGPU 推理；容器报告 8589934592 bytes，9 GiB 申请被拒绝，随后 chat 返回 `Hello! 😊`。本次未走平台 API/调度/网关 |
+{.full-width}
 
 “外层 8.5、内层 8.5 已测过”指上表的 Gitee x86_64 环境：已有真实平台部署到 healthy 的现场记录，但当前仓库没有保留成功 chat 响应，因此矩阵不会把它写成完整对话通过。下一步应在现有 x86_64/CANN8.5 租机用例内复用同一实例补 chat，避免增加一次租机。
 
@@ -33,11 +37,10 @@
 因此模板谓词和固定镜像必须描述同一芯片族。代际继承（[ADR 0009](../adr/0009-flat-spec-catalog.md)
 第 10 条）仍然保留，但后继卡使用独立档位和自己的镜像，不再只扩大旧档谓词。
 
-- 当前目录有 **88 个代际继承 A3 档**，共有 **111 个谓词匹配 910C 的档**。契约测试逐档检查
+- 当前目录有 **88 个代际继承 A3 档**，共有 **113 个谓词匹配 910C 的档**。契约测试逐档检查
   910B 原档与 A3 档的参数、权重和镜像关系，以及 910C 档能否解析到 A3 镜像。
   这些数字只是目录契约计数，**不是逐档真机通过数**；真机结论只按下表逐项记录。
-- 950 不套用这套继承：目前只有 `qwen/qwen3.8-27b` 的单卡 950PR 档使用对应 950 镜像，
-  依据 2026-10-07 的真机测量；没有 950DT 实测档。
+- 950 不套用这套继承：当前目录共有 **12 个 950 档**（覆盖 10 个模型，其中 6 个匹配 `950PR`、9 个匹配 `950DT`，含 3 个共用 `950DT|950PR` 谓词的 MXFP4/MXFP8 档），均使用 950 专用镜像。其中 950PR 已记录真机实测的包括 `qwen/qwen3.8-27b` 单卡 int8 档（2026-10-07）与 `qwen/qwen4-35b-a3b` 单卡 128 GB FP8 / DFlash2 SGLang 档（2026-12-18）；其余 950DT / 950PR 目录档使用 `cann9.2-950-vllm0.30.0rc2-r1`，不在此声称已完成逐档真机验收。
 - MiniMax-H3 的 SGLang diffusion 仍受 CUDA full-loop denoise 限制，只声明 910B4，不声称
   支持 910C。Gemma-3-4B-IT 和 Gemma-3-27B-IT 的 A3 SGLang 档使用
   `--disable-cuda-graph` 绕过 NPU graph capture 卡死；4B 另有可用的 A3 vLLM 档。
@@ -62,7 +65,7 @@
 | Qwen3.6-35B-A3B-W8A8 | A3 TP2 W8A8；vLLM 0.30 eager 与 SGLang 档 | vLLM 0.26 在 KV cache 初始化时缺少 `linear_attn`；改用 runner vLLM 0.30 并关闭 graph 后，runner 启动和精确复述 chat 均通过。SGLang 档也已通过 |
 | QwQ-32B-W8A8 | 原 A3 SGLang 档；A3 TP2 vLLM 0.30 eager 档 | 原 SGLang runner 缺少 `quant_linear` 关键字；通过模板内幂等兼容补丁后 TP2 启动、graph capture、真实 chat 均通过。新增 vLLM 档也精确返回 `QwQ32B-VLLM-A3-910C-ok` |
 | Qwen3-14B-GGUF | A3 TP2 SGLang，显式 Q4_K_M，eager | health、权重加载、KV cache 和 chat HTTP 200 均通过；固定复述提示仍在 64 至 96 token 预算内被推理文本占满，因此只记为引擎和接口通过 |
-| Qwen3-1.7B | 新增实测 A3 TP1 BF16 SGLang 档 | 权重先下载到 `.29` 再 peer-copy 到 `.30`；evaluate、runner 启动和精确复述 chat 均通过 |
+| Qwen3-1.7B | 新增实测 A3 TP1 BF16 SGLang 档 | 经节点间同步完成权重分发；evaluate、runner 启动和精确复述 chat 均通过 |
 | Qwen3-4B | 新增实测 A3 TP1 BF16 SGLang 档 | evaluate、runner 启动和精确复述 chat 均通过；原目录只有 NVIDIA、PPU 和 Hygon 配方 |
 | PaddleOCR-VL-1.6 | 实测 A3 TP1 BF16 vLLM 档 | 640×220 的真实文字图经 OCR 请求返回了图中两行原文；模板在 runner `cann9.1-a3-vllm0.26.0rc1-r2` 上启动和请求均通过 |
 | Qwen2.5-Coder-0.5B-Instruct | 新增实测 A3 TP1 BF16 SGLang 档 | evaluate、runner 启动和精确复述 chat 均通过；原目录只有 NVIDIA、PPU 配方 |
@@ -85,6 +88,7 @@
 | Gemma-3-27B-IT（910B4） | 910B TP4 BF16 SGLang，eager；nerdctl | 2026-11-20：原 graph 路径启动后在首次生成时四个 scheduler 全部崩溃（`Unsupport run graph with different stream`）；`--disable-cuda-graph` 后 2 分 37 秒 running，文本 chat 返回正确。只测了文本 chat 和 nerdctl；同一档在 udocker 节点上 4 卡启动未能就绪（PRoot 下进程被拖慢，尚未加载权重），与模板参数无关 |
 | Kimi-K2.6-W4A8 | A3 TP4 × DP4，16 dies；W4A8 + DFlash15 | 147 文件、499.1 GiB 全量 SHA-256 校验通过；显式声明 TP4 后预检通过，deployment 进入 running，真实 chat 返回 `Kimi-K2.6-910C-ok` marker |
 | Kimi-K3 | 无 | 上游最小配方为 4 台 A3；当前没有目录档 |
+{.full-width}
 
 Qwen3-VL-8B-Instruct 的 A3 vLLM 档把默认 `--max-model-len` 固定为 **196608**，这是
 单张 64 GiB 910C die 的实测安全值。TP2 及以上部署已经实测覆盖完整 262144 上下文，
@@ -120,7 +124,7 @@ tiling 注册失败或线程饥饿，因此该档不把 runveil 写成支持路�
 PRoot 兼容脚本。MiniMax-M3 的 Docker 结果同样不外推到 runveil。
 
 昇腾容器的共享设备节点（`davinci_manager`、`devmm_svm`、`hisi_hdc`、`ummu`、`uburma`）
-按宿主实际存在与否下发，其中目录形态的设备树（如 950DT 上的 `/dev/uburma/*`、`/dev/ummu/tid`）会递归展开为具体设备节点（空目录跳过，读目录失败记录告警）；调度选中的 `/dev/davinciN` 必须交给容器。宿主机存在 `/usr/lib64/urma` 时，`nerdctl`、`kube` 与 `udocker` 会按只读方式一并挂载，不存在时跳过，Docker 继续交由 `ascend-docker-runtime` 处理。多机档不在模板里
+按宿主实际存在与否下发，其中目录形态的设备树（如 950DT 上的 `/dev/uburma/*`、`/dev/ummu/tid`）会递归展开为具体设备节点（空目录跳过，读目录失败记录告警）；调度选中的 `/dev/davinciN` 必须交给容器。Docker 采用分层运行策略：守护进程已注册 `ascend` 运行时且工作正常时沿用 `ascend-docker-runtime`；未安装、未注册或在容器创建阶段因该运行时/hook 失败时，不阻挡节点，自动回退到固定 `--runtime runc` 并直接下发设备节点与只读宿主驱动/DCMI 挂载。宿主机存在 `/usr/lib64/urma` 时，直接设备透传路径（回退到 `runc` 的 Docker、`nerdctl`、`kube`）与 `udocker` 会按只读方式一并挂载，不存在时跳过，使用 `ascend` 运行时的 Docker 继续交由 `ascend-docker-runtime` 处理。多机档不在模板里
 写死网卡名，agent 按节点广播 IP 反查网卡并填充集合通信变量，显式设置仍优先。
 
 昇腾不提供 vLLM 的 CPU 权重卸载（`cpu_offload_gb` / `--cpu-offload-gb` 大于 0）：vllm-ascend 在加载权重时报
@@ -135,8 +139,11 @@ PRoot 兼容脚本。MiniMax-M3 的 Docker 结果同样不外推到 runveil。
 
 昇腾不提供 LMCache KV 卸载后端：它的 connector 要从推理镜像里的 lmcache 包导入，昇腾 runner 镜像都不带这个包，
 选了它的实例启动即报 `ModuleNotFoundError`。部署表单在昇腾卡上不列 LMCache，评估、创建与启动返回
-`KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`（`backend` 为 `lmcache`）。vLLM 原生的内存层与磁盘层同样不在昇腾上提供，
-所以昇腾目前没有可选的 KV 卸载（[ADR 0069](../adr/0069-kv-offload-backends.md)「修订（2026-12-07）」）。
+`KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`（`backend` 为 `lmcache`，见 [ADR 0069](../adr/0069-kv-offload-backends.md)）。
+
+vLLM 原生 CPU KV 卸载仅对系统镜像目录中明确声明 `memory_tier: supported` 的 CANN vLLM 镜像开放。
+当前随附目录尚无这类昇腾声明。未声明的镜像、自定义镜像、磁盘层和 P/D 与卸载的组合仍会被拒绝。
+镜像版本号本身不能证明支持。声明要求见[原生层的镜像声明](../dev/kv-offload-backends.md#镜像对原生层的声明)。
 
 ## 覆盖层级
 
@@ -201,15 +208,6 @@ agent 升级并成功安装标准路径下的资产后，会精确删除旧的 `
 
 支持结论以上面的真机矩阵为准。
 
-## CI 归属
-
-- `l4-gitee-ascend-partition-capability`：租用 x86_64/CANN8.5 实例，验证节点能力探测和已知的 device-share 限制，不下载业务模型。
-- `l4-gitee-ascend-deploy-chat`：显式低频运行 x86_64/CANN9 和 arm64/CANN9 的整卡部署与真实对话。
-- `l4-ascend-pool-partition-inference`：把 `.31/.32` 当能力池而非绑定节点；验证平台 API dGPU 推理/整卡对话，以及 nerdctl 设备注入和内嵌行为探针。
-- nerdctl helper 是仓库内约 9 MiB 的 gzip arm64 资产。CI 和 GPU 节点不执行 `go build`；更新时只在 内部构建机（见 `secrets/test-environments.md`） 构建后签入。
-
-失败调试默认先保留最后一个现场：云租机用 `GPUWORKS_CLOUD_KEEP_ON_FAILURE=1`，nerdctl helper 用 `GPUWORKS_KEEP_ON_FAILURE=1`。确认原因后按本次 run 的精确实例、容器和临时目录清理。
-
 ## 卡与芯片：识别与编号
 
 每颗芯片是一个独立设备（自己的 `/dev/davinciN`、PCIe 功能、HBM 与健康状态），GPUWorks 按芯片上报与调度。
@@ -224,7 +222,7 @@ agent 升级并成功安装标准路径下的资产后，会精确删除旧的 `
 
 | 用途 | 编号 |
 |---|---|
-| `/dev/davinciN`、`ASCEND_VISIBLE_DEVICES`（Ascend Docker Runtime）、nerdctl `--device` | Phy-ID |
+| `/dev/davinciN`、`ASCEND_VISIBLE_DEVICES`（Ascend Docker Runtime）、Docker `runc` / nerdctl `--device` | Phy-ID |
 | `npu-smi info -t topo` 矩阵 | `Phy-ID<n>` 行列（芯片间 `SIO`、卡间 `HCCS_SW`，都按高速互联） |
 | `hccn_tool -i` | Phy-ID（zstack-utility `fedf490a2` 同样改用物理 ID） |
 | `npu-smi info -t health/board/device-share -i <npu> -c <chip>` | NPU ID + Chip ID，由 agent 从表格换算 |

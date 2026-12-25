@@ -43,10 +43,11 @@ type IluvatarProber struct {
 	// rather than whatever is in the machine running the test.
 	hostRoot string
 
-	// readFile and stat read the host's device and driver files; nil means
-	// the host's own file system. A test sets them to describe its fixture.
-	readFile func(string) ([]byte, error)
-	stat     func(string) (os.FileInfo, error)
+	// A fixture can supply the host platform alongside its driver files.
+	// With nil hooks use the running agent's platform and file system.
+	hostRuntime func() accelerator.HostRuntime
+	readFile    func(string) ([]byte, error)
+	stat        func(string) (os.FileInfo, error)
 }
 
 var _ DriverAwareInjector = (*IluvatarProber)(nil)
@@ -123,7 +124,11 @@ func (p *IluvatarProber) RuntimeInjectionForDriver(indexes []int, target agentru
 	fail := func(s string) RuntimeInjection {
 		return rejectedInjection(proto.RuntimeFailure{Code: proto.ErrorAcceleratorDeviceUnavailable, Vendor: p.Vendor()}, s)
 	}
-	actual := accelerator.HostRuntime{OS: runtime.GOOS, Arch: runtime.GOARCH, Driver: target.Name}
+	actual := accelerator.HostRuntime{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if p.hostRuntime != nil {
+		actual = p.hostRuntime()
+	}
+	actual.Driver = target.Name
 	if err := RuntimeRequirementError(p.Vendor(), actual); err != nil {
 		return rejectedInjection(err.Failure, err.Error())
 	}

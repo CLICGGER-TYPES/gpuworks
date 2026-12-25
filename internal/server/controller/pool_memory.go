@@ -7,12 +7,39 @@ import (
 
 // poolMemory is what the controller remembers about each deployment's
 // candidate pool between passes: the candidates whose trial plan refused a
-// replica recently, and when its last pass found no node. Its zero value is
-// ready to use; the caller passes the time.
+// replica recently, when its last pass found no node, and when its newest
+// instance was created as its last pass read it. Its zero value is ready to
+// use; the caller passes the time.
 type poolMemory struct {
 	mu      sync.Mutex
 	refused map[uint]map[uint]time.Time // by deployment, then node
 	waiting map[uint]time.Time          // by deployment
+	placed  map[uint]time.Time          // by deployment
+}
+
+// notePlaced remembers when dep's newest instance was created. A pass states
+// it from the instances it already read, so the memory costs no read and a
+// server that just started has it before its first refusal.
+func (m *poolMemory) notePlaced(dep uint, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.placed == nil {
+		m.placed = map[uint]time.Time{}
+	}
+	if at.After(m.placed[dep]) {
+		m.placed[dep] = at
+	}
+}
+
+// placedAfter reports whether an instance of dep was created after the time.
+func (m *poolMemory) placedAfter(dep uint, after time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at, ok := m.placed[dep]
+	return ok && at.After(after)
 }
 
 // refuse remembers that node refused a replica of dep at now.
@@ -90,4 +117,5 @@ func (m *poolMemory) forget(dep uint) {
 	defer m.mu.Unlock()
 	delete(m.refused, dep)
 	delete(m.waiting, dep)
+	delete(m.placed, dep)
 }

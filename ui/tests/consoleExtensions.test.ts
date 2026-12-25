@@ -12,6 +12,7 @@ const { renderHook, waitFor, cleanup } = await import("@testing-library/react");
 const registry = await import("../src/extensions/index.ts");
 const featureAccess = await import("../src/extensions/featureAccess.ts");
 const { navGroups, sectionLabelKey, selectedNavKey } = await import("../src/navigation.tsx");
+const GROUPS = ["common", "sources", "system"] as const;
 type ConsoleExtension = import("../src/extensions/types.ts").ConsoleExtension;
 type Availability = import("../src/extensions/featureAccess.ts").Availability;
 
@@ -49,8 +50,8 @@ test("the community build registers no extension: every merge returns the built-
   assert.equal(registry.needsManifest(), false, "no feature key, so the console never asks for the manifest");
   const all = accessFrom({});
   assert.equal(registry.mergeNavGroups(navGroups, [], all), navGroups);
-  const tabs = [{ key: "general", anchors: [] }];
-  assert.equal(registry.mergeSettingsTabs(tabs, [], all), tabs);
+  const tabs = [{ key: "general", group: "common", anchors: [] }];
+  assert.equal(registry.mergeSettingsTabs(tabs, [], all, false, GROUPS), tabs);
 });
 
 test("built-in menu groups carry stable ids extensions file entries under", () => {
@@ -101,7 +102,7 @@ test("a clash with the built-in menu or between extensions fails loudly", () => 
   assert.throws(() => registry.setConsoleExtensionsForTest([{ id: "a1" }, { id: "a1" }]), /extension a1 is already contributed/);
   assert.throws(() => registry.setConsoleExtensionsForTest([{ id: "Bad-Id" }]), /must match/);
   assert.throws(() => registry.setConsoleExtensionsForTest([{ id: "a1", headerItems: [{ key: "h", component: Page }] }, { id: "b1", headerItems: [{ key: "h", component: Page }] }]), /top bar control h/);
-  assert.throws(() => registry.mergeSettingsTabs([{ key: "general", anchors: ["updates"] }], [{ id: "x1", settingsTabs: [{ key: "t", labelKey: "x", anchors: ["updates"], component: Page }] }], all), /settings fragment updates is built in/);
+  assert.throws(() => registry.mergeSettingsTabs([{ key: "general", group: "common", anchors: ["updates"] }], [{ id: "x1", settingsTabs: [{ key: "t", labelKey: "x", anchors: ["updates"], component: Page }] }], all, false, GROUPS), /settings fragment updates is built in/);
 });
 
 test("extensions are registered in id order, and their entries follow it", () => {
@@ -118,15 +119,50 @@ test("extensions are registered in id order, and their entries follow it", () =>
 });
 
 test("settings tabs follow the built-in ones with their availability; hidden ones are left out", () => {
-  const base = [{ key: "general", anchors: ["branding"] }];
-  const merged = registry.mergeSettingsTabs(base, [audit], accessFrom({ "audit.log": { access: "locked", link: "https://example.com/more" } }));
+  const base = [{ key: "general", group: "common", anchors: ["branding"] }];
+  const merged = registry.mergeSettingsTabs(base, [audit], accessFrom({ "audit.log": { access: "locked", link: "https://example.com/more" } }), false, GROUPS);
   assert.equal(merged.length, 2);
   const tab = merged[1];
   assert.ok(registry.isExtensionTab(tab));
   assert.equal(registry.isExtensionTab(merged[0]), false);
   assert.deepEqual({ key: tab.key, anchors: tab.anchors, labelKey: tab.labelKey, availability: tab.availability },
     { key: "audit", anchors: ["audit-retention"], labelKey: "audit:settings.tab", availability: { access: "locked", link: "https://example.com/more" } });
-  assert.deepEqual(registry.mergeSettingsTabs(base, [audit], accessFrom({})), base);
+  assert.deepEqual(registry.mergeSettingsTabs(base, [audit], accessFrom({}), false, GROUPS), base);
+});
+
+test("settings entries go to their group, before or after a category, or under a built-in category as its last tab", () => {
+  const base = [
+    { key: "general", group: "common", anchors: [] },
+    { key: "access", group: "common", anchors: [] },
+    { key: "nodes", group: "sources", anchors: [], tabs: [{ key: "pull", anchors: ["pull-settings"] }] },
+    { key: "data", group: "system", anchors: [] },
+    { key: "diagnostics", group: "system", anchors: [] },
+  ];
+  const entry = (key: string, more: Record<string, string>) => ({ key, labelKey: key, component: Page, ...more });
+  const merged = registry.mergeSettingsTabs(base, [{ id: "x1", settingsTabs: [
+    entry("acme", { group: "common", after: "general" }),
+    entry("ha", { group: "system", before: "data" }),
+    entry("offline", { parent: "nodes" }),
+    entry("misc", {}),
+    entry("lost", { group: "common", before: "nowhere" }),
+  ] }], accessFrom({}), false, GROUPS);
+  assert.deepEqual(merged.map((category) => category.key), ["general", "acme", "access", "lost", "nodes", "ha", "data", "diagnostics", "misc"],
+    "after and before place an entry in its group; an unknown neighbour means the group's end; no group means the last one");
+  const nodes = merged.find((category) => category.key === "nodes");
+  assert.ok(nodes && !registry.isExtensionTab(nodes));
+  assert.deepEqual(nodes.tabs?.map((tab) => tab.key), ["pull", "offline"]);
+  assert.equal(base[2].tabs.length, 1, "the built-in list is left as it was");
+  assert.throws(() => registry.mergeSettingsTabs(base, [{ id: "x1", settingsTabs: [entry("t", { parent: "general" })] }], accessFrom({}), false, GROUPS), /not a built-in category with tabs/);
+});
+
+test("settings entries merged without groups keep the built-in order and follow it, as overlays written before groups call it", () => {
+  const base = [{ key: "general", anchors: [] }, { key: "data", anchors: [] }];
+  const overlay = { id: "x1", settingsTabs: [{ key: "ha", labelKey: "ha", component: Page }, { key: "sso", labelKey: "sso", component: Page, admin: true }] };
+  assert.deepEqual(registry.mergeSettingsTabs(base, [overlay], accessFrom({}), true).map((category) => category.key), ["general", "data", "ha", "sso"]);
+  assert.deepEqual(registry.mergeSettingsTabs(base, [overlay], accessFrom({}), false).map((category) => category.key), ["general", "data", "ha"]);
+  const grouped = [{ key: "general", group: "common", anchors: [] }, { key: "updates", group: "system", anchors: [] }];
+  assert.deepEqual(registry.mergeSettingsTabs(grouped, [overlay], accessFrom({}), true).map((category) => [category.key, category.group]),
+    [["general", "common"], ["updates", "system"], ["ha", "system"], ["sso", "system"]], "the groups default to the order the built-in categories name them");
 });
 
 // An overlay's cards on built-in settings tabs: one everyone sees, one
@@ -171,6 +207,9 @@ test("a settings card on a tab that is not built in, or under a fragment someone
   assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "nowhere", key: "c", component: Card }] }], all), /settings card c names unknown tab nowhere/);
   assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "general", key: "security", component: Card }] }], all), /settings fragment security is built in/);
   assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "general", key: "access", component: Card }] }], all), /settings fragment access is built in/);
+  // A category with tabs holds no cards itself: the settings page passes it as reserved, not as a place.
+  assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "general", key: "nodes", component: Card }] }], all, false, ["nodes"]), /settings fragment nodes is built in/);
+  assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "nodes", key: "c", component: Card }] }], all, false, ["nodes"]), /settings card c names unknown tab nodes/);
   assert.throws(() => registry.setConsoleExtensionsForTest([
     { id: "a1", settingsCards: [{ tab: "general", key: "c", component: Card }] },
     { id: "b1", settingsCards: [{ tab: "access", key: "c", component: Card }] },
@@ -328,9 +367,9 @@ test("admin-only entries are shown to administrators only, whatever the manifest
   assert.deepEqual(registry.accountMenuItems([account], all, false), [{ key: "/x/profile", labelKey: "keys:menu.profile" }]);
   assert.deepEqual(registry.accountMenuItems([account], all), [{ key: "/x/profile", labelKey: "keys:menu.profile" }], "not an administrator unless told");
   assert.deepEqual(registry.mergeNavGroups(navGroups, [account], all, false).find((group) => group.id === "admin")?.items.map((item) => item.key), ["/apikeys", "/logs", "/settings", "/tenants"]);
-  const base = [{ key: "general", anchors: [] }];
-  assert.deepEqual(registry.mergeSettingsTabs(base, [account], all, false), base);
-  assert.deepEqual(registry.mergeSettingsTabs(base, [account], all, true).map((tab) => tab.key), ["general", "keys"]);
+  const base = [{ key: "general", group: "common", anchors: [] }];
+  assert.deepEqual(registry.mergeSettingsTabs(base, [account], all, false, GROUPS), base);
+  assert.deepEqual(registry.mergeSettingsTabs(base, [account], all, true, GROUPS).map((tab) => tab.key), ["general", "keys"]);
   // entryAvailability is what the frame asks for a page and a top bar control.
   assert.deepEqual(registry.entryAvailability({ admin: true }, all, false), { access: "hidden" });
   assert.deepEqual(registry.entryAvailability({ admin: true }, all, true), { access: "full" });

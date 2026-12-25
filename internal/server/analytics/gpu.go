@@ -12,7 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // GPU heat map metrics.
@@ -92,14 +92,14 @@ func metricValue(g rollup.GPU, metric string) *float64 {
 // so a fleet's range never reads every card's.
 func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error) {
 	if q.GroupBy == "" {
-		q.GroupBy = string(statsdb.GPUByModel)
+		q.GroupBy = string(store.GPUByModel)
 	}
 	if q.Metric == "" {
 		q.Metric = MetricUtil
 	}
-	by := statsdb.GPUGroupBy(q.GroupBy)
+	by := store.GPUGroupBy(q.GroupBy)
 	switch by {
-	case statsdb.GPUByModel, statsdb.GPUByNode, statsdb.GPUByCard:
+	case store.GPUByModel, store.GPUByNode, store.GPUByCard:
 	default:
 		return dto.GPUAnalytics{}, queryError(messages.ErrorAnalyticsValueInvalid, "group_by", "model, node or gpu")
 	}
@@ -112,20 +112,20 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 	if err != nil {
 		return dto.GPUAnalytics{}, err
 	}
-	sc, err := s.gpuScope(q)
+	sc, err := s.gpuScope(ctx, q)
 	if err != nil {
 		return dto.GPUAnalytics{}, err
 	}
 	detail := len(sc.cards) <= maxDetailCards
-	if by == statsdb.GPUByCard && !detail {
+	if by == store.GPUByCard && !detail {
 		return dto.GPUAnalytics{}, queryError(messages.ErrorAnalyticsTooManyCards, "group_by",
 			fmt.Sprintf("%d cards; filter by node label or model to see at most %d by card", len(sc.cards), maxDetailCards))
 	}
-	parts, keys, err := s.statsParts(ctx, sp)
+	parts, keys, err := s.replicatedStatsParts(ctx, sp)
 	if err != nil {
 		return dto.GPUAnalytics{}, err
 	}
-	f := statsdb.GPUFilter{NodeUUIDs: q.NodeUUIDs, GPUModel: q.GPUModel}
+	f := store.GPUFilter{NodeUUIDs: q.NodeUUIDs, GPUModel: q.GPUModel}
 	out := dto.GPUAnalytics{Metric: q.Metric, GroupBy: q.GroupBy, CardCount: len(sc.cards), ByModel: sc.byModel(),
 		Detail: detail, Cards: []dto.GPUCardRow{}, Groups: []dto.GPUGroupRow{}, Heat: []dto.GPUHeatRow{}}
 
@@ -151,7 +151,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 		for _, current := range sc.cards {
 			key := cardKey{current.NodeUUID, current.Index, current.UUID}
 			if cards[key] == nil {
-				cards[key] = &statsdb.GPUCard{NodeUUID: current.NodeUUID, GPUIndex: current.Index, GPUUUID: current.UUID, GPUModel: current.Model}
+				cards[key] = &store.GPUCard{NodeUUID: current.NodeUUID, GPUIndex: current.Index, GPUUUID: current.UUID, GPUModel: current.Model}
 			}
 		}
 		nodes := make([]string, 0, len(cards))
@@ -179,7 +179,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 		})
 	}
 	var groups map[string]rollup.GPU
-	if by != statsdb.GPUByCard {
+	if by != store.GPUByCard {
 		if groups, err = s.gpuGroups(ctx, parts, f, by); err != nil {
 			return out, err
 		}
@@ -188,7 +188,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 				total.Add(g)
 			}
 		}
-		if by == statsdb.GPUByNode {
+		if by == store.GPUByNode {
 			if err := s.nameNodes(sc, slices.Collect(maps.Keys(groups))); err != nil {
 				return out, err
 			}
@@ -199,16 +199,16 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 
 	// The heat map: every row, or for a fleet's nodes the extremes.
 	var show []string
-	if by == statsdb.GPUByNode && len(groups) > maxHeatNodes {
+	if by == store.GPUByNode && len(groups) > maxHeatNodes {
 		show = extremes(groups, q.Metric, maxHeatNodes)
 	}
 	hf := f
-	if by == statsdb.GPUByCard {
+	if by == store.GPUByCard {
 		hf = cf
 	}
 	heat := map[string][]rollup.GPU{}
 	for i, part := range parts {
-		cells, err := s.Stats.GPUHeat(ctx, part, hf, by, show)
+		cells, err := s.Store.GPUHeat(ctx, part, hf, by, show)
 		if err != nil {
 			return out, err
 		}
@@ -233,7 +233,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 	if groups != nil {
 		out.HeatTotal = len(groups)
 	}
-	if by != statsdb.GPUByModel {
+	if by != store.GPUByModel {
 		nodes := make([]string, 0, len(heat))
 		for group := range heat {
 			nodes = append(nodes, heatNode(group))
@@ -244,7 +244,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 	}
 	for group, cells := range heat {
 		row := dto.GPUHeatRow{Key: group, Label: sc.heatLabel(by, group), Values: make([]*float64, len(cells))}
-		if by != statsdb.GPUByModel {
+		if by != store.GPUByModel {
 			row.NodeDeleted = sc.deleted[heatNode(group)]
 		}
 		for i, c := range cells {
@@ -253,7 +253,7 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 		out.Heat = append(out.Heat, row)
 	}
 	sort.Slice(out.Heat, func(i, j int) bool { return out.Heat[i].Label < out.Heat[j].Label })
-	earliest, err := s.earliest(ctx, sp, statsdb.KindGPU)
+	earliest, err := s.replicatedEarliest(ctx, sp, store.StatsKindGPU)
 	if err != nil {
 		return out, err
 	}
@@ -262,10 +262,10 @@ func (s *Service) GPUs(ctx context.Context, q GPUQuery) (dto.GPUAnalytics, error
 }
 
 // gpuCards sums each card over the parts of a span.
-func (s *Service) gpuCards(ctx context.Context, parts []statsdb.Range, f statsdb.GPUFilter) (map[cardKey]*statsdb.GPUCard, error) {
-	cards := map[cardKey]*statsdb.GPUCard{}
+func (s *Service) gpuCards(ctx context.Context, parts []store.StatsRange, f store.GPUFilter) (map[cardKey]*store.GPUCard, error) {
+	cards := map[cardKey]*store.GPUCard{}
 	for _, part := range parts {
-		rows, err := s.Stats.GPUCards(ctx, part, f)
+		rows, err := s.Store.GPUCards(ctx, part, f)
 		if err != nil {
 			return nil, err
 		}
@@ -287,10 +287,10 @@ func (s *Service) gpuCards(ctx context.Context, parts []statsdb.Range, f statsdb
 }
 
 // gpuGroups sums each model or node over the parts of a span.
-func (s *Service) gpuGroups(ctx context.Context, parts []statsdb.Range, f statsdb.GPUFilter, by statsdb.GPUGroupBy) (map[string]rollup.GPU, error) {
+func (s *Service) gpuGroups(ctx context.Context, parts []store.StatsRange, f store.GPUFilter, by store.GPUGroupBy) (map[string]rollup.GPU, error) {
 	out := map[string]rollup.GPU{}
 	for _, part := range parts {
-		rows, err := s.Stats.GPUGroups(ctx, part, f, by)
+		rows, err := s.Store.GPUGroups(ctx, part, f, by)
 		if err != nil {
 			return nil, err
 		}

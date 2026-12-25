@@ -17,6 +17,14 @@
 //     within that period continues it; an episode that recurs often in a day
 //     is marked flapping.
 //
+// The use cases of the card check routes are here as well: a node's checks as
+// a table, with why there are none to show and whether a card can be
+// re-checked (NodeTable), its failure records as memory has them (Records),
+// and the two requests to an agent, for a check's last run (LastRun) and for
+// a run now (Recheck). They read the store through narrow interfaces in types
+// of their own, so this package does not import it, and take the agent
+// sessions and calls from their caller. A refusal has a Kind.
+//
 // Behaviour: docs/how-to/troubleshooting.md, 卡的健康检查.
 package cardhealth
 

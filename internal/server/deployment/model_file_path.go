@@ -9,6 +9,9 @@ import (
 )
 
 func ModelFilePathProductError(err error) error {
+	if errors.Is(err, store.ErrSharedStorageBoundary) {
+		return productError(messages.ErrorModelFileSharedMount, "use the shared storage to manage this directory", nil)
+	}
 	var occupied *store.ModelFilePathOccupiedError
 	if !errors.As(err, &occupied) {
 		return err

@@ -7,7 +7,8 @@
 // external-content FTS5 table indexing the line text. Partition iteration is
 // newest-day-first with early exit, which is what keeps first-screen and
 // keyword queries fast as the corpus grows; retention drops whole expired
-// partitions instead of deleting rows.
+// partitions instead of deleting rows. Pages are ordered by the time stamped
+// on each line, the order those indexes are in (page.go).
 package logstore
 
 import (
@@ -44,7 +45,8 @@ const (
 // Entry is a single log line.
 type Entry struct {
 	// ID is the rowid inside the entry's day partition. Together with TimeMS
-	// it is the pagination cursor identity; it is not globally unique.
+	// it is the pagination cursor identity and the page order (newer time
+	// first, then the later row); it is not globally unique.
 	ID       int64  `json:"ID"`
 	Instance string `json:"Instance"`
 	Node     string `json:"Node"`
@@ -63,8 +65,11 @@ const MaxInstances = 64
 
 // Filter selects log lines. Zero-value fields mean "no constraint".
 type Filter struct {
-	Query    string // FTS5 syntax; "" = recent tail
-	Instance string // exact match or a prefix (>= 4 chars recommended)
+	Query string // FTS5 syntax; "" = recent tail
+	// Instance is one instance: a whole instance id is matched by equality,
+	// anything shorter as a prefix in any letter case (>= 4 chars
+	// recommended), see instanceTerm.
+	Instance string
 	// Instances selects an explicit set of instances by exact UUID (no
 	// prefix matching, unlike Instance) instead of one - the service page's
 	// merged log stream across a deployment's replicas. Mutually exclusive
@@ -73,22 +78,18 @@ type Filter struct {
 	// Instances behaves exactly like leaving it unset. Context stays
 	// single-instance and never consults this field.
 	//
-	// Measured cost: an IN(64) predicate materializes every matching row of
-	// those instances within a day's partition before LIMIT is applied
-	// (~1s for a 320k-row partition) - the (instance, ts, id) index serves
-	// the IN() lookup itself, but ORDER BY m.id still needs a temp b-tree
-	// because that index is not already ordered by id across multiple
-	// instance values the way it is for a single Instance. Fine for a
-	// deployment's own replica count; not a substitute for a cheap
-	// fleet-wide scan.
+	// A page reads each listed instance's (instance, ts, id) range and
+	// merges them in time order, so it costs the page plus one line per
+	// instance, not the instances' lines in the window (pageSQL).
 	Instances []string
 	Node      string
 	Level     string // minimum severity (debug < info < warn < error < fatal)
 	Source    string // exact source
 	FromMS    int64  // inclusive
 	ToMS      int64  // inclusive
-	// CursorTS/CursorID form the keyset cursor: rows strictly older than the
-	// pair are returned. Use the last row of the previous page.
+	// CursorTS/CursorID form the keyset cursor: the rows that come after the
+	// pair in the page's order are returned. Use the last row of the
+	// previous page.
 	CursorTS int64
 	CursorID int64
 	// Limit bounds the page Search returns. <=0 resolves to DefaultLimit;

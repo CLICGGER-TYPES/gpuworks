@@ -4,9 +4,20 @@ The server's `/v1/*` endpoints require API key authentication by default; see [A
 
 ## Authentication
 
+```mermaid
+flowchart LR
+    Req["Inference Request\n/v1/* or /serve/<name>/*"] --> Auth{"Auth & Scope Check\n(gw-... / tenant / scope)"}
+    Auth -->|Missing or invalid key| E401["401 INVALID_API_KEY"]
+    Auth -->|Account or tenant disabled| E403["403 USER / TENANT_DISABLED"]
+    Auth -->|Allowed| Route["Select Replica\n(least_request / prefix_affinity / failover)"]
+    Route -->|Replica sleeping| Wake["Trigger auto-wake (retryable 503)"]
+    Route -->|Replica ready| Tunnel["Forward via Agent Data-Lane Tunnel to Engine Port"]
+    Tunnel -->|Connection error & replayable| Route
+```
+
 `/v1` requires an API key by default: a request without `Authorization: Bearer <key>`, or with a key that does not exist or was revoked, returns 401.
 
-The only exception is an explicit administrator switch: the `inference_open_access` security setting (default `false`), changed in the **Security** card under **Settings → Security** or with `PATCH /api/v1/security/settings`; see [Complete REST API Routes](api.md#settings--network-presets).
+The only exception is an explicit administrator switch: the `inference_open_access` security setting (default `false`), changed in the **Security** card under **Settings → Network & security → Security** or with `PATCH /api/v1/security/settings`; see [Complete REST API Routes](api.md#settings--network-presets).
 
 - Off (default): every request needs a valid key. That includes a server with no keys at all: a fresh installation no longer creates a `default` token, so `/v1` refuses every request until an operator creates the first key.
 - On: a request without a key is accepted anonymously and can reach every deployed model, while a request that does present a key is still verified and an invalid key still returns 401. Anyone who can reach this listener can then call the deployed models and consume their GPUs.
@@ -65,6 +76,41 @@ Errors on a deployment address:
 | The route does not take the method | 405, with an `Allow` header | `METHOD_NOT_ALLOWED` |
 
 Like `/v1`, `/serve/` belongs to the gateway function: with listeners split by function it answers only on gateway addresses (see `listen.gateway` in [Configuration](configuration.md)).
+
+```bash {tab="curl" group="gateway-sdk" value="curl"}
+curl -sS "http://192.0.2.10:8800/v1/chat/completions" \
+  -H "Authorization: Bearer $GPUWORKS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen3","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+```python {tab="Python (OpenAI SDK)" value="python"}
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://192.0.2.10:8800/v1",  # or http://192.0.2.10:8800/serve/qwen3/v1
+    api_key="gw-...",
+)
+resp = client.chat.completions.create(
+    model="qwen3",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(resp.choices[0].message.content)
+```
+
+```javascript {tab="Node.js (OpenAI SDK)" value="node"}
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://192.0.2.10:8800/v1", // or http://192.0.2.10:8800/serve/qwen3/v1
+  apiKey: "gw-...",
+});
+const resp = await client.chat.completions.create({
+  model: "qwen3",
+  messages: [{ role: "user", content: "Hello!" }],
+});
+console.log(resp.choices[0].message.content);
+```
 
 ## Replica Selection and Retries
 
@@ -257,7 +303,7 @@ Finish reasons are normalized to the chat convention: `max_tokens`, or a status 
 
 PD disaggregation assigns input prompt computation and subsequent generation to different instances. When vLLM sequential handoff succeeds, the prefill instance computes the prompt, then passes the computed result (KV) to the decode instance to continue content generation. Decode counts all received KV as cache hits, so its reported `cached_tokens` equals the full prompt length and cannot indicate how much cache was actually reused during prefill.
 
-**Sequential handoff modes `vllm-nixl`, `vllm-ascend-mooncake`, and `vllm-mooncake` use the cache hit count reported by the prefill instance.** For example, if the input contains 1,036 tokens and prefill actually hits the cache for 512 tokens, the gateway returns `cached_tokens` of 512 even if decode reports 1,036 hits. This means 512 input tokens directly reuse cached prefill results.
+**Sequential handoff modes `vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, and `vllm-mooncake` use the cache hit count reported by the prefill instance.** For example, if the input contains 1,036 tokens and prefill actually hits the cache for 512 tokens, the gateway returns `cached_tokens` of 512 even if decode reports 1,036 hits. This means 512 input tokens directly reuse cached prefill results.
 
 | Situation | Returned `cached_tokens` |
 |---|---|
@@ -317,6 +363,7 @@ Every `/v1` response, including a request refused before forwarding, carries `X-
 | `DISTRIBUTED_LEADER_OFFLINE` | 503 | `server_error` | — | The node of the multi-node deployment's rank 0 is offline |
 | `PD_PLACEMENT_UNREADABLE` | 503 | `server_error` | — | The PD deployment's placement cannot be read |
 | `PD_PREFILL_UNAVAILABLE` | 503 | `server_error` | — | No prefill instance can take the request (`params.reason`); carries `Retry-After: 2` |
+| `PD_DECODE_UNAVAILABLE` | 503 | `server_error` | — | The PD deployment has a prefill instance that can take requests (running, awake, on a connected node, and in neither drain: the one of an instance no unit of the placement claims any more, waiting to be removed, and the gateway's drain before a sleep), and its decode units have all spent their retries and have no instance: no decode instance will start again; look at the deployment's decode instances and retry them. A decode instance not created yet (its node is still receiving the model), between two retries or starting answers `MODEL_NOT_READY`; one asleep or waking answers `MODEL_ASLEEP`. With several prefill instances, one that can take requests is enough for this answer whatever the others' nodes do; with no prefill instance on a connected node the answer is `MODEL_NODE_OFFLINE`, and with the only prefill instance draining it is `MODEL_NOT_READY` |
 | `WAKE_REQUEST_ENDED` | 503 | `server_error` | — | The client left while the model woke |
 | `SERVER_RESTARTING` | 503 | `server_error` | — | The server is stopping; carries `Retry-After: 10`; send again |
 | `SERVICE_UNAVAILABLE` | 503 | `server_error` | — | The request presented a key, but the server cannot read the key's record right now (for example, the control-plane database is changing leader), so it cannot check it; the key may be valid. Carries `Retry-After: 2`; send again. See [Authentication](#认证) |
@@ -352,11 +399,11 @@ Streaming SSE and binary responses (such as WAV) are forwarded with their origin
 
 <!-- translation-source-sha256: 146ba1db59f6915d93d5c0497a63492d4efae6d2c61d64e6ba4f34e24120be14 # OpenAI-Compatible Gateway -->
 
-<!-- translation-source-sha256: bf2112990ff72534308b6e9ea75f231f34cc8bb032dc5262b7804aa026008fc6 ## Authentication -->
+<!-- translation-source-sha256: 162f20514c5645c8ce77655b0d0dc66352d58e875b031d5e76ce9be4b9cbd9c8 ## Authentication -->
 
 <!-- translation-source-sha256: a1d82b3b7936c69bd6c58445fd026a45ceb02ea5bb4fbe603a7fae0e52496afd ## Supported Operations -->
 
-<!-- translation-source-sha256: 7d360d20cc2c41977168ed665ac80327f0285a9e24d2c66b9266cd75ccec3c21 ## Deployment Addresses -->
+<!-- translation-source-sha256: 20b10d03f8d3cc7a60fbfcb6cf6412c46fffe75b2f5af5487fc6311e5d8c12de ## Deployment Addresses -->
 
 <!-- translation-source-sha256: 7bf01655b1c8196029d9b3ac65802f9f07b54314ee15dfcd83cb02319629c518 ## Replica Selection and Retries -->
 
@@ -382,10 +429,16 @@ Streaming SSE and binary responses (such as WAV) are forwarded with their origin
 
 <!-- translation-source-sha256: b1aad95e9d7e77247af93d91aabebaafbbdcd7f28bfb207c6b8fec973a997271 ### Usage for Messages and Responses -->
 
-<!-- translation-source-sha256: 1e99cb203865e1dc47e85e652d668709bf98e039c55d60b02f03d99d54a77696 ### Source of Cache Hit Counts in PD Disaggregation Deployments -->
+<!-- translation-source-sha256: c32d8b72f44d5efda73d8c37db45b985c2f919e45c42dbabed62e22c655832e8 ### Source of Cache Hit Counts in PD Disaggregation Deployments -->
 
-<!-- translation-source-sha256: 32ba1468c0d66e7efaa479481af285e6fdcdde954e96aac1acab2c0a2ad5f54e ## Errors -->
+<!-- translation-source-sha256: 72eef4eab7f09dcb2d5c4994589806173645b25f0dac5a13e43affeea6d5e5fa ## Errors -->
 
 <!-- translation-source-sha256: 8ae89817b16c25868b3a33ebd10d60695c312cb82bf517b25aef2b73b85182c8 ## Playground -->
 
 <!-- translation-source-sha256: 8ade21c3da1486c8a89255b0e812f65871b6aaeb328136c4c782e9201198ed5a ## Differences and Troubleshooting -->
+
+<!-- translation-localized-code-block: 9deec0ee96f669584c94684a2ae3bd92abafdbe7526342fe0aeaab86c6294bf1 ed97be5fdf8935102c7972bfe7300e1fcc6ba018ecd886bfda777ecc33e68241 -->
+
+<!-- translation-localized-code-block: cc05ceb0cc5b27a3e1f15a141f1cb4d2a27ce9c9481f5e2a9efd5e376a622e74 847e822ebb4c18ef76afd856e3a9c890927c0cfa569f2f25c9802e614332a2da -->
+
+<!-- translation-localized-code-block: 799f1239052de7ce760ddc66454b3d187782ea673da3ecc55cf15a0f6a8b2335 5695f4da867b19f2c5a942c581a965ead3144efbe62b9d4391324fabfc63a938 -->

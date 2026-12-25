@@ -4,7 +4,7 @@
 
 ## 开关
 
-- 设置 → 通用 →「版本与更新」里的「用户体验改进计划」开关，写入 `server.yaml` 的 `usage_report` 并立即生效（[配置](configuration.md#server-配置文件-serveryaml)）。
+- 设置 →「版本与更新」里的「用户体验改进计划」开关，写入 `server.yaml` 的 `usage_report` 并立即生效（[配置](configuration.md#server-配置文件-serveryaml)）。
 - **私有化交付**在 server 首次启动前手动写入 `usage_report: false`。
 - 退出后：不发送日报；自动检查更新时不再附带节点数与 GPU 型号，但仍附带安装标识、server 与 agent 版本（用于统计装机数，见[配置](configuration.md#镜像目录与镜像拉取)），要完全不发送还需关闭自动检测新版本；退出期间的进程内计数随即丢弃。重新加入时立刻发送一份。检查更新与[发布方通知](#发布方通知)不受影响。
 - 开关旁的叹号悬停显示简要说明。下一份报告的原文可以用 `GET /api/v1/usage-report/preview` 取得，与实际发送的字节完全相同。

@@ -18,13 +18,15 @@ import (
 	"strings"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 )
 
-// ClusterBackupFormat is the archive layout this executable writes and reads.
-const ClusterBackupFormat = 1
+// ClusterBackupFormat is the archive layout this executable writes; formats
+// clusterBackupMinFormat through ClusterBackupFormat are read.
+const ClusterBackupFormat = 2
 
 // clusterBackupManifestName is the first entry of every archive.
 const clusterBackupManifestName = "manifest.json"
@@ -78,6 +80,16 @@ type ClusterBackupMember struct {
 	Role    string `json:"role"`
 }
 
+// ClusterBackupMissingMaterial names one data-tier material the backed-up
+// database image references that was neither held locally nor fetched from a
+// reachable holder within the backup deadline, and was therefore left out of
+// the archive (ADR 0148).
+type ClusterBackupMissingMaterial struct {
+	Class string `json:"class"`
+	Key   string `json:"key"`
+	Code  string `json:"code"`
+}
+
 // ClusterBackupManifest describes one archive. Member is the member that took
 // the backup: the archive carries that member's key, and a restore rebuilds
 // the cluster from that member's addresses. The database image lies between
@@ -85,25 +97,27 @@ type ClusterBackupMember struct {
 // that wrote the archive, which during an upgrade is ahead of the schema;
 // Migrations says which schema the image has.
 type ClusterBackupManifest struct {
-	Format             int                   `json:"format"`
-	CreatedAt          time.Time             `json:"created_at"`
-	Release            string                `json:"release"`
-	ClusterID          string                `json:"cluster_id"`
-	CAFingerprint      string                `json:"ca_fingerprint"`
-	Protocol           uint                  `json:"protocol"`
-	StorageTier        string                `json:"storage_tier"`
-	MemberAddress      string                `json:"member_address"`
-	MemberKey          string                `json:"member_key"`
-	EnrollmentListen   string                `json:"enrollment_listen"`
-	EnrollmentURL      string                `json:"enrollment_url"`
-	Members            []ClusterBackupMember `json:"members"`
-	Term               uint64                `json:"term"`
-	IndexFrom          uint64                `json:"index_from"`
-	IndexTo            uint64                `json:"index_to"`
-	Migrations         []int                 `json:"migrations"`
-	ExtensionMigration map[string][]int      `json:"extension_migrations,omitempty"`
-	Files              []ClusterBackupFile   `json:"files"`
-	Excluded           []string              `json:"excluded"`
+	Format               int                                 `json:"format"`
+	CreatedAt            time.Time                           `json:"created_at"`
+	Release              string                              `json:"release"`
+	ClusterID            string                              `json:"cluster_id"`
+	CAFingerprint        string                              `json:"ca_fingerprint"`
+	Protocol             uint                                `json:"protocol"`
+	StorageTier          string                              `json:"storage_tier"`
+	MemberAddress        string                              `json:"member_address"`
+	MemberKey            string                              `json:"member_key"`
+	EnrollmentListen     string                              `json:"enrollment_listen"`
+	EnrollmentURL        string                              `json:"enrollment_url"`
+	Members              []ClusterBackupMember               `json:"members"`
+	Term                 uint64                              `json:"term"`
+	IndexFrom            uint64                              `json:"index_from"`
+	IndexTo              uint64                              `json:"index_to"`
+	Migrations           []int                               `json:"migrations"`
+	ExtensionMigration   map[string][]int                    `json:"extension_migrations,omitempty"`
+	Files                []ClusterBackupFile                 `json:"files"`
+	Excluded             []string                            `json:"excluded"`
+	MissingMaterials     []ClusterBackupMissingMaterial      `json:"missing_materials,omitempty"`
+	MissingObservability []ClusterBackupMissingObservability `json:"missing_observability,omitempty"`
 }
 
 // ClusterBackup is an archive on disk and what its manifest says.
@@ -141,6 +155,9 @@ func validClusterBackupName(name string) bool {
 			return true
 		}
 	}
+	if _, _, ok := parseClusterBackupObservabilityName(name); ok {
+		return true
+	}
 	return false
 }
 
@@ -176,10 +193,10 @@ func clusterBackupMaterial(dataDir string) ([]clusterBackupEntry, error) {
 			if entry.IsDir() {
 				return nil
 			}
-			if directory == "model-logos" && api.IsModelLogoTemporary(entry.Name()) {
+			if directory == "model-logos" && modelmeta.IsLogoTemporary(entry.Name()) {
 				return nil // a crashed logo writer's leftover; no model refers to it
 			}
-			if directory == batchFileDirectory && !batch.IsFileID(entry.Name()) {
+			if directory == batchFileDirectory && !batch.IsFileID(entry.Name()) && !batch.IsSegmentFile(entry.Name()) {
 				// A running batch's partial results change while they are
 				// read, and an unfinished upload is referenced by no row:
 				// only the committed files are material (ADR 0120 decision 1.7).
@@ -360,13 +377,20 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 		return backup, fmt.Errorf("%w: %s is not a regular file", ErrClusterBackupInvalid, archive)
 	}
 	backup.Path, backup.Size = archive, info.Size()
-	reader := tar.NewReader(file)
+	strict := newStrictTarStream(file)
+	reader := tar.NewReader(strict)
 	header, err := reader.Next()
 	if err != nil || header.Name != clusterBackupManifestName || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > 16<<20 {
+		if strict.err != nil {
+			return backup, strict.err
+		}
 		return backup, fmt.Errorf("%w: the first entry is not a manifest", ErrClusterBackupInvalid)
 	}
 	raw, err := io.ReadAll(io.LimitReader(reader, header.Size))
 	if err != nil {
+		if strict.err != nil {
+			return backup, strict.err
+		}
 		return backup, fmt.Errorf("%w: %w", ErrClusterBackupInvalid, err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -380,6 +404,9 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 	for _, expected := range backup.Manifest.Files {
 		header, err := reader.Next()
 		if err != nil {
+			if strict.err != nil {
+				return backup, strict.err
+			}
 			return backup, fmt.Errorf("%w: %s is missing", ErrClusterBackupInvalid, expected.Name)
 		}
 		if header.Name != expected.Name || header.Typeflag != tar.TypeReg || header.Size != expected.Size {
@@ -404,6 +431,9 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 			copyErr = errors.Join(copyErr, target.Sync(), target.Close())
 		}
 		if copyErr != nil {
+			if strict.err != nil {
+				return backup, strict.err
+			}
 			return backup, copyErr
 		}
 		if written != expected.Size || hex.EncodeToString(hash.Sum(nil)) != expected.SHA256 {
@@ -411,19 +441,25 @@ func readClusterBackup(archive, dir string) (backup ClusterBackup, resultErr err
 		}
 	}
 	if header, err := reader.Next(); err != io.EOF {
+		if strict.err != nil {
+			return backup, strict.err
+		}
 		name := "unreadable data"
 		if err == nil {
 			name = header.Name
 		}
 		return backup, fmt.Errorf("%w: %s follows the manifest's last file", ErrClusterBackupInvalid, name)
 	}
+	if err := strict.verifyTrailer(); err != nil {
+		return backup, err
+	}
 	return backup, nil
 }
 
 func validateClusterBackupManifest(manifest ClusterBackupManifest) error {
 	fail := func(reason string) error { return fmt.Errorf("%w: manifest: %s", ErrClusterBackupInvalid, reason) }
-	if manifest.Format != ClusterBackupFormat {
-		return fail(fmt.Sprintf("format %d, this executable reads format %d", manifest.Format, ClusterBackupFormat))
+	if manifest.Format < clusterBackupMinFormat || manifest.Format > ClusterBackupFormat {
+		return fail(fmt.Sprintf("format %d, this executable reads formats %d..%d", manifest.Format, clusterBackupMinFormat, ClusterBackupFormat))
 	}
 	if manifest.CreatedAt.IsZero() || manifest.ClusterID == "" || manifest.CAFingerprint == "" || manifest.MemberAddress == "" || manifest.MemberKey == "" || manifest.EnrollmentListen == "" {
 		return fail("the cluster or member identity is incomplete")
@@ -453,7 +489,18 @@ func validateClusterBackupManifest(manifest ClusterBackupManifest) error {
 			return fail(name + " is missing")
 		}
 	}
-	return nil
+	seenMissing := make(map[ClusterBackupMissingMaterial]bool, len(manifest.MissingMaterials))
+	for _, missing := range manifest.MissingMaterials {
+		tier, ok := memberdata.TierOf(memberdata.Class(missing.Class))
+		if !ok || tier != memberdata.TierData || missing.Key == "" || missing.Code != messages.ErrorMaterialNotOnThisMember {
+			return fail("a missing material entry is invalid")
+		}
+		if seenMissing[missing] {
+			return fail("duplicate missing material entry")
+		}
+		seenMissing[missing] = true
+	}
+	return validateClusterBackupObservability(manifest)
 }
 
 // clusterBackupStamp is the fixed-width time in an archive's name, so names

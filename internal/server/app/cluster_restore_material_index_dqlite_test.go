@@ -120,10 +120,10 @@ func TestClusterRestoreIndexesTheArchivedCopiesAsTheRestoredMembers(t *testing.T
 	if err := checkReceivedMaterialRows(ctx, reopened, receiver, []string{digest}); err != nil {
 		t.Fatalf("a manifest that lists the archived copy is refused on the restored member: %v", err)
 	}
-	if err := checkReceivedMaterialRow(ctx, reopened, receiver, digest, filepath.Join(receiver.root, digest[:2], digest)); err != nil {
+	if err := checkReceivedMaterialRow(ctx, reopened, receiver, digest, filepath.Join(receiver.Root(), digest[:2], digest)); err != nil {
 		t.Fatalf("the restored member's index row: %v", err)
 	}
-	if got, err := os.ReadFile(filepath.Join(receiver.root, digest[:2], digest)); err != nil || !bytes.Equal(got, held) {
+	if got, err := os.ReadFile(filepath.Join(receiver.Root(), digest[:2], digest)); err != nil || !bytes.Equal(got, held) {
 		t.Fatalf("restored copy = %q, %v", got, err)
 	}
 
@@ -131,7 +131,7 @@ func TestClusterRestoreIndexesTheArchivedCopiesAsTheRestoredMembers(t *testing.T
 	if err := reopened.DB().Order("member_id").Find(&replicas).Error; err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(receiver.root, digest[:2], digest)
+	want := filepath.Join(receiver.Root(), digest[:2], digest)
 	if len(replicas) != 1 || replicas[0].MemberID != int64(restoredAs) || replicas[0].Path != want {
 		t.Fatalf("restored index = %+v, want only %s for member %#x", replicas, want, restoredAs)
 	}
@@ -145,7 +145,7 @@ func TestClusterRestoreIndexesTheArchivedCopiesAsTheRestoredMembers(t *testing.T
 	if receipts != 0 || pointers != 0 {
 		t.Fatalf("restored image keeps %d receipts and %d manifest pointers of the members it was taken among", receipts, pointers)
 	}
-	if _, err := os.Lstat(filepath.Join(receiver.root, corruptDigest[:2], corruptDigest)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(receiver.Root(), corruptDigest[:2], corruptDigest)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the corrupted copy is restored under its digest: %v", err)
 	}
 }

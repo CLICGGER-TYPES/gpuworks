@@ -6,6 +6,21 @@
 
 **目标**：通过 OpenAI 兼容接口调用 `Qwen/Qwen3-1.7B`，获得模型回答。
 
+```infographic {height="220px"}
+infographic list-row-simple-horizontal-arrow
+data
+  title 从零部署第一个模型
+  items
+    - label 1. 安装控制面
+      desc 一键启动 server 与控制台
+    - label 2. 接入节点
+      desc 节点运行命令安装 agent
+    - label 3. 部署模型
+      desc 注册下载并创建推理服务
+    - label 4. 发起推理
+      desc 创建令牌并验证 /v1 回答
+```
+
 ## 开始之前
 
 如果这些主机已运行其他推理平台，或准备复用旧平台的 GPU，先按[替换已有推理平台](../how-to/install-server.md#替换已有推理平台)完成备份、停服以及端口和 GPU 占用检查，再开始本教程。安装命令不会自动接管旧平台。
@@ -18,6 +33,9 @@
 | 运行环境 | 有可用 Docker 时使用 Docker，否则 agent 使用内置 runveil。驱动、GPU 与推理镜像须兼容，部署前检查配置评估 |
 | 网络 | 控制面主机能下载 GPUWorks 发布包；控制面和节点能访问 ModelScope，节点能访问推理镜像仓库。离线场景改用[离线环境部署](../how-to/deploy-offline.md) |
 
+> [!TIP] 显存容量说明
+> 本教程演示机配备的是 48 GiB 显存的 RTX 4090。常规 24 GiB 显存卡（例如标准版 RTX 4090 / 3090 / L4）同样可以顺利运行 `Qwen3-1.7B`，无需调整本教程中的上下文长度与显存参数。
+
 控制面和 GPU 节点可以同机，命令仍按下文指定的位置执行。模型、镜像的下载时间取决于网络与磁盘速度。
 Mac 本地试用见[在 Mac 上运行第一个本地模型](mac-local-model.md)；Linux 无 sudo 或非 systemd 环境见[安装和升级控制面](../how-to/install-server.md)。
 
@@ -25,19 +43,21 @@ Mac 本地试用见[在 Mac 上运行第一个本地模型](mac-local-model.md)�
 
 ## 1. 启动 server
 
-正式部署用安装命令（写 systemd 单元、后台常驻、默认目录 `/opt/gpuworks/server`）：
+选择一种方式启动控制面。正式部署会写入 systemd 单元、后台常驻，默认目录 `/opt/gpuworks/server`；一键安装会自动选源、下载并校验安装包，手动安装或离线获取发布包见[安装和升级控制面](../how-to/install-server.md)。
 
-```bash
+```bash {tab="一键安装（推荐）" group="install" value="script"}
+bash <(curl -fsSL https://dl.gpuworks.ai/get.sh) --addr 192.0.2.10:8800
+```
+
+```bash {tab="手动安装" value="manual"}
 ./gpuworks install --addr 192.0.2.10:8800
 ```
 
-本文用 `192.0.2.10` 代表 server 主机的地址（文档专用的示例地址），操作时换成你自己主机的 IP。
-
-发布包的下载和校验步骤见[安装和升级控制面](../how-to/install-server.md)。只想先看一眼，也可以前台跑一个临时实例：
-
-```bash
+```bash {tab="前台临时试用" value="foreground"}
 ./gpuworks serve --addr :8800 --data ./data
 ```
+
+本文用 `192.0.2.10` 代表 server 主机的地址（文档专用的示例地址），操作时换成你自己主机的 IP。
 
 **你应该看到**：命令最后打印安装摘要，包含访问地址和 admin 初始密码；`curl http://192.0.2.10:8800/healthz` 返回 `{"status":"ok",...}`。
 
@@ -72,6 +92,9 @@ curl -fsSL http://192.0.2.10:8800/install.sh | sh -s -- \
 
 ## 3. 注册并下载模型
 
+> [!TIP] “先登记再部署”与“从推理模板一键部署”的区别
+> 你也可以直接从**推理模板**一键部署，由平台在启动实例时自动拉取模型权重，适合首次快速体验单机服务。本教程采用**先注册并下载到节点、再创建部署**的方式，便于提前确认网络与磁盘状态，并在后续共卡、多机或重部署时直接复用已下载的模型文件。
+
 ### 注册模型
 
 1. 打开左侧**模型**，点击**注册模型**。
@@ -104,8 +127,9 @@ curl -fsSL http://192.0.2.10:8800/install.sh | sh -s -- \
 3. 在**请立即保存 API 令牌**弹窗中点击**复制 API 令牌**，安全保存完整值，再点击**我已保存**。
 
 **完成依据**：列表出现 `tutorial-qwen3-17b`，你已保存以 `gw-` 开头的完整令牌。列表仅显示前缀，不能用于调用。
-新装的 server 不预置任何令牌，所以这一步必须自己建：`/v1` 默认要求 key，在创建第一个令牌之前它拒绝所有推理请求。
-`gwp_` 开头的是**平台 API 令牌**，用于管理接口，不用于本教程。
+
+> [!IMPORTANT] 默认无令牌会拒绝 `/v1` 推理请求
+> 新装的 server 不预置任何令牌，`/v1` 推理网关默认要求携带 `gw-` 开头的推理令牌；在创建第一个令牌之前，网关会拒绝所有推理请求。`gwp_` 开头的是**平台 API 令牌**，仅用于管理接口，不用于本教程。
 
 ## 5. 部署模型
 
@@ -137,9 +161,9 @@ curl -fsSL http://192.0.2.10:8800/install.sh | sh -s -- \
 
 ## 6. 调用并验证回答
 
-在能访问控制面的机器上打开 **Bash 终端**，替换 URL 后执行以下命令，按提示粘贴第 4 步的完整推理令牌（输入不回显）。
+在能访问控制面的机器上打开终端，选择以下任一方式替换地址并执行，按提示粘贴第 4 步的完整推理令牌（输入不回显）。
 
-```bash
+```bash {tab="curl" group="client" value="curl"}
 GPUWORKS_URL=http://192.0.2.10:8800
 read -r -s -p '请粘贴推理令牌：' GPUWORKS_API_KEY
 printf '\n'
@@ -150,10 +174,28 @@ curl -sS -w '\nHTTP %{http_code}\n' "$GPUWORKS_URL/v1/chat/completions" \
 unset GPUWORKS_API_KEY
 ```
 
+```python {tab="Python (OpenAI SDK)" value="python"}
+# pip install openai
+from getpass import getpass
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://192.0.2.10:8800/v1",
+    api_key=getpass("请粘贴推理令牌："),
+)
+resp = client.chat.completions.create(
+    model="tutorial-qwen3-17b",
+    messages=[{"role": "user", "content": "请用一句话介绍你自己。"}],
+    max_tokens=256,
+    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+)
+print(resp.choices[0].message.content)
+```
+
 请求关闭 Qwen3 思考模式，便于检查简短回答。**最终验证**须同时满足：
 
-- 命令末尾显示 `HTTP 200`。
-- 返回 JSON 的 `choices[0].message.content` 有回答，内容不必与示例一致。
+- 请求成功返回（`curl` 末尾显示 `HTTP 200`，Python 脚本无报错返回）。
+- 返回结果中的 `choices[0].message.content` 有回答，内容不必与示例一致。
 
 仅有“运行中”状态或 HTTP 错误响应不能算完成。
 

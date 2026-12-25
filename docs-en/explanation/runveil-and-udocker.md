@@ -37,15 +37,18 @@ For these switches, see the [Configuration Reference](../reference/configuration
 
 runveil and the udocker CLI read and write the same directory tree under the agent's state directory (installation directory):
 
-```text
-<state>/udocker/                UDOCKER_DIR
-  layers/sha256:<hex>           Image layers and configuration blobs
-  repos/<repository>/<tag>/     Tag registration: manifest and symbolic links to layers
-  containers/<name>/ROOT        Unpacked container root filesystem
-  base/  prepared/              Rootfs cached by manifest to speed up subsequent creation
-  tarcache/                    Large layers pre-decompressed into tar files to speed up creation
-  bin/proot-<arch>              patched PRoot
-<state>/udocker-state/          PIDs, logs, and launch specifications for running containers
+```filetree {title="runveil / udocker directory layout"}
+<state>/
+├── udocker/ # UDOCKER_DIR
+│   ├── layers/ # Image layers and configuration blobs (sha256:<hex>)
+│   ├── repos/ # Tag registration: manifest and symlinks to layers (<repository>/<tag>/)
+│   ├── containers/ # Unpacked container root filesystem (<name>/ROOT)
+│   ├── base/ # Rootfs cached by manifest to speed up subsequent creation
+│   ├── prepared/ # Pre-prepared rootfs cache
+│   ├── tarcache/ # Large layers pre-decompressed into tar files to speed up creation
+│   └── bin/ # Embedded runtime tools
+│       └── proot-<arch> # patched PRoot
+└── udocker-state/ # PIDs, logs, and launch specifications for running containers
 ```
 
 The filesystem containing the installation directory must therefore support image contents: filenames must allow colons, as used in image layer names and
@@ -115,15 +118,88 @@ system-layer variables, they appear in the command/environment variable preview 
 - Variables of the same name set by the template or deployment take precedence. To exclude a variable, enter its name in Remove variables in the deployment form. System-layer values override
   variables of the same name supplied by the image; remove the variable from the system layer to retain the image's value as well.
 - vLLM: running Qwen3-32B TP8 on 8×RTX 5090 (240 cores) with runveil reduced the thread count per worker from 157 to 61. Distributed initialization of the 8 ranks
-  dropped from about 145 seconds to about 57 seconds, and the time from startup to readiness improved by about 2.3 minutes. Differences in throughput, TTFT, and TPOT were within measurement variability
-  ([comparison data](../../artifacts/work/2026-10-20-runveil-many-threads/vllm-thread-cap-cuda-ab-2026-10-22.md)).
+  dropped from about 145 seconds to about 57 seconds, and the time from startup to readiness improved by about 2.3 minutes. Differences in throughput, TTFT, and TPOT were within measurement variability (from A/B measurements on 8×RTX 5090 CUDA).
   When `OMP_NUM_THREADS` is unset, vLLM reduces torch threads to 1 during serving. When it is set to 4, vLLM keeps 4 and emits a warning.
   No performance difference was evident in this measurement, and this variable was not responsible for the thread reduction (setting only the other four gave the same result). The full validated combination is still sent.
   On 910C, worker thread counts for the same Qwen3.8-27B TP2 recipe dropped from 732/730 to 65/64 (the image presets `OMP_NUM_THREADS=1`).
 - These variables are not added on docker or nerdctl nodes: without PRoot, high thread counts do not slow down system calls.
 - Engine performance: when running Qwen3-32B TP8 natively on 8×H100, differences in throughput, TTFT, and TPOT with and without these variables were within measurement variability. The thread count dropped from about
-  1,900 to about 700 ([comparison data](../../artifacts/work/2026-10-20-runveil-many-threads/plan.md#线程上限对引擎性能的影响2026-10-20vast-8h100-sxm)).
+  1,900 to about 700 (from native A/B measurements on Vast 8×H100 SXM).
   There is no comparison data for recipes with substantial CPU work, such as Engram tables in host memory.
+
+The chart below summarizes the measured thread counts per rank/worker and distributed initialization times before and after capping thread pools (8×H200 measured 70–100 threads after capping, plotted at midpoint 85; 910C shows primary worker 732→65):
+
+```echarts {height="340px"}
+title:
+  text: "Measured Effect of runveil Thread Pool Caps (Threads & Init Time)"
+  left: center
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  - left: 56
+    right: "38%"
+    top: 56
+    bottom: 52
+  - left: "70%"
+    right: 24
+    top: 56
+    bottom: 52
+xAxis:
+  - type: category
+    gridIndex: 0
+    data:
+      - "8×H200\n(SGLang TP8)"
+      - "8×RTX 5090\n(vLLM TP8)"
+      - "910C\n(vLLM TP2)"
+  - type: category
+    gridIndex: 1
+    data:
+      - "8×RTX 5090\nDistributed Init"
+yAxis:
+  - type: value
+    gridIndex: 0
+    name: "Threads / worker"
+  - type: value
+    gridIndex: 1
+    name: "Time (s)"
+series:
+  - name: "Before cap"
+    type: bar
+    xAxisIndex: 0
+    yAxisIndex: 0
+    data: [390, 157, 732]
+    label:
+      show: true
+      position: top
+  - name: "After cap"
+    type: bar
+    xAxisIndex: 0
+    yAxisIndex: 0
+    data: [85, 61, 65]
+    label:
+      show: true
+      position: top
+  - name: "Before cap"
+    type: bar
+    xAxisIndex: 1
+    yAxisIndex: 1
+    data: [145]
+    label:
+      show: true
+      position: top
+  - name: "After cap"
+    type: bar
+    xAxisIndex: 1
+    yAxisIndex: 1
+    data: [57]
+    label:
+      show: true
+      position: top
+```
 
 **`TORCH_NCCL_ENABLE_MONITORING=0` is not added.** Reading the PyTorch source (`ProcessGroupNCCL.cpp` in v2.4, v2.6, v2.8, and main) shows that this switch
 **does not** prevent creation of the `pt_nccl_heartbt` thread in any of these versions. The thread starts as usual; the switch only determines whether the monitoring thread
@@ -138,8 +214,7 @@ A patch was tested that drains all pending events with
 `WNOHANG` on each iteration, handles threads in the order they were first traced, and uses a pid hash table. In local stress tests, the main thread improved from 0 to about 27 events per second, and initialization on real hardware was
 much faster. However, SGLang consistently stalled during weight loading, so the patch is **not embedded**.
 
-For comparisons on real hardware and hypotheses about the cause, see the
-[plan](../../artifacts/work/2026-10-20-runveil-many-threads/plan.md). The stress test script is retained in the
+Real-hardware comparison notes and root-cause hypotheses are archived in internal test records. The stress test script is retained in the
 [PRoot Build Instructions](../../build/runtime-assets/proot/README.md) for use when changing the event loop.
 
 Another related fix concerns the PRoot process inheriting the agent's working directory. If the agent starts as root in `/root` (permissions 700), for example through nohup after
@@ -188,14 +263,16 @@ it.
 
 <!-- translation-source-sha256: 6f4931479851585d22a30bd44afe083086e5553b33c9fc423288472e17e172bc ## Which Component Handles Each Step -->
 
-<!-- translation-source-sha256: 17b84274acb0bbd8347f05d8e15f469e39a1b6e08febdab2d36886f21c32f68b ## Disk Layout -->
+<!-- translation-source-sha256: 4a32a076e5f6174ddfb18247cda91a5f8fd2b2096a4a5633a3083e79dcc2d4d2 ## Disk Layout -->
 
 <!-- translation-source-sha256: 86b78398c04ecde2dc81396b53ed4b2db4dd78632addb17d75eed762dfd4cb54 ## Host Paths Visible Inside the Container -->
 
 <!-- translation-source-sha256: 5916e8a4ee1eac799106f47c129c43844d13ed078695d27efb9d5e0e71055314 ## Runtime Identity -->
 
-<!-- translation-source-sha256: cee32207d327fe4e208378dba418497c3274739550dec3a6978f574cadba27e0 ## Workloads with Many Threads -->
+<!-- translation-source-sha256: d1e2d639048934024aef0139948e3bc6eae0da9863364a54aa3284b1bdc4d0a9 ## Workloads with Many Threads -->
 
 <!-- translation-source-sha256: 930759d8d284a0d432c66841e6716c758fe5326b202c220f2ccf921c1c8dd696 ## Reaping Processes When a Container Stops -->
 
-<!-- translation-localized-code-block: a1a0d94ec2610077388e3d35c9bf83e6dcf608f1d833e08ec095d550b15d1f1e b93b87cdbcce4133356e52d054b9d435a0f4bd46ec3689de61494cb7ff8e1877 Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+<!-- translation-localized-code-block: 76552291e8f505ac3a8acc4d416c123fc4c174222fee1dc93b451fbf40bf2bc8 7f256538c5d16a277492c8edfe28b7e3768364c465abfa7f7c9e8ad0478e3d17 -->
+
+<!-- translation-localized-code-block: da9677e0578d1ef8b70844aa9f8416ea0018356178a85f0af012d4b9854f252b 140d96df6aa345eac9c6cd80c67735532ced49265ad59006876c13e7cad26300 -->

@@ -119,6 +119,9 @@ func (i *Installer) checkReplicaTarget(ctx context.Context, staged, release stri
 	if err != nil || !replica {
 		return err
 	}
+	if err := i.verifyStagedBeforeExec(staged); err != nil {
+		return fmt.Errorf("refusing to inspect staged binary protocol: %w", err)
+	}
 	out, err := i.deps.Run.Output(ctx, Command{Path: staged, Args: []string{ConsoleUpgradeProtocolCommand}})
 	protocol := 0
 	if err == nil {
@@ -153,7 +156,7 @@ func (i *Installer) upgradeWithSteps(ctx context.Context, req UpgradeRequest, in
 		// The hooks have run and may have replaced installed files: the
 		// snapshot puts them back, with the previous version.
 		cause := fmt.Errorf("record the pre-upgrade snapshot: %w", err)
-		i.rollback(ctx, svc, inst.ServiceUser, report.Backup, req.Addr, report, cause)
+		i.rollback(ctx, svc, inst, report.Backup, req.Addr, report, cause)
 		return fmt.Errorf("upgrade to %s failed before its steps ran and was rolled back to %s (backup: %s): %w",
 			report.To, report.From, report.Backup, cause)
 	}

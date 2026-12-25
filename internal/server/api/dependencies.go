@@ -14,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
@@ -44,6 +43,23 @@ type ImageFetchHooks struct {
 	Remove func(ctx context.Context, imageID uint, nodeUUID string) (*store.ImageNode, error)
 }
 
+// CommunityMarketplace verifies operator-selected sources before any
+// catalog change. No handler controls which servers or keys to trust.
+type CommunityMarketplace interface {
+	deployment.Verifier
+	AnnotateCopies(context.Context, []dto.CommunityCopy)
+	ReadOriginal(ctx context.Context, copy *dto.CommunityCopy, raw []byte) error
+	OnlineEnabled() bool
+	ResolveLink(raw []byte) (dto.CommunityRelease, error)
+	CatalogPage(context.Context, dto.CommunityCatalogQuery, dto.CommunityCatalogAccess) (dto.CommunityCatalogPage, error)
+	PlanDetail(context.Context, dto.CommunityRelease, dto.CommunityCatalogAccess) (dto.CommunityResolvedDetail, error)
+	ListPlans(context.Context, string, string) (dto.CommunityPlans, error)
+	PreviewOnline(ctx context.Context, account, tenant uint, ref dto.CommunityRelease, access dto.CommunityCatalogAccess) (dto.CommunityPreview, int64, error)
+	PreviewFile(ctx context.Context, account, tenant uint, canDeploy bool, raw []byte) (dto.CommunityPreview, int64, error)
+	ConfirmOnline(ctx context.Context, account, tenant uint, access dto.CommunityCatalogAccess, key, etag string, metadata []byte, write sync.Locker) (dto.CommunityImportResult, error)
+	ConfirmFile(ctx context.Context, account, tenant uint, canDeploy bool, key, etag string, metadata, raw []byte) (dto.CommunityImportResult, error)
+}
+
 // OutsideSources are what the API reads from outside the installation: the
 // community registries the image page lists tags from, and the distribution
 // channel the update checks read (ADR 0040). A nil Community uses a shared
@@ -51,6 +67,7 @@ type ImageFetchHooks struct {
 // built-in sources with the built-in keys): the app always passes its
 // edition's. Which channel is read is the server's setting (ServerSettings).
 type OutsideSources struct {
+	Marketplace       CommunityMarketplace
 	AllowPrivateHosts []string
 	Community         *community.Browser
 	Channel           *distribution.Client
@@ -91,13 +108,12 @@ type NodeStreams interface {
 	// needs an attached data lane and fails rather than falling back to ctrl
 	// or waiting for one to reattach.
 	OpenLargeFileRead(ctx context.Context, nodeUUID, path string) (net.Conn, error)
-	// UpgradeAgent pushes the agent binary for arch over the node's own
-	// connection; pushed=false means the agent cannot take a push and the
-	// agent.upgrade RPC (agent pulls /dl/) is used instead.
-	UpgradeAgent(nodeUUID, goos, arch string) (pushed bool, err error)
 	// DataLaneAttached reports whether a node's data lane is attached now.
-	// The storage-files streams need it and never wait for one.
 	DataLaneAttached(nodeUUID string) bool
+	// AwaitDataLane waits up to the hub's data-lane reattach budget (bounded
+	// by ctx) for nodeUUID to have a live session with an attached data lane.
+	// It never falls back to ctrl (ADR 0024).
+	AwaitDataLane(ctx context.Context, nodeUUID string) error
 	// UploadStorageFile sends body on a storage.upload stream (hdr names the
 	// storage, target, staging, size, extraction) and returns the agent's
 	// verdict. The stream is half-closed only when body ends cleanly; a body
@@ -111,6 +127,13 @@ type NodeStreams interface {
 
 type NodeDoctor interface {
 	Diagnose(context.Context, string, bool) (diagnostics.DoctorReport, error)
+}
+
+// GatewayState provides the live gateway observations used by the catalog
+// and scheduling overview.
+type GatewayState struct {
+	WakeHeld         func() map[uint]int
+	PlaygroundFilter func() func(*store.Deployment, []store.Instance) []store.Instance
 }
 
 type Deps struct {
@@ -132,10 +155,8 @@ type Deps struct {
 	Orders *lifecycle.Orders
 
 	// Hub integration.
-	Online func(uuid string) bool
-	// WakeHeld counts the requests the gateway holds for each deployment's
-	// wake right now (the scheduling overview's contention); nil reads none.
-	WakeHeld func() map[uint]int
+	Online   func(uuid string) bool
+	Gateway  GatewayState
 	KickNode func(uuid string)
 	NodeSync NodeSync
 	CallNode func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error)
@@ -155,7 +176,7 @@ type Deps struct {
 	InspectImage    func(ctx context.Context, imageID uint, nodeUUID string) (proto.ImageInspectResult, error)
 	ImageExists     func(ctx context.Context, ref, nodeUUID string) (bool, error)
 	CatalogPackages *packages.Store
-	ModelLogoDir    string
+	ModelLogos      ModelLogoHooks
 	// ForgetInitialCredentials removes the install-time admin credentials
 	// file once the account it records has changed its password.
 	ForgetInitialCredentials func(username string) error
@@ -200,7 +221,6 @@ type Deps struct {
 	// MetricsLatest accepts an optional inclusive upper bound, applied before
 	// selecting the latest sample for each series.
 	MetricsLatest func(metric string, matchers map[string]string, sinceMS int64, asOfMS ...int64) ([]MetricLatest, error)
-	MetricsIngest func(node string, samples []proto.MetricSample)
 	LogsSearch    func(ctx context.Context, filter LogsFilter) (LogsPage, error)
 	LogsContext   func(ctx context.Context, anchor LogsAnchor) (LogsWindow, error)
 	LogsHistogram func(ctx context.Context, filter LogsFilter, bucketMS int64) (LogsBuckets, error)
@@ -268,6 +288,20 @@ type BenchmarkHooks struct {
 	// Executions stops a server-origin run this member's leader term is
 	// executing (benchexec.Executor). Nil: this server executes none.
 	Executions BenchmarkExecutions
+	// FetchDetail brings a published per-request detail file to path on a
+	// cluster member when it is not on disk yet (ADR 0148 decision 5).
+	// Returns messages.MaterialNotOnThisMember when no holder answers.
+	// Nil on a single server.
+	FetchDetail func(ctx context.Context, name, digest, path string) error
+}
+
+// ModelLogoHooks stores and fetches content-addressed model logo files under
+// Dir, calling Keep on writes and Fetch on misses on a cluster member
+// (ADR 0148 decision 5).
+type ModelLogoHooks struct {
+	Dir   string
+	Keep  func(ctx context.Context, digest, path string, size int64) error
+	Fetch func(ctx context.Context, digest, path string) error
 }
 
 // BenchmarkExecutions is what a cancellation asks of the server-side
@@ -283,6 +317,20 @@ type HealthHooks struct {
 	// MemberAnswers is what a control-plane cluster member says of itself on
 	// the authenticated /api/v1/healthz; nil on a server that is no member.
 	MemberAnswers func(context.Context) dto.MemberAnswers
+	// LeaderTermSince is when this control-plane cluster member's current
+	// leadership term began (zero outside a term, nil on a single server), for
+	// reads answered from process memory (ADR 0120 decision 8).
+	LeaderTermSince func() time.Time
+	// ClusterClock returns this member's best estimate of the cluster leader's
+	// UTC wall clock for evaluating replicated credential lifetimes on local
+	// routes such as authenticated /api/v1/healthz; nil uses local time.
+	ClusterClock func() time.Time
+	// WatchLeaderStream, on a control-plane cluster member, returns a channel
+	// that closes when this member loses leadership or its business generation
+	// ends, plus whether this member is currently serving as leader. When
+	// leading is false, /api/v1/events refuses before opening with 503
+	// CLUSTER_LEADER_CHANGING. Nil on a single server.
+	WatchLeaderStream func() (lost <-chan struct{}, leading bool)
 }
 
 // PeerSyncHooks groups explicitly sourced model/image operations
@@ -329,6 +377,14 @@ type NodeRuntimeHooks interface {
 	ResourceLimitsUnavailable(uuid string) string
 }
 type apiHandlers struct {
+	// catalogWrite is the one lock every template library of this server
+	// takes (templateLibrary, inferencecatalog.Library): a catalog write
+	// publishes files, commits their references, then prunes, and another
+	// writer must not collect files between publication and commit.
+	catalogWrite sync.Mutex
+
+	onlineCatalogs sync.Map // known template channel -> *onlineCatalogCache
+
 	sessionPolicy        auth.SessionPolicy
 	loginThrottle        loginThrottle
 	d                    Deps
@@ -356,17 +412,18 @@ type apiHandlers struct {
 	// extensionNav are the extensions' console menu entries, checked once
 	// by Router (extension.go).
 	extensionNav []dto.NavContribution
-	// extensionEffects are what each compiled extension action's routes
-	// do at most, by "<extension> <action>", for a platform token's reach
-	// (token_reach.go); built by Router, read-only afterwards.
-	extensionEffects map[string]aihelper.Effect
+	// extensionRules are what each compiled extension action's routes ask
+	// of a credential, for a platform token's reach (token_reach.go);
+	// built by Router, read-only afterwards.
+	extensionRules *extensionRules
 	// publicRoutes are the extensions' AccessPublic routes by "METHOD
 	// /api/v1<pattern>", and publicLimits their rate per client address
-	// (extension_public.go), read at publicNow (time.Now; a fixed clock in
-	// tests, so a burst refills nothing while it is spent).
+	// (extension_public.go), read at clock (time.Now; a fixed clock in
+	// tests, so a burst refills nothing while it is spent). The second
+	// factors' codes are judged at clock too (auth_mfa.go).
 	publicRoutes map[string]RouteSpec
 	publicLimits *publicLimiter
-	publicNow    func() time.Time
+	clock        func() time.Time
 	// aiAsks and mcpCalls count each user's questions and MCP tool calls
 	// in flight (ai.go, mcp.go).
 	aiAsks, mcpCalls inFlightLimiter

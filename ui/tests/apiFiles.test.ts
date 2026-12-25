@@ -192,3 +192,38 @@ test("sendForm decodes a too-large refusal into its code, parameters and localiz
   assert.deepEqual(failure.params, { limit_mb: 200 });
   assert.equal(failure.message, en.apiError.BATCH_FILE_TOO_LARGE.replace("{{limit_mb}}", "200"));
 });
+
+test("template requests keep the chosen channel, digest and exact spec identity on the wire", async () => {
+  const { inferenceTemplatesApi: client } = await import("../src/api/client/inferenceTemplates.ts");
+  serve(() => Response.json({}));
+  const selection = { model_id: "org/中文 + one", spec_name: "a+b&c", package_digest: "d".repeat(64) };
+  const channel = "preview/one";
+  const root = "/api/v1/inference-templates";
+  const path = root + "/channels/preview%2Fone";
+  await client.templateChannels();
+  await client.onlineTemplates(channel);
+  await client.onlineTemplateDetail(channel, selection);
+  await client.importOnlineTemplate(channel, selection, false);
+  await client.importOnlineTemplate(channel, selection, true);
+  const spec = { source: "user", name: selection.spec_name };
+  await client.cloneInferenceTemplate(selection.model_id, undefined, undefined, spec);
+  assert.deepEqual(sent.map(r => r.url.split("?")[0]), [root + "/channels", path, path + "/spec", path, path, root + "/clone"]);
+  assert.deepEqual(Object.fromEntries(new URL(sent[2].url, "http://local").searchParams), selection);
+  for (const i of [3, 4]) {
+    assert.equal(sent[i].method, "POST");
+    assert.deepEqual(JSON.parse(String(sent[i].body)), { ...selection, overwrite: i === 4 });
+  }
+  assert.deepEqual(JSON.parse(String(sent[5].body)), {
+    source_model_id: selection.model_id, spec_source: "user", spec_name: selection.spec_name,
+  });
+  serve(() => new Response("package"));
+  await client.exportInferenceTemplate(selection.model_id);
+  await client.exportInferenceTemplate(selection.model_id, spec);
+  const downloads = sent.slice(6).map(req => new URL(req.url, "http://local"));
+  assert.deepEqual(downloads.map(url => url.pathname), [root + "/export", root + "/export"]);
+  assert.deepEqual(downloads.map(url => Object.fromEntries(url.searchParams)), [
+    { model_id: selection.model_id },
+    { model_id: selection.model_id, spec_source: "user", spec_name: selection.spec_name },
+  ]);
+  assert.deepEqual(saved.map(item => item.name), Array(2).fill("template.gpuworks-catalog.tar.gz"));
+});

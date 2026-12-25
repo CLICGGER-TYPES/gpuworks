@@ -2,8 +2,14 @@ package hub
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/imagecatalog/pullref"
+	"gpuworks.ai/gpuworks/internal/server/netplan"
+	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // PushUpdate sends an incremental desired-state update, or buffers it while
@@ -178,5 +184,65 @@ func (s *Session) finishInitialPush(baseline int) {
 		if err := s.sendStateUpdate(su); err != nil {
 			s.hub.log.Warn("flush buffered state update", "node", s.NodeUUID, "err", err)
 		}
+	}
+}
+
+// nodeResolver is the network resolution the hub's network service offers,
+// for pull source rules and sync groups that select nodes by network.
+func (h *Hub) nodeResolver() planning.NodeResolver {
+	if resolver, ok := h.networks.(interface {
+		Resolve([]store.Node) (netplan.Resolution, error)
+	}); ok {
+		return resolver.Resolve
+	}
+	return nil
+}
+
+// planReplay plans what a full replay sends node from the pull settings as
+// they are now, selected once for the node: where each instance's image and
+// each model download comes from, and the node's proxy. Settings that cannot
+// be read stop the replay: an absent proxy would read as "go direct".
+func (h *Hub) planReplay(node *store.Node, ds *proto.DesiredState) error {
+	selection, err := planning.PullSettingsFor(h.store, h.nodeResolver(), node)
+	if err != nil {
+		return fmt.Errorf("read the pull settings for node %s: %w", node.UUID, err)
+	}
+	ds.Network = selection.Network()
+	h.planReplayImages(node, planning.ImageRules(selection.Rules), ds.Instances)
+	planned, refused := planning.PlanModelFileTasks(planning.URLRules(selection.Rules), node, ds.ModelFiles)
+	for _, err := range refused {
+		h.log.Warn("no allowed download source for model file", "node", node.UUID, "err", err)
+	}
+	ds.ModelFiles = planned
+	return nil
+}
+
+// planReplayImages sets each instance's pull candidates for node from the
+// node's image rules, so a rule changed since the instance was launched
+// governs its next pull.
+func (h *Hub) planReplayImages(node *store.Node, imageRules []pullref.SourceRule, instances []proto.InstanceDesiredState) {
+	for i := range instances {
+		spec := &instances[i]
+		if spec.DesiredState == "stopped" || strings.TrimSpace(spec.Image) == "" {
+			continue
+		}
+		if len(spec.ImageSources) == 0 {
+			spec.ImageSources = h.store.ImageCopies(spec.Image, spec.ImagePullRefs)
+		}
+		candidates, err := planning.PullCandidatesWith(imageRules, node, spec.Image, spec.ImageSources)
+		if err != nil {
+			h.log.Warn("no allowed pull source for instance image", "instance", spec.UUID, "node", node.UUID, "image", spec.Image, "err", err)
+			continue
+		}
+		spec.ImagePullCandidates = candidates
+		spec.ImagePullRefs = make([]string, 0, len(candidates))
+		for _, candidate := range candidates {
+			spec.ImagePullRefs = append(spec.ImagePullRefs, candidate.Ref)
+		}
+		if len(spec.ImagePullRefs) > 0 {
+			spec.ImagePullRef = spec.ImagePullRefs[0]
+		}
+		spec.ImagePullExplicit = false
+		spec.ImagePullProxy = ""
 	}
 }

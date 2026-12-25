@@ -40,6 +40,19 @@ func (b *builder) injectKV(flag, value string) {
 	b.argv = append(b.argv, flag, value)
 }
 
+// injectAliasedKV injects the primary spelling when no alias was stated.
+func (b *builder) injectAliasedKV(flags []string, value string) {
+	if len(flags) == 0 {
+		return
+	}
+	for _, flag := range flags {
+		if b.blocked[flag] {
+			return
+		}
+	}
+	b.injectKV(flags[0], value)
+}
+
 // injectFlag adds a bare "flag" unless it is already spoken for. An empty flag
 // is how the dictionary says "this engine spells this polarity by saying
 // nothing", so it emits nothing.
@@ -143,7 +156,7 @@ func flagSet(args []string) map[string]bool {
 		if i := strings.IndexByte(a, '='); i >= 0 {
 			name = a[:i]
 		}
-		set[name] = true
+		set[normalizeLongFlag(name)] = true
 	}
 	return set
 }
@@ -156,7 +169,7 @@ func filterArgLayer(args []string, blocked map[string]bool) []string {
 		if at := strings.IndexByte(name, '='); at > 0 {
 			name = name[:at]
 		}
-		if !blocked[name] {
+		if !blocked[normalizeLongFlag(name)] {
 			out = append(out, token)
 			continue
 		}

@@ -33,7 +33,7 @@ function pdDeployment(overrides: Record<string, unknown> = {}): Deployment {
     desired_state: "active", runtime_state: "running", sleepable: false, replicas: 1, max_replicas: 4, nnodes: 1,
     placement_mode: "auto",
     pd: {
-      mode: "vllm-nixl", fallback: "", kv_load_failure: "", state: "running", short: false,
+      mode: "vllm-nixl-ucx", fallback: "", kv_load_failure: "", state: "running", short: false,
       roles: [
         { role: "decode", tp: 1, desired: 2, ready: 2, may_be_empty: false, units: [] },
         { role: "prefill", tp: 1, desired: 1, ready: 1, may_be_empty: true, units: [] },
@@ -202,10 +202,10 @@ test("the server's refusal of a role is worded by the role field's label", async
   const modal = await openNewReplicasOrder(user);
   fireEvent.change(modal.getByLabelText(a.schedule.field.time), { target: { value: "09:30" } });
   deploymentScheduleApi.create = async () => {
-    throw new APIError("SCHEDULE_INVALID", { field: "role", reason: 'the vllm-nixl mode has no "encode" role' }, "schedule role: the vllm-nixl mode has no \"encode\" role", 400);
+    throw new APIError("SCHEDULE_INVALID", { field: "role", reason: 'the vllm-nixl-ucx mode has no "encode" role' }, "schedule role: the vllm-nixl-ucx mode has no \"encode\" role", 400);
   };
   await user.click(modal.getByRole("button", { name: a.schedule.save }));
-  await modal.findByText(i18n.t("common:apiError.SCHEDULE_INVALID", { field: a.schedule.field.role, reason: 'the vllm-nixl mode has no "encode" role' }));
+  await modal.findByText(i18n.t("common:apiError.SCHEDULE_INVALID", { field: a.schedule.field.role, reason: 'the vllm-nixl-ucx mode has no "encode" role' }));
 });
 
 test("the scheduling policy summary names the role of the next order", async () => {

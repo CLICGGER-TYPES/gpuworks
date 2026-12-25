@@ -49,6 +49,12 @@ export interface ConsolePlatform {
   message: ProductMessage;
 }
 
+export interface DefaultAddresses {
+  agent: string;
+  console: string;
+  gateway: string;
+}
+
 export interface ConsoleManifest {
   edition: string;
   features: ConsoleFeature[];
@@ -72,6 +78,12 @@ export interface ConsoleManifest {
   // tenant (the account menu): they are outside the default tenant, or a
   // tenant can be created now, or one besides the default exists.
   tenant_shown?: boolean;
+  // Present (true) while the server has the console raise the latest
+  // control-plane leader change (LeaderChangeNotice); never on a single server.
+  leader_change_notice?: boolean;
+  // Server-computed prefill addresses by listener function when access_address
+  // is set (ADR 0153 decision 7); absent when unset.
+  default_addresses?: DefaultAddresses;
 }
 
 // An object rather than bare functions, so tests can replace the request.

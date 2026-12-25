@@ -204,20 +204,41 @@ test("prepareLogo rejects non-images, undecodable images and images that never f
   assert.equal(huge.calls.length, 9, "every edge and encoding was tried");
 });
 
-test("a fragment selects the settings tab: its own key or a card it holds", () => {
+test("a fragment selects a settings category and tab: its own key or a card it holds", () => {
   const { settingsTabFor } = settingsPage;
   assert.equal(settingsTabFor(""), "general");
   assert.equal(settingsTabFor("#nonsense"), "general");
   assert.equal(settingsTabFor("#branding"), "general");
-  assert.equal(settingsTabFor("#updates"), "general");
-  assert.equal(settingsTabFor("#pull-settings"), "pull");
-  assert.equal(settingsTabFor("#nodes"), "nodes");
+  assert.equal(settingsTabFor("#experience"), "general");
+  assert.equal(settingsTabFor("#updates"), "updates");
+  assert.equal(settingsTabFor("#listen"), "access");
   assert.equal(settingsTabFor("#security"), "access");
   assert.equal(settingsTabFor("#outbound-policy"), "access");
   assert.equal(settingsTabFor("#telemetry"), "integrations");
+  assert.equal(settingsTabFor("#pull-proxies"), "pull");
+  assert.equal(settingsTabFor("#marketplace"), "general");
+  assert.equal(settingsTabFor("#template-repository"), "general");
+  assert.equal(settingsTabFor("#sync-groups"), "sync");
+  assert.equal(settingsTabFor("#ssh-key"), "access");
+  assert.equal(settingsTabFor("#orphan-cleanup"), "inference");
+  // Fragments of places that moved open where they are now.
+  assert.equal(settingsTabFor("#pull-settings"), "pull");
+  assert.equal(settingsTabFor("#nodes"), "inference");
+  assert.equal(settingsTabFor("#deployment"), "inference");
+  assert.equal(settingsTabFor("#data-retention"), "data");
+  const categories = [
+    { key: "general", anchors: ["branding"] },
+    { key: "pull", anchors: [], tabs: [{ key: "pull-rules", anchors: ["rule-card"] }, { key: "pull-proxies", anchors: ["proxy-card"] }] },
+  ];
+  const place = (hash: string) => { const found = settingsPage.settingsPlaceFor(hash, categories); return [found.category.key, found.tab]; };
+  assert.deepEqual(place("#pull"), ["pull", "pull-rules"], "a category opens on its first tab");
+  assert.deepEqual(place("#pull-proxies"), ["pull", "pull-proxies"], "a tab's key opens it");
+  assert.deepEqual(place("#proxy-card"), ["pull", "pull-proxies"], "a card opens the tab that holds it");
+  assert.deepEqual(place("#pull-settings"), ["pull", "pull-rules"], "a fragment of a place that moved opens where it is now");
+  assert.deepEqual(place("#branding"), ["general", undefined]);
 });
 
-test("the settings page opens on General and switches tabs by click and keyboard", async () => {
+test("the settings page opens on General, lists its categories in groups and switches by click and keyboard", async () => {
   stub();
   const restoreSettings = apiModule.api.settings;
   apiModule.api.settings = async () => ({});
@@ -230,21 +251,65 @@ test("the settings page opens on General and switches tabs by click and keyboard
         </MemoryRouter>
       </I18nextProvider>,
     );
-    const tabs = locale.settings.page.tabs as Record<string, string>;
-    // Role queries with a name are slow on the card-heavy page; the tab list
-    // is small, so find tabs by their text (a focused tab gains a hidden
-    // "Tab n of m" prefix for screen readers).
-    const tab = (label: string) => screen.getAllByRole("tab").find((element) => element.textContent?.endsWith(label))!;
-    assert.deepEqual(screen.getAllByRole("tab").map((element) => element.textContent), [tabs.general, tabs.pull, tabs.nodes, tabs.access, tabs.integrations, tabs.data, tabs.diagnostics]);
-    assert.equal(tab(tabs.general).getAttribute("aria-selected"), "true");
+    const page = locale.settings.page as Record<string, any>;
+    const tabs = page.tabs as Record<string, string>;
+    const nav = screen.getByRole("navigation", { name: page.nav });
+    // The first group has no label; the others are lists of their own, named by the group.
+    assert.deepEqual(Object.keys(page.groups), ["sources", "system"]);
+    for (const group of ["sources", "system"]) assert.ok(within(nav).getByRole("group", { name: page.groups[group] }));
+    assert.deepEqual(within(within(nav).getByRole("group", { name: page.groups.sources })).getAllByRole("link").map((element) => element.textContent), [tabs.pull, tabs.sync]);
+    assert.equal(within(nav).queryByRole("link", { name: tabs.marketplace }), null);
+    assert.deepEqual(within(within(nav).getByRole("group", { name: page.groups.system })).getAllByRole("link").map((element) => element.textContent), [tabs.updates, tabs.data, tabs.diagnostics]);
+    const link = (label: string) => within(nav).getAllByRole("link").find((element) => element.textContent === label)!;
+    assert.deepEqual(within(nav).getAllByRole("link").map((element) => element.textContent),
+      [tabs.general, tabs.access, tabs.inference, tabs.integrations, tabs.pull, tabs.sync, tabs.updates, tabs.data, tabs.diagnostics]);
+    assert.equal(link(tabs.general).getAttribute("aria-current"), "page");
     assert.ok(await screen.findByText(b.title));
-    await user.click(tab(tabs.nodes));
-    assert.equal(tab(tabs.nodes).getAttribute("aria-selected"), "true");
-    assert.ok(await screen.findByText(locale.settings.orphanCleanup.title));
-    tab(tabs.integrations).focus();
+    await user.click(link(tabs.pull));
+    await waitFor(() => assert.equal(link(tabs.pull).getAttribute("aria-current"), "page"));
+    // A category with tabs opens on its first; the others are a click away.
+    const pullTabs = within(screen.getByRole("tablist", { name: tabs.pull })).getAllByRole("tab");
+    const pull = locale.settings.pull.tabs as Record<string, string>;
+    assert.deepEqual(pullTabs.map((element, index) => element.textContent?.endsWith([pull.rules, pull.proxies, pull.credentials][index])), [true, true, true]);
+    assert.equal(pullTabs[0].getAttribute("aria-selected"), "true");
+    await user.click(pullTabs[2]);
+    assert.ok(await screen.findByText(locale.settings.pull.credentials.intro));
+    await user.click(link(tabs.inference));
+    assert.ok(await screen.findByText(locale.settings.orphanCleanup.title), "orphan cleanup is an inference setting");
+    link(tabs.integrations).focus();
     await user.keyboard("{Enter}");
-    await waitFor(() => assert.equal(tab(tabs.integrations).getAttribute("aria-selected"), "true"));
+    await waitFor(() => assert.equal(link(tabs.integrations).getAttribute("aria-current"), "page"));
     assert.ok(await screen.findByText(locale.settings.ai.service));
+    assert.equal(screen.getByRole("heading", { level: 2 }).textContent, tabs.integrations, "one title per category");
+  } finally {
+    apiModule.api.settings = restoreSettings;
+  }
+});
+
+test("the settings search finds a card by its title, a field or another word, and opens it", async () => {
+  stub();
+  const restoreSettings = apiModule.api.settings;
+  apiModule.api.settings = async () => ({});
+  try {
+    const user = userEvent.setup();
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <Routes><Route path="*" element={<settingsPage.default />} /><Route path="/where" element={null} /></Routes>
+        </MemoryRouter>
+      </I18nextProvider>,
+    );
+    const page = locale.settings.page as Record<string, any>;
+    const box = screen.getByRole("combobox", { name: page.search.label });
+    await user.type(box, "port");
+    const option = await screen.findByRole("option", { name: new RegExp(locale.settings.listen.title) });
+    assert.ok(option.textContent?.includes(page.tabs.access), "a result says where it is");
+    await user.click(option);
+    const nav = screen.getByRole("navigation", { name: page.nav });
+    await waitFor(() => assert.equal(within(nav).getAllByRole("link").find((element) => element.textContent === page.tabs.access)?.getAttribute("aria-current"), "page"));
+    assert.equal((screen.getByRole("combobox", { name: page.search.label }) as HTMLInputElement).value, "", "picking a result clears the search");
+    await user.type(screen.getByRole("combobox", { name: page.search.label }), "zzzz-nothing");
+    assert.ok(await screen.findByText(page.search.empty));
   } finally {
     apiModule.api.settings = restoreSettings;
   }

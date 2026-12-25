@@ -156,15 +156,16 @@ peer_relay:
 
 控制面集群的成员上，保存与「立即重启」都回 409 `SERVER_SETTING_PER_MEMBER`：监听地址和重启是每个成员自己的，要在该成员的主机上改它的 `server.yaml`，再逐台重启成员（见[控制面集群的行为与边界](../explanation/control-plane-cluster.md#边界)）。
 
-### 控制面集群上的更新与出站设置
+### 控制面集群上的集群级设置
 
-`update_channel`、`auto_check_updates`、`usage_report`、`outbound_restrict_private_hosts` 与 `outbound_allow_private_hosts` 在控制面集群上是全集群一份，存在复制数据库里，不读各成员的 `server.yaml`：
+`update_channel`、`auto_check_updates`、`usage_report`、`outbound_restrict_private_hosts`、`outbound_allow_private_hosts`、`auth`（对应设置键 `auth_policy`）以及 `session_idle_timeout` / `session_max_lifetime`（对应设置键 `session_policy`）在控制面集群上是全集群一份，存在复制数据库里，不读各成员的 `server.yaml`：
 
 - 集群里还没有某一项时，当时的 leader 用它自己 `server.yaml` 里的值写入（新建的集群由创建它的成员写入），已有的项不覆盖。写入之前，每个成员按自己的 `server.yaml` 生效。
-- 设置页对这几项的修改经任何成员保存都写进复制库，不改任何成员的 `server.yaml`；保存它的成员立即生效，其余成员最多 5 秒后跟上。读不到复制库时沿用正在生效的值。
+- 设置页或管理 API（其中登录策略与会话时长为 `PUT /api/v1/settings/auth_policy` 与 `PUT /api/v1/settings/session_policy`）对这几项的修改经任何成员保存都写进复制库，不改任何成员的 `server.yaml`；保存它的成员立即生效，其余成员最多 5 秒后跟上。读不到复制库时沿用正在生效的值。
 - 成员启动时，自己 `server.yaml` 里的值与集群的不同时，日志记一行 `WARN` 的 `server.yaml settings differ from the cluster's`，`settings` 列出不同的键（不含值）；这时生效的是集群的值。
 - 出站策略全集群一份，所以每个成员都要能经同一个代理出网，内网放行名单对每个成员都成立。
 - 自动检查在集群上只检查、只提示新版本，不升级任何成员：集群用 `gpuworks cluster upgrade` 升级。
+- `plugins` 与 `storage_denied_paths` 涉及各成员主机上的本地文件与目录，在集群上保持按成员在各自的 `server.yaml` 里配置。
 
 「监听地址」只表示 server 在本机绑定哪些地址；节点、用户和客户端实际用哪个地址连过来是他们自己的
 选择——域名、反代或 NAT 转发到监听地址都可以，server 不关心也不记录。改节点接入监听地址会影响
@@ -192,7 +193,7 @@ peer_relay:
 
 敏感文件默认仅所有者可读写（`0600`）。明确绑定本安装二进制和非 root 服务账户的 Linux systemd 安装可使用可信服务组（`0660`）；该组成员等价于拥有平台凭据访问权。macOS 与独立运行默认不向普通用户组授权。启动、安装和升级会收紧存量凭据、数据库及其 sidecar、已识别备份；临时数据库快照仅所有者可读。无法保护文件时拒绝继续，按错误路径修复所有者与服务组后重试。生成口令不写入服务日志。
 
-- 模型下载镜像站：在设置 → 拉取设置里配置站点规则，不再有启动参数（`--model-endpoint` 只留给进程内测试夹具：每个站点一条指向该端点、不回源、用于管理节点的站点规则）。
+- 模型下载镜像站：在设置 → 在线拉取里配置站点规则，不再有启动参数（`--model-endpoint` 只留给进程内测试夹具：每个站点一条指向该端点、不回源、用于管理节点的站点规则）。
 
 ### 插件的信任与站点策略
 
@@ -227,7 +228,7 @@ plugins:
 
 ## 拉取代理与出站访问
 
-模型下载和镜像拉取使用的代理在设置 → 拉取设置 → 代理里配置，不再有「网络」设置、节点网络覆盖（`network`、`network:<nodeID>`、`/settings/network`、`/nodes/{uuid}/network`，后者返回 410）。代理是有序条目，字段、选择方式和 `no_proxy` 语法见[配置镜像与模型拉取](../how-to/configure-pull-settings.md#代理)：
+模型下载和镜像拉取使用的代理在设置 → 在线拉取 → 代理里配置，不再有「网络」设置、节点网络覆盖（`network`、`network:<nodeID>`、`/settings/network`、`/nodes/{uuid}/network`，后者返回 410）。代理是有序条目，字段、选择方式和 `no_proxy` 语法见[配置镜像与模型拉取](../how-to/configure-pull-settings.md#代理)：
 
 | 字段 | 说明 |
 |---|---|
@@ -245,7 +246,7 @@ plugins:
 
 管理节点的用户可配置 HTTP 来源默认不限制普通私网及本机回环，使用内网模型镜像站、registry、AI 端点或 OTLP collector 不需要新增白名单配置。连接前仍检查全部 DNS 回答，并将连接绑定到已校验 IP；重定向的每一步重新校验，特殊元数据、链路本地和保留地址始终拒绝。URL 凭据、IPv4 映射、DNS 重绑定或代理二次解析不能绕过这些目标检查。
 
-平台管理员可在**设置 → 安全与访问 → 出站访问策略**查看和修改策略。默认关闭**限制私网主机访问**；开启后，在**允许访问的私网主机**中每行填写一个精确主机名、IP 或 CIDR。关闭开关会保留已填写的白名单。点**保存**将两个字段写入当前 `server.yaml`，并从下一次请求或重定向生效，无需重启。
+平台管理员可在**设置 → 网络与安全 → 出站访问策略**查看和修改策略。默认关闭**限制私网主机访问**；开启后，在**允许访问的私网主机**中每行填写一个精确主机名、IP 或 CIDR。关闭开关会保留已填写的白名单。点**保存**将两个字段写入当前 `server.yaml`，并从下一次请求或重定向生效，无需重启。
 
 在开启严格模式时，HTTP 模型目录、社区仓库浏览、镜像手填归档来源、AI 服务、Collector、凭据登录测试、用于管理节点的模型站点规则和从 server 执行的外部评测，都可在来源地址旁勾选**自动加入该主机的白名单**。新增和编辑使用相同授权操作。勾选本身不保存；点击保存、解析或测试等原操作时，平台先重新检查目标，再将可授权的当前主机追加到已有名单，并继续原操作。未勾选不会修改名单；更换主机后需重新勾选。
 
@@ -264,7 +265,7 @@ outbound_allow_private_hosts:
 
 热读取配置文件的大小上限为 1 MiB。正常配置中不写 `outbound_restrict_private_hosts` 就使用默认值 `false`；这与配置文件本身超限、缺失、无法读取或 YAML 无效不同：后者临时拒绝普通私网与本机回环，公网访问继续遵循原有安全策略。修复文件后，下次请求重新使用有效策略。平台管理员可通过上述设置页或管理员专用的 `GET` / `PUT /api/v1/server/outbound-policy` 管理这两个字段；主机管理员仍可直接编辑文件。保存保留文件中的其他配置和注释，不会创建另一份数据库策略。若其他管理员或文件编辑已改变配置，旧页面保存会被拒绝；先重新加载并核对当前策略，再保存。未使用 `server.yaml` 启动时页面只读；文件读写失败时按页面提示处理。特殊元数据、链路本地及保留地址始终禁止，关闭严格模式或添加白名单也不能放行。
 
-HTTP/HTTPS 代理需要支持向目标端口的 CONNECT（HTTP 来源也包括 80），以保留原始 Host / TLS SNI 并固定目标 IP；不支持时访问失败，不回退到不安全的解析路径。此规则不替代云平台、SSH 和已注册 agent 的专用管理连接策略。
+HTTP/HTTPS 代理需要支持向目标端口的 CONNECT（HTTP 来源也包括 80），以保留原始 Host / TLS SNI。server 先自己解析域名、校验全部解析结果，再向代理发 `CONNECT <IP>:<端口>`，让代理无法重新解析目标。按域名白名单放行的代理常常拒绝对裸 IP 的 CONNECT（返回 4xx，认证失败的 407 除外）；这时 server 只对已解析且全部通过校验的域名改发一次 `CONNECT <域名>:<端口>` 并在内存中记住该代理（约 15 分钟），后续连接直接用域名。此时目标域名由代理自己解析，防 DNS 重绑定的责任落在管理员配置为出口的代理上；IP 字面量的 URL 不会回退，SOCKS 代理始终使用 IP。TLS 始终按原始域名校验证书。代理对 IP 与域名都拒绝时访问失败，不回退到不安全的解析路径。此规则不替代云平台、SSH 和已注册 agent 的专用管理连接策略。
 
 管理节点（server）自己的出站访问使用第一条勾选了「用于管理节点出站访问」的代理：社区镜像 Tag 查询、模型元数据与目录预览、模型图标获取、发布通道检查和下载、目录 URL 登记，以及镜像归档的预览、大小查询和中转与凭据的测试登录。agent 的下载读取该节点自己匹配到的条目。
 修改配置后新请求使用新代理，已开始的传输保留原路线。社区 Tag 的成功结果仍沿用缓存期限。
@@ -317,7 +318,7 @@ server 同时请求三个源的签名索引
 
 `agent` 与 `gpu` 各最多 16 项，超出的合并为 `other`，名称最长 64 字节。不含主机名、IP、用户名、部署或模型信息。只发给内置的三个发布源：命令行 `--source` 或自建站点收到的是不带参数的普通请求。参数随检查发出，所以频率就是检查的频率（同一渠道每小时最多一次）。关闭 `usage_report` 后只剩 `id`、`v`、`agent`；关闭 `auto_check_updates` 后什么都不发送，手动「检查更新」也从不带参数。改进计划的日报另见[用户体验改进计划](usage-report.md)。
 
-**镜像的拉取地址**不再是一个设置项，由[拉取设置](../how-to/configure-pull-settings.md)决定：设置 → 拉取设置里的
+**镜像的拉取地址**不再是一个设置项，由[拉取设置](../how-to/configure-pull-settings.md)决定：设置 → 在线拉取里的
 来源规则（`/api/v1/pull/source-rules`，镜像规则与模型站点规则同表）、同步组（`/api/v1/pull/sync-groups`）、代理（`/api/v1/pull/proxies`）与凭据（`/api/v1/pull/credentials`；旧的 `/api/v1/pull/registry-credentials*` 返回 410）。
 `PUT /api/v1/settings/image_registry_rewrites`、`image_registry_mirrors` 及镜像加速预设设置返回 410 `SETTING_REMOVED`。
 系统镜像不再内置第三方 Docker Hub 加速器；官方镜像在 Docker Hub、quay.io 与华为云 SWR 各有一份，由节点按可达性排序。
@@ -360,7 +361,7 @@ server 同时请求三个源的签名索引
 
 server 启动时以及之后每 6 小时按这两个上限清理一次事件，最旧的先删，分小批删除，删完一批就让出数据库写入，不会长时间挡住其他写入；只删到满足上限为止。server 停止时清理在两批之间停下，剩下的由下一次清理接着删。字节数按事件文本（消息、参数、事件码）的字符数估算，中文等多字节字符按一个字符计，所以实际占用可能比设定值大。
 
-平台外进程的显存是每分钟一次的读数，不是它们遵守的上限；余量在它们增长时避免它们和同卡实例显存不足。两个键都设为 0 即不留余量，只在这些进程显存固定（例如启动时一次占满显存的推理引擎）时使用。修改立即作用于之后的放置、原地改配额和 GPU 列表的可分配显存，已在运行的实例不受影响。控制台入口在「设置 › 节点与部署 › 部署」。
+平台外进程的显存是每分钟一次的读数，不是它们遵守的上限；余量在它们增长时避免它们和同卡实例显存不足。两个键都设为 0 即不留余量，只在这些进程显存固定（例如启动时一次占满显存的推理引擎）时使用。修改立即作用于之后的放置、原地改配额和 GPU 列表的可分配显存，已在运行的实例不受影响。控制台入口在「设置 › 推理服务 › 部署」。
 
 旧版本存下的值缺少新键时按出厂值读取；存储的值无法解析或越界时整体回退到出厂值。
 
@@ -376,6 +377,7 @@ Server 只读取下表列出的环境变量，常规配置通过 `server.yaml` �
 | `GPUWORKS_ALLOW_DEGRADED_AGENT_STARTUP` | `false` | 应急启动开关。默认在数据库迁移前因 Agent 准备失败退出。将 Server 进程环境变量设为 `true` 后，可用平台继续提供服务。错误日志给出失败平台、原因、恢复路径和预期 SHA256。将同一构建的完整 Agent 原子重命名为 `<data>/dl/<agent-name>`，下一次下载或升级读取即可恢复，无需重启。如果发布清单本身不可读，升级校验还需要配套的覆盖清单。修复后移除变量并重启。 | `gpuworks serve` |
 | `GPUWORKS_ADDR`、`GPUWORKS_DATA_DIR`、`GPUWORKS_TRUSTED_PROXIES` | 无 | 不再读取。v26.11.0 之前的单元用它们传配置；不带 `--config` 的 `serve` 遇到其中有值（且没有对应的命令行参数）时以 `INSTALLATION_PREDATES_SERVER_YAML` 拒绝启动 | `gpuworks serve` |
 | `GPUWORKS_DQLITE_BIN` | server 可执行文件旁边的 `gpuworks-dqlite` | 只在带 `dqlite` 标签的 Linux 构建里读取：数据库辅助程序的路径。集群安装把辅助程序放在 server 旁边，不需要设置。集群的存储档位不是环境变量或 `server.yaml` 的键：它在安装时确定并记录在成员的 `cluster-enrollment/config.json` 里，见[存储档位](../explanation/control-plane-cluster.md#存储档位) | [控制面集群的行为与边界](../explanation/control-plane-cluster.md) |
+| `GPUWORKS_DQLITE_ALLOW_CORE` | 未设置（关闭） | 只在带 `dqlite` 标签的 Linux 构建里读取：默认 server 在启动数据库辅助程序 `gpuworks-dqlite` 前把 `RLIMIT_CORE` 的软硬上限都设为 0，服务单元也设 `LimitCORE=0`，避免辅助程序崩溃时把内存中的复制库写入 core 文件。仅在排查辅助程序崩溃时临时设为 `1`（在 systemd 下还须经 drop-in 放开 `LimitCORE=`），排查完成后移除并重启 | [控制面集群的行为与边界](../explanation/control-plane-cluster.md) |
 
 ### Agent 环境变量
 

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/server/messages"
 	placementeval "gpuworks.ai/gpuworks/internal/server/placement"
 )
 
@@ -106,40 +105,16 @@ func ManualCommandStatesPort(command string) bool {
 		slices.Contains(placementeval.References(command), placementeval.VariablePrefix+placementeval.VarAPIPort)
 }
 
-// manualScriptOf is the shell script a manual command states, or "" for any
+// ManualScript is the shell script a manual command states, or "" for any
 // other command. The deployment command editor owns a complete shell command
 // and emits a readable block containing comments, environment assignments and
 // the launch command. JSON arrays retain the catalog argv contract.
-func manualScriptOf(overrides ContainerOverrides) string {
+func ManualScript(overrides ContainerOverrides) string {
 	candidate := strings.TrimSpace(overrides.CmdDisplay)
 	if CommandMode(overrides.CommandMode) != CommandManual || strings.HasPrefix(candidate, "[") {
 		return ""
 	}
 	return candidate
-}
-
-// ManualCommandPorts lists the port numbers a manual command script states for
-// manualCommandPortFlag, each once: the values replaceManualCommandPort
-// replaces with the assigned port. A value the shell expands
-// (${GPUWORKS_API_PORT}, $PORT) is no number and is left out, as is every
-// command that is not a manual script.
-func ManualCommandPorts(overrides ContainerOverrides) []int {
-	var ports []int
-	for _, match := range manualCommandPortPattern.FindAllStringSubmatch(manualScriptOf(overrides), -1) {
-		port, err := strconv.Atoi(strings.Trim(match[2], `"'`))
-		if err == nil && port > 0 && !slices.Contains(ports, port) {
-			ports = append(ports, port)
-		}
-	}
-	return ports
-}
-
-// ManualCommandPortTakenWarning says a port a manual command states is already
-// taken on node; the launch runs on the port the platform assigns instead.
-func ManualCommandPortTakenWarning(port int, node string) messages.Warning {
-	params := ManualCommandPortFix()
-	params["port"], params["node"] = port, node
-	return messages.NewWarning(messages.WarningManualCommandPortTaken, params)
 }
 
 // ManualCommandPortFix is what a manual command port warning tells the

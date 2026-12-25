@@ -67,6 +67,38 @@ func TestInferSamplesScrapesConfiguredMetricsEndpoint(t *testing.T) {
 	}
 }
 
+// A metrics endpoint behind the engine's API key (a custom path the engine
+// guards) is scraped with the key the launch states.
+func TestInferSamplesScrapesWithTheEngineAPIKey(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-engine" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("# HELP x\ncustom_inflight 3\n"))
+	})}
+	go srv.Serve(listener)
+	defer srv.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	for _, tc := range []struct {
+		authorization string
+		want          int
+	}{{"", 0}, {"Bearer sk-engine", 1}} {
+		c := New("node-1", nil, func() []RunningInstance {
+			return []RunningInstance{{UUID: "inst-1", APIPort: port, MetricPath: "/custom", Engine: "custom", Authorization: tc.authorization,
+				MetricMap: map[string]string{"custom_inflight": "gpuworks_infer_requests_running"}}}
+		}, nil, slog.Default())
+		if samples := c.inferSamples(context.Background(), 123); len(samples) != tc.want {
+			t.Fatalf("authorization %q: samples=%+v, want %d", tc.authorization, samples, tc.want)
+		}
+	}
+}
+
 func TestGPUMetricSamplesAddsNodeTimeAndLabels(t *testing.T) {
 	samples := gpuMetricSamples([]gpu.Metric{{
 		Index:  2,

@@ -40,17 +40,15 @@ const (
 
 // memberReachDropAfter is as long as an election can keep a dead leader
 // looking fresh (memberLeaderFresh, stretched by the tier), counted from the
-// first failed probe of a run. Two things wait for it (ADR 0106 decision 6):
-//   - a run of refused probes is judged down no earlier: a killed leader's
-//     route refuses at once while the followers still see it lead, and
-//     judging it then would take every follower out of readiness during the
-//     election;
-//   - the agent sessions this member relays are ended no earlier, whatever
-//     the run's failures: a dead leader host times out like a cut, and until
-//     the new leader is observed the relay may yet move the sessions to it by
-//     itself. At the standard tier a dropped route is judged later than this,
-//     so they end on the verdict itself, as the leader ends them on its side
-//     (ADR 0110 decision 10); on slower tiers they end at this floor.
+// first failed probe of a run (ADR 0106 decision 6). A run of refused probes
+// is judged down no earlier: a killed leader's route refuses at once while
+// the followers still see it lead, and judging it then would take every
+// follower out of readiness and drop its relayed agent sessions during the
+// election. An unrefused failure (a dropped route / timeout or 403) is judged
+// down on its memberReachFailuresDown-th failure without the floor, and
+// relayed agent sessions end immediately on that down verdict so agents
+// re-register through another member within seconds at every storage tier
+// (GWKS-826).
 func memberReachDropAfter() time.Duration {
 	return cluster.ProcessStorageTier().Stretch(memberLeaderFresh)
 }
@@ -124,6 +122,25 @@ func (f *memberForward) lastObservedLeader() uint64 {
 		return observation.leader
 	}
 	return 0
+}
+
+// reachTargetLeader is the leader whose route the probe loop watches: the
+// observed leader while fresh, or the last observed leader while none is
+// known (ADR 0106 decision 5).
+func (f *memberForward) reachTargetLeader() uint64 {
+	if leader, known := f.observedLeader(); known {
+		return leader
+	}
+	return f.lastObservedLeader()
+}
+
+// stillReachTarget reports whether leader is still the leader this member's
+// reach verdict belongs to. When no observation has ever been recorded
+// (direct probeLeaderOnce tests), it returns true so the probe still records
+// its verdict.
+func (f *memberForward) stillReachTarget(leader uint64) bool {
+	current := f.reachTargetLeader()
+	return current == 0 || current == leader
 }
 
 // refuseAgentWithoutRoute answers a new agent control connection at once
@@ -218,6 +235,9 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 	interval := memberReachInterval
 	ticker := time.NewTicker(memberLeaderObserveInterval)
 	defer ticker.Stop()
+	var former formerLeaderWatcher
+	defer former.wait()
+	var currentLeader uint64
 	var probed uint64
 	var last time.Time
 	for {
@@ -243,6 +263,14 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 			// stands; the first leader observed is probed at once.
 			continue
 		}
+		former.cancel(leader)
+		if currentLeader != 0 && currentLeader != leader {
+			former.watchFormer(ctx, f, currentLeader, leader)
+		}
+		currentLeader = leader
+		for _, formerID := range f.takeFormerLeaders(leader) {
+			former.watchFormer(ctx, f, formerID, leader)
+		}
 		if leader == f.memberID() {
 			// This member serves business itself.
 			f.reach.Store(nil)
@@ -258,6 +286,11 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 			probed, last = leader, time.Now()
 			f.probeLeader(ctx, leader, known)
 		}
+		if !f.stillReachTarget(leader) {
+			// Another leader was observed while the probe ran; do not judge
+			// or drop relayed sessions for the superseded leader.
+			continue
+		}
 		f.judgeRefusedRunAtFloor(leader)
 		f.dropRelayedSessionsAfterOutage(leader)
 	}
@@ -265,17 +298,20 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 
 // dropRelayedSessionsAfterOutage ends the agent sessions this member relays
 // once the route to leader, still the leader observed (or the leader last
-// observed, while none is known now), is judged down and has been failing
-// for memberReachDropAfter. The agents cannot reach the leader
-// through this member, and an entry layer that marks the member down leaves
-// their sessions open; ended, they dial the entry again, and new ones are
-// refused here while the route stays down. A leader observed in between
-// starts a new verdict, which cancels the drop: the relay moves the sessions
-// itself.
+// observed, while none is known now), is judged down. The agents cannot reach
+// the leader through this member, and an entry layer that marks the member
+// down (or a VIP still pointing here while the route is cut) leaves their
+// sessions open; ended, they dial the entry again, and new ones are refused
+// here while the route stays down. A run of refused probes (leader process
+// killed) stays below the down verdict until memberReachDropAfter (judgeable),
+// so a new leader observed during an election still moves the sessions without
+// dropping them (ADR 0106 decision 6). An unrefused outage (cut route /
+// dropped packets) drops relayed sessions immediately on the down verdict
+// instead of holding them until the stretched floor (GWKS-826).
 func (f *memberForward) dropRelayedSessionsAfterOutage(leader uint64) {
 	reach := f.reach.current()
 	if f.agents == nil || reach == nil || reach.leader != leader || !reach.down || reach.dropped ||
-		time.Since(reach.failingSince) < memberReachDropAfter() {
+		!f.stillReachTarget(leader) {
 		return
 	}
 	next := *reach
@@ -319,6 +355,12 @@ func (f *memberForward) probeLeader(ctx context.Context, leader uint64, measureC
 		// the clock verdict learns anything about the leader from it.
 		return
 	}
+	if !f.stillReachTarget(leader) {
+		// Another leader was observed while this probe was in flight: discard
+		// its stale clock and route verdict instead of overwriting or closing
+		// routes for a superseded leader.
+		return
+	}
 	// Every other probe counts for the clock, a probe without a sample too,
 	// unless no leader is observed now: the window then does not move, and
 	// the samples and the level stand (ADR 0109 decision 12).
@@ -353,6 +395,9 @@ func (f *memberForward) probeLeader(ctx context.Context, leader uint64, measureC
 				transport.CloseIdleConnections()
 			}
 		}
+	}
+	if !f.stillReachTarget(leader) {
+		return
 	}
 	f.reach.Store(next)
 	f.counted.Store(leader)
@@ -389,7 +434,7 @@ func (r *memberReach) judgeable() bool {
 // probes: the floor rarely falls on a probe.
 func (f *memberForward) judgeRefusedRunAtFloor(leader uint64) {
 	reach := f.reach.current()
-	if reach == nil || reach.leader != leader || reach.down || !reach.judgeable() {
+	if reach == nil || reach.leader != leader || reach.down || !reach.judgeable() || !f.stillReachTarget(leader) {
 		return
 	}
 	next := *reach
@@ -458,8 +503,10 @@ func (f *memberForward) askReach(ctx context.Context, proxy *httputil.ReversePro
 		return reachOtherFailure, true, sample
 	}
 	sent := f.wallNow()
+	monoSent := time.Now()
 	response, err := proxy.Transport.RoundTrip(request)
 	received := f.wallNow()
+	monoReceived := time.Now()
 	if err != nil {
 		if attempt.Err() != nil {
 			// Out of time: whatever the error says, nothing answered in time.
@@ -469,6 +516,9 @@ func (f *memberForward) askReach(ctx context.Context, proxy *httputil.ReversePro
 	}
 	response.Body.Close()
 	sample, _ = memberClockSampleOf(sent, received, response.Header.Get(enrollment.ClusterDiagnosticsClockHeader))
+	if sample.measured {
+		sample.monoAt = monoSent.Add(monoReceived.Sub(monoSent) / 2)
+	}
 	switch {
 	case response.StatusCode == http.StatusForbidden:
 		return reachOtherFailure, true, sample

@@ -15,6 +15,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
 // removalDatabases opens three actual database members over production
@@ -44,7 +45,7 @@ func removalDatabases(t *testing.T, ctx context.Context) []*cluster.Database {
 	var certificates, keys [][]byte
 	var reserved []net.Listener
 	for range 3 {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := net.Listen("tcp", testport.Address(t))
 		if err != nil {
 			t.Fatal(err)
 		}

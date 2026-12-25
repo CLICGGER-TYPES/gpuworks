@@ -22,7 +22,7 @@ const catalogTemplateFixturesEnv = "GPUWORKS_UPDATE_UI_FIXTURES"
 // The "Save as template" dialog's answers, from the real router, exporter and
 // import: an export whose check passed and that left two env vars out, the
 // same export keeping one of them, an export whose check failed, an export of
-// a manual command that set a secret, two refusals, and the import of the
+// a manual command that set a secret, refusals, and the import of the
 // exported YAML.
 //
 // Regenerate: GPUWORKS_UPDATE_UI_FIXTURES=1 go test ./internal/server/app/ -run TestCatalogTemplateUIFixtures
@@ -87,6 +87,22 @@ func TestCatalogTemplateUIFixtures(t *testing.T) {
 	} else {
 		checkCatalogTemplateFixture(t, dir, "manual-redacted", body, update)
 	}
+	// A single running instance cannot satisfy a two-node or a PD placement.
+	f.update(t, "n_nodes", 2)
+	if status, body := call(http.MethodPost, exportPath, "", ""); status != http.StatusConflict {
+		t.Fatalf("missing follower = %d %s", status, body)
+	} else {
+		checkCatalogTemplateFixture(t, dir, "incomplete-distributed", body, update)
+	}
+	f.update(t, "n_nodes", 1)
+	f.update(t, "placement", `{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"tp":1,"units":[{"node_uuid":"node-1"}]},"decode":{"tp":1,"units":[{"node_uuid":"node-2"}]}}}}`)
+	if status, body := call(http.MethodPost, exportPath, "", ""); status != http.StatusConflict {
+		t.Fatalf("missing PD instances = %d %s", status, body)
+	} else {
+		checkCatalogTemplateFixture(t, dir, "incomplete-pd", body, update)
+	}
+	f.update(t, "placement", f.deployment.Placement)
+
 	f.update(t, "container_overrides", `{"command_mode":"image-entry"}`)
 	f.persistRuntimeLaunch(t)
 	if status, body := call(http.MethodPost, exportPath, "", ""); status != http.StatusConflict {

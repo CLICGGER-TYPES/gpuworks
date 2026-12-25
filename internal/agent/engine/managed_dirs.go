@@ -160,8 +160,11 @@ func (e *Engine) releaseManagedDirGroup(group string) {
 func (e *Engine) mountsManagedDirGroup(group string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, spec := range e.desired {
-		for _, mount := range spec.Mounts {
+	for _, r := range e.instances {
+		if !r.hasDesired {
+			continue
+		}
+		for _, mount := range r.desired.Mounts {
 			if mount.Purpose == proto.MountPurposeManagedDir && mount.ManagedDir != nil && mount.ManagedDir.Group == group {
 				return true
 			}

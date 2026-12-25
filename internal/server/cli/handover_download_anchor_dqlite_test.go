@@ -3,10 +3,16 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // The node file downloads after an event (downloadsAfterTheEvent, the C10
@@ -127,4 +133,60 @@ func (a downloadAnchor) movedSpan(led time.Time, bound time.Duration) (note, pro
 		problem = fmt.Sprintf("the span from the new leader seen to the first readyz 200 after the entry's pool emptied is %.2fs, over the bound %s", span.Seconds(), bound)
 	}
 	return note, problem
+}
+
+// evictionWindow is how long the entry can keep a killed or restarting member
+// in its pool before fall failed readyz checks remove it. A restarting member
+// listens immediately so /healthz, /api/v1/readyz, upgrade-progress and
+// entry-proof stay reachable before its business generation opens; inside this
+// window a request through the entry may hit it and get a retryable 503
+// CLUSTER_MEMBER_NOT_READY (proof_missing or no_business_generation) with
+// Retry-After and Connection: close. Outside this window the entry has removed
+// that member and Connection: close prevents keep-alive reuse to it, so no
+// retry is allowed.
+func evictionWindow(check entryCheck) time.Duration {
+	return time.Duration(check.fall) * check.inter
+}
+
+// downloadStatusError records a non-200 HTTP answer to a post-event download.
+type downloadStatusError struct {
+	status     int
+	refusal    string
+	retryAfter string
+	body       []byte
+}
+
+func (e *downloadStatusError) Error() string {
+	if e.refusal != "" || e.retryAfter != "" {
+		return fmt.Sprintf("%d (refusal %q, Retry-After %q) %s", e.status, e.refusal, e.retryAfter, e.body)
+	}
+	return fmt.Sprintf("%d %s", e.status, e.body)
+}
+
+// startingMemberRetryAfter reports whether err is a retryable starting-member
+// refusal (503 CLUSTER_MEMBER_NOT_READY with retry=true, Retry-After > 0, and
+// X-Gpuworks-Refusal proof_missing or no_business_generation) and returns the
+// wait requested by Retry-After. Any other failure (STORAGE_FILE_DATA_LANE_UNAVAILABLE,
+// no_known_leader, leader_unreachable, persistent CLUSTER_MEMBER_NOT_READY,
+// bare 503, or 5xx) returns false.
+func startingMemberRetryAfter(err error) (time.Duration, bool) {
+	var status *downloadStatusError
+	if !errors.As(err, &status) || status.status != http.StatusServiceUnavailable {
+		return 0, false
+	}
+	if status.refusal != "proof_missing" && status.refusal != "no_business_generation" {
+		return 0, false
+	}
+	seconds, convErr := strconv.Atoi(strings.TrimSpace(status.retryAfter))
+	if convErr != nil || seconds <= 0 {
+		return 0, false
+	}
+	var payload struct {
+		Code  string `json:"code"`
+		Retry bool   `json:"retry"`
+	}
+	if json.Unmarshal(status.body, &payload) != nil || payload.Code != messages.ErrorClusterMemberNotReady || !payload.Retry {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
 }

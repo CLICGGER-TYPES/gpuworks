@@ -2,20 +2,269 @@ package seed
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/engines"
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/placement"
+	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // ppuDeviceName is a device that satisfies the GPU predicate these profiles
 // carry, so a vector is defined by its card count and vendor rather than by a
 // name the predicate would have rejected first.
 const ppuDeviceName = "PPU-M890"
+
+func TestQwen4M890PFP8LaunchUsesAssignedCards(t *testing.T) {
+	for engineName, tpFlag := range map[string]string{"sglang": "--tp-size", "vllm": "--tensor-parallel-size"} {
+		t.Run(engineName, func(t *testing.T) {
+			model, spec := catalogSpec(t, "qwen/qwen4-35b-a3b", "fp8-"+engineName+"-ppu-m890p")
+			if engineName == "vllm" {
+				// vLLM also supplies these defaults, so check the exported profile itself.
+				checkM890PLoopback(t, spec.Env)
+			}
+			pred := chipmatch.Predicate{Vendor: spec.GPUs.Vendor, Name: spec.GPUs.Name, CC: spec.GPUs.CC}
+			for name, want := range map[string]bool{"PPU M890P": true, "PPU M890": false, "M890PX": false} {
+				if chipmatch.Evaluate(chipmatch.GPU{Vendor: "ppu", Name: name}, pred).Matched != want {
+					t.Errorf("incorrect match for %s", name)
+				}
+			}
+			st, err := store.Open(filepath.Join(t.TempDir(), "m890p.db"), bus.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			meta, err := json.Marshal(model.ModelConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths, err := json.Marshal([]proto.PathUsage{{Kind: "models", AvailableBytes: 2 << 40}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, gib := range []int64{128, 144} {
+				gpu := store.GPU{Index: 0, Name: "PPU M890P", Vendor: "ppu", MemoryTotal: gib << 30}
+				node := &store.Node{UUID: "m890p", GPUVendor: "ppu", PathUsage: string(paths)}
+				for i := range 4 {
+					gpu.Index = i
+					node.GPUs = append(node.GPUs, gpu)
+				}
+				materialized, err := deploy.Materialize(deploy.MaterializeInput{Engine: spec.Engine, TemplateArgs: spec.Args, Cards: []deploy.CardFacts{{Name: gpu.Name, MemoryTotalBytes: gpu.MemoryTotal}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := (planning.Input{Model: &store.Model{Name: model.ModelID, Meta: string(meta), WeightBytes: spec.WeightBytes}, Node: node, Engine: spec.Engine, Quick: materialized.Quick, RuntimeWeightBytes: spec.RuntimeWeightBytes, PlacementResolver: spec.Placement.Resolver}).Evaluate(st)
+				if !out.Result.OK || out.Result.Plan == nil || len(out.Result.Plan.GPUIndexes) != 1 || out.PlacementError != nil || out.Placement.Variables["TP_SIZE"] != int64(1) {
+					t.Fatalf("%d GiB: result=%+v placement=%+v err=%v", gib, out.Result, out.Placement, out.PlacementError)
+				}
+			}
+			engine, err := deploy.SelectEngine(spec.Engine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				cards, nodes int
+				memoryGiB    float64
+				accept       bool
+			}{
+				{1, 1, 144, true}, {2, 1, 144, true}, {4, 1, 144, false}, {1, 1, 127, false},
+				{3, 1, 144, false}, {8, 1, 144, false}, {2, 2, 144, false}, {2, 1, 96, false},
+			} {
+				result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{
+					Count: tc.cards, NNodes: tc.nodes, MinMemoryGiB: tc.memoryGiB, Vendor: "ppu",
+				})
+				if err != nil || (result.Reason == "") != tc.accept {
+					t.Fatalf("placement %+v: reason=%q err=%v", tc, result.Reason, err)
+				}
+				if !tc.accept {
+					continue
+				}
+				if result.Prefer != 0 || result.Variables["TP_SIZE"] != int64(tc.cards) {
+					t.Fatalf("%d cards: unexpected placement %+v", tc.cards, result)
+				}
+				materialized, err := deploy.Materialize(deploy.MaterializeInput{Engine: spec.Engine, TemplateArgs: spec.Args})
+				if err != nil {
+					t.Fatal(err)
+				}
+				launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+					Engine: engine, Entrypoint: spec.Entrypoint, APIContract: spec.API,
+					PlacementVariables: result.Variables,
+					TemplateDockerArgs: spec.DockerArgs, TemplateMemlockUnlimited: spec.MemlockUnlimited,
+					Params: deploy.Params{
+						ModelPath: "/model", APIPort: 30000, AssignedGPUs: tc.cards, TensorParallel: tc.cards,
+						Quick: materialized.Quick, TemplateArgs: materialized.TemplateResidual, TemplateEnv: spec.Env,
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				command := append(slices.Clone(launch.Entrypoint), launch.Argv...)
+				if engineName == "sglang" && (len(launch.Entrypoint) < 3 || !slices.Equal(launch.Entrypoint[:3], []string{"python", "-m", "sglang.launch_server"}) || len(launch.Argv) != 0) {
+					t.Fatalf("SGLang must run its module directly: %v", launch)
+				}
+				if engineName == "vllm" && (!slices.Equal(launch.Entrypoint, spec.Entrypoint) || len(launch.Argv) == 0) {
+					t.Fatalf("vLLM must keep the PPU wrapper and arguments: %v", launch)
+				}
+				if engineName == "vllm" {
+					checkM890PLoopback(t, launch.Env)
+				}
+				if commandFlagCount(command, "--reasoning-parser") != 1 || commandFlagCount(command, "--tool-call-parser") != 1 {
+					t.Fatalf("unexpected entrypoint or parser options: %v", command)
+				}
+				if slices.Contains(launch.DockerArgs, "--ipc=host") || slices.Contains(launch.DockerArgs, "--init") || (engineName == "vllm" && !slices.Contains(launch.DockerArgs, "memlock=-1:-1")) {
+					t.Fatalf("unexpected runtime arguments: %v", launch.DockerArgs)
+				}
+				if commandFlagCount(command, tpFlag) != 1 || commandFlagValue(command, tpFlag) != strconv.Itoa(tc.cards) {
+					t.Fatalf("%d cards: want one %s %d in %v", tc.cards, tpFlag, tc.cards, command)
+				}
+			}
+		})
+	}
+}
+
+func checkM890PLoopback(t *testing.T, env map[string]string) {
+	t.Helper()
+	for _, key := range []string{"NCCL_SOCKET_IFNAME", "GLOO_SOCKET_IFNAME"} {
+		if env[key] != "lo" {
+			t.Errorf("%s = %q, want lo", key, env[key])
+		}
+	}
+}
+
+func TestQwenImage21M890PImportAndLaunch(t *testing.T) {
+	data, err := os.ReadFile("../../../../build/inference-templates/qwen-image21-m890p/model.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := inferencecatalog.ParseYAML(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ModelID != "qwen/qwen-image-2.1" || len(catalog.Models[0].Specs) != 1 {
+		t.Fatal("expected only the M890P profile for Qwen-Image-2.1")
+	}
+	checkQwenImageProfileMerge(t, catalog)
+	spec := catalog.Models[0].Specs[0]
+	if spec.Name != "bf16-sglang-ppu-m890p-single-gpu" || spec.Engine != "sglang" {
+		t.Fatalf("unexpected profile %s/%s", spec.Name, spec.Engine)
+	}
+	pred := chipmatch.Predicate{Vendor: spec.GPUs.Vendor, Name: spec.GPUs.Name}
+	for name, want := range map[string]bool{"ZW-M890P": true, "PPU M890P": true, "M890": false, "ZW810E": false} {
+		if chipmatch.Evaluate(chipmatch.GPU{Vendor: "ppu", Name: name}, pred).Matched != want {
+			t.Errorf("incorrect match for %s", name)
+		}
+	}
+	for _, tc := range []struct {
+		cards, nodes int
+		accept       bool
+	}{{1, 1, true}, {2, 1, false}, {1, 2, false}} {
+		result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{
+			Count: tc.cards, NNodes: tc.nodes, Vendor: "ppu", MinMemoryGiB: 126.7,
+		})
+		if err != nil || (result.Reason == "") != tc.accept {
+			t.Fatalf("placement %+v: %s, %v", tc, result.Reason, err)
+		}
+	}
+	if spec.API == nil || len(spec.API.Operations) != 1 {
+		t.Fatal("missing image generation API")
+	}
+	op := spec.API.Operations[0]
+	if op.Type != "openai.image.generate" || op.Endpoint != "/v1/images/generations" ||
+		op.RequestDefaults["output_format"] != "png" || op.RequestDefaults["response_format"] != "b64_json" {
+		t.Fatalf("unexpected image generation contract: %+v", op)
+	}
+	engine, err := deploy.SelectEngine(spec.Engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := deploy.ImageEngineVersion(spec.Engine, spec.Image, "")
+	if version != "0.5.18" {
+		t.Fatalf("ASLLM image selected SGLang %q", version)
+	}
+	effective, err := deploy.ResolveEffectiveCommand(deploy.ContainerOverrides{}, spec.Entrypoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	materialized, err := deploy.Materialize(deploy.MaterializeInput{
+		Engine: spec.Engine, TemplateArgs: spec.Args, EngineVersion: version, Command: &effective,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+		Engine: engine, Entrypoint: spec.Entrypoint, APIContract: spec.API,
+		Params: deploy.Params{ModelPath: "/model", APIPort: 31007, AssignedGPUs: 1,
+			Quick: materialized.Quick, TemplateArgs: materialized.TemplateResidual, TemplateEnv: spec.Env},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkM890PLoopback(t, launch.Env)
+	command := append(slices.Clone(launch.Entrypoint), launch.Argv...)
+	if slices.Contains(command, "--enable-metrics") {
+		t.Fatal("the 0.5.18 diffusion server does not accept --enable-metrics")
+	}
+	if len(command) < 2 || command[0] != "sglang" || command[1] != "serve" {
+		t.Fatalf("unexpected diffusion entrypoint: %v", command)
+	}
+	for flag, value := range map[string]string{
+		"--model-type": "diffusion", "--num-gpus": "1",
+		"--model-path": "/model", "--port": "31007",
+	} {
+		if commandFlagCount(command, flag) != 1 || commandFlagValue(command, flag) != value {
+			t.Errorf("want exactly one %s %s in %v", flag, value, command)
+		}
+	}
+}
+
+func checkQwenImageProfileMerge(t *testing.T, imported inferencecatalog.FlatCatalog) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "qwen-image.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	upstream, _ := catalogSpec(t, "qwen/qwen-image-2.1", "bf16-sglang-nvidia-single-gpu")
+	models, err := inferencecatalog.ToFlatStoreModels(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{upstream}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReconcileInferenceCatalog(models); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := inferencecatalog.ToFlatStoreModels(imported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ImportUserInferenceCatalog(rows, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.InferenceModelByModelID(upstream.ModelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{}
+	for _, spec := range got.Specs {
+		sources[spec.Name] = spec.Source
+	}
+	if sources["bf16-sglang-nvidia-single-gpu"] != "upstream" ||
+		sources["bf16-sglang-diffusers-ppu-zw810e"] != "upstream" ||
+		sources["bf16-sglang-ppu-m890p-single-gpu"] != "user" {
+		t.Fatalf("import must add the M890P profile without replacing upstream profiles: %v", sources)
+	}
+}
 
 func TestQwenImage21ZW810EPlacement(t *testing.T) {
 	_, spec := catalogSpec(t, "qwen/qwen-image-2.1", "bf16-sglang-diffusers-ppu-zw810e")
@@ -317,6 +566,12 @@ func TestPPUCardCountPinsExpressTopologyNotEvidence(t *testing.T) {
 			}
 			match := ppuPinnedCardCount.FindStringSubmatch(spec.Placement.Resolver)
 			if match == nil {
+				continue
+			}
+			// Single-device callable servers cannot shard across multiple GPUs
+			// like vLLM/SGLang TP/PP engines, so pinning 1 card reflects a
+			// runtime constraint rather than an untested-count claim.
+			if spec.Engine == engines.Callable && match[1] == "1" {
 				continue
 			}
 			pins++

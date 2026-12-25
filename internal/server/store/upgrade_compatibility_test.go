@@ -5,21 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
 func openUpgradeCompatibilityDB(t *testing.T, statements ...string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "upgrade.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	db := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "upgrade.db"), nil)
 	if err := db.AutoMigrate(&SchemaMigration{}); err != nil {
 		t.Fatal(err)
 	}

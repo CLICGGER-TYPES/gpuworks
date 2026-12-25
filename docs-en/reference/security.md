@@ -31,6 +31,7 @@ Changing and recovering:
 - While you can sign in, choose **Change password** in the account menu at the top right of the console. It changes only your own password and asks for the current one; checking the current password shares the login throttle.
 - Afterwards all of the user's management sessions end; platform API tokens and API keys keep working. When `initial-credentials` records this user, the server tries to delete it (`reset-password` does the same).
 - For a forgotten password, an administrator runs `gpuworks reset-password` on the server; without `--password` it prompts twice in the terminal without echo, which keeps the password out of command history.
+- An account can enroll an authenticator app (TOTP) under "Two-factor authentication" in the account menu; password sign-in then also asks for a code, see [Two-factor authentication](api.md#两步验证). When the device is lost, an administrator resets the account's two-factor authentication on the accounts page; for a local administrator an operator runs `gpuworks reset-password` (which also removes it).
 - The console of the experience mode cannot change its password; the main console manages it under **Settings › General › Feature experience mode**.
 
 ## Credential Encryption and Installation Files
@@ -57,6 +58,7 @@ AI service/cloud provider credentials (AI/provider) are encrypted with the serve
 The docker arguments and mounts written by anyone who can create a deployment (a member is enough) cannot, by default, give the container access to the node itself: `--privileged`, host namespaces, capabilities beyond docker's defaults, loosened security profiles, host devices, and mounts of host system directories such as `/etc`, `/var/run` and `/var/lib` are all refused. The full list is in [Items That Take Host Access](deployment-launch-sources.md#取得宿主访问的项), and the rationale in [ADR 0129](../adr/0129-container-host-access-refused-by-default.md).
 
 - A platform administrator can allow them by turning on `container_host_access` in the security settings (off by default; "Settings → Security" in the console, or `PATCH /api/v1/security/settings`); once it is on, anyone who can create a deployment can give its container root on the node.
+- The switch allows nothing for deployments outside the default tenant: any host path, named volume or host access item is refused, and an edit does not keep an existing one. Accounts of those tenants also start evaluations from the server only, not from a node (403 `BENCHMARK_NODE_ORIGIN_NOT_ALLOWED`).
 - Such arguments a template brings still apply and are only warned about in evaluation: only a platform administrator can write templates.
 - Deployments that already carry these items are not affected by the switch and keep running; members may keep them when editing but cannot add new ones, and a clone is refused.
 - Mounts are judged by the path as written; a symlink on the node pointing at a protected directory is not caught.
@@ -97,7 +99,7 @@ For security model tradeoffs (reliance on reverse proxy TLS, token visibility in
 
 <!-- translation-source-sha256: aac3119b73509a682a6ec67c6f42ef53ec1fdfa62b50855dc07acf49b1423697 ## Management Sessions and API Tokens -->
 
-<!-- translation-source-sha256: 06efdb235396d02fc597b8e0091392f333d6af9eb4663ce3e746a6f987f167a7 ## Administrator Password -->
+<!-- translation-source-sha256: 11f56ce194a20ecbe689d67da9e3ee058c89b6908df3ff0dde80aeac2bc84cb7 ## Administrator Password -->
 
 <!-- translation-source-sha256: bb990b7fda19035c050662b07f523381206c5e0c76b29c7cb2e23a7b4d71adb1 ## Credential Encryption and Installation Files -->
 
@@ -105,7 +107,7 @@ For security model tradeoffs (reliance on reverse proxy TLS, token visibility in
 
 <!-- translation-source-sha256: c23bee76d4b2a5e61d30b0d9679be219be185065ea8282b6f65d85fd17c15bc3 ### Control Plane Installation and Upgrades -->
 
-<!-- translation-source-sha256: 1f975bcab6fcf09a56e72f4ff68bfc2e7a2c16c7504bc9f64de7ecb2492c249e ## Host Access from Inference Containers -->
+<!-- translation-source-sha256: eac223649b64f9d82f6d754110e5136f0466783c090c1816000017d693183924 ## Host Access from Inference Containers -->
 
 <!-- translation-source-sha256: fd0c5424e439da2be0e3d92acedded1073cc6c0326c12004f973de495eab8d24 ## Directory Permissions for udocker/runveil -->
 

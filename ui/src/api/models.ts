@@ -5,6 +5,8 @@ import type { ListPage } from "./http";
 import type { WeightSource } from "./inferenceTemplates";
 
 export interface ModelNodePresence {
+  delete_root?: string;
+  file_id?: number;
   model_id?: number;
   model_name?: string;
   preparation?: { phase: string; reason?: string; total_known: boolean; idle_seconds: number; eta_seconds?: number; retryable?: boolean };

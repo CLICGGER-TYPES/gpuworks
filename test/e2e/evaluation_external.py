@@ -419,11 +419,17 @@ def test_external_endpoint_sweep(page, context, server, artifacts, report, local
     # behind. It is done here, after the real run was deleted, so the list is known to be empty and any
     # row that appeared would be the abandoned draft's.
     def run_ids():
-        response = page.request.get(server.base + BENCHMARKS)
-        check(response.status == 200, f"benchmark list HTTP {response.status}")
-        body = response.json()
-        items = body["items"] if isinstance(body, dict) else body
-        return [item["id"] for item in items]
+        # The list answers one page at a time: name the pages and read them all.
+        ids, page_number = [], 1
+        while True:
+            response = page.request.get(server.base + BENCHMARKS,
+                                        params={"page": page_number, "page_size": 200})
+            check(response.status == 200, f"benchmark list HTTP {response.status}")
+            body = response.json()
+            ids.extend(item["id"] for item in body["items"])
+            if not body["items"] or len(ids) >= body["total"]:
+                return ids
+            page_number += 1
 
     before_abandon = run_ids()
     action(page, ui["list"]["new"]).click()

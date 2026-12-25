@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 )
@@ -52,10 +53,18 @@ type aiReader struct {
 	// log records every read with who asked; nil drops the record.
 	log  *slog.Logger
 	user string
+	// agent (a store.AuditBy value) is what sends the requests, origin where
+	// the request it serves came from, and requestID that request's id: each
+	// request the reader makes carries the three, so an event of its write
+	// leads to the access log line of the request that caused it.
+	agent     string
+	origin    requestOrigin
+	requestID string
 }
 
-// apiReaderFor is the reader for a request the asking user made.
-func (a *apiHandlers) apiReaderFor(r *http.Request) aihelper.APIReader {
+// apiReaderFor is the reader of agent (a store.AuditBy value) for a request
+// the asking user made.
+func (a *apiHandlers) apiReaderFor(r *http.Request, agent string) aihelper.APIReader {
 	header := http.Header{}
 	if v := r.Header.Get("Authorization"); v != "" {
 		header.Set("Authorization", v)
@@ -67,7 +76,8 @@ func (a *apiHandlers) apiReaderFor(r *http.Request) aihelper.APIReader {
 	if claims, ok := a.claimsFromRequest(r); ok {
 		user = claims.Username
 	}
-	return &aiReader{mux: a.mux, header: header, cookies: r.Cookies(), routes: a.getRoutes, denied: a.aiDenied, log: a.d.Log, user: user}
+	return &aiReader{mux: a.mux, header: header, cookies: r.Cookies(), routes: a.getRoutes, denied: a.aiDenied, log: a.d.Log, user: user,
+		agent: agent, origin: a.requestOrigin(r), requestID: middleware.GetReqID(r.Context())}
 }
 
 func (rd *aiReader) Route(path string) string {
@@ -188,6 +198,7 @@ func (rd *aiReader) request(ctx context.Context, method, target, pattern string,
 	// path. Each read starts its own routing.
 	ctx = context.WithValue(ctx, chi.RouteCtxKey, (*chi.Context)(nil))
 	ctx = context.WithValue(ctx, assistantReadKey{}, true)
+	ctx = rd.origin.asAgent(ctx, rd.agent)
 	var reqBody io.Reader = http.NoBody
 	if body != nil {
 		reqBody = bytes.NewReader(body)
@@ -197,6 +208,9 @@ func (rd *aiReader) request(ctx context.Context, method, target, pattern string,
 		return 0, nil, err
 	}
 	req.Header = rd.header.Clone()
+	if rd.requestID != "" {
+		req.Header.Set(middleware.RequestIDHeader, rd.requestID)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

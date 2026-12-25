@@ -15,8 +15,23 @@ import (
 // directory.
 const CompletionMarker = ".gpuworks-model-complete.json"
 
+// ErrNotAFinishedModelDir is matched (errors.Is) by what ValidateModelDir
+// returns for a directory it read and found not to be a finished model: it
+// holds no model bytes, or a download into it is unfinished. A directory
+// that could not be read returns the filesystem's error instead.
+var ErrNotAFinishedModelDir = errors.New("not a finished model directory")
+
 // errEmptyModelDir is returned for a directory that holds no model bytes.
-var errEmptyModelDir = errors.New("model directory holds no files")
+var errEmptyModelDir error = &unfinishedDirError{text: "model directory holds no files"}
+
+// unfinishedDirError is a directory that was read and is not a finished
+// model; its text says why.
+type unfinishedDirError struct{ text string }
+
+func (e *unfinishedDirError) Error() string { return e.text }
+
+// Is matches ErrNotAFinishedModelDir.
+func (e *unfinishedDirError) Is(target error) bool { return target == ErrNotAFinishedModelDir }
 
 // ValidateModelDir checks that dir is a finished model directory and returns
 // the total size of all regular files below it.
@@ -35,7 +50,7 @@ func ValidateModelDir(dir string) (int64, error) {
 		return 0, err
 	}
 	if contents.unfinished != "" {
-		return 0, fmt.Errorf("model directory has an unfinished download: %s (a download into it is still running or was interrupted; resume the download, or remove the model from this node and download it again)", contents.unfinished)
+		return 0, &unfinishedDirError{text: fmt.Sprintf("model directory has an unfinished download: %s (a download into it is still running or was interrupted; resume the download, or remove the model from this node and download it again)", contents.unfinished)}
 	}
 	if contents.payload == 0 {
 		return 0, errEmptyModelDir

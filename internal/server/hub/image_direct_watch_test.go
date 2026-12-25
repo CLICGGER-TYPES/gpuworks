@@ -294,6 +294,7 @@ func TestStartSessionsWatchesTheTransfersARestartLeftInFlight(t *testing.T) {
 	keepTouching(t, st, row.ID, false)
 	shrinkStallWatch(t, 500*time.Millisecond)
 	h := New(st, slog.Default())
+	_ = h.transferSvc()
 	t.Cleanup(h.StopSessions)
 	h.StartSessions()
 

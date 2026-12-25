@@ -85,8 +85,23 @@ type usageRig struct {
 	settings *serverSettings
 	usage    *usageReporter
 	endpoint *usageEndpoint
-	now      time.Time
 	config   string
+	// The clock is read by the reporter and by the request stores'
+	// goroutines while a test moves it: read with clock, moved with setNow.
+	nowMu sync.Mutex
+	now   time.Time
+}
+
+func (r *usageRig) clock() time.Time {
+	r.nowMu.Lock()
+	defer r.nowMu.Unlock()
+	return r.now
+}
+
+func (r *usageRig) setNow(now time.Time) {
+	r.nowMu.Lock()
+	defer r.nowMu.Unlock()
+	r.now = now
 }
 
 func newUsageRig(t *testing.T) *usageRig {
@@ -108,14 +123,14 @@ func newUsageRig(t *testing.T) *usageRig {
 	rig := &usageRig{store: st, settings: settings, endpoint: endpoint, config: config,
 		now: time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC)}
 	rig.usage = &usageReporter{store: st, settings: settings, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		now:    func() time.Time { return rig.now },
+		now:    func() time.Time { return rig.clock() },
 		sender: &usagereport.Sender{Endpoints: []usagereport.Endpoint{{Kind: usagereport.EndpointSLS, URL: srv.URL + "/logstores/reports/track"}}}}
 	return rig
 }
 
 func TestUsageReportSendsAtOnceOnAFirstStartThenDaily(t *testing.T) {
 	rig := newUsageRig(t)
-	rig.now = time.Date(2026, 10, 22, 0, 10, 0, 0, time.UTC) // before the day's due time
+	rig.setNow(time.Date(2026, 10, 22, 0, 10, 0, 0, time.UTC)) // before the day's due time
 	// A fresh installation reports at once, whatever the time of day.
 	rig.usage.tick(context.Background())
 	sent := rig.endpoint.sent()
@@ -127,7 +142,7 @@ func TestUsageReportSendsAtOnceOnAFirstStartThenDaily(t *testing.T) {
 		t.Fatalf("same-day tick waited %v and sent %d", wait, len(rig.endpoint.sent()))
 	}
 	// The next day, once due, the 22nd is reported, once, with its counts.
-	rig.now = time.Date(2026, 10, 23, 7, 0, 0, 0, time.UTC) // past 00:30 + the six-hour spread
+	rig.setNow(time.Date(2026, 10, 23, 7, 0, 0, 0, time.UTC)) // past 00:30 + the six-hour spread
 	rig.usage.Counters().Inc(usagereport.KindRoute, "GET /nodes")
 	rig.usage.tick(context.Background())
 	rig.usage.tick(context.Background())
@@ -153,7 +168,7 @@ func TestUsageReportSendsAtOnceOnAFirstStartThenDaily(t *testing.T) {
 func TestUsageReportSwitchedBackOnSendsAtOnce(t *testing.T) {
 	rig := newUsageRig(t)
 	rig.usage.kick = make(chan struct{}, 1)
-	rig.now = time.Date(2026, 10, 22, 0, 10, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 0, 10, 0, 0, time.UTC))
 	if err := rig.store.SetUsageReportLastDay("2026-10-21"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,13 +180,31 @@ func TestUsageReportSwitchedBackOnSendsAtOnce(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); rig.usage.Run(ctx) }()
 	// Off, and nothing due anyway: nothing is sent.
+	if sent := rig.endpoint.sent(); len(sent) != 0 {
+		t.Fatalf("sent while switched off = %+v", sent)
+	}
 	if err := rig.usage.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
+	// Wait for the report to be at the endpoint and its day recorded, not
+	// for the endpoint alone: the delivery runs under Run's context, so
+	// stopping Run between the endpoint's receipt and the client reading the
+	// answer turns a delivered report into a failed one that records no day.
+	// The day alone would not do either: it is the day seeded above, which
+	// switching on clears and only this delivery writes back, so reading it
+	// right after SetEnabled could see either.
 	deadline := time.Now().Add(5 * time.Second)
-	for len(rig.endpoint.sent()) == 0 {
+	for {
+		day, err := rig.store.UsageReportLastDay()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := rig.endpoint.sent()
+		if len(sent) > 0 && day == "2026-10-21" {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("switching the program on sent nothing")
+			t.Fatalf("switching the program on did not deliver a report: last day = %q, sent = %+v", day, sent)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -195,7 +228,7 @@ func TestUsageReportOnlyFromAnInstallation(t *testing.T) {
 	rig := newUsageRig(t)
 	rig.usage.settings = newServerSettings(Config{}, nil, nil)
 	rig.usage.settings.installID = "0123456789abcdef"
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC))
 	rig.usage.tick(context.Background())
 	if len(rig.endpoint.sent()) != 0 {
 		t.Fatal("a server without server.yaml reported")
@@ -211,7 +244,7 @@ func TestUsageReportFailureIsNotRetriedAndKeepsItsCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	rig.endpoint.status = http.StatusInternalServerError
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC))
 	rig.usage.Counters().Inc(usagereport.KindPanic, "server/x.f")
 	rig.usage.tick(context.Background())
 	rig.usage.tick(context.Background())
@@ -228,7 +261,7 @@ func TestUsageReportFailureIsNotRetriedAndKeepsItsCounts(t *testing.T) {
 	}
 	// The next day carries the undelivered counts.
 	rig.endpoint.status = 0
-	rig.now = time.Date(2026, 10, 23, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 23, 7, 0, 0, 0, time.UTC))
 	rig.usage.tick(context.Background())
 	sent := rig.endpoint.sent()
 	if len(sent) != 2 || sent[1].Day != "2026-10-22" || len(sent[1].Errors.Panics) != 1 {
@@ -248,7 +281,7 @@ func TestUsageReportOffSendsNothingAndForgets(t *testing.T) {
 	if !strings.Contains(string(raw), "usage_report: false") {
 		t.Fatalf("server.yaml = %s", raw)
 	}
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC))
 	rig.usage.Counters().Inc(usagereport.KindRoute, "GET /nodes")
 	rig.usage.tick(context.Background())
 	if len(rig.endpoint.sent()) != 0 || len(rig.usage.Counters().Peek()) != 0 {
@@ -266,7 +299,7 @@ func TestUsageReportOffSendsNothingAndForgets(t *testing.T) {
 
 func TestUsageReportPreviewIsTheNextReportWithoutTakingIt(t *testing.T) {
 	rig := newUsageRig(t)
-	rig.now = time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC)
+	rig.setNow(time.Date(2026, 10, 22, 7, 0, 0, 0, time.UTC))
 	rig.usage.Counters().Inc(usagereport.KindLogin, "ok")
 	raw, err := rig.usage.Preview(context.Background())
 	if err != nil {

@@ -29,6 +29,9 @@ func TestSelfUpgradeRefusesAReleaseTooOldForTheData(t *testing.T) {
 	twoTenants := func() ([]extapi.Marker, error) {
 		return []extapi.Marker{{Name: datafloor.TenancyMarker, Version: datafloor.TenancyReleaseFloorVersion, WrittenBy: "v26.12.0"}}, nil
 	}
+	auditEvents := func() ([]extapi.Marker, error) {
+		return []extapi.Marker{{Name: datafloor.TenancyMarker, Version: 1}, {Name: datafloor.AuditMarker, Version: 1, WrittenBy: datafloor.AuditReleaseNeeds}}, nil
+	}
 	unreadable := func() ([]extapi.Marker, error) { return nil, errors.New("database is locked") }
 	refused := func(t *testing.T, markers func() ([]extapi.Marker, error), release string) error {
 		t.Helper()
@@ -68,6 +71,18 @@ func TestSelfUpgradeRefusesAReleaseTooOldForTheData(t *testing.T) {
 		settingsErr.Params["marker"] != datafloor.TenancyMarker || settingsErr.Params["version"] != datafloor.TenancyReleaseFloorVersion {
 		t.Fatalf("err = %#v, want %s naming v26.11.4 and %s", err, messages.ErrorServerReleaseTooOldForData, datafloor.ReleaseFloor)
 	}
+	if err := refused(t, auditEvents, "v26.11.4"); !errors.As(err, &settingsErr) || settingsErr.Code != messages.ErrorServerReleaseTooOldForData ||
+		settingsErr.Params["marker"] != "audit" || settingsErr.Params["needs"] != datafloor.AuditReleaseNeeds {
+		t.Fatalf("one tenant's data with audit events = %#v, want %s naming the audit marker", err, messages.ErrorServerReleaseTooOldForData)
+	}
+	listed.markers = auditEvents
+	if err := listed.ReleaseRefusedByData("v26.11.4", ""); err == nil {
+		t.Fatal("the list may choose v26.11.4 on data with audit events")
+	}
+	if err := listed.ReleaseRefusedByData("v26.12.0", ""); err != nil {
+		t.Fatalf("the list may not choose the floor on data with audit events: %v", err)
+	}
+	settingsErr = nil
 	if err := refused(t, unreadable, "v26.11.4"); errors.As(err, &settingsErr) {
 		t.Fatalf("unreadable markers answered %s, want the read error", settingsErr.Code)
 	}

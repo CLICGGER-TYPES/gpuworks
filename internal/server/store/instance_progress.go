@@ -28,7 +28,7 @@ func InstanceProgressOnly(st proto.InstanceStatus) bool {
 		}
 	}
 	return st.Phase != proto.PhaseSleep && st.RuntimeFailure == nil && len(st.Ports) == 0 &&
-		len(st.Measured) == 0 && st.SleepLevel == 0 && st.SleepTarget == nil &&
+		len(st.Measured) == 0 && st.SleepLevel == 0 && st.SleepTarget == nil && st.SleepGen == 0 &&
 		st.SleepResidueBytes == 0 && !st.L1HostBufferHeld && len(st.RuntimeAssetDigests) == 0 &&
 		st.RuntimeObservation == nil && st.OpenAPIPaths == nil && len(st.GPUIdents) == 0
 }
@@ -43,7 +43,7 @@ func InstanceObservationOnly(st proto.InstanceStatus) bool {
 	return st.RuntimeObservation != nil && st.State == "" && st.RuntimeFailure == nil && st.ContainerID == "" &&
 		len(st.Ports) == 0 && st.Message == "" && st.Phase == "" && st.Progress == 0 && st.BytesDone == 0 &&
 		st.BytesTotal == 0 && st.RateBPS == 0 && len(st.Measured) == 0 && st.DirectAddr == "" && st.SleepLevel == 0 &&
-		st.SleepTarget == nil && st.SleepResidueBytes == 0 && !st.L1HostBufferHeld && len(st.RuntimeAssetDigests) == 0 &&
+		st.SleepTarget == nil && st.SleepGen == 0 && st.SleepResidueBytes == 0 && !st.L1HostBufferHeld && len(st.RuntimeAssetDigests) == 0 &&
 		st.OpenAPIPaths == nil && len(st.GPUIdents) == 0
 }
 
@@ -126,7 +126,7 @@ func (s *Store) ApplyInstanceProgress(nodeID uint, reports []proto.InstanceStatu
 				updates["l1_host_buffer_held"] = false
 			}
 			result := acrossTenants(tx).db.Model(&Instance{}).
-				Where("uuid = ? AND node_id = ? AND state = ? AND phase = ? AND sleep_level = 0", st.UUID, nodeID, st.State, st.Phase).
+				Where("uuid = ? AND node_id = ? AND state = ? AND phase = ? AND sleep_level = 0 AND observed_sleep_gen = 0", st.UUID, nodeID, st.State, st.Phase).
 				Updates(updates)
 			if result.Error != nil {
 				return result.Error

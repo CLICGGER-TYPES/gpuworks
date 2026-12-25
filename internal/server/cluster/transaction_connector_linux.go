@@ -7,35 +7,42 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
+
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
+
+// beginReplyLimit bounds how long a single BEGIN (or BEGIN IMMEDIATE) RPC
+// waits for the database helper's reply before aborting, closing the wedged
+// connection, and releasing writer admission. Matching
+// SQLConnectionLivenessLimit (3 s) keeps one stalled BEGIN from holding the
+// writer queue past the 5 s entry wait budget. Tests may shorten it.
+var beginReplyLimit = func() time.Duration { return SQLConnectionLivenessLimit() }
+
+// maxInflightConnects caps concurrent in-flight and abandoned leader-search
+// Connect calls per connector so leaderless load cannot spawn unbounded
+// goroutines when callers time out or stop cuts searches (ADR 0147 decision 10.2).
+const maxInflightConnects = 16
 
 // openTransactionSQL wraps a native connector so failed transaction
 // completion discards its wire. Only the ordinary pool queues writers.
 func openTransactionSQL(connector driver.Connector, admission bool) *sql.DB {
-	owner := &transactionSQLConnector{Connector: connector}
+	return openTransactionSQLWithStop(connector, admission, nil)
+}
+
+// openTransactionSQLWithStop is openTransactionSQL with a caller-supplied
+// StopDeadline so pools targeting the same cluster leader share stop state.
+func openTransactionSQLWithStop(connector driver.Connector, admission bool, stop *StopDeadline) *sql.DB {
+	owner := &transactionSQLConnector{Connector: connector, sharedStop: stop}
 	if admission {
 		owner.writer = make(chan struct{}, 1)
 	}
 	return sql.OpenDB(owner)
 }
-
-// notSent marks err as a wait for a leader the stop gave up.
-func notSent(err error) error {
-	return fmt.Errorf("%w: %w", ErrStopNotSent, err)
-}
-
-// errSearchAbandoned is what a leader search the stop gave up while the
-// client was still searching returns; the client's call finishes on its own.
-var errSearchAbandoned = errors.New("leader search given up while the database client was still searching")
-
-// errSearchNotBegun is why a leader search the stop had already given up
-// before it began made no attempt.
-var errSearchNotBegun = errors.New("no leader search made: the stop already found no database leader")
 
 // errWriterQueue is what a write cut in the writer admission queue was
 // waiting for.
@@ -43,13 +50,48 @@ var errWriterQueue = errors.New("waiting for the database writer")
 
 type transactionSQLConnector struct {
 	driver.Connector
+	// connMu guards swapping Connector via freshConnector when IdentityEpoch
+	// advances so go-dqlite's internal LeaderTracker does not stay pinned to
+	// a paused or stepped-down former leader.
+	connMu                 sync.Mutex
+	freshConnector         func() (driver.Connector, error)
+	connectorIdentityEpoch uint64
+	leadership             *nodeLeadership
+
 	writer chan struct{}
+	// connectSlots caps concurrent in-flight/abandoned Connector.Connect
+	// goroutines for this connector (ADR 0147 decision 10.2). maxConnects
+	// overrides maxInflightConnects in tests.
+	connectSemOnce sync.Once
+	connectSlots   chan struct{}
+	maxConnects    int
 	// stop bounds the waits for a leader once the member stops: the leader
 	// search in Connect and the writer admission queue (BoundConnectsForStop).
 	stop StopDeadline
+	// sharedStop, when non-nil, overrides stop so pools talking to the same
+	// cluster leader share one StopDeadline.
+	sharedStop *StopDeadline
 }
 
-func (c *transactionSQLConnector) stopDeadline() *StopDeadline { return &c.stop }
+func (c *transactionSQLConnector) stopDeadline() *StopDeadline {
+	if c.sharedStop != nil {
+		return c.sharedStop
+	}
+	return &c.stop
+}
+
+func (c *transactionSQLConnector) hasWriterAdmission() bool { return c.writer != nil }
+
+func (c *transactionSQLConnector) connectSem() chan struct{} {
+	c.connectSemOnce.Do(func() {
+		limit := c.maxConnects
+		if limit <= 0 {
+			limit = maxInflightConnects
+		}
+		c.connectSlots = make(chan struct{}, limit)
+	})
+	return c.connectSlots
+}
 
 // Returning this per-pool owner preserves admission across independent Store
 // bindings without a global pool registry or a separate Store lifetime.
@@ -57,7 +99,9 @@ func (c *transactionSQLConnector) Driver() driver.Driver { return c }
 
 func (c *transactionSQLConnector) Open(name string) (driver.Conn, error) {
 	// database/sql opens through Connect; Open has no context to bound.
-	return wrapTransactionSQLConn(c.Connector.Driver().Open(name))
+	connector, idEpoch := c.currentConnector()
+	conn, err := connector.Driver().Open(name)
+	return wrapTransactionSQLConnWithLeadership(conn, err, c.leadership, idEpoch, nil)
 }
 
 func (c *transactionSQLConnector) acquireWriter(ctx context.Context) (func(), error) {
@@ -71,26 +115,47 @@ func (c *transactionSQLConnector) acquireWriter(ctx context.Context) (func(), er
 	}
 	if c.writer == nil {
 		// The local-only scheduling connector deliberately has no admission.
-		return func() {}, nil
+		return nil, nil
+	}
+	started, deadline, hasWait := activeAdmissionWait(ctx)
+	waitCtx := ctx
+	var cancelWait context.CancelFunc
+	if hasWait {
+		if !time.Now().Before(deadline) {
+			return nil, databaseBusyError("writer_queue", time.Since(started), context.DeadlineExceeded)
+		}
+		waitCtx, cancelWait = context.WithDeadline(ctx, deadline)
+	}
+	releaseWait := func() {
+		if cancelWait != nil {
+			cancelWait()
+		}
 	}
 	// The queue is a wait for a leader too when the writer ahead is the one
 	// waiting for it. The stop cuts it only once a leader search found no
 	// leader, and its cut concludes nothing: the writer ahead may be slow on
 	// a leader that is there.
-	queued, done, cut := c.stop.boundLeaderWait(ctx, false)
+	queued, done, cut := c.stopDeadline().boundLeaderWait(waitCtx, false)
 	select {
 	case c.writer <- struct{}{}:
 		// A free writer is taken before anything else: a select between it
 		// and a wait the stop already ended would pick either.
 		done()
+		releaseWait()
 	default:
 		select {
 		case c.writer <- struct{}{}:
 			done()
+			releaseWait()
 		case <-queued.Done():
 			done()
+			waitExpired := hasWait && ctx.Err() == nil && (waitCtx.Err() != nil || !time.Now().Before(deadline)) && !cut()
+			releaseWait()
 			if cut() {
 				return nil, notSent(errWriterQueue)
+			}
+			if waitExpired {
+				return nil, databaseBusyError("writer_queue", time.Since(started), context.DeadlineExceeded)
 			}
 			return nil, ctx.Err()
 		}
@@ -132,58 +197,22 @@ func (c *transactionSQLConnector) acquireWriter(ctx context.Context) (func(), er
 // at its context: within its backoff (1 s at most), or, on the unpatched
 // client, its attempt's timeout (15 s), so calls abandoned at different
 // cuts can be in flight together.
+func poolConnCallerContext(ctx context.Context) context.Context {
+	if caller, ok := ctx.Value(poolConnCallerCtxKey{}).(context.Context); ok && caller != nil {
+		return caller
+	}
+	return ctx
+}
+
 func (c *transactionSQLConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	search, done, cut := c.stop.boundLeaderWait(ctx, true)
-	if cut() {
-		// Given up before it began (the stop found no leader and its end
-		// is past): the client would still make an attempt and sleep its
-		// first backoff before it looked at the context.
-		done()
-		return nil, notSent(errSearchNotBegun)
-	}
-	type answer struct {
-		conn driver.Conn
-		err  error
-	}
-	answered := make(chan answer, 1)
-	go func() {
-		conn, err := c.Connector.Connect(search)
-		answered <- answer{conn, err}
-	}()
-	var got answer
-	select {
-	case got = <-answered:
-	case <-search.Done():
-		if cut() {
-			done()
-			go func() {
-				if late := <-answered; late.conn != nil {
-					_ = late.conn.Close()
-					c.stop.foundLeader()
-				}
-			}()
-			return nil, notSent(errSearchAbandoned)
-		}
-		// The caller's own end: the client returns on it as it always has.
-		got = <-answered
-	}
-	conn, err := got.conn, got.err
-	ended := search.Err() != nil
-	done()
-	if err != nil && cut() {
-		return nil, notSent(err)
-	}
-	if err == nil || !ended {
-		// The search ended on an answer (a connection, or an error of the
-		// leader's own), not on its context: there is a leader, whatever an
-		// earlier search concluded. A connection proves it even when the
-		// stop cut the search in the moment it returned.
-		c.stop.foundLeader()
-	}
-	return wrapTransactionSQLConn(conn, err)
+	return c.connectWithLeadershipEdge(ctx)
 }
 
 func wrapTransactionSQLConn(conn driver.Conn, err error) (driver.Conn, error) {
+	return wrapTransactionSQLConnWithLeadership(conn, err, nil, 0, nil)
+}
+
+func wrapTransactionSQLConnWithLeadership(conn driver.Conn, err error, leadership *nodeLeadership, identityEpoch uint64, wire *trackedLeaderConn) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +220,12 @@ func wrapTransactionSQLConn(conn driver.Conn, err error) (driver.Conn, error) {
 	if !ok {
 		return nil, errors.Join(errors.New("transaction SQL requires a native dqlite connection"), conn.Close())
 	}
-	return &transactionSQLConn{checkpointConn: checkpointConn{native}}, nil
+	return &transactionSQLConn{
+		checkpointConn: checkpointConn{native},
+		leadership:     leadership,
+		identityEpoch:  identityEpoch,
+		wire:           wire,
+	}, nil
 }
 
 // Embedding the concrete SDK connection preserves its optional execution,
@@ -200,10 +234,37 @@ func wrapTransactionSQLConn(conn driver.Conn, err error) (driver.Conn, error) {
 // (checkpointConn).
 type transactionSQLConn struct {
 	checkpointConn
-	invalid atomic.Bool
+	leadership    *nodeLeadership
+	identityEpoch uint64
+	wire          *trackedLeaderConn
+	invalid       atomic.Bool
 }
 
-func (c *transactionSQLConn) IsValid() bool { return !c.invalid.Load() }
+func (c *transactionSQLConn) IsValid() bool {
+	if c.invalid.Load() {
+		return false
+	}
+	if c.wire != nil {
+		if c.wire.isClosed() {
+			return false
+		}
+		if c.leadership != nil {
+			if curEpoch, curAddr := c.leadership.identityEpochState(); curEpoch != c.identityEpoch {
+				// Keep a connection whose actual dialed peer already matches
+				// the newly observed leader even if it was opened before
+				// IdentityEpoch advanced.
+				return curAddr != "" && c.wire.address == curAddr
+			}
+		}
+		return true
+	}
+	if c.leadership != nil {
+		if curEpoch, _ := c.leadership.identityEpochState(); curEpoch != c.identityEpoch {
+			return false
+		}
+	}
+	return true
+}
 
 // database/sql serializes driver calls on this connection. Failed completion
 // discards its wire before writer admission is released; the later pool close
@@ -213,6 +274,75 @@ func (c *transactionSQLConn) Close() error {
 		return nil
 	}
 	return c.Conn.Close()
+}
+
+// ExecContext, QueryContext, and PrepareContext mark the connection invalid on
+// driver.ErrBadConn so an explicit (*sql.Conn).Close racing rows.Close() never
+// returns a broken wire to the idle pool.
+func (c *transactionSQLConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if !c.IsValid() {
+		return nil, driver.ErrBadConn
+	}
+	res, err := c.checkpointConn.ExecContext(ctx, query, args)
+	if errors.Is(err, driver.ErrBadConn) {
+		_ = c.Close()
+	}
+	return res, err
+}
+
+func (c *transactionSQLConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if !c.IsValid() {
+		return nil, driver.ErrBadConn
+	}
+	rows, err := c.checkpointConn.QueryContext(ctx, query, args)
+	if err != nil {
+		if errors.Is(err, driver.ErrBadConn) {
+			_ = c.Close()
+		}
+		return nil, err
+	}
+	if native, ok := rows.(*dqlitedriver.Rows); ok {
+		return &transactionSQLRows{Rows: native, conn: c}, nil
+	}
+	return rows, nil
+}
+
+func (c *transactionSQLConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if !c.IsValid() {
+		return nil, driver.ErrBadConn
+	}
+	stmt, err := c.checkpointConn.PrepareContext(ctx, query)
+	if err != nil {
+		if errors.Is(err, driver.ErrBadConn) {
+			_ = c.Close()
+		}
+		return nil, err
+	}
+	return stmt, nil
+}
+
+// transactionSQLRows wraps native rows (preserving ColumnTypeScanType and
+// ColumnTypeDatabaseTypeName) so a mid-stream driver.ErrBadConn marks the
+// parent connection invalid before database/sql can return it to the pool.
+type transactionSQLRows struct {
+	*dqlitedriver.Rows
+	conn *transactionSQLConn
+}
+
+func (r *transactionSQLRows) Next(dest []driver.Value) error {
+	err := r.Rows.Next(dest)
+	if errors.Is(err, driver.ErrBadConn) {
+		_ = r.conn.Close()
+	}
+	return err
+}
+
+func (r *transactionSQLRows) Close() error {
+	err := r.Rows.Close()
+	if errors.Is(err, driver.ErrBadConn) {
+		_ = r.conn.Close()
+	}
+	return err
 }
 
 func (c *transactionSQLConn) Begin() (driver.Tx, error) {
@@ -236,37 +366,74 @@ func (c *transactionSQLConn) BeginTx(ctx context.Context, options driver.TxOptio
 	}
 	release, _ := ctx.Value(writerAdmissionKey{}).(func())
 	observed := observeTransactionBegin(ctx, "driver_begin")
-	var tx driver.Tx
-	var err error
-	if release != nil && !options.ReadOnly {
-		tx, err = c.beginOwningWriter(ctx)
-	} else {
-		err = sendPastCheckpoint(ctx, "BEGIN", func() (err error) {
-			tx, err = c.Conn.BeginTx(ctx, options)
-			return err
-		})
-	}
+	tx, err := c.beginBounded(ctx, options, release != nil && !options.ReadOnly)
 	if observed != nil {
 		observed()
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &transactionSQLTx{Tx: tx, conn: c, releaseWriter: release, ctx: ctx}, nil
+	return &transactionSQLTx{Tx: tx, conn: c, releaseWriter: release, ctx: ctx, readOnly: options.ReadOnly}, nil
 }
 
-// beginOwningWriter starts an admitted transaction that holds the database
-// write lock from its first statement. A deferred transaction takes a read
-// snapshot on its first SELECT; if a writer outside this admission (the
-// local scheduling pool, or a statement run outside a transaction) commits
-// before the transaction's first write, that write fails at once with a
-// snapshot conflict that no busy timeout can wait out. Owning the writer up
-// front makes the other writer wait instead.
-func (c *transactionSQLConn) beginOwningWriter(ctx context.Context) (driver.Tx, error) {
-	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE", nil); err != nil {
+// beginBounded bounds each BEGIN (or BEGIN IMMEDIATE) attempt by
+// beginReplyLimit and, when ctx carries a request admission wait budget, by
+// that deadline too. An owning-writer transaction uses BEGIN IMMEDIATE so a
+// writer outside admission waits instead of causing a snapshot conflict. On a
+// reply timeout the physical connection is closed so database/sql discards
+// the desynchronized wire and never replays BEGIN.
+func (c *transactionSQLConn) beginBounded(ctx context.Context, options driver.TxOptions, owningWriter bool) (driver.Tx, error) {
+	callStart := time.Now()
+	waitStarted, waitDeadline, hasWait := activeAdmissionWait(ctx)
+	if !hasWait {
+		waitStarted = callStart
+	}
+	if hasWait && ctx.Err() == nil && !callStart.Before(waitDeadline) {
+		return nil, databaseBusyError("begin", time.Since(waitStarted), context.DeadlineExceeded)
+	}
+	loopCtx := ctx
+	if hasWait {
+		var cancelLoop context.CancelFunc
+		loopCtx, cancelLoop = context.WithDeadline(ctx, waitDeadline)
+		defer cancelLoop()
+	}
+	var tx driver.Tx
+	err := sendPastCheckpoint(loopCtx, "BEGIN", func() error {
+		if !c.IsValid() {
+			return driver.ErrBadConn
+		}
+		attemptDeadline := time.Now().Add(beginReplyLimit())
+		if hasWait && waitDeadline.Before(attemptDeadline) {
+			attemptDeadline = waitDeadline
+		}
+		attemptCtx, cancelAttempt := context.WithDeadline(ctx, attemptDeadline)
+		var sendErr error
+		if owningWriter {
+			_, sendErr = c.Conn.ExecContext(attemptCtx, "BEGIN IMMEDIATE", nil)
+			if sendErr == nil {
+				tx = ownedWriterTx{conn: c.Conn}
+			}
+		} else {
+			tx, sendErr = c.Conn.BeginTx(attemptCtx, options)
+		}
+		attemptExpired := ctx.Err() == nil && (attemptCtx.Err() != nil || !time.Now().Before(attemptDeadline))
+		cancelAttempt()
+		if sendErr != nil && attemptExpired {
+			_ = c.Close()
+			return databaseBusyError("begin", time.Since(waitStarted), context.DeadlineExceeded)
+		}
+		if sendErr != nil && (ctx.Err() != nil || errors.Is(sendErr, driver.ErrBadConn)) {
+			_ = c.Close()
+		}
+		return sendErr
+	})
+	if err != nil && hasWait && ctx.Err() == nil && (loopCtx.Err() != nil || !time.Now().Before(waitDeadline)) && !isDatabaseBusy(err) {
+		return nil, databaseBusyError("begin", time.Since(waitStarted), context.DeadlineExceeded)
+	}
+	if err != nil {
 		return nil, err
 	}
-	return ownedWriterTx{conn: c.Conn}, nil
+	return tx, nil
 }
 
 // ownedWriterTx completes a transaction begun by beginOwningWriter when its
@@ -288,6 +455,9 @@ type transactionSQLTx struct {
 	conn          *transactionSQLConn
 	releaseWriter func()
 	ctx           context.Context
+	// readOnly is a transaction begun read-only: its COMMIT changes nothing
+	// and is not marked on the request's write ledger.
+	readOnly bool
 }
 
 func (tx *transactionSQLTx) Commit() error {
@@ -307,6 +477,16 @@ func (tx *transactionSQLTx) complete(statement string, legacy func() error) erro
 		// Begin has no lifetime context; retain the SDK compatibility path.
 		err = sendPastCheckpoint(context.Background(), statement, legacy)
 	} else if err = tx.ctx.Err(); err == nil {
+		if statement == "COMMIT" && !tx.readOnly {
+			// Marked before it is sent: a COMMIT that reached the leader
+			// may have taken effect even if its answer is lost or the
+			// connection is closed under it, so the request's later
+			// refusal is not "nothing ran" (ADR 0147 decision 3 B). On an
+			// admitted member a write outside a transaction is sent inside
+			// a transaction of its own (store's replicatedWriterPool),
+			// whose COMMIT is marked here.
+			rpccontext.Mark(tx.ctx, rpccontext.CommitSend)
+		}
 		// The pinned SDK Tx methods replace the BeginTx context with
 		// Background. Send their same single statement through the native
 		// connection so its original deadline bounds the response read.
@@ -317,7 +497,16 @@ func (tx *transactionSQLTx) complete(statement string, legacy func() error) erro
 		// A refusal for a checkpoint comes before the statement runs, so
 		// it is sent again on this connection (sendPastCheckpoint); the
 		// transaction is still open as it was.
-		_, err = tx.conn.ExecContext(tx.ctx, statement, nil)
+		// Do not abort an already-begun transaction's COMMIT/ROLLBACK through
+		// transactionSQLConn.ExecContext's IsValid() IdentityEpoch check: a
+		// connection already pointing at the new leader must still complete,
+		// while a genuinely stale old-leader socket is closed by
+		// leaderConnTracker.closeStale.
+		if tx.conn.invalid.Load() {
+			err = driver.ErrBadConn
+		} else {
+			_, err = tx.conn.checkpointConn.ExecContext(tx.ctx, statement, nil)
+		}
 	}
 	if err != nil {
 		// A failed or canceled completion may leave the native transaction
@@ -337,4 +526,9 @@ var (
 	_ driver.QueryerContext     = (*transactionSQLConn)(nil)
 	_ driver.Execer             = (*transactionSQLConn)(nil)
 	_ driver.Queryer            = (*transactionSQLConn)(nil)
+)
+
+var (
+	_ driver.RowsColumnTypeScanType         = (*transactionSQLRows)(nil)
+	_ driver.RowsColumnTypeDatabaseTypeName = (*transactionSQLRows)(nil)
 )

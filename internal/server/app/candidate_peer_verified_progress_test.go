@@ -10,12 +10,77 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+type fakeHedgeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*fakeHedgeTimer
+}
+
+type fakeHedgeTimer struct {
+	clock  *fakeHedgeClock
+	fireAt time.Time
+	active bool
+	fn     func()
+}
+
+func newFakeHedgeClock() *fakeHedgeClock {
+	return &fakeHedgeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeHedgeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeHedgeClock) AfterFunc(d time.Duration, f func()) hedgeTimer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &fakeHedgeTimer{clock: c, fireAt: c.now.Add(d), active: true, fn: f}
+	c.timers = append(c.timers, t)
+	return t
+}
+
+func (c *fakeHedgeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	var due []func()
+	for _, t := range c.timers {
+		if t.active && !t.fireAt.After(c.now) {
+			t.active = false
+			due = append(due, t.fn)
+		}
+	}
+	c.mu.Unlock()
+	for _, fn := range due {
+		fn()
+	}
+}
+
+func (t *fakeHedgeTimer) Reset(d time.Duration) bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
+	was := t.active
+	t.fireAt = t.clock.now.Add(d)
+	t.active = true
+	return was
+}
+
+func (t *fakeHedgeTimer) Stop() bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
+	was := t.active
+	t.active = false
+	return was
+}
 
 func TestCandidateVerifiedProgressContinuedBatchesAvoidBackup(t *testing.T) {
 	primary := newCandidateRemoteSetFixture(t, 7)
@@ -27,21 +92,21 @@ func TestCandidateVerifiedProgressContinuedBatchesAvoidBackup(t *testing.T) {
 	for _, file := range files {
 		expected[file.Digest] = 1
 	}
+	// Drive the hedge clock deterministically so CPU load on the runner cannot
+	// turn verifying a real TLS batch into a spurious backup call (GWKS-1014).
+	clock := newFakeHedgeClock()
 	primary.beforeServe = func(_ http.ResponseWriter, r *http.Request) bool {
-		timer := time.NewTimer(180 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			return false
-		case <-r.Context().Done():
+		if r.Context().Err() != nil {
 			return true
 		}
+		clock.Advance(180 * time.Millisecond)
+		return false
 	}
 	var backup atomic.Int32
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	started := time.Now()
-	err := runCandidateProgressHedgedPeerQuorum(ctx, 2, 1, 2, 500*time.Millisecond, func(workCtx context.Context, index int, began, progress func()) (bool, error) {
+	started := clock.Now()
+	err := runCandidateProgressHedgedPeerQuorumWithClock(ctx, 2, 1, 2, 500*time.Millisecond, clock, func(workCtx context.Context, index int, began, progress func()) (bool, error) {
 		if index != 0 {
 			backup.Add(1)
 			return false, nil
@@ -55,8 +120,9 @@ func TestCandidateVerifiedProgressContinuedBatchesAvoidBackup(t *testing.T) {
 	}
 	requests := primary.takeRequests()
 	assertCandidateRemoteSetReads(t, requests, expected)
-	if len(requests) != 4 || time.Since(started) <= 500*time.Millisecond {
-		t.Fatalf("fixture did not complete four progressing batches beyond hedge delay: batches=%d elapsed=%v", len(requests), time.Since(started))
+	elapsed := clock.Now().Sub(started)
+	if len(requests) != 4 || elapsed <= 500*time.Millisecond {
+		t.Fatalf("fixture did not complete four progressing batches beyond hedge delay: batches=%d elapsed=%v", len(requests), elapsed)
 	}
 	if backup.Load() != 0 {
 		t.Fatalf("continuous fully verified batches started redundant backup: calls=%d", backup.Load())
@@ -152,6 +218,7 @@ func copyCandidateProgressMaterials(t *testing.T, source, target *candidateRemot
 			t.Fatal("copied peer canonical bytes differ")
 		}
 	}
+	target.mirrorPublications(source)
 }
 
 func TestCandidateVerifiedProgressSlotWaitDoesNotStartClock(t *testing.T) {
@@ -320,46 +387,51 @@ func TestCandidateVerifiedProgressLateSlotEntryUsesRemainingBudget(t *testing.T)
 	}
 }
 
-func TestCandidateVerifiedProgressLargeGETRequiresCompleteDigest(t *testing.T) {
-	for _, shape := range []string{"complete", "corrupt", "truncated"} {
+// A file too large for a batch is checked by its holder: the proof sends a
+// HEAD and reads no bytes back (ADR 0109 decision 10, amendment of
+// 2026-12-12). The holder answers 404 for a copy it lacks and for one whose
+// bytes differ; either way it casts no vote, and the proof does not go on to
+// the next batch of that peer.
+func TestCandidateVerifiedProgressLargeProbeAsksTheHolder(t *testing.T) {
+	for _, shape := range []string{"complete", "holder copy differs", "holder copy missing"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
-			large := f.put(bytes.Repeat([]byte("L"), int(maxMaterialBatchBytes)+1))
-			small := f.put([]byte("material after complete large GET"))
+			body := bytes.Repeat([]byte("L"), int(maxMaterialBatchBytes)+1)
+			large := f.put(body)
+			small := f.put([]byte("material after a complete large probe"))
 			pointer, manifest := f.source(11, []materialBatchItem{large, small})
-			f.beforeServe = func(w http.ResponseWriter, r *http.Request) bool {
-				if shape == "complete" || r.Method != http.MethodGet {
-					return false
+			path := filepath.Join(f.root, large.Digest[:2], large.Digest)
+			switch shape {
+			case "holder copy differs":
+				body[len(body)-1] ^= 1
+				if err := os.WriteFile(path, body, 0o600); err != nil {
+					t.Fatal(err)
 				}
-				actual := httptest.NewRecorder()
-				f.handler.ServeHTTP(actual, r)
-				if actual.Code != http.StatusOK {
-					t.Errorf("actual large GET status=%d", actual.Code)
-					return true
+			case "holder copy missing":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
 				}
-				body := bytes.Clone(actual.Body.Bytes())
-				if shape == "corrupt" {
-					body[len(body)-1] ^= 1
-				} else {
-					body = body[:len(body)-1]
-				}
-				for key, values := range actual.Header() {
-					w.Header()[key] = values
-				}
-				w.WriteHeader(actual.Code)
-				_, _ = w.Write(body)
-				return true
 			}
 			completed := 0
 			err := verifyCandidateRemoteMaterialSetsWithProgress(t.Context(), f.client, f.server.URL, map[uint64]store.MaterialManifestRecord{11: pointer}, map[uint64]materialManifest{11: manifest}, 7, func() { completed++ })
 			requests := f.takeRequests()
+			for _, request := range requests {
+				if len(request) == 1 && request[0].Bytes == 0 {
+					t.Fatalf("the proof read a large file back with a GET: %v", requests)
+				}
+			}
 			if shape == "complete" {
 				if err != nil || completed != 3 || len(requests) != 3 {
-					t.Fatalf("batch/largeGET/batch completions=%d requests=%d err=%v", completed, len(requests), err)
+					t.Fatalf("batch/large probe/batch completions=%d requests=%d err=%v", completed, len(requests), err)
 				}
 				assertCandidateRemoteSetReads(t, requests, map[string]int{pointer.Digest: 1, large.Digest: 1, small.Digest: 1})
-			} else if err == nil || completed != 1 || len(requests) != 2 {
-				t.Fatalf("invalid large GET renewed progress or sent next batch: completed=%d requests=%d err=%v", completed, len(requests), err)
+				return
+			}
+			if err == nil || completed != 1 || len(requests) != 2 {
+				t.Fatalf("a failed large probe renewed progress or sent the next batch: completed=%d requests=%d err=%v", completed, len(requests), err)
+			}
+			if voted, voteErr := materialPeerVote(err); voted || voteErr != nil || peerUnansweredReasonOf(err) != string(peerHoldsNoCopy) {
+				t.Fatalf("the holder's 404 voted=%v voteErr=%v reason=%q (err %v)", voted, voteErr, peerUnansweredReasonOf(err), err)
 			}
 		})
 	}

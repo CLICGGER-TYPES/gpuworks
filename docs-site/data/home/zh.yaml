@@ -43,7 +43,7 @@ cards:
 
 cta:
   title: 文档和代码保持同一个版本事实。
-  text: 页面底部会显示构建 commit；每次文档构建都能回到对应的 GitLab 提交。
-  label: 查看项目仓库
-  url: https://dev.zstack.io/wei.wang/gpuworks
+  text: 页面底部会显示构建 commit；每次文档构建都能追溯到对应的代码提交。
+  label: 查看 GitHub 仓库
+  url: https://github.com/flitai-io/gpuworks
   style: primary

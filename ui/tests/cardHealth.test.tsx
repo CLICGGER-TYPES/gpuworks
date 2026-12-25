@@ -21,15 +21,23 @@ Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () 
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 
-const read = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/en/${ns}.json`, import.meta.url), "utf8"));
+const read = (ns: string, lang = "en") => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
 const i18n = createInstance();
-await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { nodes: read("nodes"), common: read("common") } }, interpolation: { escapeValue: false } });
+await i18n.use(initReactI18next).init({
+  lng: "en",
+  resources: {
+    en: { nodes: read("nodes"), common: read("common"), consoleBanners: read("consoleBanners") },
+    zh: { nodes: read("nodes", "zh"), common: read("common", "zh"), consoleBanners: read("consoleBanners", "zh") },
+  },
+  interpolation: { escapeValue: false },
+});
 const ch = i18n.getResourceBundle("en", "nodes").cardHealth;
 
 const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
 const { APIError } = await import("../src/apiError.ts");
+const { formatClock } = await import("../src/i18n/datetime.ts");
 const NodeHealthTab = (await import("../src/components/cardHealth/NodeHealthTab.tsx")).default;
 const CardHealthTab = (await import("../src/components/cardHealth/CardHealthTab.tsx")).default;
 
@@ -379,4 +387,38 @@ test("the records list shows loading, empty and paged states and opens evidence 
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await user.click(screen.getByRole("button", { name: "Last page" }));
   assert.deepEqual(pages, [2, 3], "the pager reports one-based pages");
+});
+
+test("node and card health tabs show the leader-change origin only when the server sends it", async () => {
+  const since = new Date(Date.now() - 4 * 60_000).toISOString();
+  apiAny.nodeHealthRecords = async () => records();
+
+  // Single server: no memory-since note.
+  apiAny.nodeHealthChecks = async () => table();
+  show(<NodeHealthTab nodeUUID="n-1" />);
+  await screen.findByText(ch.check.runtime);
+  assert.equal(document.querySelector('[data-part="memory-since"]'), null);
+  cleanup();
+
+  // Cluster leader after failover (even while waiting for the first report).
+  apiAny.nodeHealthChecks = async () => table({
+    reports: false, cards: [], checks: [], summary: {},
+    notice: { code: "CARD_CHECKS_WAITING", level: "info" },
+    since, since_reason: "leader_change",
+  });
+  show(<NodeHealthTab nodeUUID="n-1" />);
+  await screen.findByRole("alert");
+  assert.equal(document.querySelector('[data-part="memory-since"]')?.textContent, `Since ${formatClock(since)} (leader change)`);
+  cleanup();
+
+  // CardHealthTab in Chinese.
+  await i18n.changeLanguage("zh");
+  try {
+    apiAny.nodeHealthChecks = async () => table({ since, since_reason: "leader_change" });
+    show(<CardHealthTab nodeUUID="n-1" card={{ pcie_bdf: "0000:3f:00.0", uuid: "GPU-a" }} cardLabel="GPU 0" />);
+    await screen.findByText(`自 ${formatClock(since)}（换主）起`);
+    assert.equal(document.querySelector('[data-part="memory-since"]')?.textContent, `自 ${formatClock(since)}（换主）起`);
+  } finally {
+    await i18n.changeLanguage("en");
+  }
 });

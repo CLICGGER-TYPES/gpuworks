@@ -87,7 +87,7 @@ func (p *pingProber) PingAcceleratorPort(_ context.Context, card, target string,
 
 func acceleratorPing(t *testing.T, n *NodeRuntime, params string) []proto.AcceleratorPingResult {
 	t.Helper()
-	out, err := n.rpcAcceleratorPing(t.Context(), json.RawMessage(params))
+	out, err := n.networkWork().rpcAcceleratorPing(t.Context(), json.RawMessage(params))
 	if err != nil {
 		t.Fatalf("accelerator.ping %s: %v", params, err)
 	}
@@ -154,7 +154,7 @@ func TestAcceleratorPingLimits(t *testing.T) {
 	prober := &pingProber{FixedProber: gpu.FixedProber{VendorName: "ascend", GPUs: []proto.GPUInfo{{Index: 3}, {Index: 4}}}}
 	n := &NodeRuntime{prober: prober}
 	for _, params := range []string{`{`, `{"probes":[]}`, `{}`} {
-		if _, err := n.rpcAcceleratorPing(t.Context(), json.RawMessage(params)); err == nil {
+		if _, err := n.networkWork().rpcAcceleratorPing(t.Context(), json.RawMessage(params)); err == nil {
 			t.Fatalf("params %s were accepted", params)
 		}
 	}
@@ -163,7 +163,7 @@ func TestAcceleratorPingLimits(t *testing.T) {
 		many.Probes = append(many.Probes, proto.AcceleratorPingProbe{Card: "npu3", Target: "203.0.113.82"})
 	}
 	raw, _ := json.Marshal(many)
-	if _, err := n.rpcAcceleratorPing(t.Context(), raw); err == nil {
+	if _, err := n.networkWork().rpcAcceleratorPing(t.Context(), raw); err == nil {
 		t.Fatal("too many probes were accepted")
 	}
 	// The time limit defaults to three seconds and is capped.
@@ -179,5 +179,30 @@ func TestAcceleratorPingOnANodeWithoutCardPorts(t *testing.T) {
 	got := acceleratorPing(t, n, `{"probes":[{"card":"npu3","target":"203.0.113.82"}]}`)
 	if len(got) != 1 || got[0].Reachable || got[0].Code != proto.AcceleratorPingNoCard || got[0].Error == "" {
 		t.Fatalf("results = %+v", got)
+	}
+}
+
+type directPingProber struct {
+	pingProber
+	probe    proto.AcceleratorPingProbe
+	protocol string
+}
+
+func (p *directPingProber) PingAcceleratorPortProtocol(_ context.Context, probe proto.AcceleratorPingProbe, protocol string, _ time.Duration) (float64, error) {
+	p.probe, p.protocol = probe, protocol
+	return .406, nil
+}
+
+func TestAcceleratorPingForwardsBothFabricEndpoints(t *testing.T) {
+	p := &directPingProber{}
+	request := `{"protocol":"ub","probes":[{"card":"npu0","source_eid":"000000000000000000000000df000002","target":"000000000000000000000000df000004"}]}`
+	result := acceleratorPing(t, &NodeRuntime{prober: p}, request)
+	if len(result) != 1 || !result[0].Reachable || result[0].RTTMS != .406 || p.protocol != "ub" || p.probe.SourceEID != "000000000000000000000000df000002" || p.probe.Target != "000000000000000000000000df000004" {
+		t.Fatalf("wrong endpoint dispatch: %v %v", result, p.probe)
+	}
+	legacy := &pingProber{}
+	result = acceleratorPing(t, &NodeRuntime{prober: legacy}, request)
+	if len(result) != 1 || result[0].Code != proto.AcceleratorPingToolFailed || len(legacy.order) != 0 {
+		t.Fatal("legacy driver must not issue an IP ping for EIDs")
 	}
 }

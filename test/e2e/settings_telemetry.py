@@ -119,7 +119,10 @@ def test_telemetry_export(page, context, server, artifacts, report, locale, fixt
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
     authenticated = True
     report["preflight"] = "PASS"
-    integrations = page.get_by_role("tab", name=settings["page"]["tabs"]["integrations"],
+    # The telemetry card lives in the Integrations category; entering through the real menu
+    # entry puts its key in the URL fragment, so every reload below reopens that category.
+    menu = page.get_by_role("navigation", name=settings["page"]["nav"], exact=True)
+    integrations = menu.get_by_role("link", name=settings["page"]["tabs"]["integrations"],
                                     exact=True)
     held_load = []
 
@@ -131,10 +134,12 @@ def test_telemetry_export(page, context, server, artifacts, report, locale, fixt
 
     page.route("**" + TELEMETRY, hold_get)
     integrations.click()
-    expect(integrations).to_have_attribute("aria-selected", "true")
-    report["last_step"] = "integrations-tab-selected"
+    expect(integrations).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    report["last_step"] = "integrations-category-current"
 
-    card = page.locator(".ant-card").filter(has_text=telemetry["title"]).first
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=telemetry["title"], exact=True))
     switch = card.get_by_role("switch", name=telemetry["enabled"], exact=True)
     endpoint = card.get_by_label(telemetry["endpoint"], exact=True)
     ratio = card.get_by_label(telemetry["sampleRatio"], exact=True)
@@ -200,7 +205,7 @@ def test_telemetry_export(page, context, server, artifacts, report, locale, fixt
 
     report["telemetry_minimum"] = exercise_telemetry_minimum(
         page, card, telemetry, server.base, settings["common"]["save"],
-        settings["page"]["tabs"]["integrations"])
+        integrations)
     report["last_step"] = "telemetry-minimum"
 
     report["telemetry_keyboard"] = exercise_telemetry_keyboard(
@@ -365,7 +370,7 @@ def test_telemetry_export(page, context, server, artifacts, report, locale, fixt
     expect(trace_link_input).to_have_value(trace_link)
     expect(switch).not_to_be_checked()
     expect(card.locator(".ant-alert-error").filter(has_text=telemetry["testFailed"])).to_be_visible()
-    body_space = card.locator(".ant-card-body > .ant-space")
+    body_space = card.locator(".settings-section-body > .ant-space")
     expect(body_space).to_have_count(1)
     expect(body_space).to_have_class(re.compile(r"\bant-space-vertical\b"))
     endpoint.fill(fixture.base)
@@ -444,9 +449,10 @@ def test_telemetry_export(page, context, server, artifacts, report, locale, fixt
 
     page.reload()
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    expect(page.get_by_role("tab", name=settings["page"]["tabs"]["integrations"], exact=True)
-           ).to_have_attribute("aria-selected", "true")
-    card = page.locator(".ant-card").filter(has_text=telemetry["title"]).first
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    expect(integrations).to_have_attribute("aria-current", "page")
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=telemetry["title"], exact=True))
     switch = card.get_by_role("switch", name=telemetry["enabled"], exact=True)
     endpoint = card.get_by_label(telemetry["endpoint"], exact=True)
     ratio = card.get_by_label(telemetry["sampleRatio"], exact=True)
@@ -514,7 +520,7 @@ def test_telemetry_export(page, context, server, artifacts, report, locale, fixt
     report["last_step"] = "browser-errors-clear"
 
     report["evidence"].extend([
-        {"layer": "ui", "page": "/settings", "tab": settings["page"]["tabs"]["integrations"],
+        {"layer": "ui", "page": "/settings#integrations", "category": settings["page"]["tabs"]["integrations"],
          "card": telemetry["title"], "test_ok": telemetry["testOK"],
          "test_failed": telemetry["testFailed"], "saved": telemetry["saved"],
          "reloaded": {"endpoint": fixture.base, "ratio": 50, "header": "X-E2E-Token"},

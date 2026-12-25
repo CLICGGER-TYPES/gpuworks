@@ -59,3 +59,10 @@ func (n MembershipNode) Answers(ctx context.Context, address string) error {
 func (n MembershipNode) Weigh(ctx context.Context, address string, weight uint64) error {
 	return n.db.Weigh(ctx, address, weight)
 }
+
+func (n MembershipNode) QuorumProof(ctx context.Context) (QuorumProof, error) {
+	if n.db == nil {
+		return QuorumProof{}, ErrUnavailable
+	}
+	return n.db.QuorumProof(ctx)
+}

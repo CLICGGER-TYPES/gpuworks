@@ -23,7 +23,7 @@ func (i amdDeviceInfo) Size() int64        { return 0 }
 func (i amdDeviceInfo) Mode() os.FileMode  { return i.mode }
 func (i amdDeviceInfo) ModTime() time.Time { return time.Time{} }
 func (i amdDeviceInfo) IsDir() bool        { return false }
-func (i amdDeviceInfo) Sys() any           { return amdFakeStat(i.rdev) }
+func (i amdDeviceInfo) Sys() any           { return fakeDeviceStat(i.rdev) }
 
 func runtimeAMDFixture() *AMDProber {
 	return &AMDProber{

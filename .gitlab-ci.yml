@@ -54,7 +54,7 @@ variables:
 
 .go-core:
   image:
-    name: &core_go_image golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e
+    name: &core_go_image golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
   variables:
     # gpu3 cannot reach proxy.golang.org consistently. Keep direct fallback for
     # modules that have not reached the mainland mirrors yet.
@@ -69,7 +69,7 @@ variables:
     GOMODCACHE: "/host-go-cache/go-mod"
     GOCACHE: "/host-go-cache/go-build"
     GOFLAGS: "-modcacherw"
-    # The pinned image ships go1.26.11, exactly what go.mod requires; fail
+    # The pinned image ships go1.26.12, exactly what go.mod requires; fail
     # loudly instead of silently downloading a toolchain through GOPROXY.
     GOTOOLCHAIN: "local"
   needs:
@@ -90,7 +90,7 @@ change-record:
   needs: []
   script:
     - ./scripts/check_ci_yaml.sh
-    - python3 -B -m unittest discover -s scripts -p test_check_ci_yaml.py
+    - GPUWORKS_BUILDER_GOVERSION="$(GOTOOLCHAIN=local go env GOVERSION)" python3 -B -m unittest discover -s scripts -p test_check_ci_yaml.py
     - python3 -B -m unittest discover -s scripts -p test_ci_disk_check.py
     - python3 -B -m unittest discover -s scripts -p test_go_test_shard.py
     - CGO_ENABLED=0 go test -timeout 2m ./scripts/changerecord
@@ -160,7 +160,7 @@ docs-build:
     - job: change-record
       artifacts: false
   image:
-    name: golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e
+    name: golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
   variables:
     # Nothing in this job reaches a public host: the Hugo binary comes from
     # the rustfs mirror on mirror1 and the oink theme is cloned by
@@ -168,7 +168,7 @@ docs-build:
     # repository named by the WEBSITE_REPO project variable (a read-only
     # deploy-token URL).
     # No Go toolchain or module proxy is involved at all.
-    HUGO_VERSION: "0.165.0"
+    HUGO_VERSION: "0.172.3"
     # The runners have no egress to github.com, so Hugo comes from the rustfs
     # mirror on mirror1 (bucket gpuworks-mirror), whose URL is the HUGO_MIRROR
     # project CI/CD variable. A systemd timer there (gpuworks-hugo-mirror)
@@ -507,9 +507,15 @@ core-vet:
   stage: core
   # vet is a whole-tree compile of its own; the repository checks ride along so
   # core-test only runs tests, and neither job waits for the other.
+  variables:
+    # check_architecture.sh compares the budgets with the MR diff base, or with
+    # the merge base with origin/master in the other pipelines, and fails when
+    # it finds neither. The base can precede the runner's default 50-commit
+    # history, and only a full clone fetches origin/master.
+    GIT_DEPTH: "0"
   script:
     - ./scripts/check_time_policy.sh
-    - ./scripts/check_architecture.sh
+    - GPUWORKS_TEST_STRICT=1 ./scripts/check_architecture.sh
     - ./scripts/check_ci_yaml.sh
     - CGO_ENABLED=0 go run ./scripts/artifactsindex
     - make test-e2e-coverage-check
@@ -544,7 +550,7 @@ core-lint:
       artifacts: true
   variables:
     DOCKER_DIND_IMAGE: "docker:29-dind@sha256:12e683a161823b2a839aeea999b9d960e6e1f9a97b1679ad6b441982e2d9cf07"
-    DOCKER_GO_IMAGE: "golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e"
+    DOCKER_GO_IMAGE: "golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f"
     # Docker Hub is intermittently unreachable from the CI runner. Keep the
     # L3 fixtures reproducible while using a public mainland mirror for their
     # busybox/Python/Alpine base images. The registry image keeps the quay
@@ -643,7 +649,13 @@ core-lint:
     # run) from exposing a half-written tar.
     - |
       dind="ci-gpuworks-docker-core-dind-$CI_JOB_ID"
-      for image in "$GPUWORKS_L3_SHELL_BASE_IMAGE" "$GPUWORKS_L3_RUNTIME_BASE_IMAGE" "$GPUWORKS_L3_NO_PYTHON_IMAGE" "$GPUWORKS_L3_REGISTRY_IMAGE"; do
+      haproxy_image=""
+      if [ -n "${GPUWORKS_L3_HAPROXY_REPOSITORY:-}" ]; then
+        # Keep the digest in the fixture so the test and the cache change together.
+        pinned=$(cat test/l3/testdata/haproxy.image)
+        haproxy_image="$GPUWORKS_L3_HAPROXY_REPOSITORY@${pinned#*@}"
+      fi
+      for image in "$GPUWORKS_L3_SHELL_BASE_IMAGE" "$GPUWORKS_L3_RUNTIME_BASE_IMAGE" "$GPUWORKS_L3_NO_PYTHON_IMAGE" "$GPUWORKS_L3_REGISTRY_IMAGE" "$haproxy_image"; do
         [ -n "$image" ] || continue
         cache_file="$DOCKER_HOST_CACHE/images/$(echo "$image" | tr -c 'A-Za-z0-9._-' '_').tar"
         if [ -f "$cache_file" ]; then
@@ -710,6 +722,7 @@ core-lint:
       -e GPUWORKS_L3_RUNTIME_BASE_IMAGE="$GPUWORKS_L3_RUNTIME_BASE_IMAGE"
       -e GPUWORKS_L3_SHELL_BASE_IMAGE="$GPUWORKS_L3_SHELL_BASE_IMAGE"
       -e GPUWORKS_L3_NO_PYTHON_IMAGE="$GPUWORKS_L3_NO_PYTHON_IMAGE"
+      -e GPUWORKS_L3_HAPROXY_REPOSITORY
       "$DOCKER_GO_IMAGE"
       sh -c "$DOCKER_TEST_COMMAND"
   after_script:
@@ -806,6 +819,7 @@ core-l3:
   # Same rationale as core-l2: single retry for container-timing flakes.
   retry: 1
   variables:
+    GPUWORKS_L3_HAPROXY_REPOSITORY: "docker.m.daocloud.io/library/haproxy"
     DOCKER_TEST_COMMAND: "make test-l3 GO_TEST_FLAGS=-v COVERPROFILE=coverage-l3.out"
     # In-process server and agent logs of each failed case (see .docker-core).
     GPUWORKS_TESTENV_FAILURE_LOG_DIR: "$CI_PROJECT_DIR/failure-evidence/cases"
@@ -827,7 +841,9 @@ core-l3:
 # under 1000 streaming clients with a budget on the server's CPU per request
 # (set for the slowest runner CPU, a 2.2 GHz Xeon Silver 4210, with the
 # server held to 20 Go processors so a many-core runner reads the same: a
-# faster runner only reads lower). All are measurements of
+# faster runner only reads lower), and the residency arbiter's look over a
+# fleet of deployments that share cards, in process, under its CPU, allocation
+# and RSS budgets. All are measurements of
 # a loaded host and need no Docker and no GPU. Strict mode turns a too-low descriptor
 # limit into a failure instead of a skip that would read as green.
 l2-fleet-redeploy-churn:
@@ -853,6 +869,8 @@ l2-fleet-redeploy-churn:
     - cat fleet-benchmark.log
     - GPUWORKS_GATEWAY_MAX_SERVER_CPU_US_PER_REQUEST=5500 make test-fleet-gateway-load-processes > fleet-gateway-load.log 2>&1 || status=$?
     - cat fleet-gateway-load.log
+    - make test-residency-overlap-scale > residency-overlap-scale.log 2>&1 || status=$?
+    - cat residency-overlap-scale.log
     - exit "$status"
   # The per-process logs are 40 files and the upload failed with 413 Request
   # Entity Too Large even on green runs, so they ship as one compressed
@@ -864,7 +882,7 @@ l2-fleet-redeploy-churn:
         find "$GPUWORKS_FLEET_WORK_DIR" -name '*.log' -print0 | tar --null -T - -czf fleet-process-logs.tar.gz || true
         rm -rf "$GPUWORKS_FLEET_WORK_DIR"
       fi
-      gzip -f fleet-redeploy-churn.log fleet-log-scale.log fleet-benchmark.log fleet-gateway-load.log 2>/dev/null || true
+      gzip -f fleet-redeploy-churn.log fleet-log-scale.log fleet-benchmark.log fleet-gateway-load.log residency-overlap-scale.log 2>/dev/null || true
       true
   artifacts:
     when: always
@@ -873,6 +891,7 @@ l2-fleet-redeploy-churn:
       - fleet-log-scale.log.gz
       - fleet-benchmark.log.gz
       - fleet-gateway-load.log.gz
+      - residency-overlap-scale.log.gz
       - fleet-process-logs.tar.gz
     expire_in: 14 days
   rules:
@@ -1096,7 +1115,7 @@ release-agent-image:
   interruptible: false
   timeout: 30m
   variables:
-    DOCKER_GO_IMAGE: "golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e"
+    DOCKER_GO_IMAGE: "golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f"
     GPUWORKS_AGENT_IMAGE_REPOS: "docker.io/gpuworks/gpuworks-agent quay.io/gpuworks/gpuworks-agent swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-agent"
     # The runners time out on github.com; the script checks nerdctl's sha256
     # whichever of these serves it.
@@ -1171,7 +1190,7 @@ release-agent-image:
 # the environment's, so a new L4 job needs `action: prepare` too.
 .l4-cloud:
   image:
-    name: golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e
+    name: golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
   interruptible: false
   retry: 0
   needs:
@@ -1480,7 +1499,7 @@ l4-ascend-pool-partition-inference:
       -e GPUWORKS_ASCEND_L4_CARD="$GPUWORKS_ASCEND_L4_CARD"
       -e GPUWORKS_ASCEND_NERDCTL_L4_IMAGE="$GPUWORKS_ASCEND_NERDCTL_L4_IMAGE"
       -e GPUWORKS_ASCEND_NERDCTL_L4_CARD="$GPUWORKS_ASCEND_NERDCTL_L4_CARD"
-      golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e
+      golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
       sh -c "apt-get update -qq && apt-get install -y -qq openssh-client >/dev/null && cp -a /run/gpuworks-ssh/. \$HOME/.ssh/ && chown -R \$RUNNER_UID:\$RUNNER_GID \$HOME/.ssh && if ! getent passwd \$RUNNER_UID >/dev/null; then getent group \$RUNNER_GID >/dev/null || groupadd --gid \$RUNNER_GID ci-runner; useradd --uid \$RUNNER_UID --gid \$RUNNER_GID --home-dir \$CI_PROJECT_DIR/.cache/l4-home --no-create-home --shell /bin/sh ci-runner; fi && pw_home=\$(getent passwd \$RUNNER_UID | cut -d: -f6) && { [ \"\$pw_home/.ssh\" = \"\$HOME/.ssh\" ] || { mkdir -p \"\$pw_home/.ssh\" && cp -a /run/gpuworks-ssh/. \"\$pw_home/.ssh/\" && chown -R \$RUNNER_UID:\$RUNNER_GID \"\$pw_home/.ssh\"; }; } && setpriv --reuid=\$RUNNER_UID --regid=\$RUNNER_GID --clear-groups -- make test-l4-ascend-pool-partition-inference"
   artifacts:
     when: always

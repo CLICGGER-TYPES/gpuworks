@@ -416,8 +416,8 @@ func TestUninstallCLIDoesNotTreatRollbackTransactionAsEmptyInventory(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"id":"server.database","status":"unknown"`) {
-		t.Fatalf("rollback journal treated as authoritative inventory: %s", raw)
+	if !strings.Contains(string(raw), `"id":"server.database","status":"unknown","code":"UNINSTALL_DATABASE_ROLLBACK_JOURNAL"`) {
+		t.Fatalf("rollback journal treated as authoritative inventory, or not named as the reason: %s", raw)
 	}
 }
 
@@ -432,8 +432,8 @@ func TestUninstallCLISnapshotBudgetProducesUnknown(t *testing.T) {
 	snapshots := t.TempDir()
 	t.Setenv("TMPDIR", snapshots)
 	raw, err := runChecklistFixture(t, layout, []string{"--dry-run"})
-	if err != nil || !strings.Contains(string(raw), `"id":"server.database","status":"unknown"`) {
-		t.Fatalf("snapshot size budget not enforced: %v %s", err, raw)
+	if err != nil || !strings.Contains(string(raw), `"id":"server.database","status":"unknown","code":"UNINSTALL_DATABASE_TOO_LARGE","params":{"limit_mib":256,"size_mib":257}`) {
+		t.Fatalf("snapshot size budget not enforced, or not named as the reason: %v %s", err, raw)
 	}
 	entries, err := os.ReadDir(snapshots)
 	if err != nil || len(entries) != 0 {

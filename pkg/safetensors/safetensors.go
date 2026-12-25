@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 )
 
 // TensorMeta is one tensor's header entry.
@@ -27,27 +29,46 @@ type Info struct {
 // against a corrupt or hostile length prefix causing a huge allocation.
 const maxHeaderLen = 100 << 20 // 100 MiB
 
+// Index holds the declared size and the tensor-to-shard mapping. A caller
+// can still inspect the shards when the declared size is unusable.
+type Index struct {
+	Metadata struct {
+		TotalSize json.Number `json:"total_size"`
+	} `json:"metadata"`
+	WeightMap map[string]string `json:"weight_map"`
+}
+
+// TotalBytes returns the declared byte count, or zero when it is absent.
+func (idx Index) TotalBytes() (int64, error) {
+	raw := idx.Metadata.TotalSize.String()
+	if raw == "" {
+		return 0, nil
+	}
+	// Some indexes spell whole bytes with a decimal point. Check the
+	// fraction as text so neither large integers nor tiny fractions round.
+	whole, fraction, _ := strings.Cut(raw, ".")
+	if strings.Trim(fraction, "0") != "" {
+		return 0, fmt.Errorf("safetensors: total_size %q is not a whole byte count", raw)
+	}
+	n, err := strconv.ParseUint(whole, 10, 63)
+	if err != nil {
+		return 0, fmt.Errorf("safetensors: total_size %q: %w", raw, err)
+	}
+	return int64(n), nil
+}
+
 // ParseIndexJSON parses model.safetensors.index.json. It returns TotalBytes from
 // metadata.total_size (the fast path). PerDtype is nil (index.json has no dtypes).
 func ParseIndexJSON(r io.Reader) (Info, error) {
-	var doc struct {
-		Metadata struct {
-			TotalSize json.Number `json:"total_size"`
-		} `json:"metadata"`
-		WeightMap map[string]string `json:"weight_map"`
-	}
+	var doc Index
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
 	if err := dec.Decode(&doc); err != nil {
 		return Info{}, fmt.Errorf("safetensors: decode index.json: %w", err)
 	}
-	var total int64
-	if s := doc.Metadata.TotalSize.String(); s != "" {
-		n, err := doc.Metadata.TotalSize.Int64()
-		if err != nil {
-			return Info{}, fmt.Errorf("safetensors: total_size %q: %w", s, err)
-		}
-		total = n
+	total, err := doc.TotalBytes()
+	if err != nil {
+		return Info{}, err
 	}
 	return Info{
 		TotalBytes: total,

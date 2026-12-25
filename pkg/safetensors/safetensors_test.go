@@ -36,6 +36,43 @@ func TestParseIndexJSON(t *testing.T) {
 			wantNum:   0,
 		},
 		{
+			// GWKS-1258: ModelScope returned this total for Qwen3.8-27B.
+			name:      "whole bytes written as a decimal",
+			input:     `{"metadata":{"total_size":55562855904.0},"weight_map":{"a":"part.safetensors"}}`,
+			wantTotal: 55562855904,
+			wantNum:   1,
+		},
+		{
+			name:      "zero fractional digits above float64 precision",
+			input:     `{"metadata":{"total_size":9007199254740993.000}}`,
+			wantTotal: 9007199254740993,
+		},
+		{
+			name:      "maximum byte count",
+			input:     `{"metadata":{"total_size":9223372036854775807.0}}`,
+			wantTotal: 9223372036854775807,
+		},
+		{
+			name:    "fraction that would round to a whole byte",
+			input:   `{"metadata":{"total_size":55562855904.00000001}}`,
+			wantErr: true,
+		},
+		{
+			name:    "overflow with zero fraction",
+			input:   `{"metadata":{"total_size":9223372036854775808.0}}`,
+			wantErr: true,
+		},
+		{
+			name:    "negative byte count",
+			input:   `{"metadata":{"total_size":-1}}`,
+			wantErr: true,
+		},
+		{
+			name:    "negative decimal size",
+			input:   `{"metadata":{"total_size":-1.0}}`,
+			wantErr: true,
+		},
+		{
 			name:      "missing metadata",
 			input:     `{"weight_map":{"a":"f1"}}`,
 			wantTotal: 0,

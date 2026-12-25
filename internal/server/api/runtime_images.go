@@ -34,13 +34,18 @@ func (a *apiHandlers) runtimeImageCall(w http.ResponseWriter, r *http.Request, n
 		return nil, false
 	}
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorImageInspectionUnavailable, "node image inspection is unavailable", nil)
+		writeUnavailable(w, ErrorImageInspectionUnavailable, "node image inspection is unavailable", nil)
 		return nil, false
 	}
 	ctx, cancel := rpccontext.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	result, err := a.d.CallNode(ctx, node.UUID, method, p)
 	if err != nil {
+		var refusal *messages.Refusal
+		if errors.As(err, &refusal) {
+			writeErr(w, http.StatusServiceUnavailable, refusal)
+			return nil, false
+		}
 		code := proto.ErrorLocalImageUnavailable
 		var rpc *proto.RPCError
 		if errors.Is(err, proto.ErrRPCUnknownMethod) {
@@ -118,7 +123,9 @@ func (a *apiHandlers) registerRuntimeImage(w http.ResponseWriter, r *http.Reques
 	var observation *proto.ImagePresence
 	if verified.CopyRequired {
 		if a.d.ImageFetch.Pull == nil {
-			writeProductError(w, http.StatusServiceUnavailable, ErrorImageSyncUnavailable, "node image transfers are unavailable", nil)
+			// After the node prepared the image: not a 503 (ADR 0147
+			// decision 2).
+			writeProductError(w, http.StatusInternalServerError, ErrorImageSyncUnavailable, "node image transfers are unavailable", nil)
 			return
 		}
 	} else {

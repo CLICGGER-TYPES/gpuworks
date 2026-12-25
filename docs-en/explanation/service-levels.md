@@ -50,6 +50,19 @@ A waiting deployment W can make an awake deployment H sleep if and only if H's p
 
 Between two yield-anytime deployments only rule 1 applies: whichever is idle yields. The same holds for two yield-when-idle deployments.
 
+This 4×4 matrix summarizes whether a waiting deployment W (rows) can make an awake holding deployment H (columns) sleep:
+
+| Waiting W \ Holding H | Never yield (`never`) | Yield when idle (`idle`) | Yield on a turn (`timeslice`) | Yield anytime (`anytime`) |
+|---|---|---|---|---|
+| **Never yield (`never`)** | Never yields | Yields when idle | Yields at once | Yields at once |
+| **Yield when idle (`idle`)** | Never yields | Yields when idle | Yields at once | Yields at once |
+| **Yield on a turn (`timeslice`)** | Never yields | Yields when idle | Yields when idle / takes turns at max serve | Yields at once |
+| **Yield anytime (`anytime`)** | Never yields | Yields when idle | Yields when idle | Yields when idle |
+{.matrix}
+
+> [!NOTE]
+> A new replica with `never` never waits for other deployments to yield; the first row applies only when an operator explicitly runs a waiting wake (`POST /deployments/{id}/wake?wait=true`) that places a `never` deployment into the waiting queue.
+
 When yields are counted, the residency arbiter putting a holder to sleep and an operator's yielding wake putting an occupant to sleep are the same kind of event: the overview, the timeline and the scheduling history count the same ones, and both record which deployment the cards were given up for.
 
 How the two wake up depends on the yield policy of the deployment that gave way. A deployment the arbiter puts to sleep sleeps by the platform's choice: a request wakes it, and it takes its cards back by the rules above. A deployment that gives way to an operator's yielding wake is also woken by a request when its yield policy is not never yields: it already agreed to give cards on demand and take them back on demand, and one yielding wake the operator named should not drop it out of the rotation. One that never yields is **held asleep** instead: it waits for an operator (or a schedule) to wake it by hand, a request does not wake it, and it keeps no cards for itself. The UI explains both outcomes when it asks to confirm a yielding wake, and lists the deployments that yielded separately in the result.
@@ -63,6 +76,54 @@ The rule is applied at the moment a yield falls due, not at a periodic evaluatio
 Two yield-when-idle deployments may sit on the same card, but know how they behave: while both are busy neither yields, so one side's requests are held by the gateway until the other has been idle for its idle time, or until they reach their own `hold_max_sec` and get a 503. In the answer of `PUT .../yield-policy`, `idle_neighbours` lists the other yield-when-idle deployments on the card, and the UI shows a warning from it. To make them take turns, use yield on a turn.
 
 ## One Yield, Step by Step
+
+```mermaid
+sequenceDiagram
+  actor Client as Client
+  participant GW as Gateway
+  participant Arb as Residency Arbiter
+  participant Holder as Holding Deployment H (Awake)
+  participant Waiter as Waiting Deployment W (Sleeping)
+
+  Client->>GW: Send inference request (target W)
+  GW->>GW: Hold request (up to hold_max_sec)
+  GW->>Arb: Notify W needs wake (handled within 100 ms)
+  Arb->>Arb: Try normal wake (does not fit)
+  Arb->>Arb: Judge H by yield rule (skip unlanded wakes)
+  alt H yields because it is idle
+    Arb->>Holder: Order sleep immediately
+  else H is busy and yields by rank or turn
+    opt unfinished = wait
+      Arb->>GW: Stop routing new requests to yielding replica
+      Arb->>Holder: Wait for in-flight requests (up to unfinished_wait_sec)
+    end
+    Arb->>Holder: Order sleep (mode=wait or mode=abort)
+  end
+  Holder-->>Arb: Confirmed asleep, only residue left (250 ms poll)
+  Arb->>Waiter: Wake W (record H as pending resume if eligible)
+  Waiter-->>Arb: Engine reports awake and ready
+  Arb-->>GW: Notify W is serving
+  GW->>Waiter: Release held requests
+  Waiter-->>Client: Return inference response
+```
+
+The state transitions of an instance across awake, draining, sleeping, held sleep, and waking are:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Awake: Start and finish L1 warm-up
+  Awake --> Draining: Yield ordered (unfinished=wait)
+  Draining --> Sleeping: In-flight finished or timed-out abort
+  Awake --> Sleeping: Idle yield / abort yield / request-wakeable manual sleep
+  Awake --> HeldSleep: Scheduled sleep / operator held sleep
+  Sleeping --> Waking: Request arrives (held by gateway) or operator wake
+  Sleeping --> PendingResume: Yielded timeslice / anytime deployment
+  PendingResume --> Waking: Cards freed (auto-reclaim) or new request triggers yield
+  HeldSleep --> Sleeping: Operator allows wake on request (clears sleep_held)
+  HeldSleep --> Waking: Explicit operator or scheduled wake
+  Waking --> Awake: Engine reports awake and ready
+  Waking --> Sleeping: Wake timed out (>10 min) or failed
+```
 
 1. A request arrives at a sleeping deployment. The gateway holds the request and notifies the residency arbiter (handled within 100 ms).
 2. The arbiter first tries a normal wake. If it fits, it wakes the deployment, and the gateway releases the request once the deployment is awake.
@@ -78,9 +139,49 @@ An interrupted non-streaming request is held by the gateway and replayed once th
 
 Measured on an L20 (vLLM 0.17.1, 7B and 14B models): with two models swapping on one card, the time from the yielding side going to sleep to the woken side emitting its first token was about 2.5 seconds with L1; with L2 it was about 3.5–5 seconds when the model files stayed in the page cache, and 40–110 seconds for the 14B model when they had to be read from disk. The first L1 sleep of an engine pins host memory of about 1.9 times the weight size and does not release it after waking; the platform also runs one L1 warm-up after every sleep-capable instance starts (hiding a first-sleep cost of over ten seconds), so this memory is already held from startup. L1 therefore takes no more host memory, switches fastest, and does not depend on the page cache.
 
+```echarts {height="340px"}
+title:
+  text: "Same-GPU Swap Time to First Token (L20, vLLM 0.17.1)"
+  left: center
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  left: 56
+  right: 24
+  top: 56
+  bottom: 48
+xAxis:
+  type: category
+  data:
+    - "L1 (Host RAM)"
+    - "L2 (Page Cache Hit)"
+    - "L2 (Disk Cold Read 14B)"
+yAxis:
+  type: value
+  name: "Time (s)"
+series:
+  - name: "Measured Lower Bound (s)"
+    type: bar
+    data: [2.5, 3.5, 40]
+    label:
+      show: true
+      position: top
+  - name: "Measured Upper Bound (s)"
+    type: bar
+    data: [2.5, 5, 110]
+    label:
+      show: true
+      position: top
+```
+
 So the sleep level defaults to `auto`: L1 first, falling back to L2 when available host memory cannot hold the weights (the estimate is conservative). Choose `l1` for strict L1 (refused where it does not fit, instead of quietly getting slower), or `l2` to trade switch time for host memory.
 
-This also means: **a sleep-capable deployment holds host memory of 1.4–1.9 times its weight size from startup**; the factor varies by model (about 1.9 for 7B/14B models on an L20; 1.44 for DeepSeek-V4.1-Flash and 1.78 for GLM-5.3-Flash at TP8 on an H20), and an L2 sleep does not return it. When several sleep-capable deployments run on one host, plan its host memory by that amount: an H20 host with 2 TB of memory holds two sleep-capable deployments with 300–400 GB of weights each, not three.
+> [!WARNING]
+> **A sleep-capable deployment holds host memory of 1.4–1.9 times its weight size permanently from startup**; the factor varies by model (about 1.9 for 7B/14B models on an L20; 1.44 for DeepSeek-V4.1-Flash and 1.78 for GLM-5.3-Flash at TP8 on an H20), and an L2 sleep does not return it. When running several sleep-capable deployments on one host, plan host memory accordingly: an H20 host with 2 TB of memory holds two sleep-capable deployments with 300–400 GB of weights each, not three.
 
 ## Held Sleep
 
@@ -129,13 +230,13 @@ When a deployment that shares cards by yield policy (any policy other than never
 
 <!-- translation-source-sha256: e924de78cba0738a1793025491cea53d5c43201d9161dc83ea296e0079c623b3 ### Parameters -->
 
-<!-- translation-source-sha256: 00ab7644ef7af2dd96bdfce3259062c92e8a7a7c4c0bc0ae388f01fa863e713c ## The Yield Rule -->
+<!-- translation-source-sha256: 76945f7e5ced0865b5ae95a783a54e92078da087dee9257a558ad42e62125d1a ## The Yield Rule -->
 
 <!-- translation-source-sha256: 0b47c3692bb25148d3b655a229212b7af7ff39c2f7c3219650820d5e579da1ea ## Two Yield-When-Idle Deployments on One Card -->
 
-<!-- translation-source-sha256: 248e6ce7daae8db1e2f5bc5c03c9fc1047a8d6c380706d4abce15c495c201340 ## One Yield, Step by Step -->
+<!-- translation-source-sha256: 861aeefde372ec37bc63d9878e3a2f40ed0f0ca8e24a16a581a300491e44d675 ## One Yield, Step by Step -->
 
-<!-- translation-source-sha256: 422527261c4df45cec6478356e065e4d0ed6a9b480ef5292b131051f38899791 ## Why Platform-Chosen Sleeps Default to L1 -->
+<!-- translation-source-sha256: ad1e80d4999a6297e1e87af03f861fa738fa04df814a93c219e8a9e2b3845bd8 ## Why Platform-Chosen Sleeps Default to L1 -->
 
 <!-- translation-source-sha256: ff3b08ac0064219b5d306cb3f7c58f77e8acdda01becbb0e272493bdda706767 ## Held Sleep -->
 
@@ -144,3 +245,9 @@ When a deployment that shares cards by yield policy (any policy other than never
 <!-- translation-source-sha256: e8f832f807fbd860a47c470150a746f961bdf8852a4814aa5df2433be5ffa334 ## How a New Replica Waits for Room -->
 
 <!-- translation-source-sha256: c643408b737bb33f4e3586091348d8ef319270ac8b4184f128b8d6ac3b5a44fb ## Limitations -->
+
+<!-- translation-localized-code-block: d8ece6f36d0ea656a8788b02ea316f9f0ffb7a412c98837ad9b1fa6e90640457 44736bf4744708752e3b726a1da6a6a4294db0d857b3f6c21a47b69d682206f3 -->
+
+<!-- translation-localized-code-block: 6fddf009180956e7c9907bd97002a62cedf69dd61aa991bab0972d42532f9e4a ee508d83ed44dce5e74184223deaf14277929e24547ef55807bf9bfd622f9d4a -->
+
+<!-- translation-localized-code-block: ce394f97a41c24d2ce7d9781907bc4260555c8574da09e82171f755df591748c 354dfad019760976d60cc128cb7a9eb412e2aa10e00a52c767332debcb5becfd -->

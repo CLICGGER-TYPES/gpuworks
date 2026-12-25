@@ -48,7 +48,7 @@ func TestSyncSeedAfterBenchmarkLineageV40Upgrade(t *testing.T) {
 		t.Fatalf("open benchmark-lineage database: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	result, err := SyncSeed(st)
+	result, err := SyncSeed(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatalf("seed after upgrade: %v", err)
 	}

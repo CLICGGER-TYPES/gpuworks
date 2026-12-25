@@ -14,8 +14,8 @@ func waitGone(t *testing.T, e *Engine, uuid string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		e.mu.Lock()
-		_, desired := e.desired[uuid]
-		busy := e.inFlight[uuid]
+		_, desired := e.desiredLocked(uuid)
+		busy := e.inFlightLocked(uuid)
 		e.mu.Unlock()
 		if !desired && !busy {
 			return

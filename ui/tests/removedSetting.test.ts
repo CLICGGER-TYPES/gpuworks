@@ -10,9 +10,9 @@ for (const language of ["zh", "en"]) {
     await i18n.init({ lng: language, resources: { [language]: { common: JSON.parse(readFileSync(new URL(`../src/i18n/locales/${language}/common.json`, import.meta.url), "utf8")) } }, defaultNS: "common" });
     const cases = [
       [{ setting: "default_model_source" }, language === "zh" ? /部署.*选择.*模型来源/ : /choose.*model source.*deploy/i],
-      [{ setting: "image_registry_mirrors", route: "/api/v1/pull/source-rules" }, language === "zh" ? /设置 → 镜像与模型拉取.*来源规则/ : /Settings → Image & model pulls.*source rules/i],
-      [{ setting: "network", route: "/api/v1/pull/proxies" }, language === "zh" ? /设置 → 镜像与模型拉取.*代理.*来源规则/ : /Settings → Image & model pulls.*prox.*source rules/i],
-      [{ setting: "registry-credentials", route: "/api/v1/pull/credentials" }, language === "zh" ? /设置 → 镜像与模型拉取.*凭据/ : /Settings → Image & model pulls.*credential/i],
+      [{ setting: "image_registry_mirrors", route: "/api/v1/pull/source-rules" }, language === "zh" ? /设置 → 在线拉取.*来源规则/ : /Settings → Online pulls.*source rules/i],
+      [{ setting: "network", route: "/api/v1/pull/proxies" }, language === "zh" ? /设置 → 在线拉取.*代理.*来源规则/ : /Settings → Online pulls.*prox.*source rules/i],
+      [{ setting: "registry-credentials", route: "/api/v1/pull/credentials" }, language === "zh" ? /设置 → 在线拉取.*凭据/ : /Settings → Online pulls.*credential/i],
     ] as const;
     for (const [params, expected] of cases) {
       const error = await apiResponseError(new Response(JSON.stringify({ code: "SETTING_REMOVED", error: "Legacy English fallback", params }), { status: 410 }), "request failed");

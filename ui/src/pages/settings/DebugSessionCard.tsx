@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Card, Descriptions, Form, InputNumber, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Descriptions, Form, InputNumber, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 import { api, usePolling } from "../../api";
@@ -9,6 +9,7 @@ import { formatBytes } from "../../format";
 import { nodeDisplayName } from "../../nodeDisplay";
 import type { DebugSession, DebugSessionNode } from "../../diagnosticsApi";
 import { HelpTip } from "../../ui-kit/HelpTip";
+import SettingsSection from "./SettingsSection";
 
 const { Paragraph, Text } = Typography;
 
@@ -95,7 +96,7 @@ export default function DebugSessionCard() {
 
   return (
     <div id={DIAGNOSTICS_ANCHOR}>
-      <Card title={t("diagnostics.debug.title")} extra={open ? <Tag color="processing">{t("diagnostics.debug.collecting")}</Tag> : null}>
+      <SettingsSection title={t("diagnostics.debug.title")} extra={open ? <Tag color="processing">{t("diagnostics.debug.collecting")}</Tag> : null}>
         <Paragraph type="secondary">{t("diagnostics.debug.description")} <HelpTip content={t("diagnostics.debug.descriptionHelp")} /></Paragraph>
         {state.error && <Alert type="error" showIcon message={apiErrorText(tCommon, state.error)} style={{ marginBottom: 12 }} />}
         {!isAdmin && <Alert type="info" showIcon message={t("diagnostics.adminOnly")} style={{ marginBottom: 12 }} />}
@@ -179,7 +180,7 @@ export default function DebugSessionCard() {
             </Popconfirm>
           </Form>
         )}
-      </Card>
+      </SettingsSection>
     </div>
   );
 }

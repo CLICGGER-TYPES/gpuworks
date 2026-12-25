@@ -25,6 +25,8 @@ func TestMaterialReceiptHintsConsumeCompletePinnedBytes(t *testing.T) {
 	for i := range 32 {
 		items = append(items, f.put([]byte(fmt.Sprintf("receipt hint %d", i))))
 	}
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	var checked []string
 	repaired := 0
 	err := flushMaterialReceiptHints(t.Context(), f.client, f.server.URL, 7, items,
@@ -53,6 +55,9 @@ func TestMaterialReceiptHintsFailureRechecksEntireGroup(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
 			items := []materialBatchItem{f.put([]byte("first canonical hint")), f.put([]byte("second canonical hint"))}
+			// Published, so only the fault below fails the group (ADR 0148
+			// decision 1).
+			f.publish(items)
 			switch mode {
 			case "missing":
 				if err := os.Remove(filepath.Join(f.root, items[1].Digest[:2], items[1].Digest)); err != nil {
@@ -132,6 +137,8 @@ func TestMaterialReceiptHintsCancellationNeverFallsBack(t *testing.T) {
 func TestMaterialReceiptHintsMembershipChangeStopsLaterChecks(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := []materialBatchItem{f.put([]byte("first unchanged replica")), f.put([]byte("second unchanged replica"))}
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	changed := errors.New("actual membership changed")
 	checks := 0
 	err := flushMaterialReceiptHints(t.Context(), f.client, f.server.URL, 7, items,

@@ -42,7 +42,7 @@ test("the entry the node uses is shown with its addresses, user and node require
     assert.ok(screen.getByText("site=idc-a | idc-b"));
     assert.equal(document.body.textContent?.includes("password"), false, "no credential is shown");
     const link = screen.getByRole("link", { name: text.settingsLink });
-    assert.equal(link.getAttribute("href"), "/settings#pull-settings");
+    assert.equal(link.getAttribute("href"), "/settings#pull-proxies");
     assert.ok(screen.getByText(locale.nodes.runtimeProxy.driver.replace("{{driver}}", "nerdctl")));
   } finally {
     restore();

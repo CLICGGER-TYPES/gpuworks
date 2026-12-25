@@ -44,6 +44,11 @@ type Sources interface {
 	InstanceNodes(uuids []string) ([]string, error)
 	// DeploymentInstances are the deployments' instances.
 	DeploymentInstances(ids []uint) ([]string, error)
+	// DeploymentStartup is what the records say of a deployment's startup.
+	DeploymentStartup(id uint) (StartupRecords, error)
+	// EventInstances are the instances the deployment's events in the window
+	// name, the latest first and at most limit: the ones removed since too.
+	EventInstances(id uint, from, to time.Time, limit int) ([]StartupInstance, error)
 	// Snapshot is the related records, by document name.
 	Snapshot(ctx context.Context, scope SnapshotScope) (map[string]any, error)
 	// ServerLogFiles are the server's log file and its rotated generations.
@@ -70,6 +75,10 @@ type BundleRequest struct {
 	InstanceUUIDs []string
 	NodeUUIDs     []string
 	RequestedBy   string
+	// Startup chooses the window and the nodes left out, and the instances,
+	// so that the collection covers the deployments since their startup
+	// (coverStartup).
+	Startup bool
 	// Doctor runs each collected node's diagnosis (up to two minutes).
 	Doctor bool
 }
@@ -93,10 +102,11 @@ type Bundle struct {
 	// (messages.ErrorDiagnosticsCollection*); Error is then its English
 	// fallback. Empty for any other failure, and in manifests written
 	// before it.
-	Code      string       `json:"code,omitempty"`
-	Error     string       `json:"error,omitempty"`
-	SizeBytes int64        `json:"size_bytes"`
-	Items     []BundleItem `json:"items"`
+	Code      string             `json:"code,omitempty"`
+	Params    *BundleErrorParams `json:"params,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	SizeBytes int64              `json:"size_bytes"`
+	Items     []BundleItem       `json:"items"`
 }
 
 // BundleItem is one part of a collection, reported as a check (ADR 0067):
@@ -155,7 +165,12 @@ func (m *Manager) StartBundle(_ context.Context, req BundleRequest) (Bundle, err
 		return Bundle{}, err
 	}
 	go func() {
-		defer close(run.done)
+		defer func() {
+			if run.cancel != nil {
+				run.cancel()
+			}
+			close(run.done)
+		}()
 		built, err := m.buildBundle(run.ctx, run.begun)
 		m.finishBundle(run, built, run.outcome(err))
 	}()
@@ -193,7 +208,19 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 	if m.sources == nil {
 		return nil, fmt.Errorf("diagnostics collection is not available")
 	}
+	if id, unknown := m.scope.UnknownDeployment(req.DeploymentIDs); unknown {
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such deployment", map[string]any{"id": fmt.Sprint(id)})
+	}
+	if uuid, unknown := m.scope.UnknownNode(req.NodeUUIDs); unknown {
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such node", map[string]any{"id": uuid})
+	}
 	now := m.now()
+	if req.Startup {
+		var err error
+		if req, err = m.coverStartup(req, now); err != nil {
+			return nil, err
+		}
+	}
 	if req.To.IsZero() {
 		req.To = now
 	}
@@ -204,14 +231,8 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "the window must end after it starts and span at most 7 days",
 			map[string]any{"field": "window", "max": int(MaxBundleWindow.Seconds())})
 	}
-	if id, unknown := m.scope.UnknownDeployment(req.DeploymentIDs); unknown {
-		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such deployment", map[string]any{"id": fmt.Sprint(id)})
-	}
-	if uuid, unknown := m.scope.UnknownNode(req.NodeUUIDs); unknown {
-		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such node", map[string]any{"id": uuid})
-	}
 	instances := append([]string(nil), req.InstanceUUIDs...)
-	if len(req.DeploymentIDs) > 0 {
+	if len(req.DeploymentIDs) > 0 && !req.Startup {
 		more, err := m.sources.DeploymentInstances(req.DeploymentIDs)
 		if err != nil {
 			return nil, err
@@ -239,7 +260,7 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 		m.mu.Unlock()
 		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleRunning, "a diagnostics collection is already running", map[string]any{"bundle": id})
 	}
-	run := &runningBundle{done: make(chan struct{})}
+	run := &runningBundle{done: make(chan struct{}), written: make(chan struct{})}
 	if inTerm {
 		if m.term == nil {
 			m.mu.Unlock()
@@ -254,10 +275,15 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 	m.bundle = run
 	m.mu.Unlock()
 
-	if err := os.MkdirAll(m.BundleDir(), 0o700); err != nil {
-		m.finishBundle(run, b, err)
+	if err := m.mkdirAll(m.BundleDir(), 0o700); err != nil {
+		if run.cancel != nil {
+			run.cancel()
+		}
+		b.Items = stageFailedItems(b, err)
+		classified := m.classifyBundleError(err)
+		m.finishBundle(run, b, classified)
 		close(run.done)
-		return nil, err
+		return nil, classified
 	}
 	sweepBundles(m.BundleDir(), BundleKeep, now)
 	m.writeBundleManifest(b)
@@ -273,7 +299,9 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 // written, so a caller that reads the collection ended can start the next
 // one at once (GWKS-1073); the collection stays owned here until its
 // manifest is written, so a reader that finds it running and unowned reads
-// it again to the outcome (Bundle).
+// it again to the outcome (Bundle), and a term that ends meanwhile waits for
+// that write (RunTerm), so the manifest a later start reads is the outcome
+// rather than running.
 func (m *Manager) finishBundle(run *runningBundle, b Bundle, err error) {
 	m.mu.Lock()
 	second := run.finished
@@ -283,9 +311,9 @@ func (m *Manager) finishBundle(run *runningBundle, b Bundle, err error) {
 			m.bundle = nil
 		}
 		if m.finishing == nil {
-			m.finishing = map[string]bool{}
+			m.finishing = map[string]*runningBundle{}
 		}
-		m.finishing[b.ID] = true
+		m.finishing[b.ID] = run
 	}
 	kept := run.kept
 	hook := m.outcomeHook
@@ -305,6 +333,7 @@ func (m *Manager) finishBundle(run *runningBundle, b Bundle, err error) {
 		var pe *messages.ProductError
 		if errors.As(err, &pe) {
 			b.Code = pe.Code()
+			b.Params = bundleErrorParamsFrom(pe)
 		}
 		_ = os.Remove(m.bundleArchive(b.ID))
 	} else if info, statErr := os.Stat(m.bundleArchive(b.ID)); statErr == nil {
@@ -317,6 +346,7 @@ func (m *Manager) finishBundle(run *runningBundle, b Bundle, err error) {
 	m.mu.Lock()
 	delete(m.finishing, b.ID)
 	m.mu.Unlock()
+	close(run.written)
 	m.log.Warn("diagnostics collection finished", "bundle", b.ID, "state", b.State, "code", b.Code, "size_bytes", b.SizeBytes, "err", b.Error)
 }
 

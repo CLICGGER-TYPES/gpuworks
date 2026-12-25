@@ -13,11 +13,11 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
@@ -66,10 +66,12 @@ type memberForward struct {
 	// behind the member's own admission, set before the route is served.
 	// sessions reports how many agent sessions this process holds and drop
 	// closes them all.
-	local    http.Handler
-	sessions func() int
-	drop     func()
-	admitted func() *requestdrain.Set // the request set of local's generation (requestdrain.ServeIn)
+	local          http.Handler
+	sessions       func() int
+	drop           func()
+	onLeaderLost   func()
+	onBecameLeader func()
+	admitted       func() *requestdrain.Set // the request set of local's generation (requestdrain.ServeIn)
 	// answers is the module that answers a peer's question by name
 	// (member_ask.go); nil answers none.
 	answers func(name string) MemberAnswerer
@@ -81,12 +83,17 @@ type memberForward struct {
 	// bundles opens a ready diagnostics collection this member keeps, for
 	// a peer that streams it (member_diagnostics_stream.go); nil keeps none.
 	bundles func(id string) (*os.File, diagnostics.Bundle, error)
+	obsSync http.Handler
 	// build is the build this member tells its peers it runs; empty is
-	// this executable's (memberBuild). sinceStall is how this member
+	// this executable's (memberBuild). businessClosed, when set, reports
+	// that this member's business is currently closed so serveBuild refuses
+	// to answer (ADR 0151 decision 2). sinceStall is how this member
 	// answers the stall question; nil is this process's window
 	// (member_stalls_route.go).
-	build      string
-	sinceStall func() (time.Duration, bool)
+	build          string
+	businessClosed func() bool
+	sinceStall     func() (time.Duration, bool)
+	stallStatus    func() cluster.PeerStalls
 	// agents keeps agent connections this member accepted attached to the
 	// member that leads; nil serves them like any other request.
 	agents *memberAgentRelay
@@ -110,12 +117,17 @@ type memberForward struct {
 	proxies   map[uint64]*httputil.ReverseProxy
 	// dialed are the connections each member's proxy dialed
 	// (member_route_conns.go).
-	dialed map[uint64]*memberRouteConns
-	server *http.Server
-	stop   context.CancelFunc
-	done   chan struct{}
+	dialed        map[uint64]*memberRouteConns
+	formerLeaders map[uint64]struct{}
+	// pending tracks forwarded requests still awaiting response headers so a
+	// newly observed leader cancels stale forwards at once (member_forward_pending.go).
+	pending pendingForwards
+	server  *http.Server
+	stop    context.CancelFunc
+	done    chan struct{}
 
-	observed atomic.Pointer[memberLeaderObservation]
+	observed   atomic.Pointer[memberLeaderObservation]
+	leaderLost atomic.Bool
 	// attempts numbers each leader observation as it starts, failed ones
 	// included (memberLeaderObservations).
 	attempts atomic.Uint64
@@ -140,11 +152,19 @@ type memberForward struct {
 	// the verdict; newMemberForward gives a forwarder its own until the
 	// runtime hands it the member's. now is this member's wall clock,
 	// time.Now when nil; a test sets it before the route serves.
-	clock *memberClockVerdict
-	now   func() time.Time
+	clock    *memberClockVerdict
+	headroom *memberStorageHeadroom
+	now      func() time.Time
 	// readiness is what readyz answers from beyond the proof (ADR 0109
 	// decision 14); nil leaves readyz to the business handler.
 	readiness *memberReadiness
+	// entryProof answers GET /api/v1/entry-proof locally without forwarding
+	// and receives pre-registered checker nonces from /_member/entry-addresses
+	// (ADR 0153 decisions 4 and 5).
+	entryProof *accessaddress.ProofResponder
+	// agentListeners returns this member's FunctionAgent HTTP listen addresses
+	// (wildcards expanded to the member host) for /_member/entry-addresses.
+	agentListeners func() []string
 }
 
 type memberLeaderObservation struct {
@@ -193,50 +213,11 @@ func (f *memberForward) SetMemberRoute(memberID uint64, addr string) {
 // ServeMemberSessions serves what other members forward until the listener
 // closes, and observes the leader meanwhile.
 func (f *memberForward) ServeMemberSessions(ln net.Listener) error {
-	f.mu.Lock()
-	if f.serverTLS == nil || f.server != nil {
-		f.mu.Unlock()
-		return errors.New("member route is not configured, or is already served")
+	serve, err := f.prepareMemberSessions(ln)
+	if err != nil {
+		return err
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	server := &http.Server{
-		Handler:           http.HandlerFunc(f.serveForwarded),
-		ReadHeaderTimeout: 15 * time.Second,
-		ConnContext:       memberRouteConnContext,
-		// HTTP/2 cannot hand a connection over to an upgrade.
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
-	}
-	f.server, f.stop, f.done = server, stop, make(chan struct{})
-	config, done := f.serverTLS, f.done
-	f.mu.Unlock()
-	var loops sync.WaitGroup
-	loops.Go(func() { f.observeLeader(ctx) })
-	loops.Go(func() { f.followMembership(ctx) })
-	if !f.withoutReach {
-		loops.Go(func() { f.probeLeaderRoute(ctx) })
-	}
-	if f.readiness.begin() {
-		loops.Go(func() { f.readiness.run(ctx) })
-	}
-	go func() {
-		defer close(done)
-		loops.Wait()
-	}()
-	routeLn := memberRouteListener{Listener: ln, log: func(err error) {
-		if f.log != nil {
-			f.log.Warn("member route connection refused: its socket could not take the route's keepalive", "err", err)
-		}
-	}}
-	err := server.Serve(tls.NewListener(routeLn, config))
-	// The loops end with the route, also when it stops without
-	// CloseMemberSessions (a listener closed before this call took the
-	// server): they write the member's shared verdicts, and a loop left
-	// running would probe beside the next generation's.
-	stop()
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	return serve()
 }
 
 // CloseMemberSessions stops serving forwarded requests. Requests in flight
@@ -249,6 +230,7 @@ func (f *memberForward) CloseMemberSessions(ctx context.Context) error {
 	f.proxies = map[uint64]*httputil.ReverseProxy{}
 	f.dialed = map[uint64]*memberRouteConns{}
 	f.mu.Unlock()
+	f.notifyLeaderLost()
 	if f.agents != nil {
 		f.agents.relay.Close()
 	}
@@ -315,7 +297,7 @@ func (f *memberForward) serveForwarded(w http.ResponseWriter, r *http.Request) {
 	// A member forwards to the leader it observed. One that is no longer the
 	// leader answers as a closed member does and never forwards again, so a
 	// request crosses the member route at most once.
-	if leader, known := f.observedLeader(); !known {
+	if leader, known := f.observedLeader(); !known || f.readinessNodeLost() {
 		f.refusals.refuse(w, r, refusalNoKnownLeader)
 		return
 	} else if leader != f.memberID() {
@@ -344,9 +326,13 @@ func (f *memberForward) wrap(next http.Handler) http.Handler {
 		}
 		if memberProbe(r) {
 			// Readiness also says whether business sent here can reach the
-			// leader; liveness does not.
+			// leader; liveness and entry-proof stay local.
 			if r.URL.Path == "/api/v1/readyz" {
 				f.serveReadiness(w, r, next)
+				return
+			}
+			if r.URL.Path == accessaddress.EntryProofPath && f.entryProof != nil {
+				f.entryProof.ServeHTTP(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -357,6 +343,9 @@ func (f *memberForward) wrap(next http.Handler) http.Handler {
 		}
 		proxy, forward := f.forwardTarget()
 		if !forward {
+			if f.refuseStorageFull(w, r) {
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -369,23 +358,16 @@ func (f *memberForward) wrap(next http.Handler) http.Handler {
 			// carries nothing, or served by a member whose clock is off.
 			return
 		}
-		proxy.ServeHTTP(w, r)
+		forwarded, finish := f.beginForward(r)
+		defer finish()
+		proxy.ServeHTTP(w, forwarded)
 	})
-}
-
-// memberRoutePrefix starts every path the member route answers itself
-// rather than forwarding. A member's public listener answers none of them.
-const memberRoutePrefix = "/_member/"
-
-// memberRoutePath reports a path only the member route answers.
-func memberRoutePath(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, memberRoutePrefix)
 }
 
 // memberProbe reports a request that asks about this member itself, the
 // member route's own probe included. A refusal of one is not counted.
 func memberProbe(r *http.Request) bool {
-	return r.Method == http.MethodGet && (r.URL.Path == "/healthz" || r.URL.Path == "/api/v1/healthz" || r.URL.Path == "/api/v1/readyz" || r.URL.Path == memberReachPath)
+	return r.Method == http.MethodGet && (r.URL.Path == "/healthz" || r.URL.Path == "/api/v1/healthz" || r.URL.Path == "/api/v1/readyz" || r.URL.Path == accessaddress.EntryProofPath || r.URL.Path == memberReachPath)
 }
 
 // forwardTarget decides one request. forward is false when this member
@@ -461,25 +443,31 @@ func (f *memberForward) observeLeaderOnce(ctx context.Context) {
 	if f.leader == nil {
 		return
 	}
+	if f.dropIfNodeLost() {
+		f.notifyLeaderLost()
+		return
+	}
+	f.dropIfSessionHoldExpired()
 	seq := f.attempts.Add(1)
 	attempt, cancel := context.WithTimeout(ctx, memberLeaderObserveTimeout)
 	leader, err := f.leader(attempt)
 	cancel()
-	if err != nil || leader == 0 {
+	if f.dropIfNodeLost() || err != nil || leader == 0 {
 		// No answer says nothing about who leads; the last observation
-		// simply ages out.
+		// simply ages out, and a former leader past its hold drops sessions.
+		f.dropIfSessionHoldExpired()
+		f.notifyLeaderLostIfUnobserved()
 		return
 	}
 	now := time.Now()
 	previous := f.observed.Swap(&memberLeaderObservation{leader: leader, at: now, seq: seq})
+	f.noteFormerLeader(previous, leader)
+	if previous != nil && previous.leader != leader {
+		f.pending.cancelExcept(leader)
+	}
 	f.hold.reconsider("leader_observed")
 	id := f.memberID()
-	closed := 0
-	if leader != id && f.sessions != nil && f.drop != nil {
-		if closed = f.sessions(); closed > 0 {
-			f.drop()
-		}
-	}
+	closed := f.onObservedLeaderRole(previous, leader, id)
 	if f.log == nil || (previous != nil && previous.leader == leader) {
 		return
 	}
@@ -547,32 +535,17 @@ func (f *memberForward) proxyTo(member uint64) *httputil.ReverseProxy {
 			// decides the links the server writes.
 			pr.Out.Host = pr.In.Host
 			setForwardedClient(pr.Out.Header, pr.In, f.trust)
+			pr.Out = f.trackPendingForward(pr.Out, member)
+			pr.Out = traceForwardedOutcome(pr.Out)
 		},
 		// Called only before the leader's answer started: a failure after
 		// it ends the response the client is reading instead.
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if f.answerRelayedReopening(w, r, err) {
-				return
-			}
-			if f.log != nil {
-				// A client that gave up says nothing about the route.
-				level := slog.LevelWarn
-				if r.Context().Err() != nil && errors.Is(err, context.Canceled) {
-					level = slog.LevelInfo
-				}
-				f.log.Log(r.Context(), level, "request not forwarded to the leader", "member", member, "method", r.Method,
-					"path", r.URL.Path, "client_gone", r.Context().Err() != nil, "err", err)
-			}
-			if r.Context().Err() != nil {
-				// The client went away; that says nothing about the leader.
-				answerNotReady(w)
-				return
-			}
-			f.refusePublic(w, r, refusalLeaderUnreachable)
+			f.handleForwardError(member, w, r, err)
 		},
 		// The leader's answer, unless it is itself a refusal, ends a run of
 		// refusals on this member, and a reopening (relayedAnswer).
-		ModifyResponse: f.relayedAnswer,
+		ModifyResponse: f.modifyForwardResponse,
 	}
 	f.proxies[member] = proxy
 	return proxy

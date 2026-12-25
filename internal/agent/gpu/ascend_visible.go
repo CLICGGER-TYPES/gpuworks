@@ -14,18 +14,39 @@ import (
 // can be sparse or remapped (for example by VM passthrough), so ACL must use
 // the logical IDs reported by the driver, not a compact container ordinal.
 // The result lists them in ascending order, whatever order indexes is in.
+func (p *AscendProber) mappingInfo(ctx context.Context) (string, error) {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	ttl := p.infoTTL
+	if ttl <= 0 {
+		ttl = ascendInfoCacheTTL
+	}
+	if p.mappingErr != nil {
+		ttl = p.infoFailureTTL
+		if ttl <= 0 {
+			ttl = ascendInfoFailureTTL
+		}
+	}
+	if !p.mappingAt.IsZero() && time.Since(p.mappingAt) < ttl {
+		return p.mappingOut, p.mappingErr
+	}
+	out, err := p.command(ctx, "info", "-m")
+	p.mappingOut, p.mappingErr, p.mappingAt = out, err, time.Now()
+	return out, err
+}
+
 func (p *AscendProber) rootlessVisibleDevices(indexes []int) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	info, err := p.info(ctx)
+	chips, err := p.chips(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read Ascend physical devices: %w", err)
 	}
 	physical := map[int][2]int{}
-	for _, chip := range parseAscendChips(info) {
+	for _, chip := range chips {
 		physical[chip.gpu.Index] = [2]int{chip.npu, chip.chip}
 	}
-	out, err := p.command(ctx, "info", "-m")
+	out, err := p.mappingInfo(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read Ascend logical device mapping: %w", err)
 	}
@@ -91,6 +112,11 @@ func splitNPUMappingHeader(line string) []string {
 }
 
 func parseAscendLogicalMapping(out string) (map[[2]int]int, error) {
+	logical, _, err := parseAscendMapping(out)
+	return logical, err
+}
+
+func parseAscendMapping(out string) (logical, phy map[[2]int]int, err error) {
 	lines := strings.Split(out, "\n")
 	headerLine := -1
 	npuIdx, slotIdx, chipIdx, logicIdx, phyIdx, nameIdx := -1, -1, -1, -1, -1, -1
@@ -118,22 +144,23 @@ func parseAscendLogicalMapping(out string) (map[[2]int]int, error) {
 			}
 		}
 		// Accept either a header with an explicit Chip Logic ID (910B/910C) or
-		// the Ascend 950DT bare-metal header shape (NPU ID, Slot ID, Chip ID,
-		// Chip Phy-ID, Chip Name) which omits Chip Logic ID. Any other header
-		// missing Chip Logic ID is rejected rather than guessing logical IDs.
+		// the Ascend 950 header shape (NPU ID, Slot ID, Chip ID, Chip Phy-ID,
+		// Chip Name) which omits Chip Logic ID. Any other header missing
+		// Chip Logic ID is rejected rather than guessing logical IDs.
 		hasExplicitLogic := nIdx >= 0 && lIdx >= 0
-		is950DTShape := nIdx >= 0 && sIdx >= 0 && cIdx >= 0 && pIdx >= 0
-		if hasExplicitLogic || is950DTShape {
+		is950Shape := nIdx >= 0 && sIdx >= 0 && cIdx >= 0 && pIdx >= 0
+		if hasExplicitLogic || is950Shape {
 			headerLine = i
 			npuIdx, slotIdx, chipIdx, logicIdx, phyIdx, nameIdx = nIdx, sIdx, cIdx, lIdx, pIdx, nmIdx
 			break
 		}
 	}
 	if headerLine < 0 {
-		return nil, fmt.Errorf("Ascend logical device mapping has no recognized header")
+		return nil, nil, fmt.Errorf("Ascend logical device mapping has no recognized header")
 	}
 	minFields := max(npuIdx, slotIdx, chipIdx, logicIdx, phyIdx) + 1
-	result := map[[2]int]int{}
+	logical = map[[2]int]int{}
+	phy = map[[2]int]int{}
 	for _, line := range lines[headerLine+1:] {
 		fields := strings.Fields(line)
 		if len(fields) < minFields {
@@ -150,35 +177,42 @@ func parseAscendLogicalMapping(out string) (map[[2]int]int, error) {
 				continue
 			}
 		}
-		var logical int
+		var logicVal int
 		if logicIdx >= 0 {
 			if fields[logicIdx] == "-" {
 				continue
 			}
-			logical, err = strconv.Atoi(fields[logicIdx])
-			if err != nil || logical < 0 {
+			logicVal, err = strconv.Atoi(fields[logicIdx])
+			if err != nil || logicVal < 0 {
 				continue
 			}
 		} else {
-			// Bare-metal Ascend 950DT (npu-smi 25.6.rc3.1) omits Chip Logic ID
-			// and reports NPU ID == Chip Phy-ID (Slot ID / Chip ID / Chip Phy-ID
-			// / Chip Name). Skip MCU rows marked with "-" in Chip Phy-ID.
-			// Note: 950DT VM passthrough without Chip Logic ID is not yet
-			// hardware-verified; if a driver exposes Chip Logic ID, the branch
-			// above takes precedence.
+			// Ascend 950 (950DT 25.6.rc3.1 and 950PR 25.7.rc1.10) omits
+			// Chip Logic ID and uses NPU ID as the ACL logical device ID
+			// while Chip Phy-ID names the physical /dev/davinciN node
+			// (equal on bare metal, distinct on partial passthrough).
+			// Skip MCU rows marked with "-" in Chip Phy-ID.
 			if phyIdx >= 0 && fields[phyIdx] == "-" {
 				continue
 			}
 			if nameIdx >= 0 && nameIdx < len(fields) && strings.EqualFold(fields[nameIdx], "mcu") {
 				continue
 			}
-			logical = npu
+			logicVal = npu
 		}
 		key := [2]int{npu, chip}
-		if previous, ok := result[key]; ok && previous != logical {
-			return nil, fmt.Errorf("Ascend NPU %d chip %d has conflicting logical device mappings", npu, chip)
+		if previous, ok := logical[key]; ok && previous != logicVal {
+			return nil, nil, fmt.Errorf("Ascend NPU %d chip %d has conflicting logical device mappings", npu, chip)
 		}
-		result[key] = logical
+		logical[key] = logicVal
+		if phyIdx >= 0 && fields[phyIdx] != "-" {
+			if phyVal, perr := strconv.Atoi(fields[phyIdx]); perr == nil && phyVal >= 0 {
+				if previous, ok := phy[key]; ok && previous != phyVal {
+					return nil, nil, fmt.Errorf("Ascend NPU %d chip %d has conflicting physical device mappings", npu, chip)
+				}
+				phy[key] = phyVal
+			}
+		}
 	}
-	return result, nil
+	return logical, phy, nil
 }

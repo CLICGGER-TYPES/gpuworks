@@ -25,6 +25,8 @@ var peerTransferEndingWriters = map[string]int{
 	"SetModelSyncDownloadRequiredCode": 3,
 	"FailImageSyncIfActiveCode":        4,
 	"failOwnedImageSync":               4,
+	"KeepImageSourceAccount":           4,
+	"KeepModelSourceAccount":           3,
 }
 
 // peerTransferFailureCode is the classifier whose answer, for an error that
@@ -49,22 +51,30 @@ func TestEveryPeerTransferEndingRecordsItsCode(t *testing.T) {
 		{"controller/modelsync_operator.go", "cancelModelSync", "messages.ErrorPeerTransferCanceled"},
 		{"controller/modelsync_operator.go", "cancelModelSync", "messages.ErrorPeerTransferCanceled"},
 		{"controller/modelsync_takeover.go", "takeOverPeerCopy", "messages.ErrorPeerTransferInterrupted"},
-		// Image copies (hub).
-		{"hub/image_sync.go", "awaitImageConfirmation", "messages.ErrorPeerTargetUnconfirmed"},
-		{"hub/image_sync.go", "failOwnedImageSync", "code"},
-		{"hub/image_sync.go", "finishDirectImageSync", "messages.ErrorPeerArchiveTooLarge"},
-		{"hub/image_sync.go", "finishDirectImageSync", "messages.ErrorPeerTargetBusy"},
-		{"hub/image_sync.go", "runDirectImageSync", "messages.ErrorPeerSourceUnavailable"},
-		{"hub/image_sync.go", "runDirectImageSync", "messages.ErrorPeerSourceUnavailable"},
-		{"hub/image_sync.go", "runDirectImageSync", "offline.Code()"},
-		{"hub/image_sync.go", "runDirectImageSync", peerTransferFailureCode + "(err)"},
-		{"hub/image_sync.go", "runDirectImageSync", peerTransferFailureCode + "(err)"},
-		{"hub/image_sync.go", "startImageSync", "code"},
-		{"hub/image_sync.go", "startImageSync", "messages.ErrorPeerSourceUnavailable"},
-		{"hub/image_sync.go", "trackImageTransfer", peerTransferFailureCode + "(copyErr)"},
-		{"hub/image_takeover.go", "check", "code"},
-		{"hub/image_takeover.go", "check", "messages.ErrorPeerTakeoverFailed"},
-		{"hub/image_takeover.go", "awaitAdoptedImageReceiver", "messages.ErrorPeerTransferInterrupted"},
+		// The source's account of a model copy (imagetransfer) and its store
+		// repository adapter (store): the code the source's refusal carried
+		// (messages.PeerSourceRefusalCode), never empty there.
+		{"imagetransfer/model_transfer.go", "keepModelSourceAccount", "code"},
+		{"store/image_transfer_repo.go", "FailImageSyncIfActiveCode", "code"},
+		{"store/image_transfer_repo.go", "KeepImageSourceAccount", "code"},
+		{"store/image_transfer_repo.go", "KeepModelSourceAccount", "code"},
+		// Image copies (imagetransfer).
+		{"imagetransfer/image_sync.go", "awaitImageConfirmation", "messages.ErrorPeerTargetUnconfirmed"},
+		{"imagetransfer/image_sync.go", "failOwnedImageSync", "code"},
+		{"imagetransfer/image_sync.go", "keepImageSourceAccount", "code"},
+		{"imagetransfer/image_sync.go", "finishDirectImageSync", "messages.ErrorPeerArchiveTooLarge"},
+		{"imagetransfer/image_sync.go", "finishDirectImageSync", "messages.ErrorPeerTargetBusy"},
+		{"imagetransfer/image_sync.go", "runDirectImageSync", "messages.ErrorPeerSourceUnavailable"},
+		{"imagetransfer/image_sync.go", "runDirectImageSync", "messages.ErrorPeerSourceUnavailable"},
+		{"imagetransfer/image_sync.go", "runDirectImageSync", "offline.Code()"},
+		{"imagetransfer/image_sync.go", "runDirectImageSync", peerTransferFailureCode + "(err)"},
+		{"imagetransfer/image_sync.go", "runDirectImageSync", peerTransferFailureCode + "(err)"},
+		{"imagetransfer/image_sync.go", "startImageSync", "code"},
+		{"imagetransfer/image_sync.go", "startImageSync", "messages.ErrorPeerSourceUnavailable"},
+		{"imagetransfer/image_sync.go", "trackImageTransfer", peerTransferFailureCode + "(copyErr)"},
+		{"imagetransfer/image_takeover.go", "check", "code"},
+		{"imagetransfer/image_takeover.go", "check", "messages.ErrorPeerTakeoverFailed"},
+		{"imagetransfer/image_takeover.go", "awaitAdoptedImageReceiver", "messages.ErrorPeerTransferInterrupted"},
 	}
 	got := peerTransferEndings(t, "..")
 	if strings.Join(endingLines(got), "\n") != strings.Join(endingLines(want), "\n") {
@@ -75,9 +85,9 @@ func TestEveryPeerTransferEndingRecordsItsCode(t *testing.T) {
 	// relay-busy retries carry their own code there; anything else is
 	// PEER_TRANSFER_FAILED.
 	remainder := map[string]bool{
-		"controller/modelsync.go runModelSync": true,
-		"hub/image_sync.go runDirectImageSync": true,
-		"hub/image_sync.go trackImageTransfer": true,
+		"controller/modelsync.go runModelSync":           true,
+		"imagetransfer/image_sync.go runDirectImageSync": true,
+		"imagetransfer/image_sync.go trackImageTransfer": true,
 	}
 	for _, ending := range got {
 		if ending.code == `""` {

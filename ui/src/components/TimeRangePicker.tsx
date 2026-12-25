@@ -1,9 +1,9 @@
 import { Select, SelectContent, SelectItem, SelectTrigger } from "./ui/select";
 import { DatePicker, Select as AntSelect } from "antd";
-import type { Dayjs } from "dayjs";
 import dayjs from "dayjs";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { usePortalContainer } from "../lib/portal-container-context";
 import { QUICK_RANGES, TimeRangeSelection, type QuickRangeKey } from "../timeRange";
 
 // A null value means "no explicit window": the live/recent first option that
@@ -69,18 +69,30 @@ export default function TimeRangePicker({ value, onChange, liveLabel, quickRange
           options={options} onChange={handleSelect} aria-label={t("timeRange.ariaLabel")} />
       )}
       {showCustomPicker && (
-        <DatePicker.RangePicker
-          size={size}
-          showTime
-          value={value?.kind === "custom" ? [dayjs(value.startMS), dayjs(value.endMS)] : null}
-          onOk={(dates: Array<Dayjs | null>) => {
-            if (dates?.[0] && dates?.[1]) {
-              setDraftingCustom(false);
-              onChange({ kind: "custom", startMS: dates[0].valueOf(), endMS: dates[1].valueOf() });
-            }
-          }}
-        />
+        <CustomRangePicker size={size} value={value} onChange={(next) => { setDraftingCustom(false); onChange(next); }} />
       )}
     </span>
+  );
+}
+
+/** The start and end of a custom range, emitted once both are confirmed, in the calendar or by Enter. */
+export function CustomRangePicker({ value, onChange, size, maxDays }: {
+  value: TimeRangeValue; onChange: (next: TimeRangeSelection) => void; size?: "small";
+  /** At most this many days, none to come; a day chosen without a time counts whole. */
+  maxDays?: number;
+}) {
+  const portalContainer = usePortalContainer();
+  return (
+    <DatePicker.RangePicker
+      size={size}
+      showTime={maxDays ? { defaultOpenValue: [dayjs().startOf("day"), dayjs().endOf("day")] } : true}
+      getPopupContainer={portalContainer ? () => portalContainer : undefined}
+      disabledDate={maxDays ? (day, { from }) => day.isAfter(dayjs(), "day")
+        || (!!from && Math.abs(day.startOf("day").diff(from.startOf("day"), "day")) >= maxDays) : undefined}
+      value={value?.kind === "custom" ? [dayjs(value.startMS), dayjs(value.endMS)] : null}
+      onChange={(dates) => {
+        if (dates?.[0] && dates[1]) onChange({ kind: "custom", startMS: dates[0].valueOf(), endMS: dates[1].valueOf() });
+      }}
+    />
   );
 }

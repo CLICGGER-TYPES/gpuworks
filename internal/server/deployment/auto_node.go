@@ -11,8 +11,15 @@ import (
 
 // leavesNodeToServer reports whether req is an automatic single-node create
 // that names no node.
-func leavesNodeToServer(req *dto.DeployRequest) bool {
-	return IsAutomaticPlacement(req) && req.NNodes <= 1 && placementPD(req) == nil && strings.TrimSpace(req.NodeUUID) == ""
+func leavesNodeToServer(req *dto.DeployRequest) (bool, error) {
+	if !IsAutomaticPlacement(req) || req.NNodes > 1 || strings.TrimSpace(req.NodeUUID) != "" {
+		return false, nil
+	}
+	pd, err := placementPD(req)
+	if err != nil {
+		return false, err
+	}
+	return pd == nil, nil
 }
 
 // pickAutomaticNode lets an automatic single-node create name no node: it
@@ -23,7 +30,11 @@ func leavesNodeToServer(req *dto.DeployRequest) bool {
 // node, a permanently impossible shape keeps the evaluation's admission
 // refusal; temporary unavailability reports each candidate's reason.
 func (s *Service) pickAutomaticNode(ctx context.Context, tenant store.TenantID, req *dto.DeployRequest) error {
-	if !leavesNodeToServer(req) {
+	autoNode, err := leavesNodeToServer(req)
+	if err != nil {
+		return invalid(err)
+	}
+	if !autoNode {
 		return nil
 	}
 	// The evaluation normalizes the request it previews; it works on a copy

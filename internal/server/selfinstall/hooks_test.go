@@ -108,9 +108,11 @@ ExecStart=/opt/gpuworks/server/gpuworks serve --config /opt/gpuworks/server/serv
 ExecStartPre=/usr/bin/test -x /opt/gpuworks/server/gpuworks
 Restart=always
 RestartSec=3
+RestartPreventExitStatus=3
 TimeoutStopSec=30
 KillMode=mixed
 Delegate=yes
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target

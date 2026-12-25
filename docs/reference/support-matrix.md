@@ -2,14 +2,17 @@
 
 | 厂商/框架 | 探测 | 整卡部署 | dGPU | 拓扑/备注 |
 |---|---|---|---|---|
-| NVIDIA / CUDA | nvidia-smi、sysfs | Docker、runveil、nerdctl | HAMi libvgpu.so（x86_64，glibc ≥ 2.17） | 支持 CUDA/NCCL 拓扑；驱动库由宿主机提供 |
+| NVIDIA / CUDA | nvidia-smi、sysfs | Docker、runveil、nerdctl、Kubernetes、Slurm | HAMi libvgpu.so（amd64 + arm64，glibc ≥ 2.17；arm64 已在 GB10 实测限额生效，Thor 未验证） | 支持 CUDA/NCCL 拓扑；驱动库由宿主机提供；SGLang Mooncake RDMA PD（`sglang-nvidia-mooncake-rdma`，未验证）限定 Docker/nerdctl |
 | 昇腾 / CANN | npu-smi、驱动和 CANN 事实 | Docker + Ascend runtime；部分环境 runveil | vcann-rt；能力取决于宿主机 device-share 权限 | 外层/内层 CANN 版本不能混为一个结论 |
-| AMD / ROCm | amdgpu sysfs、KFD | Linux amd64、Docker/nerdctl/runveil/Kubernetes 上的整卡部署；上游 vLLM ROCm 镜像已在 MI325X（gfx942）与 AMD395（gfx1151）单卡 BF16 文本推理实测，其余组合逐档待验 | amd-dgpu 显存配额（rocm-slicing-shim，用户态；已在 MI300X/gfx942 的 Docker 与 runveil、MI325X 的 Kubernetes 下实测；Docker/nerdctl/runveil/Kubernetes） | 多机与 PP 经 vLLM mp 后端运行（RCCL 读取 NCCL_* 网络变量，已在两台 MI325X 上实测 PP=2 与跨机 TP=2）；vLLM sleep/wake（L1/L2）与 PD（`vllm-nixl`，以太网 UCX TCP）已在 MI300X 上实测；这不是对所有 AMD 卡或 ROCm 组合的兼容性承诺 |
+| AMD / ROCm | amdgpu sysfs、KFD | Linux amd64、Docker/nerdctl/runveil/Kubernetes 上的整卡部署；上游 vLLM ROCm 镜像已在 MI325X（gfx942）与 AMD395（gfx1151）单卡 BF16 文本推理实测，其余组合逐档待验 | amd-dgpu 显存配额（rocm-slicing-shim，用户态；已在 MI300X/gfx942 的 Docker 与 runveil、MI325X 的 Kubernetes 下实测；Docker/nerdctl/runveil/Kubernetes） | 多机与 PP 经 vLLM mp 后端运行（RCCL 读取 NCCL_* 网络变量，已在两台 MI325X 上实测 PP=2 与跨机 TP=2）；vLLM sleep/wake（L1/L2）与 PD（`vllm-nixl-ucx`，以太网 UCX TCP）已在 MI300X 上实测；这不是对所有 AMD 卡或 ROCm 组合的兼容性承诺 |
 | PPU / HGGC | ppu-smi | provider/runtime 依赖 | ppu-slicing-shim 显存配额与加权 QoS（Docker、Kubernetes） | 20/80 长负载已证明繁忙时吞吐权重，不是硬 SM 分区 |
 | 海光 / DTK | hy-smi | 由目录 spec 和 runtime 决定 | Z100 / K100_AI / BW 原生 vdev（实验性，x86_64，Docker 或 runveil/udocker） | 需可选原生 helper、宿主库和逐卡行为探针；其他型号仍只支持整卡 |
-| 沐曦 / MACA | mx-smi、PCI/sysfs | 暂不支持 | 不支持 | 只发现和监控；不自动进行宿主运行时检查，未验证容器隔离或推理 |
+| 沐曦 / MACA | mx-smi、PCI/sysfs | Linux amd64、Docker（显式选卡；授予 `/dev/mxcd` 与该卡唯一的 DRM render 节点，容器只看到这一张卡） | 不支持 | 单机单卡整卡部署（已在八卡 MXC550 主机上验证单卡隔离与一次真实对话）；不开放多卡、多机、PD、sleep、KV 磁盘层与 CPU 权重卸载；需配套 MACA 镜像 |
 | Apple / Metal | sysctl、ioreg（macOS 15+，Apple silicon） | host（引擎为宿主机进程，镜像是 darwin 环境包） | 无；一台 Mac 按统一内存同时跑多个实例 | 1 张统一内存卡，显存为 Metal 工作集；不支持引擎休眠、多机、KV 磁盘层等平台功能（完整列表见下文「定义里声明的支持范围」）；见 [ADR 0044](../adr/0044-mac-engines-as-host-processes.md) |
 | 昆仑芯 / XRE | xpu-smi XML、PCI/sysfs 设备身份 | Linux amd64、Docker/nerdctl/Kubernetes、P800 PCIe / KL3、整卡 TP / PP / DP | 不支持 | TP、PP、引擎 DP；跨节点须满足通信前提；不开放 PD、sleep、runveil；镜像和模型使用显式目录 spec |
+| 天数智芯 / CoreX | `ixsmi`、`/dev/itrctl`、PCI/sysfs | Linux amd64、Docker（显式选卡并挂载宿主 `libcuda`/`libixml`，如 MR-V100） | 不支持 | 单机整卡部署；不开放多机、PD、PP、DP、sleep、KV 磁盘层与 CPU 权重卸载；需配套 CoreX 目录镜像 |
+| 摩尔线程 / MUSA | `mthreads-gmi -q --json`、PCI/sysfs（`mtgpu`）与逐卡运行时检查 | Linux amd64、Docker / nerdctl / runveil（显式注入 render 节点与 `/dev/mtgpu.*`） | 不支持 | 支持 `mthreads-gmi topo -m` 拓扑（MT# 与同卡双芯 INT 为高速互联）；已在 MTT S4000（`mp_22`）验证单机整卡、sleep/wake、PP 与 PD 分离（MooncakeConnector）；不开放多机、DP、KV 磁盘层与 CPU 权重卸载 |
+{.matrix .full-width}
 
 上表的 dGPU 能力状态由 server 的 partition capability（分区能力判定）推导：
 
@@ -19,7 +22,9 @@
 dGPU 不可用时，节点仍可使用整卡部署；平台不会把不满足 dGPU 条件的实例静默改成不限制显存的实例来启动。
 昇腾实测组合、CANN 和 runtime 细节见[昇腾矩阵](ascend-support-matrix.md)；PPU 未完成项见[开发台账](../dev/ledgers/ppu-support-gaps.md)。
 
-NVIDIA 统一内存卡（卡名为 `GB10`、`RTX Spark …`、`Thor` 的型号）与宿主机共用一个内存池，`nvidia-smi` 对其 `memory.total`、`memory.used` 可能回答 `[N/A]`。此时 agent 用宿主机 `/proc/meminfo` 补齐：容量取 `MemTotal`，已用量取 `MemTotal − MemAvailable`，即宿主机内存池的占用（含所有进程），不是 GPU 客户端单独的占用；驱动自己回答的数值不被覆盖。这类卡是片上 GPU，PCIe 链路宽度低于能力值不作为健康告警，链路降速仍会告警。Jetson Thor 目前只做到识别与上述容量、已用量、健康的处理，未在真机上验证；其上的引擎镜像、部署与 dGPU（HAMi 仅 x86_64）不在已验证范围内。
+NVIDIA 统一内存卡（卡名为 `GB10`、`RTX Spark …`、`Thor` 的型号）与宿主机共用一个内存池，`nvidia-smi` 对其 `memory.total`、`memory.used` 可能回答 `[N/A]`。此时 agent 用宿主机 `/proc/meminfo` 补齐：容量取 `MemTotal`，已用量取 `MemTotal − MemAvailable`，即宿主机内存池的占用（含所有进程），不是 GPU 客户端单独的占用；驱动自己回答的数值不被覆盖。这类卡是片上 GPU，PCIe 链路宽度低于能力值不作为健康告警，链路降速仍会告警。Jetson Thor 目前只做到识别与上述容量、已用量、健康的处理，未在真机上验证；其上的引擎镜像、部署与 dGPU 不在已验证范围内（arm64 资产已随 agent 提供，但未在 Thor 真机验证）。
+
+GB10 / RTX Spark 上 dGPU 限额已实测生效（限额、容器注入与运维同其它 NVIDIA 卡）。但这个 runner 镜像里的 sglang 在统一内存设备上按宿主机可用内存规划 KV 池（`get_available_gpu_memory` 在 integrated GPU 上取 `psutil.virtual_memory().available`），不读取 CUDA 限额；带 `vram_limit_gib` 的 sglang 部署必须把 `gpu_memory_utilization` 调到 `(限额 − 1.8GiB) / 宿主可用内存` 以下并留余量，否则启动时会撞上限额（GB10、20GiB 限额实测：0.1 可启动；0.2 仅在宿主同时被其它负载占用时通过）。vLLM 未验证。该行为属于引擎侧，平台只透传参数。
 
 Kubernetes 节点（见[接入 Kubernetes 集群](../how-to/connect-kubernetes.md)）支持 NVIDIA、昇腾、海光、PPU、AMD 与昆仑芯的整卡部署；dGPU 支持 NVIDIA HAMi-core、昇腾 vcann-rt、PPU ppu-slicing-shim 与 AMD rocm-slicing-shim，海光原生 vdev 在 Kubernetes 上不可用（仍只做整卡部署）。
 
@@ -38,14 +43,12 @@ Slurm 节点（线下 Slurm 集群，或阿里云 E-HPC 集群，见[接入 Slur
 | Ascend | `cann` | `npu-smi info` | 不限 | `docker`、`nerdctl`、`udocker`、`kube` | `cpu_weight_offload` | `ascend-dgpu`（`docker`、`nerdctl`、`udocker`、`kube`） |
 | T-Head | `hggc` | `ppu-smi` | 不限 | `docker`、`nerdctl`、`udocker`、`kube` | 无 | `ppu-dgpu`（`docker`、`kube`） |
 | Hygon | `dtk` | `hy-smi` | 不限 | `docker`、`nerdctl`、`udocker`、`kube` | 无 | `hygon-dgpu`（`docker`、`udocker`） |
-| MetaX | `maca`、`cu-bridge` | `mx-smi` | 不限 | 无 | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
+| MetaX | `maca`、`cu-bridge` | `mx-smi` | `linux/amd64` | `docker` | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 | Apple | `metal` | 无 | 不限 | `host` | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 | Kunlunxin | `xre` | `xpu-smi -q -x` | `linux/amd64` | `docker`、`nerdctl`、`kube` | `engine_sleep`、`prefill_decode_disaggregation`、`cpu_weight_offload` | 无 |
 | Iluvatar | `corex` | `ixsmi` | `linux/amd64` | `docker` | `engine_sleep`、`multi_node`、`prefill_decode_disaggregation`、`kv_disk_tier`、`pipeline_parallelism`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 | Moore Threads | `musa` | `mthreads-gmi -q --json` | `linux/amd64` | `docker`、`nerdctl`、`udocker` | `multi_node`、`kv_disk_tier`、`data_parallelism`、`external_kv_cache`、`cpu_weight_offload` | 无 |
 <!-- declared-support:end -->
-
-修改定义后用 `GPUWORKS_UPDATE_SUPPORT_MATRIX=1 go test -run TestSupportMatrixTableIsWrittenFromTheDefinitions ./internal/accelerator/` 重新生成，再用 `python3 docs-site/check_translations.py --write docs/reference/support-matrix.md` 记下本页新的来源哈希，否则翻译检查会报这一节已变。
 
 ## dGPU 能力对比
 
@@ -62,9 +65,11 @@ Slurm 节点（线下 Slurm 集群，或阿里云 E-HPC 集群，见[接入 Slur
 
 ## AMD 整卡实现边界与验收状态
 
-当前 agent 和 server 实现的 AMD 主机接入范围是 Linux amd64、Docker、nerdctl、Kubernetes 或 runveil（udocker 驱动）、整卡部署（单机或 vLLM 多机）；Kubernetes 上同时支持整卡与 dGPU 显存切分。PCI 库存仅把绑定 `amdgpu` 且具有匹配 KFD 计算节点的 AMD PCI 功能识别为卡；agent 再读取其 amdgpu sysfs/KFD 事实，按 PCI BDF 和可用的 unique ID 核对设备库存。缺少驱动绑定、KFD 或明确的 render 映射时不应推断可部署；运行时只注入所选卡的 render 节点及 `/dev/kfd`。dGPU 显存分区（`amd-dgpu`，libvrocm，仅显存、不含算力限额）在设备注入之上叠加 `LD_PRELOAD`/配额环境变量，详见上节「dGPU 能力对比」；dGPU 支持 Docker、nerdctl、Kubernetes 与 runveil（PRoot 同样绑入 libvrocm.so 并经 `LD_PRELOAD` 加载）。runveil 把宿主整个 `/dev` 与 `/sys` 绑进容器，HIP 能枚举到所有卡，因此 agent 用 `ROCR_VISIBLE_DEVICES=GPU-<unique_id>`（ROCm 的 GPU UUID）锁定所选卡，缺 `unique_id` 的卡在 runveil 下拒绝启动；PRoot 以非 root 运行用户执行，并自动带上设备节点所属的组（如 render），已在 MI300X 上实测。数据并行（DP）与 NVIDIA 走同一路径。sleep 与 PD 沿用 vLLM 的协议与 `vllm-nixl` 模式；有 RDMA 时平台只指定 HCA、不写 CUDA 专用的 `UCX_TLS`，由 UCX 选择 ROCm 传输，这一路径未经真机验证。多机与 PP 走 vLLM mp 后端：RCCL 与 NVIDIA 一样读取 `NCCL_SOCKET_IFNAME`、`NCCL_IB_*`，agent 按节点地址填入网卡，无 RDMA 时关闭 IB。此范围描述 GPUWorks 当前实现，不代表所有 AMD GPU、驱动、内核或 ROCm 用户态组合都兼容。
+当前 agent 和 server 实现的 AMD 主机接入范围是 Linux amd64、Docker、nerdctl、Kubernetes 或 runveil（udocker 驱动）、整卡部署（单机或 vLLM 多机）；Kubernetes 上同时支持整卡与 dGPU 显存切分。PCI 库存仅把绑定 `amdgpu` 且具有匹配 KFD 计算节点的 AMD PCI 功能识别为卡；agent 再读取其 amdgpu sysfs/KFD 事实，按 PCI BDF 和可用的 unique ID 核对设备库存。缺少驱动绑定、KFD 或明确的 render 映射时不应推断可部署；运行时只注入所选卡的 render 节点及 `/dev/kfd`。dGPU 显存分区（`amd-dgpu`，libvrocm，仅显存、不含算力限额）在设备注入之上叠加 `LD_PRELOAD`/配额环境变量，详见上节「dGPU 能力对比」；dGPU 支持 Docker、nerdctl、Kubernetes 与 runveil（PRoot 同样绑入 libvrocm.so 并经 `LD_PRELOAD` 加载）。runveil 把宿主整个 `/dev` 与 `/sys` 绑进容器，HIP 能枚举到所有卡，因此 agent 用 `ROCR_VISIBLE_DEVICES=GPU-<unique_id>`（ROCm 的 GPU UUID）锁定所选卡，缺 `unique_id` 的卡在 runveil 下拒绝启动；PRoot 以非 root 运行用户执行，并自动带上设备节点所属的组（如 render），已在 MI300X 上实测。数据并行（DP）与 NVIDIA 走同一路径。sleep 与 PD 沿用 vLLM 的协议与 `vllm-nixl-ucx` 模式；有 RDMA 时平台只指定 HCA、不写 CUDA 专用的 `UCX_TLS`，由 UCX 选择 ROCm 传输，这一路径未经真机验证。多机与 PP 走 vLLM mp 后端：RCCL 与 NVIDIA 一样读取 `NCCL_SOCKET_IFNAME`、`NCCL_IB_*`，agent 按节点地址填入网卡，无 RDMA 时关闭 IB。此范围描述 GPUWorks 当前实现，不代表所有 AMD GPU、驱动、内核或 ROCm 用户态组合都兼容。
 
 内置镜像目录提供 `gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1`（基于上游 `vllm/vllm-openai-rocm`，ROCm 7.2.3、vLLM 0.30.0），内置推理目录为 Qwen3 0.6B–32B 与 30B-A3B 提供 `arch_id: gfx942`（MI300X/MI325X）的 BF16 vLLM 规格，为 0.6B–8B 提供 `arch_id: gfx1151`（Ryzen AI Max+ 395）的规格；选模型即可部署，无需导入镜像或模板。实测覆盖：MI325X 单卡与两台 MI325X 的 PP=2、跨机 TP=2，AMD395 单卡；只证明短文本推理与部署/停止流程，不代表回答质量、持续性能、长上下文或图片输入已验证。SGLang ROCm 档仍是 `catalog: false` 的未发布候选。UMA 容量按实际 KFD/GTT 事实读取，不可推广为其他 APU 或主机的可用 GPU 内存。`gpus.arch_id` 是精确、大小写不敏感匹配；缺失或不一致的架构事实不会通过。验收步骤见 [AMD 硬件验收指南](../dev/amd-hardware-validation.md)与 [ROCm 镜像配方](../../build/runner-images/rocm/README.md)。
+
+用**推理模板 → 导入模板**上传 [gfx1100 候选 YAML](../../build/inference-templates/amd-gfx1100/qwen3.yaml)。它为 Qwen3-0.6B 和 Qwen3-8B 各添加一个待真机验证的 vLLM 规格，每个引擎只使用一个节点和一张卡。首个验收目标是 48 GB Radeon PRO W7900，其他上报 gfx1100 的 AMD 卡也能匹配。
 
 ## AMD dGPU 显存配额
 
@@ -120,6 +125,8 @@ agent 随节点状态（每 60 秒）上报厂商工具的拓扑输出，server 
 | 昆仑芯 | `xpu-smi topo -m` | 链路矩阵（XL 即 XPULink 为高速互联）与 CPU 亲和性 |
 | 海光 | `hy-smi --showtopo` 的 Link Type 表与各卡 NUMA 行 | 链路矩阵：XGMI 与 HSW（经 HSL 交换芯片，如 8 卡 BW）为高速互联；`PCIE` 不说明路径，按两卡 NUMA 归为同一 NUMA（NODE）或跨 CPU（SYS）。不支持 `--showtopo` 的 hy-smi 只有 NUMA 分组 |
 | 摩尔线程 | `mthreads-gmi topo -m` | 链路矩阵（MT# 与同卡双芯 INT 为高速互联，另有 SPB/MPB/HPB/NODE/SYS）与 CPU 亲和性；不支持 `topo -m` 时回退为各卡的 NUMA 分组 |
+| 沐曦 | `mx-smi topo -m` | 链路矩阵（解析失败时回退为各卡的 NUMA 分组） |
+| 天数智芯 | 无链路矩阵 | 只有各卡的 NUMA 分组 |
 | AMD | 无链路矩阵 | 只有各卡的 NUMA 分组 |
 | Apple | 不采集 | 一张统一内存卡，无卡间拓扑 |
 
@@ -128,7 +135,7 @@ agent 随节点状态（每 60 秒）上报厂商工具的拓扑输出，server 
 ## GPU 型号与架构
 
 server 收到节点上报时把型号名规范化后再存（`accelerator.NormalizeGPUName`）：去掉开头的厂商词
-（`NVIDIA`、`Ascend`、`Huawei`、`Hygon`、`AMD`、`Apple`、`Kunlunxin`，后面须跟空白），首尾空白去掉、中间空白合并。
+（`NVIDIA`、`Ascend`、`Huawei`、`Hygon`、`AMD`、`MetaX`、`Apple`、`Kunlunxin`、`Iluvatar`，后面须跟空白），首尾空白去掉、中间空白合并。
 `NVIDIA GeForce RTX 4090` 与 `GeForce RTX 4090` 都存为 `GeForce RTX 4090`，`Ascend 910B4` 存为 `910B4`。
 推理目录的名字谓词、PD 的同型号检查、GPU 列表读的都是这个值；原始名字只留在 agent 侧（`doctor`、日志）。
 已有的 benchmark 快照保留当时的名字。
@@ -140,12 +147,15 @@ server 收到节点上报时把型号名规范化后再存（`accelerator.Normal
 | 厂商 | `arch_id`（存储） | 代际（推导，小写） |
 |---|---|---|
 | NVIDIA | 不存（由 compute capability 得 `sm_XY`） | `maxwell` 5.x、`pascal` 6.x、`volta` 7.0/7.2、`turing` 7.5、`ampere` 8.0–8.7、`ada` 8.9、`hopper` 9.x、`blackwell` 10.x–12.x |
-| 昇腾 | 芯片型号：`910B4`、`910B2C`、`910C`、`310P3` | `910b`、`910c`、`310p`；初代 910 与认不出的为空 |
+| 昇腾 | 芯片型号：`910B4`、`910B2C`、`910C`、`310P3`、`950PR`、`950DT` | `910b`、`910c`、`310p`、`950`；初代 910 与认不出的为空 |
 | 海光 | SKU：`K100AI`、`BW`、`BW1000`；只报系列时存系列 `K100`；认不出为空 | `k100`、`z100`、`bw`、`bw1000`、`bw1100` |
-| PPU | `ZW810E`（取自名字） | `beethoven`（`ppu-smi` architecture 列） |
-| AMD | KFD `gfx_target_version`，如 `gfx90a`、`gfx942`、`gfx1151`；缺失时为空 | 暂不推导 |
+| PPU | 含 `ZW` 时取自名字（如 `ZW810E`），否则取 `ppu-smi` `architecture` 列 | `beethoven`（`ZW810E` 或 `Beethoven`），其余为空 |
+| AMD | KFD `gfx_target_version`，如 `gfx90a`、`gfx942`、`gfx1151`；缺失时为空 | 与 `arch_id` 一致（小写，如 `gfx90a`、`gfx942`、`gfx1151`） |
+| 沐曦 | `mx-smi` 上报的型号名，如 `MXC550`；缺失时为空 | `c550` 等（`MXC` 型号去掉 `MX` 前缀并转小写；认不出为空） |
 | Apple | SoC 名：`M1 Max`、`M4 Pro`（`ioreg` 的 model 去掉 `Apple`） | 芯片代际 `m1`…`m6` |
 | 昆仑芯 | `kl3`（原生探测的 product_architecture 转小写） | `kl3` |
+| 天数智芯 | `ixsmi` 上报的型号名，如 `MR-V100`（缺失时为空） | 暂不推导 |
+| 摩尔线程 | MUSA 架构标识，如 `mp_22`、`mp_31`；缺失时为空 | 与 `arch_id` 一致（`mp_22`、`mp_31` 等） |
 
 agent 探测不到任何加速卡（各厂商 CLI 都不应答、都没装、也没有厂商设备文件）时节点厂商为空，不再按 NVIDIA 上报。
 
@@ -154,7 +164,7 @@ agent 探测不到任何加速卡（各厂商 CLI 都不应答、都没装、也
 
 昆仑必须显式选择非空卡组；手写未知命令按 `LAUNCH_FEATURES_UNKNOWN` / `launch_features_unknown` fail closed。启动时先清理模板或用户参数中由后端接管的 XPU/XDR 设备映射与冲突 runtime 选项，再注入本次选卡，保留无关设备映射。单机多卡还需非 loopback 集合通信接口，启动装配使用节点管理网络上报的真实接口，agent 派生 `BKCL_SOCKET_IFNAME`；缺失时在容器创建前拒绝，单卡不受此限制。
 
-原生 XML 中单卡身份或 ECC 异常只使该卡不可调度，其他卡继续上报；缺失卡由 PCI 清单补充。设备注入重新查询并核对 UUID、PCI BDF、minor 与 sysfs 字符设备号，只自动注入所选 `/dev/xpuN` 和 `/dev/xpuctrl`。计算进程占用通过公共清单上报，显存为零不代表空闲。
+原生 XML 中单卡身份、传感器或 ECC 异常只使该卡不可调度，其他卡继续上报；缺失卡由 PCI 清单补充。设备注入重新查询并核对 UUID、PCI BDF、minor 与 sysfs 字符设备号，在授予设备前直接拒绝故障卡，只自动注入所选 `/dev/xpuN` 和 `/dev/xpuctrl`。计算进程占用通过公共清单上报，显存为零不代表空闲。
 
 单机设备接入不要求 XDR 或 RDMA。多机 TP 要求每个 rank 的宿主都有 XDR（`/dev/xdrdrv` 为真实字符设备），缺失则该 rank 在设备注入阶段失败；`/dev/infiniband`、无限 memlock、`IPC_LOCK` 与 `GLOO_SOCKET_IFNAME` 由主机 RDMA 计算网络提供；昆仑探针追加所选 XPU、控制设备与 XDR 字符设备，并派生 BKCL 开关和 `BKCL_SOCKET_IFNAME`，不枚举 HCA，也不重复添加网络已解析的参数。部署环境另需提供 `BKCL_RDMA_NICS`。已解析参数缺少这些资源或 netdev、或把 memlock 设成有限值时，多机启动直接拒绝而非补注入。平台不加载驱动或变更宿主网络。
 

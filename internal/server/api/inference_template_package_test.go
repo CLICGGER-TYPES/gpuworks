@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -86,6 +88,30 @@ func TestImportInferenceTemplatePackagePersistsContentAddressedAssets(t *testing
 	}
 	if len(detail.Specs) != 1 || len(detail.Specs[0].Assets) != 1 || detail.Specs[0].Assets[0].SizeBytes != int64(len(asset)) {
 		t.Fatalf("detail asset facts=%+v", detail.Specs)
+	}
+
+	// Reassemble from the installed spec, including its documentation and asset.
+	selected := httptest.NewRecorder()
+	handler.exportTemplate(selected, httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/export?model_id=acme/asset-model&spec_source=user&spec_name=asset", nil))
+	if selected.Code != http.StatusOK {
+		t.Fatalf("selected spec export %d: %s", selected.Code, selected.Body)
+	}
+	target := newOfficialCatalogRun(t)
+	imported := target.do(http.MethodPost, "/api/v1/inference-templates/import", selected.Body.Bytes())
+	if imported.Code != http.StatusOK {
+		t.Fatalf("import exported spec %d: %s", imported.Code, imported.Body)
+	}
+	restored, err := target.store.InferenceModelByModelID(model.ModelID)
+	if err != nil || len(restored.Specs) != 1 || restored.Specs[0].Name != "asset" {
+		t.Fatalf("restored spec missing: %v", err)
+	}
+	got, err = target.packages.ReadAsset(restored.Specs[0].PackageDigest, restored.ModelID, "assets/serve.py")
+	if err != nil || !bytes.Equal(got, asset) {
+		t.Fatalf("restored asset=%q err=%v", got, err)
+	}
+	readme, err = target.packages.ReadDocumentation(restored.PackageDigest, restored.ModelID, "README.zh-CN.md")
+	if err != nil || string(readme) != "# 本地使用说明\n" {
+		t.Fatalf("restored readme=%q err=%v", readme, err)
 	}
 
 	exportRouter := chi.NewRouter()
@@ -176,7 +202,9 @@ func TestImportInferenceTemplatePackagePersistsContentAddressedAssets(t *testing
 	if err := database.DeleteDeployment(deployment.ID); err != nil {
 		t.Fatal(err)
 	}
-	handler.pruneUnreferencedCatalogPackages()
+	if err := handler.templateLibrary().Update(func(*inferencecatalog.Change) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	preservedArchive.Reset()
 	if err := packages.Pack(cloned.PackageDigest, &preservedArchive); err == nil {
 		t.Fatal("orphaned historical package survived garbage collection")
@@ -262,10 +290,15 @@ func TestSameNamedBuiltInAndUserSpecsReadAssetsFromTheirOwnPackages(t *testing.T
 		t.Fatalf("spec package ownership=%+v", bySource)
 	}
 	for source, want := range map[string][]byte{"upstream": upstreamAsset, "user": userAsset} {
-		got, err := handler.readInferenceTemplateSpecAsset(*stored, bySource[source], "assets/launch.py")
+		got, err := handler.templateLibrary().ReadSpecAsset(*stored, bySource[source], "assets/launch.py")
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s asset=%q want=%q err=%v", source, got, want, err)
 		}
+	}
+	// Both owners use the same relative path for different bytes. A flat
+	// package cannot silently choose the file belonging to either owner.
+	if files, err := handler.templateLibrary().TemplateFiles(*stored, modelID); err == nil || files != nil || !strings.Contains(err.Error(), "assets/launch.py") {
+		t.Fatalf("conflicting assets should require a narrower selection: %v", err)
 	}
 	// A deployment naming the user spec runs the user spec, whose assets are
 	// the ones its own package holds (read above).
@@ -302,7 +335,18 @@ func TestFailedCatalogImportCleanupNeverDeletesACommittedConcurrentReference(t *
 		t.Fatalf("first put digest=%s created=%v err=%v", digest, created, err)
 	}
 	handler := &apiHandlers{d: Deps{Store: database, CatalogPackages: packages}}
-	handler.removeCatalogPackageOnFailure(digest, true)
+	// The change that stored the package fails after storing it.
+	failed := errors.New("import failed")
+	failImport := func() {
+		t.Helper()
+		if err := handler.templateLibrary().Update(func(change *inferencecatalog.Change) error {
+			change.Digest, change.Created = digest, true
+			return failed
+		}); !errors.Is(err, failed) {
+			t.Fatalf("failed change answered %v", err)
+		}
+	}
+	failImport()
 	if err := packages.Pack(digest, io.Discard); err == nil {
 		t.Fatal("unreferenced failed-import package survived cleanup")
 	}
@@ -318,7 +362,7 @@ func TestFailedCatalogImportCleanupNeverDeletesACommittedConcurrentReference(t *
 	if err := database.ImportUserInferenceCatalog(rows, false); err != nil {
 		t.Fatal(err)
 	}
-	handler.removeCatalogPackageOnFailure(digest, true)
+	failImport()
 	if err := packages.Pack(digest, io.Discard); err != nil {
 		t.Fatalf("committed concurrent package reference was deleted: %v", err)
 	}

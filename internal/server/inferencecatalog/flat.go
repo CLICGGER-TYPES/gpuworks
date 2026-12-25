@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 
 	"gopkg.in/yaml.v3"
@@ -103,6 +104,9 @@ type InferenceSpec struct {
 	// registry grades as performance costs (perf_tradeoffs.go). Catalog
 	// content only: the database projection does not store it.
 	PerformanceTradeoffs []PerformanceTradeoff `yaml:"performance_tradeoffs,omitempty" json:"performance_tradeoffs,omitempty"`
+
+	PDPolicy  *pdmode.Policies            `json:"pd_policy,omitempty" yaml:"pd_policy,omitempty"`
+	MultiNode *parallelism.MultiNodeShape `yaml:"multi_node,omitempty" json:"multi_node,omitempty"`
 	// PDMode marks a spec that exists for PD disaggregated deployment in that
 	// mode (a name from package pdmode): it may only be deployed as PD, and
 	// its args and env are what the model needs there (plan D15).
@@ -466,6 +470,15 @@ func validateSpec(modelID string, index int, spec *InferenceSpec, names map[stri
 		}
 		if mode.Engine != spec.Engine {
 			return fmt.Errorf("model %s spec %s pd_mode %s runs on %s, not %s", modelID, spec.Name, spec.PDMode, mode.Engine, spec.Engine)
+		}
+		spec.PDMode = mode.Name
+	}
+	if shape := spec.MultiNode; shape != nil {
+		if spec.PDMode != "" || shape.Nodes < 2 || shape.TP < 1 || shape.PP < 0 || shape.Replicas < 0 {
+			return fmt.Errorf("model %s spec %s multi_node requires an ordinary distributed deployment with at least two nodes, positive TP and nonnegative PP and replicas", modelID, spec.Name)
+		}
+		if spec.ManualCommand != "" && len(deploy.ManualCommandRankBlind(spec.ManualCommand, shape.Nodes, false)) > 0 {
+			return fmt.Errorf("model %s spec %s multi_node manual_command must distinguish its ranks", modelID, spec.Name)
 		}
 	}
 	if err := validatePDShape(modelID, spec); err != nil {

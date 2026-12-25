@@ -1,0 +1,34 @@
+{
+  "template_id": 1,
+  "model_id": "google/translategemma-27b-it",
+  "spec_source": "upstream",
+  "spec_name": "bf16-vllm-optimized-vllm-nvidia-general",
+  "scenario": "balanced",
+  "engine": "vllm",
+  "image": "gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4",
+  "quantization": "bf16",
+  "weight_provider": "huggingface",
+  "weight_repo_id": "Infomaniak-AI/vllm-translategemma-27b-it",
+  "weight_revision": "be47a43850d00bdf556df71fdff7f9740ded598e",
+  "weight_bytes": 54904389343,
+  "gpus": {
+    "vendor": "nvidia",
+    "cc": ">=8.0"
+  },
+  "api": {
+    "health_endpoint": "/health",
+    "operations": [
+      {
+        "type": "openai.chat",
+        "endpoint": "/v1/chat/completions",
+        "mode": "stream"
+      }
+    ]
+  },
+  "matched_by": "explicit",
+  "image_digest_warning": false,
+  "extra_args": [
+    "--chat-template-content-format",
+    "openai"
+  ]
+}

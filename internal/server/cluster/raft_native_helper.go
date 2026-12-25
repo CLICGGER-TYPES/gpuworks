@@ -112,5 +112,9 @@ func openIsolatedNode(ctx context.Context, id uint64, address, dir, bind, reject
 		return "", nil, readErr
 	}
 	process.release()
-	return info.Bind, func() error { return process.stop(helperStopWait) }, nil
+	// The isolated node closes a raft directory on the installation's own
+	// storage, so it is given that tier's wait: a longer one only lets a slow
+	// close finish instead of killing it, and a process that was told no tier
+	// waits the standard 15 s.
+	return info.Bind, func() error { return process.stop(HelperStopWait(ProcessStorageTier())) }, nil
 }

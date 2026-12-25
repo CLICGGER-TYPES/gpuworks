@@ -116,17 +116,17 @@ func runRenewals(t *testing.T, timing materialProofTiming, attempts []renewal, c
 		}
 		return attempts[n].ready, attempts[n].err
 	}, materialReproofInterval)
-	e.setProofTiming(timing)
+	e.SetProofTiming(timing)
 	for n, attempt := range attempts {
 		mu.Lock()
 		current = n
 		mu.Unlock()
 		ready, _ := e.Reprove(t.Context())
 		if ready {
-			clock.Advance(e.successRest())
+			clock.Advance(e.SuccessRest())
 			continue
 		}
-		if wait := e.interval - attempt.takes; wait > 0 {
+		if wait := e.Interval() - attempt.takes; wait > 0 {
 			clock.Advance(wait)
 		}
 	}
@@ -169,8 +169,8 @@ func TestSlowStorageRenewalsNeverDropReadiness(t *testing.T) {
 		if gate == nil {
 			gate, reads = tierReadinessGate(t, e)
 		}
-		if ready, reason, remaining := e.readiness(); !ready {
-			t.Fatalf("renewal %d (%s) ends with %s left (%s), below the %s margin", n, attempts[n].takes, remaining, reason, timing.margin())
+		if ready, reason, remaining := e.Readiness(); !ready {
+			t.Fatalf("renewal %d (%s) ends with %s left (%s), below the %s margin", n, attempts[n].takes, remaining, reason, timing.Margin())
 		}
 		before := reads.Load()
 		wantReadyz(t, gate, http.StatusOK, "")
@@ -182,7 +182,7 @@ func TestSlowStorageRenewalsNeverDropReadiness(t *testing.T) {
 	if checks != len(attempts)-1 {
 		t.Fatalf("checked %d of %d renewals", checks, len(attempts)-1)
 	}
-	if ready, _, _ := e.readiness(); !ready {
+	if ready, _, _ := e.Readiness(); !ready {
 		t.Fatal("the last renewal left no readiness")
 	}
 
@@ -190,7 +190,7 @@ func TestSlowStorageRenewalsNeverDropReadiness(t *testing.T) {
 	// margin, and even let the proof expire: the run above is not vacuous.
 	dropped := 0
 	runRenewals(t, materialProofTimingFor(storagetier.Standard), attempts, func(_ int, e *materialEligibility) {
-		if ready, _, _ := e.readiness(); !ready {
+		if ready, _, _ := e.Readiness(); !ready {
 			dropped++
 		}
 	})
@@ -225,16 +225,16 @@ func TestReadyzDoesNotWaitForRenewalInFlight(t *testing.T) {
 			return false, ctx.Err()
 		}
 	}, materialReproofInterval)
-	e.setProofTiming(timing)
+	e.SetProofTiming(timing)
 	outcomes := make(chan bool, 4)
-	e.setOnOutcome(func(proved bool) { outcomes <- proved })
+	e.SetOnOutcome(func(proved bool) { outcomes <- proved })
 	if ready, err := e.Reprove(t.Context()); !ready || err != nil {
 		t.Fatal(ready, err)
 	}
 	<-outcomes
 	gate, reads := tierReadinessGate(t, e)
 	// The renewal is due one cadence after the proof started.
-	clock.Advance(timing.cadence())
+	clock.Advance(timing.Cadence())
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); e.Run(ctx) }()
@@ -247,16 +247,16 @@ func TestReadyzDoesNotWaitForRenewalInFlight(t *testing.T) {
 	}
 
 	// The renewal has run as long as a slow one may: ready, at once.
-	clock.Advance(timing.slowRenewal)
+	clock.Advance(timing.SlowRenewal())
 	wantReadyz(t, gate, http.StatusOK, "")
 	wantAdmitted(t, gate, true)
 	// A failed slow renewal and the retry interval later, still ready.
-	clock.Advance(timing.slowRenewal + timing.interval)
+	clock.Advance(timing.SlowRenewal() + timing.Interval())
 	wantReadyz(t, gate, http.StatusOK, "")
 	// Inside the margin: 503 at once, before the business read, while
 	// business is still admitted.
 	readsBefore := reads.Load()
-	clock.Advance(timing.reserve() - 2*timing.slowRenewal - timing.interval - timing.margin() + time.Millisecond)
+	clock.Advance(timing.Reserve() - 2*timing.SlowRenewal() - timing.Interval() - timing.Margin() + time.Millisecond)
 	wantReadyz(t, gate, http.StatusServiceUnavailable, refusalProofHeadroom)
 	if reads.Load() != readsBefore {
 		t.Fatal("readyz inside the margin read the business database")
@@ -264,7 +264,7 @@ func TestReadyzDoesNotWaitForRenewalInFlight(t *testing.T) {
 	wantAdmitted(t, gate, true)
 	// Past the proof's lifetime, the renewal in flight still carries
 	// ordinary admission; readyz keeps saying the member is about to stop.
-	clock.Advance(timing.margin())
+	clock.Advance(timing.Margin())
 	wantReadyz(t, gate, http.StatusServiceUnavailable, refusalProofHeadroom)
 	wantAdmitted(t, gate, true)
 	if proofs.Load() != 2 {
@@ -296,12 +296,12 @@ func TestReadyzAnswersExpiredProofAtOnce(t *testing.T) {
 	timing := materialProofTimingFor(storagetier.SlowStorage)
 	clock := &materialTestClock{now: time.Unix(1000, 0)}
 	e := newMaterialEligibility(clock.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-	e.setProofTiming(timing)
+	e.SetProofTiming(timing)
 	if ready, err := e.Reprove(t.Context()); !ready || err != nil {
 		t.Fatal(ready, err)
 	}
 	gate, reads := tierReadinessGate(t, e)
-	clock.Advance(timing.window())
+	clock.Advance(timing.Window())
 	wantReadyz(t, gate, http.StatusServiceUnavailable, refusalProofExpired)
 	if reads.Load() != 0 {
 		t.Fatal("readyz on an expired proof read the business database")
@@ -322,18 +322,18 @@ func TestReadinessFlipsOneMarginBeforeAdmissionCloses(t *testing.T) {
 				// The first proof succeeds; every renewal answers "not ready".
 				return proofs.Add(1) == 1, nil
 			}, materialReproofInterval)
-			e.setProofTiming(timing)
+			e.SetProofTiming(timing)
 			if ready, err := e.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}
 			gate, _ := tierReadinessGate(t, e)
 			const step = 100 * time.Millisecond
 			var unready, closed time.Duration
-			for age := time.Duration(0); age <= timing.window()+step; age += step {
-				if age > 0 && age%timing.interval == 0 && closed == 0 {
+			for age := time.Duration(0); age <= timing.Window()+step; age += step {
+				if age > 0 && age%timing.Interval() == 0 && closed == 0 {
 					_, _ = e.Reprove(t.Context())
 				}
-				ready, _, _ := e.readiness()
+				ready, _, _ := e.Readiness()
 				if !ready && unready == 0 {
 					unready = age
 					wantReadyz(t, gate, http.StatusServiceUnavailable, refusalProofHeadroom)
@@ -347,11 +347,11 @@ func TestReadinessFlipsOneMarginBeforeAdmissionCloses(t *testing.T) {
 			if unready == 0 || closed == 0 {
 				t.Fatalf("readiness dropped at %s, admission closed at %s", unready, closed)
 			}
-			if wantUnready := timing.window() - timing.margin() + step; unready > wantUnready || unready < wantUnready-step {
-				t.Fatalf("readiness dropped at %s, want just past %s", unready, timing.window()-timing.margin())
+			if wantUnready := timing.Window() - timing.Margin() + step; unready > wantUnready || unready < wantUnready-step {
+				t.Fatalf("readiness dropped at %s, want just past %s", unready, timing.Window()-timing.Margin())
 			}
-			if closed != timing.window() || closed-unready < timing.margin()-step {
-				t.Fatalf("admission closed at %s, readiness dropped at %s; want the margin %s between them", closed, unready, timing.margin())
+			if closed != timing.Window() || closed-unready < timing.Margin()-step {
+				t.Fatalf("admission closed at %s, readiness dropped at %s; want the margin %s between them", closed, unready, timing.Margin())
 			}
 			// The expiry was latched above: the member now has no proof.
 			wantReadyz(t, gate, http.StatusServiceUnavailable, refusalProofMissing)

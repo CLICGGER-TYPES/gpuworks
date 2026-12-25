@@ -22,27 +22,28 @@ import (
 
 // startCardSmoke runs the periodic per-card runtime check on vendors with a
 // host runtime check. Other vendors keep the verdict their CLI gave them.
-func (n *NodeRuntime) startCardSmoke(ctx context.Context) {
-	if n.prober == nil {
+func (c *nodeCards) startCardSmoke(ctx context.Context) {
+	prober := c.deps.prober()
+	if prober == nil {
 		return
 	}
-	check, ok := n.cardRuntimeCheck(n.prober.Vendor())
+	check, ok := c.cardRuntimeCheck(prober.Vendor())
 	if !ok {
 		return
 	}
 	// Hermetic probers describe cards that do not exist; asking the host's
 	// own runtime about them would test the host, not the fixture.
-	if gpu.IsSynthetic(n.prober) {
+	if gpu.IsSynthetic(prober) {
 		return
 	}
 	runner := cardsmoke.New(cardsmoke.Config{
-		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+		Cards: func(ctx context.Context) []cardsmoke.Card { return c.smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(check),
 		Busy: func(card cardsmoke.Card) bool {
-			ours, _, _ := n.cardsInUse()
+			ours, _, _ := c.cardsInUse()
 			return ours[card.Ident] > 0
 		},
-		Foreign: func(card cardsmoke.Card) bool { return n.occupancy.foreign(card.Ident) },
+		Foreign: func(card cardsmoke.Card) bool { return c.occupancy.foreign(card.Ident) },
 		// Until the control plane says what this node runs, no card can be
 		// told apart from one that is serving, and creating a context on a
 		// card that is serving can disturb it. That is the whole round's
@@ -50,7 +51,7 @@ func (n *NodeRuntime) startCardSmoke(ctx context.Context) {
 		// instead of leaving every card on the vendor tool's verdict for
 		// an interval.
 		Deferred: func() string {
-			if _, _, known := n.cardsInUse(); known {
+			if _, _, known := c.cardsInUse(); known {
 				return ""
 			}
 			return "what this node runs is not known yet; the runtime check waits for the control plane"
@@ -60,10 +61,10 @@ func (n *NodeRuntime) startCardSmoke(ctx context.Context) {
 		ReapGrace:   check.ReapGrace,
 		Interval:    accelerator.RuntimeCheckPeriod,
 	})
-	if n.engine != nil {
-		n.engine.SetCardGate(runner.WaitIdle)
+	if eng := c.deps.engine(); eng != nil {
+		eng.SetCardGate(runner.WaitIdle)
 	}
-	n.cardSmoke.Store(&cardSmokeRun{runner: runner, ctx: ctx})
+	c.smoke.Store(&cardSmokeRun{runner: runner, ctx: ctx})
 	go runner.Run(ctx)
 }
 
@@ -104,8 +105,8 @@ func cardSmokeAttempt(check gpu.HostRuntimeCheck) func(context.Context, cardsmok
 
 // smokeCards lists only this node's own cards that the vendor check can name
 // without risking another card.
-func (n *NodeRuntime) smokeCards(ctx context.Context, check gpu.HostRuntimeCheck) []cardsmoke.Card {
-	gpus, err := n.prober.Probe(ctx)
+func (c *nodeCards) smokeCards(ctx context.Context, check gpu.HostRuntimeCheck) []cardsmoke.Card {
+	gpus, err := c.deps.prober().Probe(ctx)
 	if err != nil && len(gpus) == 0 {
 		return nil
 	}
@@ -141,34 +142,39 @@ func smokeUnavailable(check gpu.HostRuntimeCheck) string {
 // what the card carries (accelerator.MostSevereHealth), because a card the
 // tool calls healthy and the runtime cannot use is not healthy.
 func (n *NodeRuntime) CardHealthFindings(ctx context.Context, gpus []proto.GPUInfo, probeOK bool) {
-	now := n.checks.clock()
+	n.cardWork().cardHealthFindings(ctx, gpus, probeOK)
+}
+
+func (c *nodeCards) cardHealthFindings(ctx context.Context, gpus []proto.GPUInfo, probeOK bool) {
+	now := c.checks.clock()
 	round := checkRound{}
-	n.vendorChecks(gpus, probeOK, now, round)
+	c.vendorChecks(gpus, probeOK, now, round)
 	if probeOK {
 		// Every vendor's, whether or not it can list processes: the
 		// runtime check asks which cards are ours too (cardsInUse).
-		n.occupancy.learnCards(gpus)
+		c.occupancy.learnCards(gpus)
 	}
-	n.applyForeignProcesses(ctx, gpus, probeOK)
-	n.occupancyChecks(gpus, now, round)
+	c.applyForeignProcesses(ctx, gpus, probeOK)
+	c.occupancyChecks(gpus, now, round)
+	prober := c.deps.prober()
 	// Cards that exist only in a fixture have no PCIe path on this host.
-	if !gpu.IsSynthetic(n.prober) {
-		pcie := n.applyPCIeFindings(gpus, n.cardsBusy(), n.runtimeCheckPassedSince)
-		xid := n.applyXidFindings(gpus, n.runtimeCheckPassedSince)
-		nvlink := n.applyNVLinkFindings(ctx, gpus)
+	if !gpu.IsSynthetic(prober) {
+		pcie := c.applyPCIeFindings(gpus, c.cardsBusy(), c.runtimeCheckPassedSince)
+		xid := c.applyXidFindings(gpus, c.runtimeCheckPassedSince)
+		nvlink := c.applyNVLinkFindings(ctx, gpus)
 		hardwareChecks(pcie, xid, nvlink, now, round)
 	}
-	n.applyRuntimeFindings(gpus)
-	n.runtimeChecks(gpus, now, round)
-	if !gpu.IsSynthetic(n.prober) {
-		n.peerMemoryChecks(gpus, now, round)
+	c.applyRuntimeFindings(gpus)
+	c.runtimeChecks(gpus, now, round)
+	if !gpu.IsSynthetic(prober) {
+		c.peerMemoryChecks(gpus, now, round)
 	}
-	n.finishChecks(gpus, now, round, probeOK)
+	c.finishChecks(gpus, now, round, probeOK)
 }
 
 // applyRuntimeFindings marks the cards the runtime check last failed on.
-func (n *NodeRuntime) applyRuntimeFindings(gpus []proto.GPUInfo) {
-	smoke := n.cardSmoke.Load()
+func (c *nodeCards) applyRuntimeFindings(gpus []proto.GPUInfo) {
+	smoke := c.smoke.Load()
 	if smoke == nil {
 		return
 	}
@@ -262,22 +268,22 @@ func runtimeAttemptEvidence(outcome cardsmoke.Outcome) []accelerator.HealthField
 // process, which is not what this check exists to find. A card that has really
 // failed is still found: its instances stop serving, and the failure of the
 // last of them asks it.
-func (n *NodeRuntime) recheckCardsAfterStartFailure(uuid string) {
-	smoke := n.cardSmoke.Load()
+func (c *nodeCards) recheckCardsAfterStartFailure(uuid string) {
+	smoke := c.smoke.Load()
 	if smoke == nil || uuid == "" {
 		return
 	}
 	idents := map[string]bool{}
-	given, besides := n.instanceCards(uuid)
+	given, besides := c.instanceCards(uuid)
 	for _, ident := range given {
 		if ident != "" {
 			idents[ident] = true
 		}
 	}
-	for ident := range servedCards(besides, n.occupancy.identOf) {
+	for ident := range servedCards(besides, c.occupancy.identOf) {
 		if idents[ident] {
 			delete(idents, ident)
-			n.log.Info("runtime check after a failed start left a card alone: other instances are serving on it",
+			c.deps.log().Info("runtime check after a failed start left a card alone: other instances are serving on it",
 				"instance", uuid, "card", ident)
 		}
 	}
@@ -295,14 +301,15 @@ func (n *NodeRuntime) recheckCardsAfterStartFailure(uuid string) {
 // instanceCards is a seam over the engine, which starts containers and has no
 // business in a test of these rules: the cards the instance was given, and
 // what the other instances are serving on right now.
-func (n *NodeRuntime) instanceCards(uuid string) ([]string, engine.HeldCards) {
-	if n.instanceCardIdents != nil {
-		return n.instanceCardIdents(uuid)
+func (c *nodeCards) instanceCards(uuid string) ([]string, engine.HeldCards) {
+	if c.instanceCardIdents != nil {
+		return c.instanceCardIdents(uuid)
 	}
-	if n.engine == nil {
+	eng := c.deps.engine()
+	if eng == nil {
 		return nil, engine.HeldCards{}
 	}
-	return n.engine.CardIdentsOf(uuid), n.engine.ServingCardsBesides(uuid)
+	return eng.CardIdentsOf(uuid), eng.ServingCardsBesides(uuid)
 }
 
 // servedCards names the cards instances are serving on. A card bound by index

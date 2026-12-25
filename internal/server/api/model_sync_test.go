@@ -155,8 +155,10 @@ func TestModelProbeNamesTargetAndSource(t *testing.T) {
 // model sync is not configured, and touches nothing.
 func TestModelTransferEndpointsWithoutTransfers(t *testing.T) {
 	h := apiHandlers{}
-	for name, call := range map[string]func(http.ResponseWriter, *http.Request){
-		"sync": h.syncModelToNode, "probe": h.probeModelToNode, "cancel": h.cancelModelSync,
+	for name, call := range map[string]http.HandlerFunc{
+		"sync":   servedOn("POST /api/v1/models/{id}/nodes/{uuid}/sync", h.syncModelToNode),
+		"probe":  servedOn("POST /api/v1/models/{id}/nodes/{uuid}/sync/probe", h.probeModelToNode),
+		"cancel": servedOn("POST /api/v1/models/{id}/nodes/{uuid}/sync/cancel", h.cancelModelSync),
 	} {
 		rec := postJSON(t, call, "/api/v1/models/7/nodes/dst/"+name, `{"source_node":"src"}`, map[string]string{"id": "7", "uuid": "dst"})
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), ErrorModelSyncUnavailable) {

@@ -12,7 +12,9 @@ import (
 	"strings"
 )
 
-// LinkClass ranks interconnect quality (higher = better/faster).
+// LinkClass is the kind of link between two cards. The values are stored with
+// a node's topology, so they never change; PHB is numbered below NODE although
+// it is the shorter path, and code that ranks links orders the classes itself.
 type LinkClass int
 
 const (
@@ -47,6 +49,45 @@ type Topology struct {
 	FastCliques   [][]int       // maximal groups fully fast-interconnect-linked
 	NVLinkCliques [][]int       // maximal groups fully NVLink-interconnected
 	NUMAGroups    map[int][]int // numa node -> gpu indexes
+}
+
+// ParseJSON decodes a stored Topology JSON document, returning nil when raw is
+// empty or malformed.
+func ParseJSON(raw string) *Topology {
+	if raw == "" {
+		return nil
+	}
+	var t Topology
+	if json.Unmarshal([]byte(raw), &t) != nil {
+		return nil
+	}
+	return &t
+}
+
+// ParseToJSON parses vendor topology output, overlays known per-GPU NUMA nodes
+// from reportedNUMA (ignoring unknown negative values), and returns the
+// JSON-encoded Topology (empty string if raw does not parse).
+func ParseToJSON(raw string, reportedNUMA map[int]int) string {
+	topo, err := ParseAuto(raw)
+	if err != nil || topo == nil {
+		return ""
+	}
+	if reportedNUMA != nil {
+		topo.NUMAGroups = map[int][]int{}
+		for i := range topo.GPUs {
+			if numa, ok := reportedNUMA[topo.GPUs[i].Index]; ok && numa >= 0 {
+				topo.GPUs[i].NUMANode = numa
+			}
+			if topo.GPUs[i].NUMANode >= 0 {
+				topo.NUMAGroups[topo.GPUs[i].NUMANode] = append(topo.NUMAGroups[topo.GPUs[i].NUMANode], topo.GPUs[i].Index)
+			}
+		}
+	}
+	b, err := json.Marshal(topo)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func (t *Topology) UnmarshalJSON(b []byte) error {

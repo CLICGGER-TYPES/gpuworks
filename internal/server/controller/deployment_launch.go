@@ -3,12 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -98,6 +100,16 @@ func (c *Controller) recordWaitingOnNode(dep *store.Deployment, stage, node stri
 		params["offline"] = 1
 	}
 	c.recordUnschedulableRank(dep, scheduler.Reason{Code: scheduler.ReasonWaitingOnNode, Params: params}, nil)
+}
+
+// recordUnitWait records a unit wait stage once per reconcile pass so two
+// waiting units do not alternate LatestScheduleEvent every refusalChangeFloor.
+func (c *Controller) recordUnitWait(dep *store.Deployment, deployment *unitDeployment, stage, node string) {
+	if deployment.refused {
+		return
+	}
+	deployment.refused = true
+	c.recordWaitingOnNode(dep, stage, node)
 }
 
 // recordUnschedulable makes a placement failure visible, and arranges for the
@@ -269,7 +281,7 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 		since := c.now().Sub(last.CreatedAt)
 		same := sameRefusal(last.Data, reason, at) ||
 			(rewrite != nil && sameRefusal(last.Data, scheduler.Reason{Code: rewrite.code}, at))
-		if since < window && same {
+		if since < window && same && !c.placedSince(dep, last) {
 			c.q.addAfter(depKey(dep.ID), window-since)
 			return
 		}
@@ -312,6 +324,17 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 	c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule,
 		store.EventDeploymentUnschedulable, payload)
 	c.q.addAfter(depKey(dep.ID), window)
+}
+
+// placedSince reports whether the deployment placed a replica after its last
+// recorded refusal: one of its instances was created since. That placement
+// ended the wait the record stands for, so the same refusal after it is a
+// new wait - a replica added by a scale-up that fits no better than the
+// first one did - and is written at once rather than held back as a repeat
+// for the rest of the window (GWKS-1114). It reads nothing: the pass noted
+// its newest instance from the rows it already had (reconcileUnits).
+func (c *Controller) placedSince(dep *store.Deployment, last store.InstanceEvent) bool {
+	return c.pool.placedAfter(dep.ID, last.CreatedAt)
 }
 
 // launchRequest is the part of a launch every instance of a deployment shares
@@ -394,7 +417,7 @@ func scheduledInstance(dep *store.Deployment, plan planning.LaunchPlan, port int
 		GPUIndexes:          gpus,
 		GPUIdents:           gpuIdents,
 		ServedModelName:     planning.ExpectedServedName(plan.Resolved, plan.Params.ImplicitServedName),
-		HostNetwork:         true,
+		HostNetwork:         !plan.LaunchInput.TemplateDockerBridge,
 		Ports:               ports,
 		ModelPath:           modelHostPath,
 		APIPort:             port,
@@ -448,7 +471,7 @@ func scheduledInstance(dep *store.Deployment, plan planning.LaunchPlan, port int
 
 // startScheduledInstance pushes a persisted instance's desired state to its
 // node, or fails it when the node's serving path cannot reach it.
-func (c *Controller) startScheduledInstance(dep *store.Deployment, node *store.Node, inst *store.Instance) error {
+func (c *Controller) startScheduledInstance(ctx context.Context, dep *store.Deployment, node *store.Node, inst *store.Instance) error {
 	// The store starts the instance under the deployment's standing sleep
 	// order, read as it inserts the row; push what it stored.
 	spec, err := inst.DesiredState()
@@ -456,7 +479,10 @@ func (c *Controller) startScheduledInstance(dep *store.Deployment, node *store.N
 		return err
 	}
 	c.log.Info("scheduled instance", "dep", dep.ID, "instance", spec.UUID, "gpus", spec.GPUIndexes, "port", spec.APIPort)
-	if err := c.checkServingPath(context.Background(), node); err != nil {
+	if err := c.checkServingPath(ctx, node); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// The instance could never be reached: fail it with the reason instead
 		// of starting a container nobody can call.
 		c.log.Warn("instance not started: serving path unavailable", "dep", dep.ID, "instance", spec.UUID, "node", node.UUID, "err", err)
@@ -464,8 +490,24 @@ func (c *Controller) startScheduledInstance(dep *store.Deployment, node *store.N
 	}
 
 	if err := c.hub.PushToNode(node.UUID, proto.StateUpdate{Instances: []proto.InstanceDesiredState{spec}}); err != nil {
+		// A missing catalog package / runtime asset is retryable, never a
+		// terminal instance failure (ADR 0148 decision 5).
+		c.recordMaterialUnavailable(dep, err)
 		return err
 	}
 	c.recordSleepPushed(dep.ID, spec)
 	return nil
+}
+
+// recordMaterialUnavailable records MATERIAL_NOT_ON_THIS_MEMBER on dep and
+// schedules the deployment to reconcile again when err carries that refusal,
+// without failing the deployment or its instances (ADR 0148 decision 5).
+func (c *Controller) recordMaterialUnavailable(dep *store.Deployment, err error) bool {
+	var refusal *messages.Refusal
+	if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorMaterialNotOnThisMember {
+		return false
+	}
+	c.recordUnschedulable(dep, scheduler.Reason{Code: refusal.Code(), Params: refusal.Params()})
+	c.q.addAfter(depKey(dep.ID), materialMissingRecheck)
+	return true
 }

@@ -165,15 +165,34 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// statsRolled are the span's days rolled up in stats.db.
+// statsRolled are the span's days rolled up in stats.db (analytics card time).
 func (s *Service) statsRolled(ctx context.Context, sp *span) (map[rollup.Day]bool, error) {
 	return s.Stats.RolledDays(ctx, sp.days[0], sp.lastDay())
 }
 
-// earliest is the oldest bucket start a kind holds at the span's
-// granularity (a day range also has the hours of days not rolled up).
+// replicatedStatsRolled are the span's days rolled up in the replicated main
+// database (service quality, GPU utilization, scheduling activity).
+func (s *Service) replicatedStatsRolled(ctx context.Context, sp *span) (map[rollup.Day]bool, error) {
+	return s.Store.StatsRolledDays(ctx, sp.days[0], sp.lastDay())
+}
+
+// earliest is the oldest bucket start a local stats.db kind holds at the
+// span's granularity (a day range also has the hours of days not rolled up).
 func (s *Service) earliest(ctx context.Context, sp *span, kind statsdb.Kind) (int64, error) {
 	hour, day, err := s.Stats.Earliest(ctx, kind)
+	if err != nil || !sp.daily || day == 0 {
+		return hour, err
+	}
+	start, _ := day.Bounds(sp.loc)
+	if hour == 0 || start < hour {
+		return start, nil
+	}
+	return hour, nil
+}
+
+// replicatedEarliest is earliest for a statistic stored in the main database.
+func (s *Service) replicatedEarliest(ctx context.Context, sp *span, kind store.StatsKind) (int64, error) {
+	hour, day, err := s.Store.EarliestStats(ctx, kind)
 	if err != nil || !sp.daily || day == 0 {
 		return hour, err
 	}

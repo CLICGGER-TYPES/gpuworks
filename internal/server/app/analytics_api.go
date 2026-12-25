@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/analytics"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/opsstats"
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
@@ -17,17 +18,19 @@ import (
 
 // analyticsAPI serves usage analytics to the API (api.Analytics).
 type analyticsAPI struct {
-	ops     *opsStats
+	ops     *opsstats.Service
 	store   *store.Store
 	obs     *observability
 	dataDir string
 	queries *analytics.Service
 }
 
-func newAnalyticsAPI(ops *opsStats, st *store.Store, obs *observability, dataDir string) *analyticsAPI {
+func newAnalyticsAPI(ops *opsstats.Service, st *store.Store, obs *observability, dataDir string) *analyticsAPI {
 	return &analyticsAPI{ops: ops, store: st, obs: obs, dataDir: dataDir, queries: &analytics.Service{
-		Store: st, Stats: ops.stats, Retention: ops.Retention, LiveSinceMS: ops.liveSinceMS,
-		Now: func() time.Time { return ops.now() },
+		Store: st, Stats: ops.Stats(),
+		Retention:   func() store.DataRetention { return store.DataRetentionFromOpsStats(ops.Retention()) },
+		LiveSinceMS: ops.LiveSinceMS(),
+		Now:         ops.Now,
 	}}
 }
 
@@ -67,7 +70,7 @@ func (a *analyticsAPI) KeyUsage(ctx context.Context, tenant store.TenantID) (dto
 	return a.queries.KeyUsage(ctx, tenant)
 }
 
-func retentionDTO(r store.DataRetention) dto.DataRetention {
+func retentionDTO(r opsstats.Retention) dto.DataRetention {
 	return dto.DataRetention{
 		MetricsHours: r.MetricsHours, LogsHours: r.LogsHours,
 		RequestLogDays: r.RequestLogDays, RequestLogMaxMB: r.RequestLogMaxMB,
@@ -79,17 +82,17 @@ func retentionDTO(r store.DataRetention) dto.DataRetention {
 
 func (a *analyticsAPI) Retention() dto.DataRetentionView {
 	// The setting as stored, not as this member last applied it: another
-	// member may have changed it since (opsStats.followRetention).
-	a.ops.followRetention()
+	// member may have changed it since (opsstats.Service.FollowRetention).
+	a.ops.FollowRetention()
 	limits := make(map[string]dto.DataRetentionLimit, len(store.DataRetentionLimits))
 	for name, l := range store.DataRetentionLimits {
 		limits[name] = dto.DataRetentionLimit{Min: l.Min, Max: l.Max}
 	}
-	return dto.DataRetentionView{Value: retentionDTO(a.ops.Retention()), Limits: limits, ServerTimeZone: a.ops.fallback.TimeZone}
+	return dto.DataRetentionView{Value: retentionDTO(a.ops.Retention()), Limits: limits, ServerTimeZone: a.ops.FallbackTimeZone()}
 }
 
 func (a *analyticsAPI) SetRetention(in dto.DataRetention) (dto.DataRetentionView, error) {
-	err := a.ops.SetRetention(store.DataRetention{
+	err := a.ops.SetRetention(opsstats.Retention{
 		MetricsHours: in.MetricsHours, LogsHours: in.LogsHours,
 		RequestLogDays: in.RequestLogDays, RequestLogMaxMB: in.RequestLogMaxMB,
 		UsageHourlyDays: in.UsageHourlyDays, UsageDailyDays: in.UsageDailyDays,
@@ -121,8 +124,8 @@ func ptrTo[T any](v T) *T { return &v }
 
 func (a *analyticsAPI) RetentionStatus(ctx context.Context) (dto.DataRetentionStatus, error) {
 	r := a.ops.Retention()
-	now := a.ops.now()
-	out := dto.DataRetentionStatus{LiveSinceMS: a.ops.liveSinceMS}
+	now := a.ops.Now()
+	out := dto.DataRetentionStatus{LiveSinceMS: a.ops.LiveSinceMS()}
 	out.Stores = append(out.Stores,
 		dto.DataRetentionStore{Kind: "metrics", File: "metrics.db", FileBytes: fileSize(filepath.Join(a.dataDir, "metrics.db")),
 			EarliestMS: ptrTo(now.Add(-time.Duration(r.MetricsHours) * time.Hour).UnixMilli())},
@@ -145,38 +148,54 @@ func (a *analyticsAPI) RetentionStatus(ctx context.Context) (dto.DataRetentionSt
 		return out, err
 	}
 	out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: "usage", File: "main", HourlyRows: &hourly, DailyRows: &daily})
-	statsBytes := a.ops.stats.SizeBytes()
-	for _, kind := range statsdb.Kinds() {
-		h, d, err := a.ops.stats.RowCount(ctx, kind)
+	for _, kind := range []store.StatsKind{store.StatsKindQuality, store.StatsKindGPU} {
+		h, d, err := a.store.StatsRowCounts(ctx, kind)
 		if err != nil {
 			return out, err
 		}
-		out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(kind), File: "stats.db", FileBytes: ptrTo(statsBytes), HourlyRows: &h, DailyRows: &d})
+		out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(kind), File: "main", HourlyRows: &h, DailyRows: &d})
 	}
+	statsBytes := a.ops.Stats().SizeBytes()
+	gtH, gtD, err := a.ops.Stats().RowCount(ctx, statsdb.KindGPUTime)
+	if err != nil {
+		return out, err
+	}
+	out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(statsdb.KindGPUTime), File: "stats.db", FileBytes: ptrTo(statsBytes), HourlyRows: &gtH, DailyRows: &gtD})
+	schedH, schedD, err := a.store.StatsRowCounts(ctx, store.StatsKindScheduling)
+	if err != nil {
+		return out, err
+	}
+	out.Stores = append(out.Stores, dto.DataRetentionStore{Kind: string(store.StatsKindScheduling), File: "main", HourlyRows: &schedH, DailyRows: &schedD})
 	state, err := a.store.UsageRollupState(now)
 	if err != nil {
 		return out, err
 	}
-	quality, _, err := a.ops.stats.BackfillState(ctx, statsdb.KindQuality)
+	statsState, err := a.store.StatsRollupState(ctx)
 	if err != nil {
 		return out, err
 	}
 	out.Backfill = dto.StatisticsBackfill{UsageDone: state.BackfillDone, UsageThroughMS: state.BackfillThroughMS,
-		QualityDone: quality.Done, QualityThroughMS: quality.ThroughMS}
-	a.ops.mu.Lock()
-	last := a.ops.last
-	a.ops.mu.Unlock()
-	retainErr := last.retainErr
-	if last.usageRetainErr != "" {
-		retainErr = strings.TrimPrefix(retainErr+"; "+last.usageRetainErr, "; ")
+		QualityDone: statsState.QualityBackfillDone, QualityThroughMS: statsState.QualityBackfillThroughMS}
+	last := a.ops.Passes()
+	retainErr := last.RetainErr
+	if last.UsageRetainErr != "" {
+		retainErr = strings.TrimPrefix(retainErr+"; "+last.UsageRetainErr, "; ")
 	}
-	out.Retain = dto.DataRetentionPass{AtMS: passMS(last.retainAt), Error: retainErr}
-	rollupErr := last.rollupErr
-	if last.usageRollupErr != "" {
-		rollupErr = strings.TrimPrefix(rollupErr+"; token usage: "+last.usageRollupErr, "; ")
+	out.Retain = dto.DataRetentionPass{AtMS: passMS(last.RetainAt), Error: retainErr}
+	rollupErr := last.RollupErr
+	if last.UsageRollupErr != "" {
+		rollupErr = strings.TrimPrefix(rollupErr+"; token usage: "+last.UsageRollupErr, "; ")
 	}
-	out.Rollup = dto.DataRetentionPass{AtMS: passMS(last.rollupAt), Error: rollupErr}
-	out.UsageFlush = dto.UsageFlush{AtMS: passMS(last.flushAt), Rows: last.flushRows, MS: last.flushMS, Error: last.flushErr}
+	out.Rollup = dto.DataRetentionPass{AtMS: passMS(last.RollupAt), Error: rollupErr}
+	out.UsageFlush = dto.UsageFlush{AtMS: passMS(last.FlushAt), Rows: last.FlushRows, MS: last.FlushMS, Error: last.FlushErr, LateRows: last.LateRows,
+		UnresolvedWrites: last.UnresolvedWrites, UnresolvedSinceMS: passMS(last.UnresolvedSince)}
+	metered, err := a.store.MeteringState(ctx, now.UnixMilli(), a.ops.LiveSinceMS())
+	if err != nil {
+		return out, err
+	}
+	out.Metering = dto.MeteringStatus{FirstPeriodMS: metered.FirstPeriodMS, ClosedThroughMS: metered.ClosedThroughMS, HourMS: metered.HourMS, CardSamples: metered.CardSamples,
+		PartialSamples: metered.PartialSamples, MinuteKeyLeadMS: metered.MinuteKeyLeadMS,
+		DroppedPendingRows: metered.DroppedRows, DroppedLatestRecordedHourMS: metered.DroppedLatestRecordedHourMS}
 	return out, nil
 }
 

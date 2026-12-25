@@ -33,6 +33,10 @@ type ownedRebuild struct {
 	// indexes are the per-tenant indexes of decision 3 and the earlier
 	// indexes the rebuild must keep, with their columns.
 	indexes map[string]string
+	// headIndexes, when set, are the indexes a database at the head has
+	// instead, because a later migration replaced some of indexes (as
+	// migration 324 widens usage's per-tenant ones to the page order).
+	headIndexes map[string]string
 	// rewritten are the historical migrations that ran AutoMigrate on these
 	// entities and now run it on frozen shapes: an upgrade from just before
 	// each must still get through.
@@ -86,6 +90,21 @@ func (o ownedRebuild) readRows(t *testing.T, db *gorm.DB) []string {
 // every table, and the indexes.
 func (o ownedRebuild) assertTables(t *testing.T, schema map[string]string) {
 	t.Helper()
+	o.assertTablesWith(t, schema, o.indexes)
+}
+
+// assertHeadTables is assertTables on a database at the head.
+func (o ownedRebuild) assertHeadTables(t *testing.T, schema map[string]string) {
+	t.Helper()
+	indexes := o.indexes
+	if o.headIndexes != nil {
+		indexes = o.headIndexes
+	}
+	o.assertTablesWith(t, schema, indexes)
+}
+
+func (o ownedRebuild) assertTablesWith(t *testing.T, schema map[string]string, indexes map[string]string) {
+	t.Helper()
 	for _, table := range o.tables {
 		ddl := schema[table]
 		if !strings.Contains(ddl, "`tenant_id` integer NOT NULL,") {
@@ -95,7 +114,7 @@ func (o ownedRebuild) assertTables(t *testing.T, schema map[string]string) {
 			t.Fatalf("%s: no CHECK (tenant_id > 0):\n%s", table, ddl)
 		}
 	}
-	for name, want := range o.indexes {
+	for name, want := range indexes {
 		if !strings.Contains(schema[name], want) {
 			t.Fatalf("index %s = %q, want columns %s", name, schema[name], want)
 		}
@@ -131,8 +150,8 @@ func testRebuild(t *testing.T, o ownedRebuild) {
 
 func testRebuildResult(t *testing.T, o ownedRebuild) {
 	m := migrationByName(t, o.name)
-	if m.Version != o.version || LatestMigration() < m.Version {
-		t.Fatalf("%s is migration %d, want %d at or before the head (%d)", o.name, m.Version, o.version, LatestMigration())
+	if m.Version != o.version || LatestMigration(false) < m.Version {
+		t.Fatalf("%s is migration %d, want %d at or before the head (%d)", o.name, m.Version, o.version, LatestMigration(false))
 	}
 	_, db := databaseThrough(t, m.Version-1)
 	o.seed(t, db)
@@ -220,7 +239,7 @@ func testRebuildUpgrades(t *testing.T, o ownedRebuild) {
 	}
 	t.Cleanup(func() { _ = fresh.Close() })
 	want := o.schema(t, fresh.DB())
-	o.assertTables(t, want)
+	o.assertHeadTables(t, want)
 
 	paths := map[string]func(*testing.T) string{}
 	if o.legacy != nil {

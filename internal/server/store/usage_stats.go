@@ -29,20 +29,22 @@ import (
 //
 // Ownership: tenant.
 type UsageHourly struct {
-	HourMS int64 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:2;index:idx_usage_hourly_tenant_hour,priority:2"`
+	HourMS int64 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:2;index:idx_usage_hourly_tenant_page,priority:2"`
 	// TenantID is the tenant the requests acted in (ADR 0099 decisions 1
 	// and 4): their key's, the playground account's, the default tenant's
 	// for a request the gateway accepted without a key. It is in the
 	// primary key, which is the upsert's conflict target, so a row never
 	// adds up two tenants' usage, even of a key id a snapshot restore gave
 	// out again (ADR 0099 decision 3). No default (ADR 0094 decision 6).
-	// idx_usage_hourly_tenant_hour reads one tenant's hours in order.
-	TenantID     TenantID `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_hourly_tenant_hour,priority:1"`
-	APIKeyID     uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:1"`
-	UserID       uint     `gorm:"primaryKey;autoIncrement:false"`
-	DeploymentID uint     `gorm:"primaryKey;autoIncrement:false"`
+	// idx_usage_hourly_tenant_page reads one tenant's hours in the order of
+	// the rest of the primary key, the order a metering page goes in
+	// (migration 324, ADR 0103 decision 1).
+	TenantID     TenantID `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_hourly_tenant_page,priority:1"`
+	APIKeyID     uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:1;index:idx_usage_hourly_tenant_page,priority:3"`
+	UserID       uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_tenant_page,priority:4"`
+	DeploymentID uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_tenant_page,priority:5"`
 	// Source is uxrecord.Source: 0 the /v1 gateway, 1 the playground.
-	Source      uint8 `gorm:"primaryKey;autoIncrement:false"`
+	Source      uint8 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_tenant_page,priority:6"`
 	UsageCounts `gorm:"embedded"`
 }
 
@@ -53,14 +55,14 @@ func (UsageHourly) TableName() string { return "usage_hourly" }
 //
 // Ownership: tenant.
 type UsageDaily struct {
-	Day int32 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:2;index:idx_usage_daily_tenant_day,priority:2"`
+	Day int32 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:2;index:idx_usage_daily_tenant_page,priority:2"`
 	// TenantID is its hours' tenant, in the primary key as on UsageHourly.
-	// idx_usage_daily_tenant_day reads one tenant's days in order.
-	TenantID     TenantID `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_daily_tenant_day,priority:1"`
-	APIKeyID     uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:1"`
-	UserID       uint     `gorm:"primaryKey;autoIncrement:false"`
-	DeploymentID uint     `gorm:"primaryKey;autoIncrement:false"`
-	Source       uint8    `gorm:"primaryKey;autoIncrement:false"`
+	// idx_usage_daily_tenant_page reads one tenant's days in page order.
+	TenantID     TenantID `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_daily_tenant_page,priority:1"`
+	APIKeyID     uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:1;index:idx_usage_daily_tenant_page,priority:3"`
+	UserID       uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_tenant_page,priority:4"`
+	DeploymentID uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_tenant_page,priority:5"`
+	Source       uint8    `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_tenant_page,priority:6"`
 	UsageCounts  `gorm:"embedded"`
 }
 
@@ -89,6 +91,17 @@ func (c UsageCounts) Rollup() rollup.Usage {
 // Ownership: platform.
 type UsageRolledDay struct {
 	Day int32 `gorm:"primaryKey;autoIncrement:false"`
+	// CardSamples is how many minutes of the day the scheduling leader
+	// sampled card time in, to be summed from its hours' periods when the
+	// day is rolled up after every one of them closed (ADR 0103 decision 2,
+	// implementation step 3; nothing writes it before that step), so the
+	// day's coverage outlives its hours. Nil for a day that is no metering
+	// day: before metering began, or the day it began in.
+	CardSamples *int64
+	// PartialSamples is likewise the day's minutes cut part-way, summed
+	// from its hours' periods (ADR 0103 decision 2, amendment of
+	// 2026-12-10); nil exactly when CardSamples is.
+	PartialSamples *int64
 }
 
 func (UsageRolledDay) TableName() string { return "usage_rolled_days" }
@@ -126,24 +139,38 @@ type DeletedDeployment struct {
 }
 
 // createOperationsUsage is migration 170. It builds the usage tables in their
-// shapes before migration 273 gave them their tenant (usage_tenants), and
+// shapes before migration 273 gave them their tenant (usage_tenants),
+// usage_rolled_days before migration 324 gave it card_samples and
+// partial_samples, and
 // deleted_deployments in its shape before migration 265.
 func createOperationsUsage(db *gorm.DB) error {
-	return db.AutoMigrate(&usageHourlyBeforeTenants{}, &usageDailyBeforeTenants{}, &UsageRolledDay{}, &UsageRollupState{}, &deletedDeploymentBeforeTenants{})
+	return db.AutoMigrate(&usageHourlyBeforeTenants{}, &usageDailyBeforeTenants{}, &usageRolledDayBeforeMetering{}, &UsageRollupState{}, &deletedDeploymentBeforeTenants{})
 }
 
 // AddUsage adds a delta to the hour rows in one transaction, each tenant's
 // rows through that tenant's handle (ADR 0099 decision 6). A key that names
 // no tenant is a request the gateway accepted without a key: the default
-// tenant's.
+// tenant's. A key of a closed metering hour goes to the first open one, as
+// the metering writers' do (FlushTokenUsage). The live requests are written
+// by FlushTokenUsage; this writes the history an experience environment
+// seeds.
 func (s *Store) AddUsage(ctx context.Context, delta map[rollup.UsageKey]rollup.Usage) error {
 	if len(delta) == 0 {
 		return nil
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return s.addUsageTx(tx, delta, func(rollup.UsageKey) TenantID { return DefaultTenantID })
+		moved, _, err := moveFromClosedHours(tx, delta)
+		if err != nil {
+			return err
+		}
+		return s.addUsageTx(tx, moved, keylessRequestTenant)
 	})
 }
+
+// keylessRequestTenant is the tenant of a live request whose key names
+// none: one the gateway accepted without a key, which is the default
+// tenant's (ADR 0099 decision 4).
+func keylessRequestTenant(rollup.UsageKey) TenantID { return DefaultTenantID }
 
 // AddUsageBackfill adds a delta filled in from the request log and records,
 // in the same transaction, that the fill now reaches back to throughMS: a
@@ -400,34 +427,47 @@ type GPUTimeSnapshot struct {
 	Cards    []GPU
 	// NodeUUIDs names the online nodes by ID: GPU samples carry the UUID.
 	NodeUUIDs map[uint]string
+	// NodeHosts are the online nodes by ID, in the columns a card's vendor
+	// is admitted on: the sampler counts a card as capacity only where the
+	// node's runtime carries it (Node.CardTakesWork).
+	NodeHosts map[uint]Node
 }
 
 // GPUHolding is an instance holding cards: its deployment, node and the
 // cards' identities (Instance.GPUIdents), with the deployment's dGPU memory
-// limit (0 for whole cards).
+// limit (0 for whole cards) and owner: its tenant and owner account, which
+// the metered card time is recorded under (ADR 0103 decision 1). TenantID
+// is 0 when the deployment was gone by the time it was read.
 type GPUHolding struct {
 	DeploymentID   uint
 	NodeID         uint
 	Idents         []string
 	VRAMLimitBytes int64
+	TenantID       TenantID
+	OwnerAccountID uint
 }
 
-// GPUTimeSnapshot reads the card-time sampler's view.
-func (s *Store) GPUTimeSnapshot() (GPUTimeSnapshot, error) {
-	db := s.reader()
+// GPUTimeSnapshot reads the card-time sampler's view under ctx.
+func (s *Store) GPUTimeSnapshot(ctx context.Context) (GPUTimeSnapshot, error) {
 	var out GPUTimeSnapshot
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	db := s.reader().WithContext(ctx)
 	var nodes []Node
-	if err := acrossTenants(db).db.Select("ID", "UUID").Where("state = ?", NodeStateOnline).Find(&nodes).Error; err != nil {
+	if err := acrossTenants(db).db.Select("ID", "UUID", "OS", "Arch", "RuntimeDriver", "Framework").Where("state = ?", NodeStateOnline).Find(&nodes).Error; err != nil {
 		return out, err
 	}
 	online := make([]uint, 0, len(nodes))
 	out.NodeUUIDs = make(map[uint]string, len(nodes))
+	out.NodeHosts = make(map[uint]Node, len(nodes))
 	for _, n := range nodes {
 		online = append(online, n.ID)
 		out.NodeUUIDs[n.ID] = n.UUID
+		out.NodeHosts[n.ID] = n
 	}
 	if len(online) > 0 {
-		if err := acrossTenants(db).db.Select("ID", "NodeID", "Ident", "Index", "UUID", "Name", "MemoryTotal", "Ownership", "HealthStatus", "ForeignProcesses", "SchedulingStopped", "SchedulingAllowedAt", "SchedulingHeldBy").
+		if err := acrossTenants(db).db.Select("ID", "NodeID", "Ident", "Index", "UUID", "Name", "Vendor", "ArchID", "ComputeCapability", "MemoryTotal", "Ownership", "HealthStatus", "ForeignProcesses", "SchedulingStopped", "SchedulingAllowedAt", "SchedulingHeldBy").
 			Where("node_id IN ?", online).Find(&out.Cards).Error; err != nil {
 			return out, err
 		}
@@ -456,17 +496,17 @@ func (s *Store) GPUTimeSnapshot() (GPUTimeSnapshot, error) {
 	var deps []Deployment
 	// Columns are named by field: GORM spells VRAMLimitBytes' column its own
 	// way, and a hand-written name is how a query drifts from the entity.
-	if err := acrossTenants(db).db.Select("ID", "VRAMLimitBytes").Where("id IN ?", ids).Find(&deps).Error; err != nil {
+	if err := acrossTenants(db).db.Select("ID", "VRAMLimitBytes", "TenantID", "OwnerAccountID").Where("id IN ?", ids).Find(&deps).Error; err != nil {
 		return out, err
 	}
-	limits := make(map[uint]int64, len(deps))
+	byID := make(map[uint]Deployment, len(deps))
 	for _, d := range deps {
-		if d.VRAMLimitBytes > 0 {
-			limits[d.ID] = d.VRAMLimitBytes
-		}
+		byID[d.ID] = d
 	}
 	for i := range out.Holdings {
-		out.Holdings[i].VRAMLimitBytes = limits[out.Holdings[i].DeploymentID]
+		d := byID[out.Holdings[i].DeploymentID]
+		out.Holdings[i].VRAMLimitBytes = max(d.VRAMLimitBytes, 0)
+		out.Holdings[i].TenantID, out.Holdings[i].OwnerAccountID = d.TenantID, d.OwnerAccountID
 	}
 	return out, nil
 }

@@ -75,3 +75,20 @@ print(translate("GPU clusters make it easy to deploy and serve large language mo
 ## 许可证
 
 PLaMo community license。商业使用前须通过 Preferred Networks 提供的表单联系对方，见[模型主页](https://huggingface.co/pfnet/plamo-2-translate)。
+
+## GPUWorks 实测性能
+
+### PPU · BF16（`bf16-vllm-ppu-cae8da34`） · PPU-ZW810E × 1（96.0 GiB/卡）
+
+测量记录日期 2026-12-08（UTC+8）。引擎 `vllm`（镜像版本标注 `0.23.0`），镜像 `gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2`，运行时镜像 ID `sha256:50452109e67a5d12439d52fab90083d9d9c0c867f6239d8d4601070ac84fd7c7`。部署并行度为 `TP=1`。档位关键参数包括 `--tensor-parallel-size 1`、`--max-model-len 2048`、`--gpu-memory-utilization 0.90`、`--enforce-eager`。
+
+权重来自 ModelScope 的 `pfnet/plamo-2-translate`。记录的权重版本为 `7ccab6f71e98`。请求经 GPUWorks 网关发送。先完成一次探测请求，再对各点分别预热（并发 1 发 1 个、并发 4 发 4 个）。
+
+文本续写（输出上限 128 token）
+
+| 客户端并发 | 有效请求 | 端到端延迟 P50 | 整体吞吐 | 端到端延迟均值 | 端到端延迟最大值 | 整组墙钟时间 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 3.138 秒 | 0.313 请求/秒 | 3.199 秒 | 3.802 秒 | 15.995 秒 |
+| 4 | 8 | 3.209 秒 | 1.246 请求/秒 | 3.208 秒 | 3.288 秒 | 6.423 秒 |
+
+正式测量中并发 1 发起 5 个，有效 5 个，并发 4 发起 8 个，有效 8 个。各组测量请求均成功。P50 基于表中的少量样本。

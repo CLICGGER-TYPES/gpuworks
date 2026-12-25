@@ -1,11 +1,7 @@
 package store
 
 import (
-	"encoding/json"
-
 	"gpuworks.ai/gpuworks/internal/accelerator"
-
-	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // OnlineGPUGroup is the cards of one model on one online node. A fleet-wide
@@ -18,10 +14,11 @@ type OnlineGPUGroup struct {
 	Name              string
 	ArchID            string
 	ComputeCapability string
-	// Cards counts the cards that can take work (GPU.CanTakeWork); Unusable
-	// the node's own cards that cannot. A card that is not the node's own —
-	// lent to a virtual machine, or held by another driver — is neither:
-	// it is not this node's capacity, and it is not broken either.
+	// Cards counts the cards that can take work (Node.CardTakesWork);
+	// Unusable the node's own cards that cannot. A card that is not the
+	// node's own — lent to a virtual machine, or held by another driver —
+	// is neither: it is not this node's capacity, and it is not broken
+	// either.
 	Cards     int
 	Unusable  int
 	MaxMemory int64
@@ -32,10 +29,10 @@ type OnlineGPUGroup struct {
 // model is one name.
 //
 // SQL does the grouping and Go decides which groups count: the rows are
-// further split by exactly the facts GPU.CanTakeWork reads, and each split
-// is put to the same rule (accelerator.CardSchedulable), which lives
-// nowhere else. The splits add at
-// most a handful of rows per node and model.
+// further split by exactly the facts Node.CardTakesWork reads — the card's
+// own and the host's — and each split is put to the same rules
+// (cardTakesWork and accelerator.RuntimeMismatchFor), which live nowhere
+// else. The splits add at most a handful of rows per node and model.
 func (s *Store) OnlineGPUGroups() ([]OnlineGPUGroup, error) {
 	var rows []struct {
 		OnlineGPUGroup
@@ -45,6 +42,9 @@ func (s *Store) OnlineGPUGroups() ([]OnlineGPUGroup, error) {
 		Stopped      bool
 		Allowed      bool
 		HolderHeld   bool
+		OS           string
+		Arch         string
+		Runtime      string
 		Count        int
 	}
 	err := s.reader().Raw(`SELECT n.id AS node_id, n.framework AS framework, g.vendor AS vendor, g.name AS name,
@@ -52,12 +52,14 @@ func (s *Store) OnlineGPUGroups() ([]OnlineGPUGroup, error) {
 		g.ownership AS ownership, g.health_status AS health_status, g.foreign_processes <> '' AS held,
 		g.scheduling_stopped AS stopped, g.scheduling_allowed_at IS NOT NULL AS allowed,
 		g.scheduling_held_by <> '' AS holder_held,
+		n.os AS os, n.arch AS arch, n.runtime_driver AS runtime,
 		COUNT(*) AS count, MAX(g.memory_total) AS max_memory
 		FROM gpus g JOIN nodes n ON n.id = g.node_id
 		WHERE n.state = ?
 		GROUP BY n.id, n.framework, g.vendor, g.name, g.arch_id, g.compute_capability,
 			g.ownership, g.health_status, g.foreign_processes <> '',
-			g.scheduling_stopped, g.scheduling_allowed_at IS NOT NULL, g.scheduling_held_by <> ''`, NodeStateOnline).Scan(&rows).Error
+			g.scheduling_stopped, g.scheduling_allowed_at IS NOT NULL, g.scheduling_held_by <> '',
+			n.os, n.arch, n.runtime_driver`, NodeStateOnline).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +82,13 @@ func (s *Store) OnlineGPUGroups() ([]OnlineGPUGroup, error) {
 			group.Cards, group.Unusable, group.MaxMemory = 0, 0, 0
 			out = append(out, group)
 		}
-		if cardTakesWork(row.Ownership, row.HealthStatus, row.Held, row.Stopped, row.Allowed, row.HolderHeld) {
+		// The vendor is derived the way Node.VendorOf derives it, from the
+		// columns this row carries: the stored vendor is the agent's own
+		// spelling, and the node's framework completes it.
+		host := accelerator.HostRuntime{OS: row.OS, Arch: row.Arch, Driver: row.Runtime}
+		vendor := accelerator.GPUVendor(row.Vendor, row.Name, row.ArchID, row.ComputeCapability, row.Framework)
+		if cardTakesWork(row.Ownership, row.HealthStatus, row.Held, row.Stopped, row.Allowed, row.HolderHeld) &&
+			accelerator.RuntimeMismatchFor(vendor, host) == nil {
 			out[i].Cards += row.Count
 		} else {
 			out[i].Unusable += row.Count
@@ -90,16 +98,17 @@ func (s *Store) OnlineGPUGroups() ([]OnlineGPUGroup, error) {
 	return out, nil
 }
 
-// NodeCardLayout is one node's interconnect and which card model sits at each
-// index - what it takes to say how many cards of a model share a fast link.
+// NodeCardLayout is one node's stored interconnect JSON and which card model
+// sits at each index - what it takes to say how many cards of a model share a
+// fast link.
 type NodeCardLayout struct {
-	Topology *topoparse.Topology
+	TopoJSON string
 	// Names maps a card index to its (normalized) model name.
 	Names map[int]string
 }
 
 // NodeCardLayouts reads the layouts of a bounded set of nodes in two queries.
-// A node without a parseable topology still gets its card names.
+// A node without a stored topology still gets its card names.
 func (s *Store) NodeCardLayouts(nodeIDs []uint) (map[uint]NodeCardLayout, error) {
 	out := make(map[uint]NodeCardLayout, len(nodeIDs))
 	if len(nodeIDs) == 0 {
@@ -110,14 +119,7 @@ func (s *Store) NodeCardLayouts(nodeIDs []uint) (map[uint]NodeCardLayout, error)
 		return nil, err
 	}
 	for _, n := range nodes {
-		layout := NodeCardLayout{Names: map[int]string{}}
-		if n.TopoJSON != "" {
-			var t topoparse.Topology
-			if json.Unmarshal([]byte(n.TopoJSON), &t) == nil {
-				layout.Topology = &t
-			}
-		}
-		out[n.ID] = layout
+		out[n.ID] = NodeCardLayout{TopoJSON: n.TopoJSON, Names: map[int]string{}}
 	}
 	var gpus []GPU
 	if err := s.reader().Select("node_id", "index", "name").Where("node_id IN ?", nodeIDs).Find(&gpus).Error; err != nil {

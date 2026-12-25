@@ -74,11 +74,15 @@ func (s *Service) awaitInput(ctx context.Context, b Batch, h *handle) bool {
 }
 
 // endWithoutInput ends a batch that is not executed here as status
-// (cancelled or expired) with the results this server holds of it. Without
-// the input file the requests that have no result get no line of their own.
+// (cancelled or expired) with the results this server holds or can fetch
+// from replicated segments. Without the input file the requests that have no
+// result get no line of their own.
 func (r *run) endWithoutInput(ctx context.Context, status string) {
-	p, err := openPartial(r.svc.partialPath(r.b.ID), r.b.CheckpointOffset)
+	p, err := r.openOrRestorePartial(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		r.fail(r.svc.cfg.Clock.Now(), "results_unreadable", "the partial results cannot be read: "+err.Error())
 		return
 	}

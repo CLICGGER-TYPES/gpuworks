@@ -278,7 +278,7 @@ export default function DeployNodeAcquisition({
             {readsSettings && (
               <>
                 {" "}
-                <Link to="/settings">{t("workbench.nodeAcquisition.viewSettings")}</Link>
+                <Link to="/settings#pull">{t("workbench.nodeAcquisition.viewSettings")}</Link>
               </>
             )}
           </Typography.Text>

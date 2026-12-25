@@ -51,9 +51,12 @@ served CONNECT /api/v1/playground/v1/*
 served CONNECT /serve/*
 served CONNECT /v1/*
 served DELETE /*
+served DELETE /api/v1/access-address
 served DELETE /api/v1/ai/configs/{id}
 served DELETE /api/v1/apikeys/{prefix}
 served DELETE /api/v1/benchmarks/{id}
+served DELETE /api/v1/community/copies/{id}
+served DELETE /api/v1/community/stages/{id}
 served DELETE /api/v1/deployments/{id}
 served DELETE /api/v1/deployments/{id}/schedule/{sid}
 served DELETE /api/v1/deployments/{id}/wake-waiting
@@ -110,6 +113,8 @@ served PATCH /api/v1/tenants/{id}
 served PATCH /serve/*
 served PATCH /v1/*
 served POST /*
+served POST /api/v1/access-address/check
+served POST /api/v1/access-address/retry
 served POST /api/v1/agent-upgrades
 served POST /api/v1/agent-upgrades/preview
 served POST /api/v1/agent-upgrades/{id}/continue-preview
@@ -121,7 +126,11 @@ served POST /api/v1/ai/configs/test
 served POST /api/v1/apikeys
 served POST /api/v1/auth/activity
 served POST /api/v1/auth/login
+served POST /api/v1/auth/login/mfa
 served POST /api/v1/auth/logout
+served POST /api/v1/auth/mfa/totp
+served POST /api/v1/auth/mfa/totp/enrollment
+served POST /api/v1/auth/mfa/{method}/remove
 served POST /api/v1/auth/password
 served POST /api/v1/batches
 served POST /api/v1/batches/{id}/cancel
@@ -131,6 +140,10 @@ served POST /api/v1/benchmarks/models
 served POST /api/v1/benchmarks/probe
 served POST /api/v1/benchmarks/tokenizers/import
 served POST /api/v1/benchmarks/{id}/cancel
+served POST /api/v1/community/copies/{id}/clone
+served POST /api/v1/community/imports
+served POST /api/v1/community/imports/preview
+served POST /api/v1/community/imports/resolve-link
 served POST /api/v1/deployments/preflight
 served POST /api/v1/deployments/{id}/catalog-template
 served POST /api/v1/deployments/{id}/image-sources/refresh
@@ -155,6 +168,7 @@ served POST /api/v1/images/{id}/nodes/{uuid}/inspect
 served POST /api/v1/images/{id}/nodes/{uuid}/sync
 served POST /api/v1/images/{id}/nodes/{uuid}/sync/probe
 served POST /api/v1/images/{id}/nodes/{uuid}/sync/retry
+served POST /api/v1/inference-templates/channels/{channel}
 served POST /api/v1/inference-templates/clone
 served POST /api/v1/inference-templates/evaluate
 served POST /api/v1/inference-templates/import
@@ -250,6 +264,7 @@ served POST /api/v1/users/{id}/enable
 served POST /api/v1/users/{id}/grant-admin
 served POST /api/v1/users/{id}/identities
 served POST /api/v1/users/{id}/lock
+served POST /api/v1/users/{id}/mfa/reset
 served POST /api/v1/users/{id}/password
 served POST /api/v1/users/{id}/revoke-admin
 served POST /api/v1/users/{id}/revoke-api-keys
@@ -258,6 +273,7 @@ served POST /api/v1/x/sample/things
 served POST /serve/*
 served POST /v1/*
 served PUT /*
+served PUT /api/v1/access-address
 served PUT /api/v1/apikeys/{prefix}/priority
 served PUT /api/v1/apikeys/{prefix}/scope
 served PUT /api/v1/auth/display-name
@@ -297,6 +313,7 @@ served PUT /api/v1/pull/source-rules/{id}
 served PUT /api/v1/pull/sync-groups/{id}
 served PUT /api/v1/server/listen
 served PUT /api/v1/server/outbound-policy
+served PUT /api/v1/server/template-repository
 served PUT /api/v1/settings/{key}
 served PUT /api/v1/slurm/clusters/{uuid}
 served PUT /api/v1/ssh-key

@@ -163,7 +163,7 @@ test("automatic placement says the platform fetches after scheduling and links t
   assert.ok(screen.getByText(na.automatic, { exact: false }));
   assert.equal(screen.queryAllByRole("table").length, 0, "no node is named, so there is nothing to forecast");
   const link = screen.getByRole("link", { name: na.viewSettings });
-  assert.equal(link.getAttribute("href"), "/settings");
+  assert.equal(link.getAttribute("href"), "/settings#pull");
 });
 
 test("the pull settings link shows only to a viewer the manifest lets read settings", async () => {
@@ -180,7 +180,7 @@ test("the pull settings link shows only to a viewer the manifest lets read setti
       view({ image: { image: IMG } }, { automatic: true });
       assert.ok(screen.getByText(na.automatic, { exact: false }), "the note shows either way");
       if (c.link) {
-        assert.equal((await screen.findByRole("link", { name: na.viewSettings })).getAttribute("href"), "/settings");
+        assert.equal((await screen.findByRole("link", { name: na.viewSettings })).getAttribute("href"), "/settings#pull");
       } else {
         await new Promise((resolve) => setTimeout(resolve, 50));
         assert.equal(screen.queryByRole("link", { name: na.viewSettings }), null, "no link to a page the viewer may not read");

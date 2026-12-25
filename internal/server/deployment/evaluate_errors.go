@@ -1,7 +1,6 @@
 package deployment
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -32,7 +31,9 @@ const FieldContainerShm = "container_shm_gib"
 // Rules are not invented here - every error comes from a validation that
 // already existed on the create path; this type only carries it with a Field.
 type evaluateFieldErrors struct {
-	items []dto.FieldError
+	// tenant is the caller's, which decides how DockerArgErrorFor reads.
+	tenant store.TenantID
+	items  []dto.FieldError
 }
 
 // add maps one error onto a field. A ProductError keeps its stable code and
@@ -46,6 +47,7 @@ func (c *evaluateFieldErrors) add(field string, err error) bool {
 	if err == nil {
 		return false
 	}
+	err = DockerArgErrorFor(c.tenant, err)
 	var productErr *messages.ProductError
 	var item dto.FieldError
 	if errors.As(err, &productErr) {
@@ -82,7 +84,16 @@ func (c *evaluateFieldErrors) empty() bool { return len(c.items) == 0 }
 // is the form field; codes from other domains keep the caller's field.
 func launchErrorField(fallback string, productErr *messages.ProductError) string {
 	switch productErr.Code() {
-	case deploy.ErrorLaunchConfigConflict, deploy.ErrorLaunchConfigUnsetConflict,
+	case messages.ErrorDistributedTemplateTPMismatch:
+		if productErr.Params()["source"] == "command" {
+			return fieldExtraArgs
+		}
+		return "placement.tp"
+	case messages.ErrorDistributedTemplateLayout:
+		return "placement.tp"
+	case messages.ErrorDistributedTemplateResolver, messages.ErrorDistributedTemplateRejected:
+		return "template_spec_name"
+	case deploy.ErrorLaunchConfigConflict, deploy.ErrorLaunchConfigUnsetConflict, deploy.ErrorLaunchConfigTemplateConflict,
 		deploy.ErrorQuickParamJSON, deploy.ErrorQuickParamPath,
 		deploy.ErrorDataParallelGPUCount, deploy.ErrorDataParallelAttentionDivisor,
 		messages.ErrorKVOffloadTierUnsupportedByImage, messages.ErrorKVOffloadNeedsHMAOff:
@@ -90,21 +101,27 @@ func launchErrorField(fallback string, productErr *messages.ProductError) string
 			return key
 		}
 	case deploy.ErrorDockerArgPlatformManaged, deploy.ErrorDockerArgUseShmField, deploy.ErrorDockerArgUseEnvField,
-		deploy.ErrorDockerArgUseMountField, deploy.ErrorDockerArgUseEntrypointField, deploy.ErrorDockerArgUseResourceField:
+		deploy.ErrorDockerArgUseMountField, deploy.ErrorDockerArgUseEntrypointField, deploy.ErrorDockerArgUseResourceField,
+		deploy.ErrorDockerArgNotAnOption, deploy.ErrorDockerArgValueMissing, messages.ErrorDockerArgHostAccessTenantRefused:
 		return FieldContainerDocker
 	case messages.ErrorContainerEnvSetAndUnset:
 		return FieldContainerEnv
 	case deploy.ErrorShmSizeWithHostIPC, messages.ErrorShmBelowKVCPUTier:
 		return FieldContainerShm
+	case messages.ErrorGPUUtilizationTooLow:
+		return "gpu_memory_utilization"
+	case messages.ErrorPDMooncakeImageUnsupported, messages.ErrorPDImageUnsupported:
+		return "image"
 	case messages.ErrorDGPUQuotaImageUnsupported:
 		return fieldVRAMLimit
 	case deploy.ErrorAscendSleepWeightNZConflict:
 		return fieldExtraArgs
-	case messages.ErrorPDSpecModeMismatch, messages.ErrorPDModeUnknown, messages.ErrorPDModeEngineMismatch:
+	case messages.ErrorPDSpecModeMismatch, messages.ErrorPDModeUnknown, messages.ErrorPDModeEngineMismatch, messages.ErrorPDVendorUnsupported:
 		return fieldPDMode
 	case messages.ErrorPDFallbackInvalid:
 		return fieldPDPlacement + ".fallback"
-	case messages.ErrorPlacementNumberInvalid, messages.ErrorPlacementGPUDuplicate, messages.ErrorPlacementParallelCardsMismatch, messages.ErrorPlacementGPUCountRejected, messages.ErrorPlacementGPUCountExceedsNode, messages.ErrorRequestFieldMisplaced:
+	case messages.ErrorPlacementNumberInvalid, messages.ErrorPlacementGPUDuplicate, messages.ErrorPlacementParallelCardsMismatch, messages.ErrorPlacementGPUCountRejected, messages.ErrorPlacementGPUCountExceedsNode, messages.ErrorRequestFieldMisplaced,
+		messages.ErrorRequestFieldUnknown, messages.ErrorRequestFieldType, messages.ErrorRequestFieldDuplicate, messages.ErrorReplicaUnitRanks, messages.ErrorReplicaUnitGPUs, messages.ErrorReplicaUnitNode:
 		if field, ok := productErr.Params()["field"].(string); ok && field != "" {
 			return field
 		}
@@ -129,9 +146,9 @@ func launchErrorFieldFor(fallback string, err error) string {
 // own mount targets are reserved, and a row mounts exactly one source. Rows
 // the form left half-empty are not sent, so only complete rows are judged here.
 func validateMountRowRequest(req *dto.DeployRequest, reservedTargets []string) error {
-	rows, ok := requestExtraMounts(req)
-	if !ok {
-		return productError(messages.ErrorFieldInvalid, "invalid extra_mounts rows", map[string]any{"detail": "extra_mounts must be a list of mount rows"})
+	rows, err := requestExtraMounts(req)
+	if err != nil {
+		return err
 	}
 	if len(rows) == 0 {
 		return nil
@@ -178,10 +195,10 @@ func validateMountRowRequest(req *dto.DeployRequest, reservedTargets []string) e
 // does not have. A row only names it by id, so a model deleted after the form
 // listed it would otherwise surface as a launch that waits for it forever.
 func (s *Service) ValidateMountModels(req *dto.DeployRequest) error {
-	rows, ok := requestExtraMounts(req)
-	if !ok {
-		return nil
-	}
+	// Overrides the request's own read refuses state no rows here: reporting
+	// them is that read's (ValidateRequestContainerOverrides), not this
+	// check's.
+	rows, _ := readableExtraMounts(req)
 	for _, id := range (deploy.ContainerOverrides{ExtraMounts: rows}).ModelMountIDs() {
 		if _, err := s.d.Store.GetModel(id); errors.Is(err, store.ErrNotFound) {
 			return productError(messages.ErrorMountModelNotFound, fmt.Sprintf("mounted model %d does not exist", id), map[string]any{"model_id": id})
@@ -192,19 +209,19 @@ func (s *Service) ValidateMountModels(req *dto.DeployRequest) error {
 	return nil
 }
 
-// requestExtraMounts decodes the extra_mounts override rows. A row shape the
-// wire cannot decode is itself a field error, reported as such.
-func requestExtraMounts(req *dto.DeployRequest) ([]deploy.ContainerMount, bool) {
-	raw, stated := req.ContainerOverrides["extra_mounts"]
-	if !stated || raw == nil {
-		return nil, true
-	}
-	encoded, err := json.Marshal(raw)
+// requestExtraMounts reads the extra_mounts override rows through the
+// request's one strict read: a row it refuses is that field error.
+func requestExtraMounts(req *dto.DeployRequest) ([]deploy.ContainerMount, error) {
+	overrides, err := readRequestContainerOverrides(req.ContainerOverrides, "")
+	return overrides.ExtraMounts, err
+}
+
+// readableExtraMounts is requestExtraMounts for a check that judges the rows
+// and leaves a refused read to be reported by the read itself: ok is false,
+// with no rows, when the request's container_overrides cannot be read.
+func readableExtraMounts(req *dto.DeployRequest) (rows []deploy.ContainerMount, ok bool) {
+	rows, err := requestExtraMounts(req)
 	if err != nil {
-		return nil, false
-	}
-	var rows []deploy.ContainerMount
-	if err := json.Unmarshal(encoded, &rows); err != nil {
 		return nil, false
 	}
 	return rows, true

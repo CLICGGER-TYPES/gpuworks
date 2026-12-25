@@ -2,6 +2,16 @@
 
 本教程使用两台 NVIDIA GPU 节点部署 `Qwen/Qwen3-14B`：Prefill（P）负责提示计算，Decode（D）负责逐 token 生成。完成后，你将能发起一次长文总结请求，并通过角色状态、请求详情和 KV 交接日志判断 PD 链路是否工作。
 
+**为什么需要 PD 分离**：在常规混布部署中，长提示的 Prefill 阶段属于计算密集型，容易在并发到来时阻塞正在逐 token 生成的 Decode 请求，造成输出卡顿；PD 分离将提示计算与正文生成拆分到不同实例，Prefill 算完后通过 KV Handoff 把上下文状态交给 Decode 接续生成，从而隔离两类负载并支持按角色独立扩缩。
+
+```mermaid
+flowchart LR
+  C["客户端 / 试验场"] --> GW["GPUWorks 网关"]
+  GW -->|"1. 提示计算"| P["Prefill 节点 (P · host2 GPU 0)"]
+  P <-->|"2. KV Handoff (vllm-nixl-ucx)"| D["Decode 节点 (D · host3 GPU 0)"]
+  GW -->|"3. 接续生成与流式返回"| D
+```
+
 ## 开始之前
 
 | 你需要 | 本文使用的配置与检查位置 |
@@ -13,9 +23,10 @@
 | 镜像 | `gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4`，两台节点均已取得 |
 | 网络与磁盘 | 两节点可互通；本文使用 `eth0` 管理网。模型目录所在文件系统及运行时所在文件系统都有足够空间，能够容纳权重、镜像解包和运行日志 |
 
-这里的 `48 GiB` 是本次节点的实际显存容量，操作时以 **GPU 设备**中显示的容量为准。P、D 各自加载完整模型，分别检查显存是否足够。
-
-操作时选择自己的对应节点，并将模型目录替换为节点上的实际绝对路径。模型还未准备好时，可按[下载、缓存和节点间同步模型](../how-to/download-and-sync-models.md)准备；节点连接与网络配置分别见[接入计算节点](../how-to/connect-nodes.md)和[节点网络指南](../how-to/configure-networks.md#管理网)。
+> [!NOTE] 显存容量与提前准备前提
+> 这里的 `48 GiB` 是本次节点的实际显存容量，操作时以 **GPU 设备**中显示的容量为准。P、D 各自加载完整模型，请分别确认两个节点的显存足够，并提前准备好两台节点上的模型文件以及示例推理模板（第 1 节将登记路径并导入模板）。
+>
+> 操作时选择自己的对应节点，并将模型目录替换为节点上的实际绝对路径。模型还未准备好时，可按[下载、缓存和节点间同步模型](../how-to/download-and-sync-models.md)准备；节点连接与网络配置分别见[接入计算节点](../how-to/connect-nodes.md)和[节点网络指南](../how-to/configure-networks.md#管理网)。
 
 ## 1. 登记模型并导入示例模板
 
@@ -39,7 +50,7 @@
 
 ## 3. 配置 P、D 角色和资源
 
-1. 在下方 **节点**区域选择 **PD 分离**，**PD 模式**选择 `vllm-nixl`。
+1. 在下方 **节点**区域选择 **PD 分离**，**PD 模式**选择 `vllm-nixl-ucx`。
 2. 按表格配置两个角色。页面先显示 **Decode**，再显示 **Prefill**；每个角色保留一个实例，每个实例只选一台节点。
 
 | 角色 | 节点 | GPU | TP | PP | 实例数 |
@@ -130,7 +141,85 @@
 | 正式输出 | `11595 ms` | 从首个正式答案 token 到最后一块文字 |
 | 全程 | `16912 ms` | 从网关收到请求到这次请求结束 |
 
-本次记录显示 P 完成提示计算，D 接续生成正文，请求以 `200 / stop` 结束且没有降级。P 的实际计算时间包含在 PD Prefill 阶段内，不要重复相加；KV 传输与排队也不是纯网络传输时间。这些数值用于理解本次链路，不据此推断 PD 比普通部署更快。
+```echarts {height="260px"}
+title:
+  text: "请求 r20708 各阶段耗时占比（总计 16912 ms）"
+  subtext: "P 实际计算 691 ms 已包含在 PD Prefill 阶段（1991 ms）内，不重复叠加"
+  left: center
+  textStyle:
+    fontSize: 14
+  subtextStyle:
+    fontSize: 12
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+  type: scroll
+grid:
+  top: 64
+  left: 96
+  right: 28
+  bottom: 56
+xAxis:
+  type: value
+  name: "ms"
+  max: 16912
+yAxis:
+  type: category
+  data:
+    - "r20708"
+series:
+  - name: "网关 (3 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [3]
+  - name: "PD Prefill 阶段 (1991 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [1991]
+  - name: "D 引擎预处理 (1137 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [1137]
+  - name: "KV 传输·排队 (2151 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [2151]
+  - name: "首 token 重算 (35 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [35]
+  - name: "正式输出 (11595 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms (68.6%)"
+    data: [11595]
+```
+
+本次记录显示 P 完成提示计算，D 接续生成正文，请求以 `200 / stop` 结束且没有降级。P 的实际计算时间（`691 ms`）已包含在 `PD Prefill 阶段`（`1991 ms`）内，因此堆叠图中不再单列，也不要重复相加；六个串联阶段恰好合计 `16912 ms`，其中正式输出占 `68.6%`，KV 传输·排队占 `12.7%`，PD Prefill 阶段占 `11.8%`。KV 传输与排队也不是纯网络传输时间。这些数值用于理解本次链路，不据此推断 PD 比普通部署更快。
 
 如果出现 **降级原因**、请求错误或无法确认 P 参与，先保留请求 ID，再结合下一节的实例日志排查，处理后重新调用。
 

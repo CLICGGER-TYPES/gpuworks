@@ -3,6 +3,7 @@
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,92 @@ def change_job_needs(text, name, needs):
     return text[:match.start()] + block + text[match.end():]
 
 
+def ci_block(text, key):
+    """Read a mapping block in the two-space layout used by check_ci_yaml.sh."""
+    lines = iter(text.splitlines())
+    for line in lines:
+        if line.partition("#")[0].rstrip() == key + ":":
+            break
+    else:
+        raise AssertionError(f"missing CI block {key}")
+    body = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith("  "):
+            break
+        body.append(line[2:])
+    return "\n".join(body)
+
+
 class CIGateTests(unittest.TestCase):
+    def check_go_builders(self, gitlab, github, dockerfile, shipped=None):
+        version = re.search(r"(?m)^go[ \t]+(\S+)", (ROOT / "go.mod").read_text()).group(1)
+        # Docker runs the digest even if every tag says something different.
+        if shipped is not None:
+            self.assertEqual(shipped, "go" + version, "Go shipped by the change-record image")
+
+        args = re.findall(r"(?m)^[ \t]*(?i:ARG)[ \t]+GO_IMAGE=(.*)$", dockerfile)
+        self.assertEqual(len(args), 1, "core-test Dockerfile GO_IMAGE")
+        values = shlex.split(args[0])
+        self.assertEqual(len(values), 1, "missing or ambiguous core-test GO_IMAGE")
+        image = values[0]
+        self.assertRegex(image, rf"^golang:{re.escape(version)}@sha256:[0-9a-f]{{64}}$")
+        self.assertRegex(dockerfile, r"(?m)^[ \t]*(?i:FROM)[ \t]+\$(?:\{GO_IMAGE\}|GO_IMAGE)[ \t]*$")
+
+        def check_field(job, body, section, key):
+            values = re.findall(r"(?m)^" + key + r":[ \t]*(.*)$", ci_block(body, section))
+            self.assertEqual(len(values), 1, f"{job}.{section}.{key}")
+            words = shlex.split(re.sub(r"[ \t]+#.*", "", values[0]))
+            if words and words[0].startswith("&"):
+                words.pop(0)
+            self.assertEqual(words, [image], f"{job}.{section}.{key}")
+
+        for job in (".go-core", "docs-build", ".l4-cloud"):
+            check_field(job, ci_block(gitlab, job), "image", "name")
+
+        # The image argument immediately precedes the command in each docker run.
+        # GitLab folds the lines, GitHub continues them with a backslash.
+        for job, jobs, section, command in (
+            (".docker-core", gitlab, "variables", "sh -c "),
+            ("release-agent-image", gitlab, "variables", "make agent-image-publish "),
+            ("l4-ascend-pool-partition-inference", gitlab, None, "sh -c "),
+            ("docker-suite", ci_block(github, "jobs"), "env", "make test-"),
+        ):
+            body = ci_block(jobs, job)
+            if section:
+                check_field(job, body, section, "DOCKER_GO_IMAGE")
+            lines = ci_block(body, "steps" if section == "env" else "script").splitlines()
+            refs = [shlex.split(line.rstrip(" \\")) for line, following in zip(lines, lines[1:])
+                    if following.lstrip().startswith(command)]
+            expected = "$DOCKER_GO_IMAGE" if section else image
+            self.assertEqual(refs, [[expected]], job)
+
+    def test_go_builders_use_the_module_version_and_same_image_digest(self):
+        self.check_go_builders((ROOT / ".gitlab-ci.yml").read_text(), CI_WORKFLOW.read_text(),
+                               (ROOT / "build/core-test-image/Dockerfile").read_text(),
+                               os.environ.get("GPUWORKS_BUILDER_GOVERSION"))
+
+    def test_go_builder_check_ignores_comments_but_requires_each_job(self):
+        gitlab = (ROOT / ".gitlab-ci.yml").read_text()
+        github = CI_WORKFLOW.read_text()
+        dockerfile = (ROOT / "build/core-test-image/Dockerfile").read_text()
+        comment = "\n# previous builder golang:old\n"
+        self.check_go_builders(gitlab + comment, github + comment, dockerfile + comment)
+
+        # Drop just one builder's tag. The same file still has other valid builders.
+        changed = re.sub(r"""(?m)^(    DOCKER_GO_IMAGE:[ \t]*["']?golang):[0-9.]+@""",
+                         r"\1@", gitlab, count=1)
+        self.assertNotEqual(changed, gitlab, "missing DOCKER_GO_IMAGE fixture")
+        with self.assertRaisesRegex(AssertionError, "DOCKER_GO_IMAGE"):
+            self.check_go_builders(changed, github, dockerfile)
+
+    def test_go_builder_check_rejects_a_mislabeled_image(self):
+        # The previous digest reports go1.26.11 even with the 1.26.12 tag (GWKS-1197).
+        with self.assertRaisesRegex(AssertionError, "Go shipped"):
+            self.check_go_builders((ROOT / ".gitlab-ci.yml").read_text(), CI_WORKFLOW.read_text(),
+                                   (ROOT / "build/core-test-image/Dockerfile").read_text(), "go1.26.11")
+
     def core_test_command(self):
         text = (ROOT / ".gitlab-ci.yml").read_text()
         job = re.search(r"(?ms)^core-test:\n(.*?)(?=^[A-Za-z0-9_.-]+:|\Z)", text).group(1)

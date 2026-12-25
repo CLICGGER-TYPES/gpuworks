@@ -184,11 +184,14 @@ func TestRouterAuthenticationCategoryTable(t *testing.T) {
 	stub := func(status int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
 	}
-	r := Router(Deps{
+	deps := Deps{
 		AuthSigner: signer, Store: routerAuthStore(t),
 		AgentConnect: stub(http.StatusTeapot), InstallSh: stub(http.StatusTeapot),
 		ProxyV1: stub(http.StatusTeapot), PlaygroundV1: stub(http.StatusTeapot),
-	})
+	}
+	// The sign-in page's prefetch starts an update check: of a local channel.
+	withPublishedChannel(t)(&deps)
+	r := Router(deps)
 	tests := []struct {
 		path string
 		want int

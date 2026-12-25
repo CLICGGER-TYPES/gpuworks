@@ -54,8 +54,10 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
     if (!node) return;
 
     let disposed = false;
+    let ended = false;
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: false,
+      disableStdin: true,
       ...terminalOptions,
       scrollback: 5000,
       // Matches the TERM=xterm-256color the agent exports.
@@ -67,6 +69,11 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
     term.open(node);
     fit.fit();
     termRef.current = term;
+
+    const lockInput = () => {
+      term.options.disableStdin = true;
+      term.options.cursorBlink = false;
+    };
 
     let sock: TerminalSocket | null = null;
 
@@ -80,10 +87,14 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
         if (disposed) return;
         setContainerRuntime(target === "container" ? (pre.container_runtime ?? "") : "");
         if (!pre.can_open) {
+          ended = true;
+          lockInput();
           setStatus({ kind: "error", message: terminalPreflightReason(pre.reason, t) || t("terminalView.cannotOpen") });
           return;
         }
         if (target === "container" && !pre.container_supported) {
+          ended = true;
+          lockInput();
           setStatus({ kind: "error", message: terminalPreflightReason(pre.container_reason, t) || t("terminalView.containerUnsupported") });
           return;
         }
@@ -94,31 +105,54 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
           ref: ref_,
           rows: term.rows,
           cols: term.cols,
+          onOpen: () => {
+            if (disposed || ended) return;
+            term.options.disableStdin = false;
+            term.options.cursorBlink = true;
+            setStatus((s) => (s.kind === "connecting" ? { kind: "open" } : s));
+            term.focus();
+          },
           onData: (bytes) => {
             // Passing bytes (not a decoded string) lets xterm's own UTF-8 decoder
             // reassemble multi-byte characters split across frames, which is what
             // keeps Chinese output and nvidia-smi's box drawing intact.
             term.write(bytes);
           },
-          onInfo: (i) => setInfo(i),
+          onInfo: (i) => {
+            if (!disposed) setInfo(i);
+          },
           onExit: (code, reason, cause) => {
+            if (disposed) return;
+            ended = true;
+            lockInput();
             setStatus({ kind: "exited", code, reason, cause: cause ? productMessageText(tCommon, cause) : undefined });
             term.write(`\r\n\x1b[33m[${t("terminalView.sessionEnded")}] code=${code}${reason ? ` (${reason})` : ""}\x1b[0m\r\n`);
           },
-          onError: (message) => setStatus({ kind: "error", message }),
+          onError: (message) => {
+            if (disposed) return;
+            ended = true;
+            lockInput();
+            setStatus({ kind: "error", message });
+          },
           onClose: () => {
+            if (disposed) return;
+            lockInput();
+            if (ended) return;
+            ended = true;
             // A close no exit message announced: the connection to the
             // control plane itself was lost (a member restart, the network).
-            setStatus((s) => (s.kind === "open" || s.kind === "connecting"
-              ? { kind: "exited", code: -1, reason: t("terminalView.connectionClosed"), cause: t("terminalView.connectionLost") } : s));
+            setStatus({ kind: "exited", code: -1, reason: t("terminalView.connectionClosed"), cause: t("terminalView.connectionLost") });
+            term.write(`\r\n\x1b[33m[${t("terminalView.sessionEnded")}] ${t("terminalView.connectionClosed")}\x1b[0m\r\n`);
           },
         });
         sockRef.current = sock;
-        setStatus({ kind: "open" });
-        term.onData((d) => sock?.send(d));
-        term.focus();
+        term.onData((d) => {
+          if (!ended) sock?.send(d);
+        });
       } catch (err) {
         if (!disposed) {
+          ended = true;
+          lockInput();
           setStatus({ kind: "error", message: apiErrorText(tCommon, err) });
         }
       }

@@ -3,14 +3,16 @@ package messages
 // PD disaggregation product error and warning codes (ADR 0028). Placement
 // validation in package planning raises them; the api layer passes them on.
 const (
-	ErrorPDModeUnknown        = "PD_MODE_UNKNOWN"
-	ErrorPDModeEngineMismatch = "PD_MODE_ENGINE_MISMATCH"
-	ErrorPDRoleMissing        = "PD_ROLE_MISSING"
-	ErrorPDRoleUnknown        = "PD_ROLE_UNKNOWN"
-	ErrorPDRoleUnitsEmpty     = "PD_ROLE_UNITS_EMPTY"
-	ErrorPDRoleUnitsTooMany   = "PD_ROLE_UNITS_TOO_MANY"
-	ErrorPDTPInvalid          = "PD_TP_INVALID"
-	ErrorPDUnitGPUCount       = "PD_UNIT_GPU_COUNT"
+	ErrorPDImageUnsupported         = "PD_IMAGE_UNSUPPORTED"
+	ErrorPDMooncakeImageUnsupported = "PD_MOONCAKE_IMAGE_UNSUPPORTED"
+	ErrorPDModeUnknown              = "PD_MODE_UNKNOWN"
+	ErrorPDModeEngineMismatch       = "PD_MODE_ENGINE_MISMATCH"
+	ErrorPDRoleMissing              = "PD_ROLE_MISSING"
+	ErrorPDRoleUnknown              = "PD_ROLE_UNKNOWN"
+	ErrorPDRoleUnitsEmpty           = "PD_ROLE_UNITS_EMPTY"
+	ErrorPDRoleUnitsTooMany         = "PD_ROLE_UNITS_TOO_MANY"
+	ErrorPDTPInvalid                = "PD_TP_INVALID"
+	ErrorPDUnitGPUCount             = "PD_UNIT_GPU_COUNT"
 	// ErrorPDTPDirection, ErrorPDTPPrefillAtLeastDecode and ErrorPDTPEqual
 	// answer the TP rules a mode may declare (pdmode.TPRule); no mode
 	// declares pdmode.TPEqual at present, so ErrorPDTPEqual is kept for one
@@ -41,6 +43,10 @@ const (
 	ErrorPDNodeGPUsInsufficient = "PD_NODE_GPUS_INSUFFICIENT"
 	ErrorPDVendorUnsupported    = "PD_VENDOR_UNSUPPORTED"
 	ErrorPDVendorMixed          = "PD_VENDOR_MIXED"
+	// ErrorPDMooncakeRuntime rejects a runtime without the vendor's capability.
+	ErrorPDMooncakeRuntime = "PD_MOONCAKE_RUNTIME"
+	// ErrorPDRDMAEndpoint means a node lacks a routable address or HCA.
+	ErrorPDRDMAEndpoint = "PD_RDMA_ENDPOINT"
 	// ErrorPDSameNodeRequired: the mode's KV transport stays inside one host
 	// and the placement spreads the instances over several nodes.
 	ErrorPDSameNodeRequired = "PD_SAME_NODE_REQUIRED"
@@ -62,6 +68,12 @@ const (
 	// the group, even a single host, is not on a host RDMA compute network;
 	// only such a network gives the instances the RDMA devices.
 	ErrorPDNetworkRDMARequired = "PD_NETWORK_RDMA_REQUIRED"
+	// ErrorPDNetworkBootstrapMismatch: an HCCL PD node on an accelerator
+	// network reported an inventory, but its resolved bootstrap interface
+	// and address are not a pair on that node. HCCL uses that pair for the
+	// handshake, so the deployment would otherwise start and fail on its
+	// first transfer.
+	ErrorPDNetworkBootstrapMismatch = "PD_NETWORK_BOOTSTRAP_MISMATCH"
 	// ErrorPDSleepRDMAUnsupported: a sleepable PD deployment whose KV moves
 	// over UCX on a host RDMA network. NIXL registers the KV cache with the
 	// NIC, and an engine that slept cannot allocate it again on waking.

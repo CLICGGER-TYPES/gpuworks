@@ -85,7 +85,7 @@ func (a *apiHandlers) setDeploymentRequirements(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+	writeJSON(w, http.StatusOK, a.deploymentAnswer(r, updated))
 }
 
 // requirementLabels describes a deployment's requirement values against the

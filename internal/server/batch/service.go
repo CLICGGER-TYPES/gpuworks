@@ -63,9 +63,26 @@ type Config struct {
 	// 3 s; the server sets it from its storage tier, because on slow
 	// storage one commit may take longer than that.
 	FinalCheckpoint time.Duration
+	// SegmentBytes seals a partial-result segment on a control-plane cluster
+	// once this many bytes have been appended since the last segment (8 MiB,
+	// ADR 0120 decision 1.4). Ignored on a single server.
+	SegmentBytes int64
+	// SegmentEvery seals a partial-result segment on a control-plane cluster
+	// once this much time has passed since the last segment with new results
+	// (60s, ADR 0120 decision 1.4). Ignored on a single server.
+	SegmentEvery time.Duration
+	// MaxLagSegments and MaxLagBytes pause dispatch of new requests when
+	// sealed segments awaiting a majority hold exceed either bound (4
+	// segments or 64 MiB), resuming once both drop to at most half (ADR 0120
+	// decision 1.5).
+	MaxLagSegments int
+	MaxLagBytes    int64
 	// Jitter spreads a backoff; the default is ±20% at random.
 	Jitter func(time.Duration) time.Duration
-	Log    *slog.Logger
+	// APIRepo serves operator and client API requests without a leadership
+	// term; nil falls back to the service's executor repo.
+	APIRepo Repo
+	Log     *slog.Logger
 }
 
 func (c Config) withDefaults() Config {
@@ -82,7 +99,15 @@ func (c Config) withDefaults() Config {
 	def(&c.PerBatch, 8)
 	def(&c.GlobalCap, 64)
 	def(&c.MaxRunning, 32)
+	def(&c.MaxLagSegments, 4)
+	if c.SegmentBytes <= 0 {
+		c.SegmentBytes = 8 << 20
+	}
+	if c.MaxLagBytes <= 0 {
+		c.MaxLagBytes = 64 << 20
+	}
 	defD(&c.CheckpointEvery, 5*time.Second)
+	defD(&c.SegmentEvery, 60*time.Second)
 	defD(&c.RetryBase, 2*time.Second)
 	defD(&c.RetryCap, 60*time.Second)
 	defD(&c.CancelGrace, 2*time.Minute)
@@ -106,9 +131,10 @@ func (c Config) withDefaults() Config {
 
 // Service runs batches and serves their files.
 type Service struct {
-	repo Repo
-	send Sender
-	cfg  Config
+	repo    Repo
+	apiRepo Repo
+	send    Sender
+	cfg     Config
 	// global bounds the requests in flight across batches, slots the batches
 	// executing.
 	global chan struct{}
@@ -138,8 +164,12 @@ func (h *handle) stop() { h.once.Do(func() { close(h.cancel) }) }
 // New builds a Service. Start begins executing.
 func New(repo Repo, send Sender, cfg Config) *Service {
 	cfg = cfg.withDefaults()
+	apiRepo := cfg.APIRepo
+	if apiRepo == nil {
+		apiRepo = repo
+	}
 	return &Service{
-		repo: repo, send: send, cfg: cfg,
+		repo: repo, apiRepo: apiRepo, send: send, cfg: cfg,
 		global: make(chan struct{}, cfg.GlobalCap),
 		slots:  make(chan struct{}, cfg.MaxRunning),
 		runs:   map[string]*handle{},
@@ -230,6 +260,7 @@ func (s *Service) sweepLoop(ctx context.Context) {
 }
 
 func (s *Service) sweep() {
+	removeStaleUploads(s.cfg.Dir, s.cfg.Clock.Now().Add(-24*time.Hour))
 	ids, err := s.repo.DeleteOutputsBefore(s.cfg.Clock.Now().Add(-s.cfg.OutputRetention))
 	if err != nil {
 		s.cfg.Log.Warn("batch: remove expired output files", "err", err)

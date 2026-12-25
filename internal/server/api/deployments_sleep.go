@@ -1,13 +1,11 @@
-// deployments_sleep.go carries the sleep and wake orders for a deployment.
-// Lifecycle and wake admission live in internal/server/sleep and planning;
-// selected-card sleep capability policy lives in planning. These handlers
-// translate verdicts into HTTP and issue the resulting store orders.
+// deployments_sleep.go carries the sleep and wake orders for a deployment:
+// the parameters and the answers. What the orders judge and write is
+// deployment.SleepOrders.
 
 package api
 
 import (
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -15,126 +13,93 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// sleepDeployment sets the desired sleep level (?level=1|2, default 1) and the
-// pause mode (?mode=wait|abort, default wait). The level and mode are stamped
-// into each live instance's desired state, which the controller pushes to the
-// agent. ?role= orders only a PD deployment's instances of that role; the
-// deployment as a whole is then not under the order. ?wake_on_request= says
-// whether a request wakes what the order puts to sleep, by default
-// planning.OperatorSleepWakesOnRequest; a sleep a request wakes names the
-// awake replicas rather than putting the deployment as a whole under the
-// order, which only a held sleep does.
+// sleepOrders is the sleep and wake use cases in the request's tenant. match
+// is a.deploymentUnitMatch for a wake and nil for the other orders: it reads
+// the agent sessions, which their routes do without (ADR 0126 decision 3).
+func (a *apiHandlers) sleepOrders(r *http.Request, match deployment.UnitMatcher) *deployment.SleepOrders {
+	orders := a.orders()
+	return deployment.NewSleepOrders(deployment.SleepOrderDeps{
+		Read: a.inTenant(r), Store: a.d.Store, Lock: orders, TermWait: sleepTermReadyWait,
+		Sightings: orders.Sightings(), HostMemory: a.hostMemory, Match: match,
+	})
+}
+
+// sleepDeployment orders the deployment to sleep (?level=1|2, default 1;
+// ?mode=wait|abort, default wait). ?role= orders only a PD deployment's
+// instances of that role. ?wake_on_request= says whether a request wakes what
+// the order puts to sleep; absent, the deployment decides
+// (deployment.SleepTarget.Sleep). The lock is held until the answer.
 func (a *apiHandlers) sleepDeployment(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	defer a.orders().Lock()()
+	turn, err := a.sleepOrders(r, nil).LockForTerm(r.Context())
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	defer turn.Unlock()
 	level, mode, ok := sleepOrderParams(w, r)
 	if !ok {
 		return
 	}
-	dep, ok := a.sleepEligibleDeployment(w, r)
+	target, err := turn.Of(parseUint(chi.URLParam(r, "id")))
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	wakes, ok := wakeOnRequestParam(w, r)
 	if !ok {
 		return
 	}
-	wakes, ok := wakeOnRequestParam(w, r, dep)
-	if !ok {
+	want := deployment.SleepWanted{Level: level, Mode: mode, Role: r.URL.Query().Get("role"), WakeOnRequest: wakes}
+	slept, err := target.Sleep(want, a.operatorName(r))
+	if err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
-	role := r.URL.Query().Get("role")
-	if role == "" {
-		insts, err := tenant.InstancesForDeployment(dep.ID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		if a.refuseUnsupportedSleepTargets(w, dep.Engine, insts) {
-			return
-		}
-		ordered, ok := a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes}, writeErr500)
-		if !ok {
-			return
-		}
-		a.sleepOrdered(r, dep, level, mode, "deployment", "", ordered.Instances, wakes)
-		writeJSON(w, http.StatusOK, sleepOrderDTO(ordered, level, mode, "", nil, wakes))
-		return
-	}
-	named, ok := a.roleSleepTargets(tenant, w, dep, role, true)
-	if !ok {
-		return
-	}
-	if a.refuseUnsupportedSleepTargets(w, dep.Engine, named) {
-		return
-	}
-	ordered, ok := a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(named)}, writeErr500)
-	if !ok {
-		return
-	}
-	slept := uuidsOf(named)
-	if len(ordered.HeldBack) > 0 {
-		slept = ordered.Instances
-	}
-	a.sleepOrdered(r, dep, level, mode, "role", role, slept, wakes)
-	writeJSON(w, http.StatusOK, sleepOrderDTO(ordered, level, mode, role, uuidsOf(named), wakes))
+	writeJSON(w, http.StatusOK, sleepOrderDTO(slept, want))
 }
 
 // wakeOnRequestParam reads ?wake_on_request=true|false, whether a request
-// wakes what an operator's sleep puts to sleep; absent, it is the
-// deployment's default (planning.OperatorSleepWakesOnRequest). A deployment
-// that cannot sleep was refused before. It writes the response when invalid.
-func wakeOnRequestParam(w http.ResponseWriter, r *http.Request, dep *store.Deployment) (bool, bool) {
+// wakes what an operator's sleep puts to sleep, nil when absent. It writes
+// the response when invalid.
+func wakeOnRequestParam(w http.ResponseWriter, r *http.Request) (*bool, bool) {
 	raw := r.URL.Query().Get("wake_on_request")
 	if raw == "" {
-		return planning.OperatorSleepWakesOnRequest(dep), true
+		return nil, true
 	}
 	wakes, err := strconv.ParseBool(raw)
 	if err != nil {
 		writeProductError(w, http.StatusBadRequest, ErrorSleepInvalidWakeOnRequest, "wake_on_request must be true or false", map[string]any{"wake_on_request": raw})
-		return false, false
+		return nil, false
 	}
-	return wakes, true
+	return &wakes, true
 }
 
-// orderSleep writes an operator's sleep order (planning.OrderSleep), which
-// names its level explicitly: a refusal is 409 (the deployment's sleep
-// eligibility was checked before, as a 400), a store failure goes to
-// storeErr. It writes the response unless the order was written, and
-// returns what was written.
-func (a *apiHandlers) orderSleep(w http.ResponseWriter, dep *store.Deployment, order planning.SleepOrder, storeErr func(http.ResponseWriter, error)) (planning.SleepOrdered, bool) {
-	order.Sightings = a.d.Orders.Sightings()
-	ordered, refusal, err := planning.OrderSleep(a.d.Store, dep, order, a.hostMemory)
-	if err != nil {
-		storeErr(w, err)
-		return planning.SleepOrdered{}, false
-	}
-	if refusal != nil {
-		writeSleepRefusal(w, http.StatusConflict, refusal)
-		return planning.SleepOrdered{}, false
-	}
-	return ordered, true
-}
+// sleepTermReadyWait bounds how long an API sleep or yielding-wake request
+// waits for a newly elected leader's controller term to start and clear wake
+// sightings (GWKS-1097). Overridable in tests.
+var sleepTermReadyWait = 5 * time.Second
 
 // sleepOrderDTO is the answer to a sleep order written: instances names
 // what it was for; an order that held instances back lists them with their
 // code and params, and the instances it put to sleep.
-func sleepOrderDTO(ordered planning.SleepOrdered, level int, mode, role string, instances []string, wakes bool) dto.SleepOrder {
-	out := dto.SleepOrder{Status: "sleeping", Level: level, Mode: mode, Role: role, Instances: instances, WakeOnRequest: wakes}
-	if len(ordered.HeldBack) == 0 {
+func sleepOrderDTO(slept deployment.Slept, want deployment.SleepWanted) dto.SleepOrder {
+	out := dto.SleepOrder{Status: "sleeping", Level: want.Level, Mode: want.Mode, Role: want.Role, Instances: slept.Named, WakeOnRequest: slept.WakeOnRequest}
+	if len(slept.HeldBack) == 0 {
 		return out
 	}
-	out.Instances = ordered.Instances
-	for _, h := range ordered.HeldBack {
+	out.Instances = slept.Instances
+	for _, h := range slept.HeldBack {
 		out.HeldBack = append(out.HeldBack, dto.SleepHeldBack{Instance: h.Instance, ProductMessage: dto.ProductMessage{
 			Code: h.Refusal.Code, Params: h.Refusal.Params, Message: messages.SleepRefusalFallback(h.Refusal.Code),
 		}})
 	}
 	return out
 }
-
-func writeErr500(w http.ResponseWriter, err error) { writeErr(w, http.StatusInternalServerError, err) }
 
 // sleepOrderParams reads ?level= and ?mode=, writing the response when they
 // are invalid.
@@ -175,15 +140,12 @@ func parseSleepOrder(rawLevel, rawMode string) (level int, mode string, code str
 }
 
 // wakeDeployment wakes a sleeping deployment once its GPUs can take the
-// instances back. A card an awake co-tenant has since claimed refuses the wake
-// with the shortfall, rather than letting the engine find out by running out of
-// memory. ?role= wakes only a PD deployment's instances of that role.
-// ?partial=true wakes the sleepers that fit and lists the rest with their
-// shortfall instead of refusing them all. Any wake withdraws a deployment-wide
-// sleep order.
+// instances back (deployment.SleepTarget.Wake). ?role= wakes only a PD
+// deployment's instances of that role. ?partial=true wakes the sleepers that
+// fit and lists the rest with their shortfall instead of refusing them all.
+// The parameters are read before the lock is taken, which is then held until
+// the answer.
 func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	defer a.orders().Lock()()
 	partial := false
 	if raw := r.URL.Query().Get("partial"); raw != "" {
 		parsed, err := strconv.ParseBool(raw)
@@ -193,117 +155,35 @@ func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 		partial = parsed
 	}
-	dep, ok := a.sleepEligibleDeployment(w, r)
-	if !ok {
-		return
-	}
-	role := r.URL.Query().Get("role")
-	insts, err := tenant.InstancesForDeployment(dep.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	named := planning.Sleepers(insts)
-	if role != "" {
-		if named, ok = a.roleSleepTargets(tenant, w, dep, role, false); !ok {
-			return
-		}
-	}
-	match, err := a.deploymentUnitMatch(dep, insts)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
 	how, ok := wakeWaitParams(w, r)
 	if !ok {
 		return
 	}
-	if how.wait || how.yield {
-		a.wakeAndWait(w, r, dep, match, named, role == "", how)
-		return
-	}
-	woken, refused, err := planning.OrderWake(a.d.Store, dep, match, named, partial, role == "", a.wakeOrdered(r))
-	if writeTenantDisabled(w, err) {
-		return
-	}
+	turn, err := a.sleepOrders(r, a.deploymentUnitMatch).LockForWake(r.Context(), how)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	if len(woken) == 0 && len(refused) > 0 {
-		writeWakeRefusal(w, refused)
+	defer turn.Unlock()
+	target, err := turn.Of(parseUint(chi.URLParam(r, "id")))
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	woken, err := target.Wake(deployment.WakeWanted{Role: r.URL.Query().Get("role"), Partial: partial, WakeWait: how}, a.operatorName(r))
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	if woken.Waited != nil {
+		writeWakeWaited(w, woken.Waited)
 		return
 	}
 	result := dto.WakeResult{Status: "waking"}
 	if partial {
-		result.Woken = uuidsOf(woken)
-		for _, refusal := range refused {
-			result.Refused = append(result.Refused, wakeRefusalDTO(refusal))
-		}
+		result.Woken, result.Refused = woken.Instances, woken.Refused
 	}
 	writeJSON(w, http.StatusOK, result)
-}
-
-// refuseUnsupportedSleepTargets translates the shared planning decision to
-// HTTP. New sleep commands use this check; wake admission deliberately does not.
-func (a *apiHandlers) refuseUnsupportedSleepTargets(w http.ResponseWriter, engine string, insts []store.Instance) bool {
-	refusal, err := planning.UnsupportedSleepTarget(engine, insts, a.d.Store)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return true
-	}
-	if refusal == nil {
-		return false
-	}
-	writeSleepRefusal(w, http.StatusBadRequest, refusal)
-	return true
-}
-
-// sleepEligibleDeployment loads the deployment a sleep or wake order names and
-// refuses the order when the deployment cannot sleep at all. It writes the
-// response on refusal.
-func (a *apiHandlers) sleepEligibleDeployment(w http.ResponseWriter, r *http.Request) (*store.Deployment, bool) {
-	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
-		return nil, false
-	}
-	if code := planning.SleepEligibility(dep); code != "" {
-		writeSleepRefusal(w, http.StatusBadRequest, &planning.SleepRefusal{Code: code, Params: map[string]any{"engine": dep.Engine}})
-		return nil, false
-	}
-	return dep, true
-}
-
-// roleSleepTargets is a PD deployment's instances of a role that a sleep
-// (sleeping) or wake order by role names, refused as planning.RoleSleepRefusal
-// says. It writes the response on refusal.
-func (a *apiHandlers) roleSleepTargets(tenant *store.TenantStore, w http.ResponseWriter, dep *store.Deployment, role string, sleeping bool) ([]store.Instance, bool) {
-	if refusal := planning.RoleSleepRefusal(dep, role, sleeping); refusal != nil {
-		writeSleepRefusal(w, http.StatusBadRequest, refusal)
-		return nil, false
-	}
-	insts, err := tenant.InstancesForDeployment(dep.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return nil, false
-	}
-	return planning.RoleInstances(insts, role), true
-}
-
-// writeSleepRefusal answers a refused sleep or wake order with its code and
-// the English fallback; the UI renders the code.
-func writeSleepRefusal(w http.ResponseWriter, status int, refusal *planning.SleepRefusal) {
-	writeProductError(w, status, refusal.Code, messages.SleepRefusalFallback(refusal.Code), refusal.Params)
-}
-
-func appendUnique(values []string, more ...string) []string {
-	for _, v := range more {
-		if !slices.Contains(values, v) {
-			values = append(values, v)
-		}
-	}
-	return values
 }
 
 // hostMemory is a node's host memory as its agent recently reported it, read
@@ -326,25 +206,20 @@ func (a *apiHandlers) hostMemory(nodeUUID string) (available, total int64, ok bo
 }
 
 // releaseSleepHold lets requests wake the deployment's held sleepers without
-// waking them (store.ReleaseSleepHolds): an operator's or a schedule's sleep
-// becomes one a request ends, as the platform's own yields are. It answers the
-// instances released, none when none was held.
+// waking them (deployment.SleepTarget.ReleaseHold). It answers the instances
+// released, none when none was held.
 func (a *apiHandlers) releaseSleepHold(w http.ResponseWriter, r *http.Request) {
-	defer a.orders().Lock()()
-	dep, ok := a.sleepEligibleDeployment(w, r)
-	if !ok {
-		return
-	}
-	released, err := a.d.Store.ReleaseSleepHolds(dep.ID)
+	turn := a.sleepOrders(r, nil).Lock()
+	defer turn.Unlock()
+	target, err := turn.Of(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	if len(released) > 0 {
-		a.operatorEvent(r, dep, store.EventSleepHoldReleased, map[string]any{"instances": released})
-	}
-	if released == nil {
-		released = []string{}
+	released, err := target.ReleaseHold(a.operatorName(r))
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, dto.SleepHoldRelease{Released: released})
 }

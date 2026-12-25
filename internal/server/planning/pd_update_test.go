@@ -55,7 +55,7 @@ func TestApplyPDUpdateRefusesWhatIsFixedAtLaunch(t *testing.T) {
 		}
 	}
 	// Restating what it already is, is not a change.
-	same := PDUpdate{Mode: "vllm-nixl", KVLoadFailure: "fail", Roles: map[string]PDRole{"decode": {TP: 2, PP: 1, Units: []PDUnit{{NodeUUID: "b"}}}}}
+	same := PDUpdate{Mode: "vllm-nixl-ucx", KVLoadFailure: "fail", Roles: map[string]PDRole{"decode": {TP: 2, PP: 1, Units: []PDUnit{{NodeUUID: "b"}}}}}
 	if _, err := ApplyPDUpdate(runningPD(), "vllm", same); err != nil {
 		t.Fatalf("restated launch settings: %v", err)
 	}

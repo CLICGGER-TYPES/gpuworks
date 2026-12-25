@@ -59,7 +59,7 @@ func (c *Controller) beginTerm() {
 func (m *poolMemory) reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.refused, m.waiting = map[uint]map[uint]time.Time{}, map[uint]time.Time{}
+	m.refused, m.waiting, m.placed = map[uint]map[uint]time.Time{}, map[uint]time.Time{}, map[uint]time.Time{}
 }
 
 // reset moves the generation, so a reader that cached the placements by it

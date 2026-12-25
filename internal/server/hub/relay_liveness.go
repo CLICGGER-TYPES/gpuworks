@@ -39,17 +39,19 @@ import (
 // own network, where 3 s without an answer is a slow uplink as often as a
 // dead one, and the yamux keepalive stays its judge.
 //
-// One direct lane is checked all the same: on a cluster member, the current
-// lane, whichever way the session's control connection came (directly,
-// through the member's own in-process relay, or relayed by another member).
-// Without it a cut between the leader and the agent holds every request on
-// the lane until the session's keepalive ends the session, 30-40 s, while a
-// forwarded lane answers within 5 s; which member the agent reaches is the
-// entry's choice, not the user's (ADR 0110 decision 10.8, GWKS-820; the
-// relayed control connection since 2026-12-08, GWKS-783). It counts only the pong and the bytes the lane
-// delivers, not the peer's kernel: behind a proxy entry the peer is the proxy,
-// which keeps acknowledging after the agent's side of it is cut. An agent
-// stalled for a few seconds loses its lane, and redials when it resumes.
+// Direct lanes on a cluster member are checked all the same — both while
+// current and while retiring (lane_retire.go) — whichever way the session's
+// control connection came (directly, through the member's own in-process
+// relay, or relayed by another member). Without it a cut between the leader
+// and the agent holds every request on the lane until the session's keepalive
+// ends the lane, 30-40 s, while a forwarded lane answers within 5 s; which
+// member the agent reaches is the entry's choice, not the user's (ADR 0110
+// decision 10.8, GWKS-820; the relayed control connection since 2026-12-08,
+// GWKS-783; direct retiring lanes, GWKS-885). It counts only the pong and the
+// bytes the lane delivers, not the peer's kernel: behind a proxy entry the
+// peer is the proxy, which keeps acknowledging after the agent's side of it is
+// cut. An agent stalled for a few seconds loses its lane, and redials when it
+// resumes.
 //
 // No value is stretched by the storage tier: no storage is on the path.
 
@@ -86,23 +88,35 @@ const (
 	// checkCurrentLane is a session's current data lane that another member
 	// forwards (watchCurrentLane).
 	checkCurrentLane livenessCheck = "current_lane"
-	// checkRetiringLane is a retiring data lane that another member forwards
-	// (drainRetiredLane).
+	// checkRetiringLane is a retiring data lane that another member forwards,
+	// or a retiring direct data lane on a cluster member (drainRetiredLane,
+	// GWKS-885).
 	checkRetiringLane livenessCheck = "retiring_lane"
 	// checkDirectLane is a session's current data lane that reached this
 	// cluster member directly (watchCurrentLane, ADR 0110 decision 10.8).
 	checkDirectLane livenessCheck = "direct_lane"
 )
 
+// livenessWait distinguishes a check's inter-ping wait (awaitSilence) from
+// its per-ping sample/timeout wait (awaitAnswer) so tests using livenessTimer
+// never mistake a sample timer for the next ping interval when both share the
+// same duration.
+type livenessWait uint8
+
+const (
+	livenessWaitPing livenessWait = iota + 1
+	livenessWaitAnswer
+)
+
 // livenessTimer is a timer of a liveness check: the channel it fires on and a
 // stop. A Hub's livenessTimer, set only by tests, makes them instead of the
-// runtime; it is told which session, which of its yamux sessions and which
-// check asks for it.
-type livenessTimer func(s *Session, checked *yamux.Session, check livenessCheck, d time.Duration) (<-chan time.Time, func() bool)
+// runtime; it is told which session, which of its yamux sessions, which check
+// and which wait asks for it.
+type livenessTimer func(s *Session, checked *yamux.Session, check livenessCheck, wait livenessWait, d time.Duration) (<-chan time.Time, func() bool)
 
-func (s *Session) livenessAfter(checked *yamux.Session, check livenessCheck, d time.Duration) (<-chan time.Time, func() bool) {
+func (s *Session) livenessAfter(checked *yamux.Session, check livenessCheck, wait livenessWait, d time.Duration) (<-chan time.Time, func() bool) {
 	if s.hub != nil && s.hub.livenessTimer != nil {
-		return s.hub.livenessTimer(s, checked, check, d)
+		return s.hub.livenessTimer(s, checked, check, wait, d)
 	}
 	t := time.NewTimer(d)
 	return t.C, t.Stop
@@ -121,7 +135,7 @@ func (s *Session) livenessAfter(checked *yamux.Session, check livenessCheck, d t
 // until checked shuts down, which the caller then does.
 func (s *Session) awaitSilence(checked *yamux.Session, check livenessCheck, activity *laneActivity, stop <-chan struct{}) bool {
 	for {
-		wait, cancel := s.livenessAfter(checked, check, time.Duration(livenessPingInterval.Load()))
+		wait, cancel := s.livenessAfter(checked, check, livenessWaitPing, time.Duration(livenessPingInterval.Load()))
 		select {
 		case <-stop:
 			cancel()
@@ -159,7 +173,7 @@ func (s *Session) awaitAnswer(checked *yamux.Session, check livenessCheck, activ
 	var quiet time.Duration // since the ping, or since the lane last progressed
 	for {
 		d := min(step, timeout-quiet)
-		deadline, cancel := s.livenessAfter(checked, check, d)
+		deadline, cancel := s.livenessAfter(checked, check, livenessWaitAnswer, d)
 		select {
 		case <-stop:
 			cancel()

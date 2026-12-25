@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { test } from "node:test";
 
 import type { EngineProfile } from "../src/api.ts";
@@ -23,7 +24,7 @@ const vllm = engineProfiles.find((profile) => profile.name === "vllm") as Engine
 // The locked lists the server sends (internal/server/api/deployments_draft.go).
 const identity = [
   "model_id", "template_id", "template_spec_source", "template_spec_name", "scenario",
-  "engine", "target_vendor", "name", "served_name", "model_source", "nnodes",
+  "engine", "target_vendor", "served_name", "model_source", "nnodes",
 ];
 const perRank = [
   "node_uuid", "node_uuids", "node_requirements", "placement_mode", "placement_strategy",
@@ -66,14 +67,51 @@ test("a manual single-node draft round-trips through the form into the same requ
   assert.equal(payload.partition_backend, "hami-core");
 });
 
-test("a dictionary key the deployment does not state is removed explicitly, not defaulted", () => {
+const planSelection = { gpu_selection: { indexes: [0], editable: true, cloneable: false } };
+
+test("editing shows the server selection and cloning respects its permission", () => {
+  const request = { ...manualDraft, placement: { tp: 1, pp: 1, gpu_indexes: [0] } };
+  const base = { request, locked: identity };
+  const values = draftToFormValues(request, vllm, [], planSelection);
+  assert.deepEqual(values.gpu_indexes, [0]);
+  assert.equal(draftToFormValues(request, vllm, [], planSelection, true).gpu_indexes, undefined);
+  const save = (changes: Record<string, unknown>) => editPayload({ ...values, ...changes }, [], vllm, [], base);
+  const timeoutOnly = save({ start_timeout_sec: 900 });
+  assert.equal(timeoutOnly?.start_timeout_sec, 900);
+  assert.deepEqual(timeoutOnly?.placement, { tp: 1, pp: 1, gpus: [0] });
+  assert.deepEqual(save({ gpu_indexes: [2] })?.placement, { tp: 1, pp: 1, gpus: [2] });
+  assert.deepEqual(save({ gpu_indexes: [] })?.placement, { tp: 1, pp: 1 });
+  assert.deepEqual(save({ gpu_indexes: undefined })?.placement, { tp: 1, pp: 1 });
+  assert.deepEqual(save({ node_uuid: "other-node", gpu_indexes: [0] })?.placement, { tp: 1, pp: 1, gpus: [0] });
+  assert.deepEqual(save({ node_selection_mode: "auto" })?.placement, { tp: 1, pp: 1 });
+  assert.deepEqual(request.placement, { tp: 1, pp: 1, gpu_indexes: [0] }, "the original draft stays intact");
+});
+
+test("editing a multi-node deployment retains shared plan pins and every replica's nodes", () => {
+  const units = [{ node_uuid: "a", followers: [{ node_uuid: "b" }] }];
+  const request = { ...manualDraft, nnodes: 2, node_uuid: "a", node_uuids: ["a", "b"],
+    placement: { tp: 2, pp: 1, gpu_indexes: [0], units } };
+  const values = draftToFormValues(request, undefined, [], planSelection);
+  assert.deepEqual(values.gpu_indexes, [0]);
+  const base = { request, locked: [...identity, ...perRank] };
+  assert.deepEqual(editPayload({ ...values, start_timeout_sec: 900 }, [], vllm, [], base)?.placement, { tp: 2, pp: 1, gpus: [0], units });
+  assert.deepEqual(editPayload({ ...values, gpu_indexes: [1] }, [], vllm, [], base)?.placement,
+    { tp: 2, pp: 1, gpus: [1], units });
+});
+
+test("a dictionary key the deployment does not state travels in quick_params_no_inherit, not quick_params_unset", () => {
   const values = draftToFormValues(manualDraft, vllm);
   assert.equal(values.max_num_seqs, "");
   assert.equal(values.max_model_len, 8192);
   const payload = editPayload(values, [], vllm, [], { request: manualDraft, locked: identity }) as Record<string, unknown>;
-  const unset = payload.quick_params_unset as string[];
-  assert.ok(unset.includes("max_num_seqs"));
-  for (const key of Object.keys(manualDraft.quick_params)) assert.ok(!unset.includes(key), key);
+  const noInherit = payload.quick_params_no_inherit as string[];
+  const unset = (payload.quick_params_unset as string[] | undefined) ?? [];
+  assert.ok(noInherit.includes("max_num_seqs"));
+  assert.ok(!unset.includes("max_num_seqs"), "untouched draft blanks must not emit quick_params_unset");
+  for (const key of Object.keys(manualDraft.quick_params)) {
+    assert.ok(!noInherit.includes(key), key);
+    assert.ok(!unset.includes(key), key);
+  }
   // without the profile nothing is guessed
   assert.equal(draftToFormValues(manualDraft).max_num_seqs, undefined);
 });
@@ -82,17 +120,25 @@ test("a dictionary key the deployment does not state is removed explicitly, not 
 // draft lists them in template_param_keys, and quick_params names none of them.
 const speculativeKeys = ["speculative_algorithm", "speculative_draft_model", "speculative_tokens"];
 
-test("a key the template supplies stays unstated, so neither an edit nor a clone removes it", () => {
+test("a key the template supplies stays unstated, so neither an edit nor a clone suppresses it", () => {
   for (const key of speculativeKeys) assert.equal(draftToFormValues(manualDraft, vllm)[key], "", key);
   const values = draftToFormValues(manualDraft, vllm, [], { template_param_keys: speculativeKeys });
   for (const key of speculativeKeys) assert.equal(values[key], undefined, key);
-  assert.equal(values.max_num_seqs, "", "a key the template does not supply is cleared as before");
-  const clone = buildPayload(cloneIdentity(values), vllm).payload.quick_params_unset as string[];
-  for (const key of speculativeKeys) assert.ok(!clone.includes(key), key);
+  assert.equal(values.max_num_seqs, "", "a key the template does not supply is blank as before");
+  const clonePayload = buildPayload(cloneIdentity(values), vllm).payload;
+  const cloneNoInherit = (clonePayload.quick_params_no_inherit as string[] | undefined) ?? [];
+  const cloneUnset = (clonePayload.quick_params_unset as string[] | undefined) ?? [];
+  for (const key of speculativeKeys) {
+    assert.ok(!cloneNoInherit.includes(key), key);
+    assert.ok(!cloneUnset.includes(key), key);
+  }
   values.max_model_len = 4096;
   const edit = editPayload(values, [], vllm, [], { request: manualDraft, locked: identity }) as Record<string, unknown>;
   assert.equal((edit.quick_params as Record<string, unknown>).max_model_len, 4096);
-  for (const key of speculativeKeys) assert.ok(!(edit.quick_params_unset as string[]).includes(key), key);
+  for (const key of speculativeKeys) {
+    assert.ok(!((edit.quick_params_no_inherit as string[] | undefined) ?? []).includes(key), key);
+    assert.ok(!((edit.quick_params_unset as string[] | undefined) ?? []).includes(key), key);
+  }
 });
 
 test("a key the template supplies is still removed when the deployer clears it", () => {
@@ -102,12 +148,51 @@ test("a key the template supplies is still removed when the deployer clears it",
   assert.ok((edit.quick_params_unset as string[]).includes("speculative_algorithm"));
 });
 
-test("a clone still removes a template parameter the deployment removed", () => {
+test("a clone still suppresses a template parameter the deployment removed", () => {
   // The deployer cleared the template's reasoning parser when creating, so the
   // template snapshot no longer supplies it; a clone reads the template again.
   const values = draftToFormValues(manualDraft, vllm, [], { template_param_keys: speculativeKeys });
-  const unset = buildPayload(cloneIdentity(values), vllm).payload.quick_params_unset as string[];
-  assert.ok(unset.includes("reasoning_parser"));
+  const clonePayload = buildPayload(cloneIdentity(values), vllm).payload;
+  assert.ok((clonePayload.quick_params_no_inherit as string[]).includes("reasoning_parser"));
+  assert.ok(!((clonePayload.quick_params_unset as string[] | undefined) ?? []).includes("reasoning_parser"));
+});
+
+test("editing or cloning a deployment to add speculative-config or single-key extra_args emits no quick_params_unset", () => {
+  const baseRequest = { ...manualDraft, extra_args: "--block-size 1024" };
+  const addedArgs = `--block-size 1024 --speculative-config '{"method":"mtp","num_speculative_tokens":3}' --max-num-seqs 8`;
+  const baselineValues = draftToFormValues(baseRequest, vllm);
+  const editedValues = { ...baselineValues, extra_args: addedArgs };
+
+  const baseEdit = editPayload(baselineValues, [], vllm, [], { request: baseRequest, locked: identity })!;
+  const nextEdit = editPayload(editedValues, [], vllm, [], { request: baseRequest, locked: identity })!;
+  assert.equal(nextEdit.extra_args, addedArgs);
+  assert.equal(nextEdit.quick_params_unset, undefined);
+  for (const key of [...speculativeKeys, "max_num_seqs"])
+    assert.ok((nextEdit.quick_params_no_inherit as string[]).includes(key), key);
+  assert.deepEqual(payloadChanges(baseEdit, nextEdit), ["extra_args"]);
+
+  const clone = buildPayload(cloneIdentity(editedValues), vllm).payload;
+  assert.equal(clone.extra_args, addedArgs);
+  assert.equal(clone.quick_params_unset, undefined);
+  for (const key of [...speculativeKeys, "max_num_seqs"])
+    assert.ok((clone.quick_params_no_inherit as string[]).includes(key), key);
+});
+
+test("clearing an initially-omitted numeric or select control to null/undefined keeps it in quick_params_no_inherit", () => {
+  const baselineValues = draftToFormValues(manualDraft, vllm);
+  const baseEdit = editPayload(baselineValues, [], vllm, [], { request: manualDraft, locked: identity })!;
+  const clearedValues = { ...baselineValues, max_num_seqs: null, quantization: undefined };
+
+  const nextEdit = editPayload(clearedValues, [], vllm, [], { request: manualDraft, locked: identity })!;
+  assert.equal(nextEdit.quick_params_unset, undefined);
+  assert.ok((nextEdit.quick_params_no_inherit as string[]).includes("max_num_seqs"));
+  assert.ok((nextEdit.quick_params_no_inherit as string[]).includes("quantization"));
+  assert.deepEqual(payloadChanges(baseEdit, nextEdit), []);
+
+  const clone = buildPayload(cloneIdentity(clearedValues), vllm).payload;
+  assert.equal(clone.quick_params_unset, undefined);
+  assert.ok((clone.quick_params_no_inherit as string[]).includes("max_num_seqs"));
+  assert.ok((clone.quick_params_no_inherit as string[]).includes("quantization"));
 });
 
 // A deployment on the disk tier whose request does not store the thread counts.
@@ -300,7 +385,7 @@ test("the deployer's edits are what differs from the draft they started from", (
 
 test("the locked request fields map to the controls the form draws", () => {
   const controls = lockedControls(identity);
-  for (const control of ["model_id", "template", "engine", "target_vendor", "name", "served_name", "model_source", "topology"])
+  for (const control of ["model_id", "template", "engine", "target_vendor", "served_name", "model_source", "topology"])
     assert.ok(controls.has(control), control);
   assert.ok(!controls.has("replicas"));
   assert.ok(lockedControls(perRank).has("replicas"));
@@ -347,4 +432,39 @@ test("a cloned draft keeps its yield policy, and an edit never states a yield po
   const plain = editPayload({ ...values, yield_policy: { policy: "anytime" } }, [], vllm, [], { request: manualDraft, locked: identity });
   assert.ok(plain);
   assert.equal("yield_policy" in plain, false);
+});
+
+// GWKS-546: the Ascend profile publishes no KV tier keys (the engine's own
+// tiers do not run there), so the form has no control for a tier an older
+// deployment still stores. The edit removes it the way it removes any stored
+// key the form no longer states: it is not sent and is named in
+// quick_params_unset, so the server can take the edit. The form applies no
+// rule about vendors or tiers; it reads the profile the server serves, here
+// the server's own golden of GET /engines?target_vendor=ascend
+// (internal/server/deploy TestEngineProfileGoldens) beside the NVIDIA one.
+test("a stored KV tier the target's profile no longer publishes is unset by an edit", () => {
+  const golden = (vendor: string) => JSON.parse(fs.readFileSync(new URL(`../../internal/server/deploy/testdata/profile/vllm_${vendor}.golden`, import.meta.url), "utf8")) as EngineProfile;
+  const ascend = golden("ascend");
+  const nvidia = golden("nvidia");
+  const tierKeys = ["kv_offloading_size", "kv_disk_offload", "shared_kv_dir"];
+  const published = (profile: EngineProfile) => (profile.param_specs ?? []).map((spec) => spec.key);
+  for (const key of tierKeys) {
+    assert.ok(!published(ascend).includes(key), `the Ascend profile publishes ${key}`);
+    assert.ok(published(nvidia).includes(key), `the NVIDIA profile does not publish ${key}`);
+  }
+  const stored = { ...manualDraft, target_vendor: "ascend", quick_params: { ...manualDraft.quick_params, kv_offloading_size: 8, kv_disk_offload: true, shared_kv_dir: "/mnt/kv" } };
+  const values = draftToFormValues(stored, ascend);
+  const edit = editPayload(values, [], ascend, [], { request: stored, locked: identity }) as Record<string, unknown>;
+  const quick = edit.quick_params as Record<string, unknown>;
+  const unset = edit.quick_params_unset as string[];
+  for (const key of tierKeys) {
+    assert.ok(!(key in quick), `${key} is not sent`);
+    assert.ok(unset.includes(key), `${key} is unset`);
+  }
+  assert.equal(quick.max_model_len, 8192, "the rest of the stored configuration is restated");
+  // On a target that publishes the tiers the same stored row is restated.
+  const onNvidia = { ...stored, target_vendor: "nvidia" };
+  const kept = editPayload(draftToFormValues(onNvidia, nvidia), [], nvidia, [], { request: onNvidia, locked: identity }) as Record<string, unknown>;
+  assert.equal((kept.quick_params as Record<string, unknown>).kv_offloading_size, 8);
+  assert.ok(!((kept.quick_params_unset as string[] | undefined) ?? []).includes("kv_offloading_size"));
 });

@@ -23,7 +23,7 @@ func reopenGateFixtureClock(t *testing.T, now func() time.Time, interval time.Du
 	gate := newBusinessHandlerGate()
 	gate.requireMaterialEligibility()
 	e := newMaterialEligibility(now, prove, interval)
-	e.setOnInvalidated(func(admissionCloseCause) {})
+	e.SetOnInvalidated(func(admissionCloseCause) {})
 	gate.setMaterialEligibility(e)
 	gate.setBusinessHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -58,9 +58,7 @@ func provenThenClosed(later func(context.Context) (bool, error)) func(context.Co
 func awaitClosedAfterProof(t *testing.T, e *materialEligibility) {
 	t.Helper()
 	for i := 0; i < 2000; i++ {
-		e.mu.Lock()
-		proved := !e.provedAt.IsZero()
-		e.mu.Unlock()
+		proved := !e.ProvedAt().IsZero()
 		if proved {
 			e.Invalidate(closeMaterialPass)
 			if !e.Eligible() {
@@ -123,14 +121,14 @@ func TestBusinessGateReopenBudgetExhausted(t *testing.T) {
 		return false, nil
 	}))
 	awaitClosedAfterProof(t, e)
-	if !e.activelyReproofing() {
+	if !e.ActivelyReproofing() {
 		t.Fatal("recent closure was not treated as transient")
 	}
 	started := time.Now()
 	rec := httptest.NewRecorder()
 	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/settings", nil))
 	elapsed := time.Since(started)
-	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "member business service is not ready\n" {
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != memberNotReadyWire+"\n" {
 		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 	}
 	if elapsed < businessTransientReopenWait-200*time.Millisecond || elapsed > businessTransientReopenWait+time.Second {
@@ -160,10 +158,8 @@ func TestBusinessGateDefinitiveClosureStaysImmediate(t *testing.T) {
 			case "never-started":
 				// Replace the loop owner with one that never runs.
 				quiet := newMaterialEligibility(nil, func(context.Context) (bool, error) { return false, nil }, time.Second)
-				quiet.setOnInvalidated(func(admissionCloseCause) {})
-				quiet.mu.Lock()
-				quiet.provedAt = quiet.now()
-				quiet.mu.Unlock()
+				quiet.SetOnInvalidated(func(admissionCloseCause) {})
+				quiet.SetProvedAt(quiet.Now())
 				gate.setMaterialEligibility(quiet)
 			}
 			started := time.Now()
@@ -222,17 +218,17 @@ func TestBusinessGateStaleProofClosureStaysImmediate(t *testing.T) {
 		return false, nil
 	}))
 	awaitClosedAfterProof(t, e)
-	if !e.activelyReproofing() {
+	if !e.ActivelyReproofing() {
 		t.Fatal("closure inside the proof lifetime must stay transient")
 	}
 	offset.Store(int64(materialEligibilityWindow + time.Second))
-	if e.activelyReproofing() {
+	if e.ActivelyReproofing() {
 		t.Fatal("closure past the last proof lifetime still treated as transient")
 	}
 	started := time.Now()
 	rec := httptest.NewRecorder()
 	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/settings", nil))
-	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "member business service is not ready\n" {
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != memberNotReadyWire+"\n" {
 		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
@@ -246,21 +242,17 @@ func TestBusinessGateNeverProvedLiveLoopStaysImmediate(t *testing.T) {
 		return false, nil
 	})
 	for i := 0; i < 200; i++ {
-		e.mu.Lock()
-		running := e.running
-		e.mu.Unlock()
+		running := e.IsRunning()
 		if running {
 			break
 		}
 		time.Sleep(time.Millisecond)
 	}
-	e.mu.Lock()
-	running := e.running
-	e.mu.Unlock()
+	running := e.IsRunning()
 	if !running {
 		t.Fatal("fixture loop never started")
 	}
-	if e.activelyReproofing() {
+	if e.ActivelyReproofing() {
 		t.Fatal("never-proved loop treated as transient")
 	}
 	started := time.Now()

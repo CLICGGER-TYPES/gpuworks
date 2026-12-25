@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useDefaultAddress } from "../extensions/featureAccess";
 import {
   Alert,
   Button,
@@ -34,10 +35,10 @@ const { Paragraph, Text } = Typography;
 
 /**
  * APIKeysPage holds the inference keys and the platform tokens. A viewer the
- * console manifest lists no apikeys.read to (a user of a tenant that may
- * hold only platform tokens) sees the platform tokens alone, and the keys
- * are not read; until the manifest answers they wait, and a manifest that
- * could not be read leaves the keys to say for themselves.
+ * console manifest lists no apikeys.read to (an action restriction took it
+ * away) sees the platform tokens alone, and the keys are not read; until the
+ * manifest answers they wait, and a manifest that could not be read leaves
+ * the keys to say for themselves.
  */
 export default function APIKeysPage() {
   const { t } = useTranslation("apikeys");
@@ -66,14 +67,20 @@ function InferenceKeys() {
   // Token usage is a convenience beside the keys: while it loads, or if it
   // fails, its columns read as a dash and the table is unaffected.
   const usage = usePolling<KeyUsageList>(() => analyticsApi.keyUsage(), 60000);
-  const priorityClasses = usePriorityClasses();
+  // What else the viewer may do here is the manifest's: an account outside
+  // the default tenant holds keys without reading the platform's priority
+  // classes or Usage analytics.
+  const { manifest } = useConsoleActions();
+  const priorityClasses = usePriorityClasses(manifestGrants(manifest, "priority_classes.read"));
+  const opensUsage = manifestGrants(manifest, "usage.read");
   const usageByPrefix = new Map((usage.data?.items ?? []).map((u) => [u.prefix, u]));
   const keys = data?.items ?? [];
   const revokedCount = keys.filter((k) => k.revoked_at).length;
   const shown = showRevoked ? keys : keys.filter((k) => !k.revoked_at);
 
   // tokensCell is a key's prompt + completion tokens over a period, linking to
-  // that period's usage in Usage analytics; no record at all is a dash.
+  // that period's usage in Usage analytics for a viewer who may open it; no
+  // record at all is a dash.
   const tokensCell = (k: ApiKey, counts: UsageCounts | undefined, range: "today" | "7d") => {
     if (!counts) return "—";
     const total = counts.prompt_tokens + counts.completion_tokens;
@@ -81,7 +88,9 @@ function InferenceKeys() {
     if (counts.requests === 0) return text;
     return (
       <Tooltip title={t("tokens.tooltip", { input: fmtInt(counts.prompt_tokens), cached: fmtInt(counts.cached_tokens), output: fmtInt(counts.completion_tokens) })}>
-        <Link to={`/analytics/usage?keyPrefix=${encodeURIComponent(k.prefix)}&range=${range}`} aria-label={t("tokens.open", { tokens: text, name: k.name })}>{text}</Link>
+        {opensUsage
+          ? <Link to={`/analytics/usage?keyPrefix=${encodeURIComponent(k.prefix)}&range=${range}`} aria-label={t("tokens.open", { tokens: text, name: k.name })}>{text}</Link>
+          : <span>{text}</span>}
       </Tooltip>
     );
   };
@@ -161,7 +170,7 @@ function InferenceKeys() {
   ];
 
   // Integration examples use the address this page was opened from.
-  const gateway = window.location.origin;
+  const gateway = useDefaultAddress("gateway");
 
   return (
     <>

@@ -1,0 +1,47 @@
+{{- /* Override OINK v1.9.1's redoc shortcode so local spec paths resolve via
+       relURL instead of absolute BaseURL. That keeps ReDoc's iframe fetch
+       same-origin on Read the Docs previews, mirror domains, and local
+       previews while print/Markdown/RSS still receive the canonical URL. */ -}}
+{{- partial "content/shortcode-params.html" (dict "shortcode" . "form" "positional") -}}
+{{- $ok := true -}}
+{{- if or .IsNamedParams (ne (len .Params) 1) -}}
+  {{- warnf "shortcode %q requires exactly one positional spec path or URL at %s; rendering nothing" .Name .Position -}}
+  {{- $ok = false -}}
+{{- end -}}
+{{- $validated := dict "valid" false -}}
+{{- if $ok -}}
+  {{- $validated = partial "content/url.html" (dict
+    "name" .Name "parameter" "spec" "position" .Position "value" (.Get 0) "kind" "image"
+  ) -}}
+  {{- $ok = $validated.valid -}}
+{{- end -}}
+{{- if $ok -}}
+{{- $url := $validated.raw -}}
+{{- $frameSpec := $validated.raw -}}
+{{- if not $validated.external -}}
+  {{- $clean := strings.TrimPrefix "/" $validated.raw -}}
+  {{- $url = ((urls.Parse .Page.Site.BaseURL).ResolveReference (urls.Parse (print "./" $clean))).String -}}
+  {{- $frameSpec = relURL $clean -}}
+{{- end -}}
+{{- $format := partial "content/markup-format.html" .Page -}}
+{{- if eq $format "markdown" -}}
+[{{ partial "content/markdown-escape.html" (T "ui_openapi_spec") }}]({{ partial "content/markdown-url.html" $url }})
+{{- else if eq $format "rss" -}}
+<p><a href="{{ $url }}">{{ $url }}</a></p>
+{{- else if eq $format "print" -}}
+<p class="td-redoc-print">{{ T "ui_openapi_spec" }} — <a href="{{ $url }}">{{ $url }}</a></p>
+{{- else -}}
+{{- .Page.Store.Set "hasRedoc" true -}}
+{{- $id := printf "td-redoc-%s-%s" (md5 .Page.RelPermalink | truncate 8 "") (partial "content/shortcode-ordinal.html" .) -}}
+<div id="{{ $id }}" class="td-redoc">
+  {{- $frame := partialCached "scripts/redoc-frame.html" .Page "redoc-frame" .Page.Site.BaseURL -}}
+  {{- $frameSrc := printf "%s?spec=%s" $frame.RelPermalink ($frameSpec | urlquery) -}}
+  <div class="td-redoc__toolbar">
+    <a class="td-redoc__action" href="{{ $frameSpec }}" target="_blank" rel="noopener">{{ T "ui_openapi_spec" }} (JSON)</a>
+    <a class="td-redoc__action td-redoc__action--primary" href="{{ $frameSrc }}" target="_blank" rel="noopener">{{ if eq .Page.Language.Lang "zh" }}新标签全屏打开 ↗{{ else }}Open full screen ↗{{ end }}</a>
+  </div>
+  <iframe src="{{ $frameSrc }}" title="{{ T "ui_openapi_spec" }}"
+    class="td-redoc__frame" loading="lazy" sandbox="allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
+</div>
+{{- end -}}
+{{- end -}}

@@ -72,3 +72,31 @@ func recoveryDeploymentsQuery(ids []uint) (string, []any) {
 func recoveryReturnedDeploymentsQuery(ids []uint) (string, []any) {
 	return `SELECT id FROM deployments WHERE id IN ? AND desired_state = ?`, []any{ids, DeployActive}
 }
+
+// sharingDeploymentVersionsQuery selects the deployments that share cards by
+// yield policy (sharingDeploymentWhere), in id order, each with what tells
+// that its row was written since it was last read: its updated_at as stored.
+// None of a deployment's other columns is read into Go.
+func sharingDeploymentVersionsQuery() (string, []any) {
+	where, args := sharingDeploymentWhere()
+	return `SELECT deployments.id AS id, COALESCE(CAST(deployments.updated_at AS TEXT), '') AS updated FROM deployments WHERE ` + where + ` ORDER BY deployments.id`, args
+}
+
+// sharingInstanceVersionsQuery selects, for every instance of a deployment
+// that shares cards by yield policy (sharingDeploymentWhere, the rows of
+// SharingDeployments), what tells that its row was written since it was last
+// read: its id, its deployment and its updated_at as stored. Each
+// deployment's instances are found through idx_instances_deployment_id, in
+// no order, and none of an instance's other columns is read
+// (TestKeptInstancesQueryPlans). The statement is the same every time: it
+// names no deployment, so its length does not grow with the fleet.
+func sharingInstanceVersionsQuery() (string, []any) {
+	where, args := sharingDeploymentWhere()
+	return `SELECT instances.id AS id, instances.deployment_id AS deployment_id, COALESCE(CAST(instances.updated_at AS TEXT), '') AS updated
+	FROM deployments JOIN instances ON instances.deployment_id = deployments.id WHERE ` + where, args
+}
+
+// instancesByIDQuery selects the instances ids, by primary key.
+func instancesByIDQuery(ids []uint) (string, []any) {
+	return `SELECT * FROM instances WHERE id IN ?`, []any{ids}
+}

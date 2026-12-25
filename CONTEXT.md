@@ -135,11 +135,11 @@ _Avoid_: 镜像（不区分层级的笼统叫法，需说清指系列还是版�
 _Avoid_: 三种镜像表、在界面或文档正文里把系统镜像叫「官方镜像」
 
 **镜像体积 — Image Size**:
-目录版本的 `size_bytes` 是旧 manifest 声明的归档体积；节点的 `SizeBytes` 仍承载传输归档的预期/完成字节。两者都不能推导本地运行时体积。`ImageNode.RuntimeSizeBytes` 是可空的独立原始观测，目前来自 Docker inspect 的 `Size`：包含镜像所有层，containerd image store 下包含本地内容和解包快照。页面汇总仅累加 present 副本最近上报的已知值，同时列出未知副本数；共享层按镜像重复计入，不代表唯一磁盘占用或可回收空间。nil 为未知，0 为实测零；旧 agent、不支持的运行时、成功但无体积的上报均为未知，完整探测失败保留上一次观测。
+目录版本的 `download_size_bytes` 是仓库单平台压缩层字节之和，多平台取最大值。版本详情只展示这个测量，缺失显示「—」。目录版本的 `size_bytes` 是旧 manifest 声明的归档体积；节点的 `SizeBytes` 仍承载传输归档的预期/完成字节。两者都不能推导本地运行时体积。`ImageNode.RuntimeSizeBytes` 是可空的独立原始观测，目前来自 Docker inspect 的 `Size`：包含镜像所有层，containerd image store 下包含本地内容和解包快照。页面汇总仅累加 present 副本最近上报的已知值，同时列出未知副本数；共享层按镜像重复计入，不代表唯一磁盘占用或可回收空间。nil 为未知，0 为实测零；旧 agent、不支持的运行时、成功但无体积的上报均为未知，完整探测失败保留上一次观测。
 _Avoid_: 用归档体积乘副本数冒充本地体积、用未知值填零、把逐镜像体积之和称为磁盘使用量
 
 **镜像目录 — Image Catalog**:
-定义系统镜像全集的 manifest 文件（schema 5，兼容导入 2、3、4；渠道另发 schema 4、3 投影供旧版服务），由 gpuworks-runner 构建矩阵生成。内嵌种子（server 换了构建后的首次启动重放）、「检查更新」（从[[发布通道]]取）、「上传 manifest」三条入口走同一导入规则；导入即对系统行全量对账，最后一次导入生效（ADR 0040）。`catalog_version` 只作展示与等值比较，不做新旧比较。目录中的 `arch` 表示实际支持的架构，`auto_select` 只限制自动选用范围（省略表示全部支持架构，`manual` 表示仅手选）。`registry_digest` 是发布校验时预期的 registry 顶层 manifest 摘要。`kv_offload` 是该镜像引擎构建对原生 KV 卸载的声明（ADR 0098）。
+定义系统镜像全集的 manifest 文件（schema 10，兼容导入原生 schema 2 至 9；渠道另发 schema 9、8、7、6、5、4、3 投影供旧版服务），由 gpuworks-runner 构建矩阵生成。内嵌种子（server 换了构建后的首次启动重放）、「检查更新」（从[[发布通道]]取）、「上传 manifest」三条入口走同一导入规则；导入即对系统行全量对账，最后一次导入生效（ADR 0040）。`catalog_version` 只作展示与等值比较，不做新旧比较。目录中的 `arch` 表示实际支持的架构，`auto_select` 只限制自动选用范围（省略表示全部支持架构，`manual` 表示仅手选）。`registry_digest` 是发布校验时预期的 registry 顶层 manifest 摘要。`kv_offload` 是该镜像引擎构建对原生 KV 卸载的声明（ADR 0098）。
 _Avoid_: 镜像列表(那是查询结果,不是权威定义)、离线镜像包（已删除，目录只是一个 JSON）
 
 **推理模板目录 — Inference Catalog**:
@@ -711,6 +711,10 @@ _Avoid_: 公网地址（只指地址本身，不含托管与状态）、反向�
 一种发布公网入口的实现：当前对用户开放的是 `cloudflare-quick`（免账号临时地址、不支持 SSE）；`cloudflare-named`（token + 已发布路由、固定域名、支持 SSE）已实现并有离线用例，但因首次使用需要用户自备 Cloudflare 域名与已发布路由而暂不开放。两者共用 cloudflared 获取与进程托管；与云资源 provider（租机）不是一套概念，也不是多入口并存。
 _Avoid_: 厂商（提供方不要求与厂商一一对应）、隧道类型（会与 server–agent 隧道混淆）、profile（本功能不做多 profile）
 
+**访问地址 — Access Address**:
+复制到控制面平台的统一入口 URL（设置键 `access_address`，`// Ownership: platform.`，ADR 0153）。保存前经七步核对与 `/api/v1/entry-proof` 验真（集群模式下拒绝成员直连地址并校验投票成员签名与代际），按监听功能为控制台下发默认地址预填，并由 leader 侧 `Converger` 驱动支持 `access_address` 能力的 agent 在验证公钥钉扎与同连接入口证明后渐进收敛（拒绝从 `https` 降级到 `http`，支持 10–20 分钟回退窗口与超期 `stranded` 诊断），同时在保存事务中改写 Kubernetes 与 Slurm 条目的 `server_url`。
+_Avoid_: 公网入口（那是隧道发布功能）、成员监听地址（单成员本地配置，不复制到集群）
+
 ### PD 分离部署
 
 **PD 部署 — PD Deployment**:
@@ -722,11 +726,11 @@ _Avoid_: 两个部署加关联、把 P/D 当成多机的 rank
 _Avoid_: rank、副本类型
 
 **PD 模式 — PD Mode**:
-一条完整配方：引擎、KV 连接器、线协议与配对规则，例如 `vllm-nixl`。由 `internal/server/pdmode` 声明，用户只选这一项。
+一条完整配方：引擎、KV 连接器、线协议与配对规则，例如 `vllm-nixl-ucx`。由 `internal/server/pdmode` 声明，用户只选这一项。
 _Avoid_: 连接器（只是模式的一部分）、传输后端
 
 **线协议 — Wire Protocol**:
-网关完成两阶段交接所用的请求字段与调用顺序（`vllm-nixl` 是先 P 后 D 的顺序两阶段）。与 KV 走 RDMA 还是 TCP 无关。
+网关完成两阶段交接所用的请求字段与调用顺序（`vllm-nixl-ucx` 是先 P 后 D 的顺序两阶段）。与 KV 走 RDMA 还是 TCP 无关。
 _Avoid_: 传输协议
 
 **降级 — Fallback**:
@@ -1054,15 +1058,15 @@ ADR 0102（`internal/server/countlimit`）。控制器已放行、但用量的�
 _Avoid_: 预留（指平台为实例预留的外部资源）、占位
 
 **计量事实 — Metering Fact**:
-ADR 0103（尚未实施）。核心在主库里按使用时的归属记下的用量：token（`usage_hourly`、`usage_daily`）与[[卡时]]（`card_time_hourly`、`card_time_daily`）；口径由核心定义，扩展只读关闭的[[计量周期]]，定价不在核心。
+ADR 0103（事实与周期已实施，扩展的读面尚未实施）。核心在主库里按使用时的归属记下的用量：token（`usage_hourly`、`usage_daily`）与[[卡时]]（`card_time_hourly`、`card_time_daily`）；口径由核心定义，扩展只读关闭的[[计量周期]]，定价不在核心。
 _Avoid_: 账单数据；把 `stats.db` 的卡时或 `ux.db` 的请求记录当计量事实
 
 **计量周期 — Metering Period**:
-ADR 0103（尚未实施）。一个整点小时（`metering_periods` 的一行，带当小时的卡时采样次数）：还有进程可能往里加时是开着的；每个活着的[[计量写出者]]的水位都越过这一小时之后，由调度 leader 的写出把它关闭。关闭后永不改、不回填，迟到的增量计入第一个开着的小时。
+ADR 0103（已实施）。一个整点小时（`metering_periods` 的一行，带当小时的卡时采样次数）：还有进程可能往里加时是开着的；每个活着的[[计量写出者]]的水位都越过这一小时之后，由调度 leader 的写出把它关闭。关闭后永不改、不回填，迟到的增量计入第一个开着的小时。
 _Avoid_: 账期、结算周期
 
 **计量写出者 — Metering Writer**:
-ADR 0103（尚未实施）。往主库写 token 增量的一个 server 进程，在 `metering_writers` 里有一行：启动时生成的随机 id、所在成员、它已完整写出到哪一小时（水位）与最近一次写出时间。最近 5 分钟内写出过的才算活着；正常停止时删掉自己的行。
+ADR 0103（已实施）。往主库写 token 增量的一个 server 进程，在 `metering_writers` 里有一行：启动时生成的随机 id、所在成员、它已完整写出到哪一小时（水位）与最近一次写出的戳（严格递增）。最近 5 分钟内写出过的才算活着；正常停止时把自己的行标为已停止，停写超过一天的行被删除。
 _Avoid_: 采样者（卡时只由调度 leader 采样）、成员（一个成员可以有多个进程）
 
 **跨租户读授予 — Cross-Tenant Read Grant**:
@@ -1070,19 +1074,23 @@ ADR 0103（尚未实施）。扩展按调用请求读租户数据之外、跨所
 _Avoid_: 全量读、管理员读
 
 **卡时 — Card Time**:
-ADR 0055、ADR 0103（计量部分尚未实施）。部署持卡的时长，每分钟采样一次，精度一分钟；dGPU 按显存份额折算，另有整卡时长与实例时长。`stats.db` 里的一份供分析、可以关闭；主库里的一份是[[计量事实]]，按租户与部署的所属账号记。
+ADR 0055、ADR 0103。部署持卡的时长，每分钟采样一次，精度一分钟；dGPU 按显存份额折算，另有整卡时长与实例时长。`stats.db` 里的一份供分析、可以关闭；主库里的一份是[[计量事实]]，按租户与部署的所属账号记。
 _Avoid_: GPU 小时、算力时
 
 **审计事件 — Audit Event**:
-ADR 0104（尚未实施）。核心在一次管理写入的同一事务里追加到 `audit_events` 的一行：[[操作者]]、所在租户、对象、[[动作]]、结果（`ok`、`refused`、`failed`）与码；只追加，按数据保留期修剪。成功的写入是完整的，拒绝与写入之外的效果是尽力的。全部事件在追加的写事务里连成整台安装的一条哈希链（`prev_hash`、`hash`），不重算后面各行就改动、删除或调换中间的一行，可由 `gpuworks audit verify` 发现；链不带密钥，防有意的篡改要靠库外的链头与副本（ADR 0104 决策 9）。
+ADR 0104（部分实施：只有少数写入路由接上）。核心在一次管理写入的同一事务里追加到 `audit_events` 的一行：[[操作者]]、所在租户、对象、[[动作]]、结果（`ok`、`refused`、`failed`）与码；只追加，按数据保留期修剪。成功的写入是完整的，拒绝与写入之外的效果是尽力的。全部事件在追加的写事务里连成整台安装的一条哈希链（`prev_hash`、`hash`），不重算后面各行就改动、删除或调换中间的一行，可由校验发现（核心提供校验函数，命令与页面由启用审计的编译模块提供）；链不带密钥，防有意的篡改要靠库外的链头与副本（ADR 0104 决策 9）。同一事务与哈希链是主库这种[[审计存储能力]]；换成别的存储时可能没有。
 _Avoid_: 操作日志、审计日志（后者指进程日志里带 `"audit", true` 的行）
 
+**审计存储能力 — Audit Storage Capability**:
+ADR 0104 决策 11。存[[审计事件]]的数据库实现声明自己能做什么，封闭集合：`transactional`（事件与写入同一事务）、`chain`（连续的 `id` 与哈希链）、`trim_by_size`（按大小修剪）。今天唯一的实现是主库，三种都有；缺少的能力以 `AUDIT_STORAGE_UNSUPPORTED` 如实回答。
+_Avoid_: 审计后端、审计驱动、把它当设置项或扩展点
+
 **操作者 — Actor**:
-ADR 0104（尚未实施）。[[审计事件]]里做这次写入的一方，`actor_kind` 为 `session`、`platform_token`、`api_key`、`system`（来源是封闭集合）或 `extension`。
+ADR 0104。[[审计事件]]里做这次写入的一方，`actor_kind` 为 `session`、`platform_token`、`api_key`、`system`（来源是封闭集合）、`extension`、`enrollment_token`（凭入网令牌或集群邀请、没有用户的入网请求）或 `cluster_member`（以成员证书调用的控制面集群成员）。
 _Avoid_: 主体（指插件路由的 `Principal`）、用户（操作者不一定是用户）
 
 **代为发起方 — On Behalf Of**:
-ADR 0104（尚未实施）。替用户发起写入的代理：`assistant`、`mcp` 或扩展 id；为空表示用户自己。
+ADR 0104。替用户发起写入的代理：`assistant`、`mcp` 或扩展 id；为空表示用户自己。
 _Avoid_: 委托、代理人
 
 **受控动作 — Holdable Action**:

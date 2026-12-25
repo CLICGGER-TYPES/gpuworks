@@ -27,7 +27,7 @@ func (a *apiHandlers) listTemplateWeightModels(w http.ResponseWriter, r *http.Re
 		writeProductError(w, http.StatusBadRequest, ErrorTemplateWeightModelsQueryInvalid, "template_id, spec_source and spec_name are required", nil)
 		return
 	}
-	raw, err := a.d.Store.InferenceSpecWeightSources(uint(templateID), specSource, specName)
+	raw, err := a.inTenant(r).VisibleWeightSources(r.Context(), a.deploymentCaller(r).Account, uint(templateID), specSource, specName)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return

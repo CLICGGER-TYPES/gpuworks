@@ -68,6 +68,9 @@ func (c *listCache[V]) shown(ctx context.Context, providerID uint, refreshAfter,
 	if e.err != nil {
 		return zero, time.Time{}, refreshing, e.err
 	}
+	if f != nil && f.err != nil {
+		return zero, time.Time{}, refreshing, f.err
+	}
 	return zero, time.Time{}, refreshing, ErrListingPending
 }
 

@@ -237,7 +237,11 @@ func (c *Controller) mountedSharedSource(modelID uint, node *store.Node, pinned 
 // different node would contradict the user's recorded choice, and the
 // caller's public-download fallback is the honest failure path instead.
 func (c *Controller) peerSources(modelID, dstNodeID, explicitSourceNodeID uint) ([]peerSource, error) {
-	files, err := c.store.ModelFilesForModel(modelID)
+	return c.peerSourcesOn(c.store, modelID, dstNodeID, explicitSourceNodeID)
+}
+
+func (c *Controller) peerSourcesOn(st *store.Store, modelID, dstNodeID, explicitSourceNodeID uint) ([]peerSource, error) {
+	files, err := st.ModelFilesForModel(modelID)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +254,7 @@ func (c *Controller) peerSources(modelID, dstNodeID, explicitSourceNodeID uint) 
 		if explicitSourceNodeID != 0 && nodeID != explicitSourceNodeID {
 			return
 		}
-		node, err := c.store.NodeByID(nodeID)
+		node, err := st.NodeByID(nodeID)
 		if err != nil || !c.hub.Online(node.UUID) {
 			return
 		}
@@ -262,14 +266,14 @@ func (c *Controller) peerSources(modelID, dstNodeID, explicitSourceNodeID uint) 
 			continue
 		}
 		if file.NodeID != 0 {
-			storage, err := c.store.StorageByID(file.StorageID)
+			storage, err := st.StorageByID(file.StorageID)
 			if err != nil || storage.Type != proto.StorageLocal {
 				continue // node caches are not offered as peers
 			}
 			add(file.NodeID, file.Path, file.SizeBytes)
 			continue
 		}
-		states, err := c.store.StorageNodeStates(file.StorageID)
+		states, err := st.StorageNodeStates(file.StorageID)
 		if err != nil {
 			continue
 		}
@@ -357,24 +361,40 @@ func (c *Controller) fallbackModelDownload(model *store.Model, node *store.Node,
 	return true, nil
 }
 
-func (c *Controller) probeModelSync(ctx context.Context, modelID uint, targetUUID, sourceUUID string) error {
-	model, err := c.store.GetModel(modelID)
+func (c *Controller) probeNodeConnected(uuid string) error {
+	if c.hub.Online(uuid) {
+		return nil
+	}
+	if rc, ok := c.hub.(interface{ SessionReconnecting(string) bool }); ok && rc.SessionReconnecting(uuid) {
+		return messages.NodeSessionReconnectingRefusal(uuid)
+	}
+	return messages.NewProductError(messages.ErrorNodeOffline, "node not connected: "+uuid, map[string]any{"node": uuid})
+}
+
+func (c *Controller) probeModelSync(ctx context.Context, st *store.Store, nets Networks, modelID uint, targetUUID, sourceUUID string) error {
+	model, err := st.GetModel(modelID)
 	if err != nil {
 		return err
 	}
-	target, err := c.store.NodeByUUID(targetUUID)
+	target, err := st.NodeByUUID(targetUUID)
 	if err != nil {
 		return err
 	}
-	source, err := c.store.NodeByUUID(sourceUUID)
+	source, err := st.NodeByUUID(sourceUUID)
 	if err != nil {
 		return err
 	}
-	sources, err := c.peerSources(model.ID, target.ID, source.ID)
+	if err := c.probeNodeConnected(target.UUID); err != nil {
+		return err
+	}
+	if err := c.probeNodeConnected(source.UUID); err != nil {
+		return err
+	}
+	sources, err := c.peerSourcesOn(st, model.ID, target.ID, source.ID)
 	if err != nil || len(sources) == 0 {
 		return errors.New("selected source node no longer holds a complete model")
 	}
-	dst, err := c.store.ModelFileByModelNode(model.ID, target.ID)
+	dst, err := st.ModelFileByModelNode(model.ID, target.ID)
 	if err != nil && errors.Is(err, store.ErrNotFound) {
 		dst = &store.ModelFile{Path: relModelPath(model)}
 	} else if err != nil {
@@ -384,7 +404,7 @@ func (c *Controller) probeModelSync(ctx context.Context, modelID uint, targetUUI
 	// row left by an earlier registration can hold an absolute path, which the
 	// receiver refuses.
 	dst.Path = peerSyncTargetPath(dst.Path, relModelPath(model))
-	path, err := c.storagePath(source, target)
+	path, err := c.storagePathOn(nets, source, target)
 	if err != nil {
 		return err
 	}
@@ -497,7 +517,11 @@ func boundedModelSyncError(err error) string {
 // storagePath is the network a copy between two nodes uses; see
 // network.Service.StoragePath.
 func (c *Controller) storagePath(source, target *store.Node) (netplan.StoragePath, error) {
-	path, err := c.networks.StoragePath(source.ID, target.ID)
+	return c.storagePathOn(c.networks, source, target)
+}
+
+func (c *Controller) storagePathOn(nets Networks, source, target *store.Node) (netplan.StoragePath, error) {
+	path, err := nets.StoragePath(source.ID, target.ID)
 	if errors.Is(err, netplan.ErrNoStoragePath) {
 		return path, messages.NoStoragePath(source.DisplayName(), target.DisplayName())
 	}

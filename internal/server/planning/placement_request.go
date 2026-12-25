@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
@@ -33,7 +34,7 @@ func placementFromRequest(doc *placement.Document) (Placement, error) {
 	}
 	if doc.PD != nil {
 		pd := PDPlacement(*doc.PD.Clone())
-		pd.Mode = strings.TrimSpace(pd.Mode)
+		pd.Mode = pdmode.CanonicalName(strings.TrimSpace(pd.Mode))
 		for role, shape := range pd.Roles {
 			for i := range shape.Units {
 				shape.Units[i].NodeUUID = strings.TrimSpace(shape.Units[i].NodeUUID)
@@ -72,33 +73,25 @@ func RequestPlacementNumbers(doc *placement.Document) error {
 		field  string
 		values []int
 	}{{"placement.gpus", doc.GPUs}, {"placement.gpu_indexes", doc.GPUIndexes}}
-	for u, unit := range doc.Units {
-		lists = append(lists, struct {
+	addCards := func(prefix string, chosen, echoed []int) {
+		lists = append(lists, []struct {
 			field  string
 			values []int
-		}{fmt.Sprintf("placement.units[%d].gpus", u), unit.GPUIndexes})
-		for f, rank := range unit.Followers {
-			lists = append(lists, struct {
-				field  string
-				values []int
-			}{fmt.Sprintf("placement.units[%d].followers[%d].gpus", u, f), rank.GPUIndexes})
+		}{{prefix + ".gpus", chosen}, {prefix + ".gpu_indexes", echoed}}...)
+	}
+	addUnits := func(prefix string, units []placement.Unit) {
+		for u, unit := range units {
+			path := fmt.Sprintf("%s[%d]", prefix, u)
+			addCards(path, unit.GPUIndexes, unit.EchoedGPUIndexes)
+			for f, rank := range unit.Followers {
+				addCards(fmt.Sprintf("%s.followers[%d]", path, f), rank.GPUIndexes, rank.EchoedGPUIndexes)
+			}
 		}
 	}
+	addUnits("placement.units", doc.Units)
 	if doc.PD != nil {
 		for _, role := range slices.Sorted(maps.Keys(doc.PD.Roles)) {
-			for u, unit := range doc.PD.Roles[role].Units {
-				prefix := fmt.Sprintf("placement.pd.roles.%s.units[%d]", role, u)
-				lists = append(lists, struct {
-					field  string
-					values []int
-				}{prefix + ".gpus", unit.GPUIndexes})
-				for f, rank := range unit.Followers {
-					lists = append(lists, struct {
-						field  string
-						values []int
-					}{fmt.Sprintf("%s.followers[%d].gpus", prefix, f), rank.GPUIndexes})
-				}
-			}
+			addUnits("placement.pd.roles."+role+".units", doc.PD.Roles[role].Units)
 		}
 	}
 	// Each list is the cards of one rank's node: a card is pinned once in
@@ -177,21 +170,13 @@ func storedUnits(units []placement.Unit) []placement.Unit {
 	}
 	out := make([]placement.Unit, len(units))
 	for u, unit := range units {
-		out[u] = placement.Unit{NodeUUID: unit.NodeUUID, GPUIndexes: storedCards(unit.GPUIndexes)}
+		out[u] = placement.Unit{NodeUUID: unit.NodeUUID, GPUIndexes: placement.StoredCardIndexes(unit.GPUIndexes), EchoedGPUIndexes: placement.StoredCardIndexes(unit.EchoedGPUIndexes)}
 		if unit.Followers != nil {
 			out[u].Followers = make([]placement.Rank, len(unit.Followers))
 			for f, rank := range unit.Followers {
-				out[u].Followers[f] = placement.Rank{NodeUUID: rank.NodeUUID, GPUIndexes: storedCards(rank.GPUIndexes)}
+				out[u].Followers[f] = placement.Rank{NodeUUID: rank.NodeUUID, GPUIndexes: placement.StoredCardIndexes(rank.GPUIndexes), EchoedGPUIndexes: placement.StoredCardIndexes(rank.EchoedGPUIndexes)}
 			}
 		}
 	}
 	return out
-}
-
-// storedCards is one rank's cards, each once, in the order first stated.
-func storedCards(cards []int) []int {
-	if cards == nil {
-		return nil
-	}
-	return placementIndexes(cards)
 }

@@ -17,6 +17,9 @@ import (
 // Ascend specs, together with the accelerator each image is built for. An
 // unlisted image fails the contract instead of being inferred from tag text.
 var upstreamAscendImages = map[string]string{
+	// vLLM-Omni v0.32.0 for Atlas A2, tested on four 32 GiB 910B4 NPUs.
+	"quay.io/ascend/vllm-omni:v0.32.0@sha256:4187ff38fd08b8a5370a49b6ce63842d836dae838e8ea18d38cc8d735dc38ec8": "910B",
+
 	"quay.io/ascend/vllm-ascend@sha256:2cbb274af050cb5be7db7318e1c461fe22ec0643c54f1ed32aa7266513a7d421": "910C",
 	"quay.io/ascend/vllm-ascend@sha256:4909659565f15e94ec70c3f8523d9f2ea3dd8a2a04c59b238fbe87f5eacdae36": "910C",
 	// The kimi-k3.1-pro-a3 tag, which upstream publishes for Atlas 800I A3.
@@ -44,7 +47,7 @@ func TestBuiltinAscendSpecsRunReviewedImages(t *testing.T) {
 				continue
 			}
 			where := model.ModelID + "/" + spec.Name
-			if strings.HasPrefix(spec.Image, systemImageRepository) {
+			if _, runner := runnerTag(spec.Image); runner {
 				continue
 			}
 			card, reviewed := upstreamAscendImages[spec.Image]
@@ -74,10 +77,10 @@ func TestEvery910CClaimingBuiltInTemplateSelectsAnA3Image(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := imagecatalog.Candidates(st)
+	candidates, err := imagecatalog.Candidates(st.ImageCatalogRepo())
 	if err != nil {
 		t.Fatal(err)
 	}

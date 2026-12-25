@@ -3,6 +3,8 @@
 package cluster
 
 import (
+	"bytes"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,5 +165,50 @@ echo '{"id":1,"address":"127.0.0.1:9001","protocol":1}'; exec 1>&-; exec sleep 6
 		if got := own.report(); got.OverMinutes != 0 || got.ElectionTimeout != 0 {
 			t.Fatalf("a start's own record counted: %+v", got)
 		}
+	}
+}
+
+// A single-member database opened through OpenSingleDatabase* has no peers to
+// lose leadership to or roll storage tiers across; three over-threshold minutes
+// must neither fire the process stall window nor emit a WARN log (GWKS-791).
+func TestSingleMemberDatabaseStallsEmitNoWarn(t *testing.T) {
+	clock := &stallsClock{at: time.Date(2026, 12, 5, 9, 0, 30, 0, time.UTC)}
+	var logs bytes.Buffer
+	process := newStorageStalls(clock.now, func() *slog.Logger {
+		return slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	process.startGrace = 0
+	previous := processStorageStalls
+	processStorageStalls = process
+	t.Cleanup(func() { processStorageStalls = previous })
+
+	over := roleLinePrefix + "at=1 event=health trigger=interval election_timeout_ms=150 log_write_max_ms=1900 loop_late_max_ms=3\n"
+	notes := &cappedStderr{noStalls: true}
+	for range 3 {
+		if _, err := notes.Write([]byte(over)); err != nil {
+			t.Fatal(err)
+		}
+		clock.advance(time.Minute)
+	}
+	if got := process.report(); got.Firing || got.OverMinutes != 0 {
+		t.Fatalf("single-member stderr fired process stall window: %+v", got)
+	}
+	if strings.Contains(logs.String(), "level=WARN") || strings.Contains(logs.String(), "storage stalls past the storage tier") {
+		t.Fatalf("single-member stalls emitted WARN:\n%s", logs.String())
+	}
+
+	// End-to-end through StartDatabase with singleDatabaseConfig: helper emits
+	// an over-threshold health record and the process window stays untouched.
+	fakeHelper(t, `printf 'gpuworks-raft: at=1 event=health trigger=interval election_timeout_ms=150 log_write_max_ms=1900 loop_late_max_ms=3\n' >&2
+echo '{"id":7,"address":"127.0.0.1:9777","protocol":1}'; exec 1>&-; exec sleep 60`)
+	cfg := singleDatabaseConfig(filepath.Join(t.TempDir(), "raft"), "127.0.0.1:9001", "gpuworks.db", nil)
+	if _, err := StartDatabase(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "differs from configured address") {
+		t.Fatalf("err=%v", err)
+	}
+	if got := process.report(); got.Firing || got.OverMinutes != 0 {
+		t.Fatalf("single-member StartDatabase reached process stall window: %+v", got)
+	}
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("single-member StartDatabase emitted WARN:\n%s", logs.String())
 	}
 }

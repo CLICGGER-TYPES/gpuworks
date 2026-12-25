@@ -124,14 +124,14 @@ func TestInstanceRuntimeFailureLiteralWire(t *testing.T) {
 // does not have.
 func TestFailureCauseWithoutDeviceLiteralWire(t *testing.T) {
 	wire, err := json.Marshal(failureCauseMessage(proto.FailureCause{
-		Code: "DGPU_MEMORY_LIMIT_EXCEEDED", NeededBytes: 8778678272, LimitBytes: 8589934592,
+		Code: "DGPU_MEMORY_LIMIT_EXCEEDED", NeededBytes: 8778678272, LimitBytes: 8589934592, RequestedBytes: 312475648,
 		Evidence: []string{"[vCANN_RT] Out of memory! Request:312475648 B, accounted:8466202624 B, quota:8589934592 B."},
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"code":"DGPU_MEMORY_LIMIT_EXCEEDED","params":{"evidence":["[vCANN_RT] Out of memory! Request:312475648 B, accounted:8466202624 B, quota:8589934592 B."],"limit_bytes":8589934592,"needed_bytes":8778678272},` +
-		`"message":"dGPU memory limit reached: the engine needed 8.2 GiB, its limit is 8.0 GiB"}`
+	want := `{"code":"DGPU_MEMORY_LIMIT_EXCEEDED","params":{"evidence":["[vCANN_RT] Out of memory! Request:312475648 B, accounted:8466202624 B, quota:8589934592 B."],"limit_bytes":8589934592,"needed_bytes":8778678272,"requested_bytes":312475648},` +
+		`"message":"dGPU memory limit reached: requested 298 MiB with 118 MiB available under the 8192 MiB quota (short by 180 MiB)"}`
 	if string(wire) != want {
 		t.Fatalf("wire = %s\nwant  %s", wire, want)
 	}

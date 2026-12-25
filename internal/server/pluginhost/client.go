@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/http2"
 
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
@@ -151,6 +152,15 @@ func (c *pluginConn) do(ctx context.Context, req *http.Request, class Class, dea
 	if limit, err := pool.take(class.Admin); err != nil {
 		return nil, &busyError{err: err, limit: limit}
 	}
+	// The call is about to be sent: it is marked on the request's write
+	// ledger now, once it holds a slot (a busy plugin refuses before it)
+	// and before any byte goes to the plugin. From here on a failure may
+	// follow a request the plugin acted on, so none of them is answered as
+	// a refusal (ADR 0147 decisions 2 and 3 B). Every method is marked: a
+	// plugin route declares no effect, and its method does not say one.
+	// The plugin's own 503 still passes on: that is the plugin saying
+	// nothing ran.
+	rpccontext.Sending(ctx, rpccontext.CallSend)
 	if deadline.IsZero() {
 		deadline = time.Now().Add(c.callTimeout)
 	}

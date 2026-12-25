@@ -208,6 +208,21 @@ func (s *Setting[T]) Save(ctx context.Context, v T) error {
 	return s.commit(v, raw, func() error { return s.rows.SaveSettingRow(ctx, s.spec.Key, raw) })
 }
 
+// Write writes a setting's row for a caller that has more to do with the write
+// than Rows does. It calls committed once, when the row has committed and
+// before anything it waits for after that, and not at all when it fails.
+type Write func(ctx context.Context, key, raw string, committed func()) error
+
+// SaveThrough is Save by write: v is in effect in this process when write
+// calls committed, not when it returns.
+func (s *Setting[T]) SaveThrough(ctx context.Context, v T, write Write) error {
+	raw, err := s.spec.Codec.Encode(v)
+	if err != nil {
+		return err
+	}
+	return write(ctx, s.spec.Key, raw, func() { s.saved(v, raw) })
+}
+
 // Replace writes v when unchanged accepts the stored value (Fallback when the
 // row does not exist), checked in the same transaction, and returns
 // ErrChanged otherwise; a stored value that does not decode is
@@ -244,6 +259,12 @@ func (s *Setting[T]) commit(v T, raw string, write func() error) error {
 	if err := write(); err != nil {
 		return err
 	}
+	s.saved(v, raw)
+	return nil
+}
+
+// saved puts v, which this process has saved as raw, in effect.
+func (s *Setting[T]) saved(v T, raw string) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
 	s.mu.Lock()
@@ -254,7 +275,6 @@ func (s *Setting[T]) commit(v T, raw string, write func() error) error {
 	for _, f := range apply {
 		f(v)
 	}
-	return nil
 }
 
 // seed writes Fallback through rows when the row does not exist, reads the

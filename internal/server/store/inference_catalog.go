@@ -4,11 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+	"reflect"
 	"strings"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var ErrInferenceCatalogConflict = errors.New("inference catalog user spec already exists")
@@ -87,15 +86,38 @@ func (s *Store) ReconcileInferenceCatalogKeeping(models []InferenceModel, keep [
 // spec for the same engine, while replacing an equally named user spec still
 // requires overwrite=true.
 func (s *Store) ImportUserInferenceCatalog(models []InferenceModel, overwrite bool) error {
+	return s.importUserInferenceCatalog(models, overwrite, "", "", CatalogOwner{})
+}
+
+// ImportOnlineInferenceSpec merges the chosen spec and any missing component
+// models in the same transaction. An identical retry can reuse the selection.
+func (s *Store) ImportOnlineInferenceSpec(models []InferenceModel, overwrite bool, channel, version string) error {
+	if channel == "" || version == "" || len(models) == 0 || len(models[0].Specs) != 1 {
+		return errors.New("online import requires a channel, a version and one selected spec")
+	}
+	return s.importUserInferenceCatalog(models, overwrite, channel, version, CatalogOwner{})
+}
+
+func (s *Store) importUserInferenceCatalog(models []InferenceModel, overwrite bool, channel, version string, owner CatalogOwner) error {
 	if len(models) == 0 {
 		return errors.New("inference catalog is empty")
 	}
+	var tenants []TenantID // of models, by templateTenant
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		writeModels := models[:0]
 		for i := range models {
 			models[i].ModelID = strings.ToLower(strings.TrimSpace(models[i].ModelID))
+			if strings.EqualFold(strings.TrimSpace(models[i].Source), CommunitySpecSource) {
+				return ErrCommunityReadOnly
+			}
 			models[i].Source = "user"
 			for specIndex := range models[i].Specs {
+				if strings.EqualFold(strings.TrimSpace(models[i].Specs[specIndex].Source), CommunitySpecSource) {
+					return ErrCommunityReadOnly
+				}
 				models[i].Specs[specIndex].Source = "user"
+				models[i].Specs[specIndex].CatalogChannel = channel
+				models[i].Specs[specIndex].CatalogVersion = version
 				if models[i].Specs[specIndex].PackageDigest == "" {
 					models[i].Specs[specIndex].PackageDigest = models[i].PackageDigest
 				}
@@ -103,33 +125,55 @@ func (s *Store) ImportUserInferenceCatalog(models []InferenceModel, overwrite bo
 			var existing InferenceModel
 			err := tx.Preload("Specs").Where("model_id = ?", models[i].ModelID).First(&existing).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
+				writeModels = append(writeModels, models[i])
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			incomingNames := make(map[string]struct{})
-			for _, spec := range models[i].Specs {
-				incomingNames[strings.TrimSpace(spec.Name)] = struct{}{}
+			if err := owner.allowEdit(tx, existing, models[i]); err != nil {
+				return err
+			}
+			// validateComponentOnlyModels permits empty specs only for a
+			// referenced model. Its metadata fills a missing dependency, but
+			// never replaces a model the destination already owns.
+			if len(models[i].Specs) == 0 {
+				continue
+			}
+			incoming := make(map[string]*InferenceSpecRow, len(models[i].Specs))
+			for j := range models[i].Specs {
+				spec := &models[i].Specs[j]
+				normalizeInferenceSpec(spec)
+				incoming[spec.Name] = spec
 			}
 			for _, spec := range existing.Specs {
+				if _, collision := incoming[spec.Name]; spec.Source == CommunitySpecSource && collision {
+					return ErrCommunityReadOnly
+				}
 				if spec.Source == "user" {
-					_, collision := incomingNames[spec.Name]
-					if collision && !overwrite {
+					replacement, collision := incoming[spec.Name]
+					samePublication := channel != "" && spec.CatalogChannel == channel && spec.CatalogVersion == version && spec.PackageDigest == models[i].PackageDigest
+					if collision && channel == "" && overwrite {
+						preserveUneditedOrigin(replacement, spec)
+					}
+					if collision && !overwrite && !samePublication {
 						return fmt.Errorf("%w: %s/%s", ErrInferenceCatalogConflict, existing.ModelID, spec.Name)
 					}
 				}
 			}
 			preserved := make([]InferenceSpecRow, 0, len(existing.Specs)+len(models[i].Specs))
 			for _, spec := range existing.Specs {
-				_, replacedUserSpec := incomingNames[spec.Name]
-				if spec.Source != "user" || !replacedUserSpec {
+				_, replacedUserSpec := incoming[spec.Name]
+				// Reconcile prunes user rows only. Other sources must never
+				// be written back from the editor's copy of this model.
+				if spec.Source == "user" && !replacedUserSpec {
 					spec.ID = 0
 					preserved = append(preserved, spec)
 				}
 			}
 			models[i].Specs = append(preserved, models[i].Specs...)
-			if existing.Source == "upstream" {
+			if existing.Source == "upstream" || existing.Source == CommunitySpecSource || channel != "" {
+				// A single online spec also preserves local model metadata.
 				// A user package may extend an existing original model, but does not
 				// take ownership of its canonical metadata or documentation.
 				models[i].DisplayTitle = existing.DisplayTitle
@@ -146,17 +190,53 @@ func (s *Store) ImportUserInferenceCatalog(models []InferenceModel, overwrite bo
 				models[i].InputModalities = existing.InputModalities
 				models[i].ModelConfig = existing.ModelConfig
 				models[i].KVBytesPerToken = existing.KVBytesPerToken
-				models[i].Source = "upstream"
+				// An online user spec may share a model created by a managed
+				// import, but can never inherit a managed source.
+				if existing.Source == "upstream" {
+					models[i].Source = "upstream"
+				}
+			}
+			writeModels = append(writeModels, models[i])
+		}
+		models = writeModels
+		if err := reconcileInferenceCatalog(tx, models, false, nil); err != nil {
+			return err
+		}
+		if err := owner.refreshOrigins(tx, models); err != nil {
+			return err
+		}
+		tenants = make([]TenantID, len(models))
+		for i, model := range models {
+			var err error
+			if tenants[i], err = owner.templateTenant(tx, model.ID); err != nil {
+				return err
 			}
 		}
-		return reconcileInferenceCatalog(tx, models, false, nil)
+		return nil
 	})
 	if err == nil {
-		for _, model := range models {
-			s.Bus.PublishChange(InferenceTemplateTopic, strconv.FormatUint(uint64(model.ID), 10), "")
+		for i, model := range models {
+			s.publishTemplate(tenants[i], model.ID)
 		}
 	}
 	return err
+}
+
+// The YAML editor sends the whole model. Publication identity is local
+// metadata, never supplied by YAML. A repack changes the package digest,
+// while the spec itself includes the verified hashes of its attachments.
+func preserveUneditedOrigin(incoming *InferenceSpecRow, previous InferenceSpecRow) {
+	if previous.CatalogChannel == "" {
+		return
+	}
+	candidate := *incoming
+	candidate.ID, candidate.ModelID = previous.ID, previous.ModelID
+	candidate.CreatedAt, candidate.UpdatedAt = previous.CreatedAt, previous.UpdatedAt
+	candidate.PackageDigest = previous.PackageDigest
+	candidate.CatalogChannel, candidate.CatalogVersion = previous.CatalogChannel, previous.CatalogVersion
+	if reflect.DeepEqual(candidate, previous) {
+		*incoming = candidate
+	}
 }
 
 // catalogKeep maps a model ID to the upstream spec names a reconcile leaves
@@ -181,6 +261,9 @@ func reconcileInferenceCatalog(tx *gorm.DB, models []InferenceModel, pruneUpstre
 		seenModels[model.ModelID] = struct{}{}
 		if model.Source == "" {
 			model.Source = "upstream"
+		}
+		if model.Source == CommunitySpecSource {
+			return ErrCommunityReadOnly
 		}
 		if model.Source != "upstream" && model.Source != "user" {
 			return fmt.Errorf("catalog model %s has invalid source %q", model.ModelID, model.Source)
@@ -224,6 +307,9 @@ func reconcileInferenceCatalog(tx *gorm.DB, models []InferenceModel, pruneUpstre
 			spec.ModelID = model.ID
 			if spec.Name == "" || spec.Engine == "" || spec.Image == "" || spec.Quantization == "" {
 				return fmt.Errorf("model %s spec %d requires name, engine, image, and quantization", model.ModelID, j)
+			}
+			if spec.Source == CommunitySpecSource {
+				return ErrCommunityReadOnly
 			}
 			if spec.Source != "upstream" && spec.Source != "user" {
 				return fmt.Errorf("model %s spec %s has invalid source %q", model.ModelID, spec.Name, spec.Source)
@@ -287,15 +373,40 @@ func reconcileInferenceCatalog(tx *gorm.DB, models []InferenceModel, pruneUpstre
 			if err := tx.Where("model_id = ? AND source = ?", item.ID, "upstream").Delete(&InferenceSpecRow{}).Error; err != nil {
 				return err
 			}
+		}
+		// Resolve references after removing all obsolete executable specs.
+		// Otherwise the order of stale rows could change which models survive.
+		if len(stale) == 0 {
+			return nil
+		}
+		references, err := catalogComponentReferences(tx, 0)
+		if err != nil {
+			return err
+		}
+		for _, item := range stale {
 			var remaining int64
 			if err := tx.Model(&InferenceSpecRow{}).Where("model_id = ?", item.ID).Count(&remaining).Error; err != nil {
 				return err
 			}
-			if remaining == 0 {
+			if _, mounted := references[item.ModelID]; remaining == 0 && !mounted {
 				if err := tx.Delete(&InferenceModel{}, item.ID).Error; err != nil {
 					return err
 				}
-			} else if err := tx.Model(&InferenceModel{}).Where("id = ?", item.ID).Updates(map[string]any{"source": "user", "package_digest": "", "readme_zh_cn": "", "readme_en": ""}).Error; err != nil {
+				continue
+			}
+			// Keep the shared parent, without the obsolete upstream package.
+			source := "user"
+			if remaining > 0 {
+				var local int64
+				if err := tx.Model(&InferenceSpecRow{}).Where("model_id = ? AND source = ?", item.ID, "user").Count(&local).Error; err != nil {
+					return err
+				}
+				if local == 0 {
+					source = CommunitySpecSource
+				}
+			}
+			if err := tx.Model(&InferenceModel{}).Where("id = ?", item.ID).
+				Select("source", "package_digest", "readme_zh_cn", "readme_en").Updates(InferenceModel{Source: source}).Error; err != nil {
 				return err
 			}
 		}
@@ -453,30 +564,4 @@ func (s *Store) ListDistinctDetectedGPUs() ([]DetectedGPU, error) {
 		Group("lower(trim(vendor)), trim(name), trim(compute_capability), trim(arch_id)").
 		Order("vendor, name, cc, arch_id").Scan(&rows).Error
 	return rows, err
-}
-
-// UpsertInferenceSpec is useful to user-template editors that save one spec
-// at a time. JSON columns are validated before the write.
-func (s *Store) UpsertInferenceSpec(spec *InferenceSpecRow) error {
-	if spec == nil {
-		return errors.New("inference spec is nil")
-	}
-	normalizeInferenceSpec(spec)
-	if spec.ModelID == 0 || spec.Name == "" || spec.Engine == "" || spec.Image == "" || spec.Quantization == "" {
-		return errors.New("inference spec requires model_id, name, engine, image, and quantization")
-	}
-	if err := validateCatalogJSON(spec); err != nil {
-		return err
-	}
-	if spec.Source == "" {
-		spec.Source = "user"
-	}
-	if spec.Source != "user" {
-		return errors.New("individual inference spec edits must use source=user")
-	}
-	if err := s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "model_id"}, {Name: "source"}, {Name: "name"}}, UpdateAll: true}).Create(spec).Error; err != nil {
-		return err
-	}
-	s.Bus.PublishChange(InferenceTemplateTopic, strconv.FormatUint(uint64(spec.ModelID), 10), "")
-	return nil
 }

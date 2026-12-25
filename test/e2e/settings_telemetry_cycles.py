@@ -55,7 +55,7 @@ def _save(page, card, base, save_name, body):
     return doc
 
 
-def exercise_telemetry_minimum(page, card, telemetry, base, save_name, tab_name):
+def exercise_telemetry_minimum(page, card, telemetry, base, save_name, category):
     """Save the untouched defaults. No optional field is filled."""
     label = re.compile("^" + _accessible(save_name) + "$")
     expect(card.locator("button.ant-btn-primary").filter(has_text=label)).to_have_count(1)
@@ -83,8 +83,11 @@ def exercise_telemetry_minimum(page, card, telemetry, base, save_name, tab_name)
           and doc["sample_ratio"] == 1 and doc.get("trace_link", "") == "",
           f"minimum telemetry readback {doc}")
     page.reload()
-    expect(page.get_by_role("tab", name=tab_name, exact=True)).to_have_attribute("aria-selected", "true")
-    refreshed = page.locator(".ant-card").filter(has_text=telemetry["title"]).first
+    # The reload reopens the category the URL fragment names; card is a locator, so it finds
+    # the re-rendered section again.
+    expect(page).to_have_url(re.compile(r"/settings" + re.escape(category.get_attribute("href")) + "$"))
+    expect(category).to_have_attribute("aria-current", "page")
+    refreshed = card
     expect(refreshed.get_by_role("switch", name=telemetry["enabled"], exact=True)).not_to_be_checked()
     expect(refreshed.get_by_label(telemetry["endpoint"], exact=True)).to_have_value("")
     expect(refreshed.get_by_label(telemetry["sampleRatio"], exact=True)).to_have_value("100")

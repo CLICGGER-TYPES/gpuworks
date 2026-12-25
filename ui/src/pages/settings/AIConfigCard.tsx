@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Popconfirm, Space, Table, Tag, Tooltip, Typography, message } from "antd";
+import { Alert, Button, Popconfirm, Space, Table, Tag, Tooltip, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTranslation } from "react-i18next";
 import { api, type AIConfig } from "../../api";
 import AIConfigModal, { presetLabel } from "./AIConfigModal";
+import SettingsSection from "./SettingsSection";
 
 const { Text } = Typography;
 
@@ -116,7 +117,7 @@ export default function AICard() {
   ];
 
   return (
-    <Card
+    <SettingsSection
       title={t("ai.service")}
       extra={
         <Button type="primary" onClick={() => setAddOpen(true)}>
@@ -140,6 +141,6 @@ export default function AICard() {
       />
       <AIConfigModal open={addOpen} onClose={close} onDone={done} />
       <AIConfigModal open={editing !== null} editing={editing ?? undefined} onClose={close} onDone={done} />
-    </Card>
+    </SettingsSection>
   );
 }

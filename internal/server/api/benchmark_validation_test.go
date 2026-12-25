@@ -48,7 +48,7 @@ func TestCreateBenchmarkRejectsInvalidParametersBeforeAdmission(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("invalid requests persisted %d runs, err=%v", len(runs), err)
 	}
@@ -71,7 +71,7 @@ func TestCreateBenchmarkRejectsInvalidSearchFields(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("invalid requests persisted %d runs, err=%v", len(runs), err)
 	}
@@ -92,8 +92,19 @@ func TestCreateBenchmarkPreservesSearchDefaultsAndSupportedShapes(t *testing.T) 
 				t.Fatal(err)
 			}
 			run, err := st.GetBenchmarkRun(response.ID)
-			if err != nil || run.Search != search {
+			if err != nil {
 				t.Fatalf("run=%+v err=%v", run, err)
+			}
+			var gotSearch, wantSearch map[string]any
+			if err := json.Unmarshal([]byte(run.Search), &gotSearch); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(search), &wantSearch); err != nil {
+				t.Fatal(err)
+			}
+			wantSearch["isl"], wantSearch["osl"] = []any{float64(8)}, []any{float64(4)}
+			if !reflect.DeepEqual(gotSearch, wantSearch) {
+				t.Fatalf("stored search = %v, want %v", gotSearch, wantSearch)
 			}
 		})
 	}
@@ -126,7 +137,7 @@ func TestCreateBenchmarkValidatesBeforeProbeAndConflict(t *testing.T) {
 	if probes != 0 {
 		t.Fatalf("invalid requests probed endpoint %d times", probes)
 	}
-	runs, err := f.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := f.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 1 || runs[0].Name != "existing" {
 		t.Fatalf("runs=%+v err=%v", runs, err)
 	}
@@ -146,7 +157,7 @@ func TestCreateBenchmarkOmittedOptionsKeepDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.TargetKind != "external" || run.Mode != "grid" || run.Search != `{"concurrency":1}` || run.DetailCapMB != 20 || run.Dataset != `{"kind":"random","input_tokens":4096,"output_tokens":1024}` || run.NumGPUs != 0 {
+	if run.TargetKind != "external" || run.Mode != "grid" || run.Search != `{"concurrency":1,"isl":[4096],"osl":[1024]}` || run.DetailCapMB != 20 || run.Dataset != `{"kind":"random","input_tokens":4096,"output_tokens":1024}` || run.NumGPUs != 0 {
 		t.Fatalf("defaults=%+v", run)
 	}
 	if strings.Contains(w.Body.String(), `"api_key"`) {
@@ -202,7 +213,7 @@ func TestCreateBenchmarkRejectsRequestCountOverflow(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("overflowing requests persisted %d runs: %v", len(runs), err)
 	}
@@ -241,7 +252,7 @@ func TestBenchmarkAdmissionMatchesExecutedPoints(t *testing.T) {
 			if w.Code != http.StatusAccepted {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
-			runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+			runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 			if err != nil || len(runs) != 1 {
 				t.Fatalf("runs=%v err=%v", runs, err)
 			}
@@ -321,7 +332,7 @@ func TestCreateBenchmarkRejectsUnexecutableAllocationsBeforeProbe(t *testing.T) 
 	if probes != 0 {
 		t.Fatalf("invalid allocations triggered %d probes", probes)
 	}
-	runs, err := f.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := f.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("invalid allocations persisted runs=%v err=%v", runs, err)
 	}
@@ -355,8 +366,21 @@ func TestCreateBenchmarkSharesRunnerAllocationBound(t *testing.T) {
 	if probes != 0 {
 		t.Fatalf("invalid allocation probed %d times", probes)
 	}
-	runs, err := f.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := f.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("persisted runs=%v err=%v", runs, err)
+	}
+}
+
+func TestBenchmarkDatasetLengthFallbackAllocation(t *testing.T) {
+	h, st, token := benchmarkLoadRouter(t, "dataset_length_allocation", currentBenchCaps)
+	body := strings.Replace(agentBenchmarkBody("grid", `{"concurrency":1}`), `"input_tokens":8`, fmt.Sprintf(`"input_tokens":%d`, dataset.MaxAllocationBytes), 1)
+	w := postBenchmark(t, h, token, body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized dataset fallback accepted: %d %s", w.Code, w.Body)
+	}
+	runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("invalid run persisted: %d %v", len(runs), err)
 	}
 }

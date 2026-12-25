@@ -48,21 +48,26 @@ func (c *createState) materializeLaunch() error {
 		return invalid(err)
 	}
 	if c.req.NNodes > 1 {
-		if needsDistributedRecommendation(c.req, c.unitsAuto) {
-			preview := c.selection
-			preview.previewWeights = true
-			preview.Components = slices.Clone(c.selection.Components)
-			model, resolveErr := c.s.resolveDeploymentModelFromTemplate(c.ctx, c.req.ModelID, &preview, c.req.TemplateID)
+		recommend := needsDistributedRecommendation(c.req, c.unitsAuto)
+		draft := distributedLaunch{engine: c.eng, launch: c.launch, selection: c.selection}
+		if recommend || templatePlacementResolver(c.selection.Placement) != "" {
+			model, preview, resolveErr := c.templateModelForPlanning()
 			if resolveErr != nil {
 				return invalid(resolveErr)
 			}
-			candidateLaunch, launchErr := materializeDeployRequest(c.eng.Name(), c.req, preview, cards, version)
+			draft.model, draft.selection = model, preview
+			if c.req.ServedName == "" {
+				c.preflightName = model.Name
+			}
+		}
+		if recommend {
+			candidateLaunch, launchErr := materializeDeployRequest(c.eng.Name(), c.req, draft.selection, cards, version)
 			if launchErr != nil {
 				return invalid(launchErr)
 			}
-			c.distNodes, err = c.s.recommendDistributed(c.ctx, c.req, c.dp, c.eng, candidateLaunch, preview, model)
+			c.distNodes, c.rankVariables, err = c.s.recommendDistributed(c.ctx, c.req, c.dp, c.eng, candidateLaunch, draft.selection, draft.model)
 		} else {
-			c.distNodes, err = c.s.PrepareDistributedDeployRequest(c.req, c.dp)
+			c.distNodes, c.rankVariables, err = c.s.prepareDistributedTemplateRequest(c.ctx, c.req, c.dp, draft)
 		}
 		// A request cancelled or out of time during the recommendation's
 		// trials is not a wrong request.
@@ -83,10 +88,11 @@ func (c *createState) runPreflight() error {
 	// Resolve request-owned command, environment and mounts before template
 	// model registration or image acquisition can mutate persistent state.
 	// Evaluate runs the same preflight (evaluateLaunchPreflight).
-	c.preflight, err = c.s.prepareLaunchPreflight(c.eng, c.req, c.selection, c.launch, c.dp, c.targetVendor, c.profileNode, c.pdReq)
+	c.preflight, err = c.s.prepareLaunchPreflight(c.ctx, c.eng, c.req, c.selection, c.launch, c.dp, c.targetVendor, c.profileNode, c.pdReq)
 	if err != nil {
 		return invalid(err)
 	}
+	c.preflight.setServedName(c.req, c.preflightName)
 	c.modelMount, c.componentMounts, c.placement = c.preflight.modelMount, c.preflight.componentMounts, c.preflight.placement
 	imageNodes := append([]*store.Node{c.profileNode}, c.distNodes...)
 	if c.pdReq != nil {
@@ -100,10 +106,21 @@ func (c *createState) runPreflight() error {
 	imageFor := func(node *store.Node) string {
 		return c.s.rankImage(c.eng.Name(), c.selection, c.req.Image, node).Image
 	}
-	if err := c.preflight.run(c.req, c.selection, c.profileNode, c.distNodes, c.pdReq, imageFor); err != nil {
+	if err := c.preflight.run(c.req, c.selection, c.profileNode, c.distNodes, c.pdReq, imageFor, c.rankVariables); err != nil {
+		return invalid(err)
+	}
+	if err := c.checkUnpinnedRankPlacement(imageFor); err != nil {
 		return invalid(err)
 	}
 	return nil
+}
+
+func (c *createState) templateModelForPlanning() (*store.Model, templateSelection, error) {
+	preview := c.selection
+	preview.previewWeights = true
+	preview.Components = slices.Clone(c.selection.Components)
+	model, err := c.s.resolveDeploymentModelFromTemplate(c.ctx, c.req.ModelID, &preview, c.req.TemplateID)
+	return model, preview, err
 }
 
 // resolveModel registers the model the template names, materializes the
@@ -118,6 +135,7 @@ func (c *createState) resolveModel() error {
 	if err != nil {
 		return invalid(err)
 	}
+	c.warnings = appendNewWarnings(c.warnings, c.launch.TaskWarnings...)
 	c.selection.ExtraArgs = c.launch.TemplateResidual
 	c.quick, c.userExtraArgs = c.launch.Quick, deploy.FormatArgsText(c.launch.UserResidual)
 	namedAfterModelMount(c.req, &c.quick)

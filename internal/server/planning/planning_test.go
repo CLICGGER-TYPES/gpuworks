@@ -987,3 +987,94 @@ func TestLedgerViewExcludesTheEditedDeployment(t *testing.T) {
 		t.Fatalf("the edited deployment's own instance suggested for sleep: %+v", got)
 	}
 }
+
+func TestEvaluateCallablePlacementContractUsesFullCardCapacity(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "planning_callable_contract_full_card"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	node4090, err := st.RegisterNode("rtx-4090-48g", store.HashToken("token-4090"), "rtx-4090-48g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rtx4090Bytes = int64(49140) << 20
+	node4090.GPUs = []store.GPU{{Index: 0, MemoryTotal: rtx4090Bytes, Vendor: "nvidia", Name: "NVIDIA GeForce RTX 4090", ArchID: "sm_89", ComputeCapability: "8.9"}}
+
+	model := &store.Model{ID: 1, Name: "deepseek-v4-maya", WeightBytes: 60 << 30}
+	resolver4090 := "def resolve(gpu):\n    return accept(gpu_memory_mib_per_device=45056)\n"
+
+	// Callable with explicit 45056 MiB (44.0 GiB > 0.9 * 49140 MiB) fits on RTX 4090 48G.
+	out := (Input{
+		Model: model, Node: node4090, Engine: deploy.EngineCallable,
+		Quick: launchConfig(t, deploy.EngineCallable), PlacementResolver: resolver4090,
+	}).Evaluate(st)
+	if !out.Result.OK || out.Result.Plan == nil || out.Result.Plan.PerGPUBytes != 45056<<20 {
+		t.Fatalf("callable 44 GiB contract on 48 GiB card failed: %+v", out.Result)
+	}
+	if !out.Breakdown.Fits || out.Breakdown.CapacityBytes != rtx4090Bytes || out.Breakdown.GPUMemUtil != 1 {
+		t.Fatalf("callable breakdown = %+v, want Fits=true CapacityBytes=%d GPUMemUtil=1", out.Breakdown, rtx4090Bytes)
+	}
+
+	// 2xRTX 3090 (24576 MiB each) with 22528 MiB (22.0 GiB > 0.9 * 24576 MiB) per card fits.
+	node3090, err := st.RegisterNode("2x-rtx-3090", store.HashToken("token-3090"), "2x-rtx-3090")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rtx3090Bytes = int64(24576) << 20
+	node3090.GPUs = []store.GPU{
+		{Index: 0, MemoryTotal: rtx3090Bytes, Vendor: "nvidia", Name: "NVIDIA GeForce RTX 3090", ArchID: "sm_86", ComputeCapability: "8.6"},
+		{Index: 1, MemoryTotal: rtx3090Bytes, Vendor: "nvidia", Name: "NVIDIA GeForce RTX 3090", ArchID: "sm_86", ComputeCapability: "8.6"},
+	}
+	resolver3090 := "def resolve(gpu):\n    if gpu.count != 2:\n        return reject('needs 2 GPUs')\n    return accept(gpu_memory_mib_per_device=22528)\n"
+	out3090 := (Input{
+		Model: model, Node: node3090, Engine: deploy.EngineCallable,
+		Quick: launchConfig(t, deploy.EngineCallable), PlacementResolver: resolver3090,
+	}).Evaluate(st)
+	if !out3090.Result.OK || out3090.Result.Plan == nil || out3090.Result.Plan.TP != 2 || !out3090.Breakdown.Fits || out3090.Breakdown.CapacityBytes != rtx3090Bytes {
+		t.Fatalf("callable 2x22 GiB contract on 2x24 GiB failed: result=%+v breakdown=%+v", out3090.Result, out3090.Breakdown)
+	}
+
+	// Contract exceeding full card still fails and reports full card capacity in both scheduler and breakdown.
+	resolverOver := "def resolve(gpu):\n    return accept(gpu_memory_mib_per_device=50000)\n"
+	over := (Input{
+		Model: model, Node: node4090, Engine: deploy.EngineCallable,
+		Quick: launchConfig(t, deploy.EngineCallable), PlacementResolver: resolverOver,
+	}).Evaluate(st)
+	if over.Result.OK || over.Result.Message.Code != scheduler.ReasonNoFit || over.Result.Message.Params["available_bytes"] != rtx4090Bytes {
+		t.Fatalf("callable >100%% contract = %+v, want no_fit with full card available_bytes", over.Result)
+	}
+	if over.Breakdown.Fits || over.Breakdown.CapacityBytes != rtx4090Bytes {
+		t.Fatalf("callable >100%% breakdown = %+v, want Fits=false CapacityBytes=%d", over.Breakdown, rtx4090Bytes)
+	}
+
+	// vLLM with the same >90% contract is still governed by gpu_memory_utilization (0.9 fails, 0.95 fits).
+	vllmDefault := (Input{
+		Model: model, Node: node4090, Engine: deploy.EngineVLLM,
+		Quick: launchConfig(t, deploy.EngineVLLM), PlacementResolver: resolver4090,
+	}).Evaluate(st)
+	if vllmDefault.Result.OK || vllmDefault.Result.Message.Code != scheduler.ReasonNoFit {
+		t.Fatalf("vLLM at default 0.9 unexpectedly bypassed utilization cap: %+v", vllmDefault.Result)
+	}
+	vllmHigh := launchConfig(t, deploy.EngineVLLM)
+	vllmHigh.GPUMemUtil = 0.95
+	vllmFits := (Input{
+		Model: model, Node: node4090, Engine: deploy.EngineVLLM,
+		Quick: vllmHigh, PlacementResolver: resolver4090,
+	}).Evaluate(st)
+	if !vllmFits.Result.OK || !vllmFits.Breakdown.Fits {
+		t.Fatalf("vLLM at 0.95 failed to fit 44 GiB on 48 GiB card: %+v", vllmFits.Result)
+	}
+
+	// Callable with a variables-only resolver (no gpu_memory_mib_per_device) keeps the 0.9 default.
+	varsOnly := "def resolve(gpu):\n    return {'GPU_COUNT': gpu.count}\n"
+	smallModel := &store.Model{ID: 2, Name: "small", WeightBytes: 4 << 30}
+	outVarsOnly := (Input{
+		Model: smallModel, Node: node4090, Engine: deploy.EngineCallable,
+		Quick: launchConfig(t, deploy.EngineCallable), PlacementResolver: varsOnly,
+	}).Evaluate(st)
+	if !outVarsOnly.Result.OK || outVarsOnly.Breakdown.GPUMemUtil != 0.9 {
+		t.Fatalf("callable without per-device memory contract = result:%+v breakdown:%+v, want GPUMemUtil=0.9", outVarsOnly.Result, outVarsOnly.Breakdown)
+	}
+}

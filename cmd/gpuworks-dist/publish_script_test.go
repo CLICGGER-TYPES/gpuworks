@@ -10,27 +10,32 @@ import (
 	"testing"
 )
 
-// Exercise the actual publisher and adopt command. Only object storage and
-// the build step are local fixtures; stop at assembly before any upload.
+// Exercise the actual publisher and adopt command. Simulate object storage
+// and the build. Stop at assembly before any upload.
 func TestPublishScriptRequiresDocsOnlyForUnpublishedReleases(t *testing.T) {
-	const id = "v26.11.9"
-	const archive = "gpuworks-" + id + "-linux-amd64.tar.gz"
 	const oldTime, newTime = "2026-11-01T00:00:00Z", "2026-11-10T00:00:00Z"
 	cases := []struct {
 		name                        string
 		published, oldDocs, newDocs bool
 		corrupt, laterSource        bool
+		nightly                     bool
 	}{
 		{name: "legacy release without rebuilt docs", published: true},
 		{name: "legacy release does not backfill rebuilt docs", published: true, newDocs: true},
 		{name: "published docs survive rebuild without docs", published: true, oldDocs: true},
 		{name: "new release without docs is refused"},
 		{name: "new release with docs proceeds", newDocs: true},
+		{name: "nightly proceeds without handbooks", nightly: true},
 		{name: "invalid published release is not adopted", published: true, corrupt: true},
 		{name: "legacy release on a later source", published: true, laterSource: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			channel, id := "release", "v26.11.9"
+			if tc.nightly {
+				channel, id = "nightly", "abcdef01"
+			}
+			archive := "gpuworks-" + id + "-linux-amd64.tar.gz"
 			repo, bin := t.TempDir(), t.TempDir()
 			for _, name := range []string{"publish_dist.sh", "dist_remotes.sh"} {
 				data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
@@ -69,7 +74,7 @@ func TestPublishScriptRequiresDocsOnlyForUnpublishedReleases(t *testing.T) {
 case "$*" in
   "run ./cmd/gpuworks database-migration") echo 230 ;;
   "run ./cmd/gpuworks database-migrations") echo '{"core":{"versions":[1,2,230],"digest":"00"}}' ;;
-  *) exit 97 ;;
+  *) echo "unexpected go command: $*" >&2; exit 97 ;;
 esac
 `)
 			wrapper := filepath.Join(bin, "dist-helper")
@@ -86,7 +91,7 @@ case "$1" in
       *) exit 97 ;;
     esac ;;
   copyto)
-    case "$2" in */release/index.json) exit 4 ;; *) exit 97 ;; esac ;;
+    case "$2" in */release/index.json|*/nightly/index.json) exit 4 ;; *) exit 97 ;; esac ;;
   cat) exit 3 ;;
   *) exit 97 ;;
 esac
@@ -100,7 +105,7 @@ esac
 			if tc.laterSource {
 				remote = "obs"
 			}
-			cmd := exec.Command("sh", filepath.Join(repo, "scripts", "publish_dist.sh"), "release", dist)
+			cmd := exec.Command("sh", filepath.Join(repo, "scripts", "publish_dist.sh"), channel, dist)
 			cmd.Env = append(os.Environ(),
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "RCLONE="+storage,
 				"DIST_TEST_PROCESS=1", "DIST_TEST_EXECUTABLE="+executable, "DIST_TEST_WRAPPER="+wrapper,
@@ -118,7 +123,10 @@ esac
 				t.Fatalf("expected a gate failure or the assembly sentinel: %v\n%s", err, out)
 			}
 			adopted := tc.published && !tc.corrupt
-			if !adopted && !tc.newDocs {
+			if strings.Contains(string(out), "unexpected go command:") {
+				t.Fatalf("unexpected command before assembly: %s", out)
+			}
+			if !tc.nightly && !adopted && !tc.newDocs {
 				if exit.ExitCode() != 1 || !strings.Contains(string(out), "formal releases require") {
 					t.Fatalf("missing-docs gate: exit=%d\n%s", exit.ExitCode(), out)
 				}
@@ -141,6 +149,75 @@ esac
 			want := fmt.Sprintf("%s\n%s\n%t\n", wantTime, digest, wantDocs)
 			if got := string(readTree(t, repo, "assembly-input")); got != want {
 				t.Fatalf("assembly input = %q, want published bytes/config %q", got, want)
+			}
+		})
+	}
+}
+
+// The runner image pin check reaches Docker Hub through the configured proxy;
+// without one it keeps the caller's own environment. A failed check stops the
+// publish before any upload.
+func TestPublishScriptPinCheckProxy(t *testing.T) {
+	for _, tc := range []struct{ name, proxy, want string }{
+		{"no proxy configured", "", "https=http://operator.invalid:1 no=internal.invalid\n"},
+		{"proxy configured", "http://proxy.invalid:7890",
+			"https=http://proxy.invalid:7890 no=quay.io,.myhuaweicloud.com,goproxy.cn,sum.golang.google.cn,internal.invalid\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, bin := t.TempDir(), t.TempDir()
+			if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"publish_dist.sh", "dist_remotes.sh"} {
+				data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(repo, "scripts", name), string(data))
+			}
+			writeFile(t, filepath.Join(repo, "Makefile"), "dist-tool:\n\tcp \"$(DIST_TEST_WRAPPER)\" \"$(DIST_TOOL)\"\n")
+			writeExecutable(t, filepath.Join(bin, "go"), `#!/bin/sh
+case "$*" in
+  "run ./cmd/gpuworks database-migration") echo 230 ;;
+  "run ./cmd/gpuworks database-migrations") echo '{}' ;;
+  "run ./cmd/gpuworks-image-manifest "*" -pins-only")
+    echo "https=$HTTPS_PROXY no=$NO_PROXY" >"$DIST_TEST_CAPTURE.proxy"; exit 96 ;;
+  *) exit 97 ;;
+esac
+`)
+			wrapper, storage := filepath.Join(bin, "dist-helper"), filepath.Join(bin, "rclone")
+			writeExecutable(t, wrapper, "#!/bin/sh\nexec \"$DIST_TEST_EXECUTABLE\" -test.run '^TestPublishScriptProcess$' -- \"$@\"\n")
+			writeExecutable(t, storage, `#!/bin/sh
+case "$1 $2" in
+  "copy "*/releases/*) exit 3 ;;
+  "copyto "*/nightly/index.json) exit 4 ;;
+  *) echo "unexpected rclone command: $*" >&2; exit 97 ;;
+esac
+`)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			dist := buildDist(t, "2026-11-10T00:00:00Z", "gpuworks-abcdef01-linux-amd64.tar.gz")
+			cmd := exec.Command("sh", filepath.Join(repo, "scripts", "publish_dist.sh"), "nightly", dist)
+			cmd.Env = append(os.Environ(),
+				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "RCLONE="+storage,
+				"DIST_TEST_PROCESS=1", "DIST_TEST_PAST_ASSEMBLY=1", "DIST_TEST_EXECUTABLE="+executable,
+				"DIST_TEST_WRAPPER="+wrapper, "DIST_TEST_CAPTURE="+filepath.Join(repo, "capture"),
+				"HTTPS_PROXY=http://operator.invalid:1", "NO_PROXY=internal.invalid", "GPUWORKS_DIST_REGISTRY_PROXY="+tc.proxy,
+				"GPUWORKS_BUILD_COMMIT=abcdef0123456789", "GPUWORKS_BUILT_AT=2026-11-10T00:00:00Z",
+				"GPUWORKS_DIST_SIGNING_KEY=fixture", "GPUWORKS_DIST_SIGNING_KEY_ID=fixture",
+				"GPUWORKS_DIST_OSS_ACCESS_KEY_ID=fixture", "GPUWORKS_DIST_OSS_SECRET_ACCESS_KEY=fixture",
+				"GPUWORKS_DIST_OBS_ACCESS_KEY_ID=fixture", "GPUWORKS_DIST_OBS_SECRET_ACCESS_KEY=fixture",
+				"GPUWORKS_DIST_R2_ACCESS_KEY_ID=fixture", "GPUWORKS_DIST_R2_SECRET_ACCESS_KEY=fixture",
+				"GPUWORKS_DIST_R2_ENDPOINT=https://fixture.invalid", "TMPDIR="+t.TempDir())
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 96 || strings.Contains(string(out), "unexpected rclone") {
+				t.Fatalf("a failed pin check must stop the publish: %v\n%s", err, out)
+			}
+			if got := string(readTree(t, repo, "capture.proxy")); got != tc.want {
+				t.Fatalf("pin check environment = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -181,6 +258,9 @@ func TestPublishScriptProcess(t *testing.T) {
 		body := fmt.Sprintf("%s\n%s\n%t\n", flags["-built-at"], digest, docsErr == nil)
 		if err := os.WriteFile(os.Getenv("DIST_TEST_CAPTURE"), []byte(body), 0o644); err != nil {
 			os.Exit(97)
+		}
+		if os.Getenv("DIST_TEST_PAST_ASSEMBLY") == "1" {
+			os.Exit(0)
 		}
 		os.Exit(91)
 	default:

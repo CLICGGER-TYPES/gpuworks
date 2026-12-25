@@ -61,6 +61,25 @@ def seed_body(fixture, name, tokenizer):
             "allow_conflict": True}
 
 
+def list_runs(context, server):
+    """Every run, newest first, with the list's own total.
+
+    GET /api/v1/benchmarks answers one page at a time (50 runs unless asked
+    otherwise), so the readback names its pages and reads them all instead of
+    relying on the seeded set being smaller than a default page.
+    """
+    items, page_number = [], 1
+    while True:
+        response = context.request.get(
+            server.base + BENCHMARKS, params={"page": page_number, "page_size": 200})
+        check(response.status == 200, f"benchmark list page {page_number}: HTTP {response.status}")
+        body = response.json()
+        items.extend(body["items"])
+        if not body["items"] or len(items) >= body["total"]:
+            return {"items": items, "total": body["total"]}
+        page_number += 1
+
+
 def seed_runs(context, server, fixture, artifacts, report):
     """Create the row set the matrix needs and wait for the real executor.
 
@@ -99,7 +118,7 @@ def seed_runs(context, server, fixture, artifacts, report):
     deadline = time.time() + 180
     states = {}
     while time.time() < deadline:
-        listing = context.request.get(server.base + BENCHMARKS).json()
+        listing = list_runs(context, server)
         states = {}
         for item in listing["items"]:
             states[item["state"]] = states.get(item["state"], 0) + 1
@@ -108,7 +127,7 @@ def seed_runs(context, server, fixture, artifacts, report):
         time.sleep(1)
     check(states.get("done", 0) >= DONE_RUNS and states.get("failed", 0) >= FAILED_RUNS,
           f"seeded runs did not settle: {states}")
-    listing = context.request.get(server.base + BENCHMARKS).json()
+    listing = list_runs(context, server)
     by_id = {item["id"]: item for item in listing["items"]}
     check(all(by_id[run]["state"] == "done" for run in done), "a seeded run did not complete")
     check(all(by_id[run]["state"] == "failed" for run in failed),
@@ -230,14 +249,14 @@ def test_batch_selection(page, context, server, artifacts, report, locale, fixtu
         check("ids=" in query, f"the comparison URL carries no ids: {page.url}")
         return [int(value) for value in query.split("ids=")[1].split(",")]
 
-    # The list is a ResourceTable whose column filters are ui-kit/ColumnFilter.tsx: the
-    # trigger is a button named after the column ("Filter by <title>"), the options are
-    # checkboxes labelled with the values' own text, and a tick applies at once - there is
-    # no OK button and the popup stays open until the clear control or an outside click.
-    filter_titles = [ui["list"]["column"]["mode"], ui["list"]["column"]["status"]]
-
-    def filter_menu(column):
-        title = filter_titles[column]
+    # The list is a ResourceTable with one column filter, on the status column, which the
+    # server evaluates (GET /api/v1/benchmarks?state=...); the question-type column has
+    # none. The filter is ui-kit/ColumnFilter.tsx: the trigger is a button named after the
+    # column ("Filter by <title>"), the options are checkboxes labelled with the values' own
+    # text, and a tick applies at once - there is no OK button and the popup stays open
+    # until the clear control or an outside click.
+    def filter_menu():
+        title = ui["list"]["column"]["status"]
         trigger = page.get_by_role(
             "button",
             name=common["resourceTable"]["filterByColumn"].replace("{{name}}", title),
@@ -248,9 +267,9 @@ def test_batch_selection(page, context, server, artifacts, report, locale, fixtu
         expect(menu).to_be_visible()
         return menu
 
-    def set_filter(column, selected):
-        """Tick exactly the wanted values in the column's own filter popup."""
-        menu = filter_menu(column)
+    def set_filter(selected):
+        """Tick exactly the wanted values in the status column's filter popup."""
+        menu = filter_menu()
         for label in status_label.values():
             option = menu.get_by_role("checkbox", name=label, exact=True)
             expect(option).to_have_count(1)
@@ -406,7 +425,7 @@ def test_batch_selection(page, context, server, artifacts, report, locale, fixtu
 
     # 11.5/11.7 filter: select all on a filtered list is still page-scoped, and a
     # selection that the filter hides is retained and still named by Compare.
-    set_filter(1, [done_label])
+    set_filter([done_label])
     filtered_total = DONE_RUNS
     expect(total_text()).to_have_text(format_text(total_template, count=filtered_total))
     filtered_page = row_keys()
@@ -433,7 +452,7 @@ def test_batch_selection(page, context, server, artifacts, report, locale, fixtu
         box(run_id).check()
         page.wait_for_timeout(150)
     check(compare_count() == 2, "the pre-filter selection is not two rows")
-    set_filter(1, [failed_label])
+    set_filter([failed_label])
     expect(total_text()).to_have_text(format_text(total_template, count=FAILED_RUNS))
     narrowed = row_keys()
     check(len(narrowed) == FAILED_RUNS, f"the narrowed filter shows {len(narrowed)} rows")
@@ -560,7 +579,7 @@ def test_batch_selection(page, context, server, artifacts, report, locale, fixtu
                       {"method": "DELETE", "path": f"{BENCHMARKS}/{victim}"},
                       {"method": "POST", "path": "/api/v1/platform-tokens"}]}
 
-    independent = context.request.get(server.base + BENCHMARKS).json()
+    independent = list_runs(context, server)
     check(independent["total"] == total_rows - 1,
           f"the independent readback reports {independent['total']} rows")
     report["evidence"].extend([

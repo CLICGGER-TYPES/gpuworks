@@ -40,14 +40,24 @@ func TestInstallSystemdFresh(t *testing.T) {
 		t.Fatalf("binary mode = %v, want %v", info.Mode().Perm(), binaryMode)
 	}
 
-	if !h.run.ran("sudo chmod -R g+rwX "+h.layout.Dir) ||
-		!h.run.ran("sudo find "+h.layout.Dir+" -type d -exec chmod g+s {} +") {
-		t.Fatalf("the tree was not opened as shared workspace: %v", h.run.executed())
+	if h.run.ran("sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.Dir) ||
+		h.run.ran("sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.Binary()) {
+		t.Fatalf("install directory or binary must stay root-owned, not handed to service user: %v", h.run.executed())
+	}
+	for _, entry := range []string{h.layout.sharedConfigDir(), h.layout.DataDir, h.layout.LogsDir, h.layout.BackupsDir, h.layout.TmpDir()} {
+		if !h.run.ran("sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+entry) ||
+			!h.run.ran("sudo chmod -R g+rwX "+entry) ||
+			!h.run.ran("sudo find "+entry+" -type d -exec chmod g+s {} +") {
+			t.Fatalf("service-writable directory %s was not handed to the service group: %v", entry, h.run.executed())
+		}
 	}
 	// Once before the service starts, once at the very end as the safety net
 	// for writes that went through the sudo fallbacks.
-	if got := countCommands(h, "sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.Dir); got != 2 {
-		t.Fatalf("chowns = %d, want the mid-install one and the final safety net: %v", got, h.run.executed())
+	if got := countCommands(h, "sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.DataDir); got != 2 {
+		t.Fatalf("data chowns = %d, want the mid-install one and the final safety net: %v", got, h.run.executed())
+	}
+	if !h.run.ranInOrder("sudo chown -h 0:0 "+h.layout.Dir, "sudo chmod 00755 "+h.layout.Dir, "sudo chown -h 0:0 "+h.layout.Binary(), "sudo chmod 0755 "+h.layout.Binary()) {
+		t.Fatalf("install directory and binary were not secured as root:root 0755: %v", h.run.executed())
 	}
 
 	unit := h.unitFile()
@@ -57,8 +67,10 @@ func TestInstallSystemdFresh(t *testing.T) {
 		"ExecStart=" + h.layout.Binary() + " serve --config " + h.layout.ConfigPath() + "\n",
 		"ExecStartPre=/usr/bin/test -x " + h.layout.Binary(),
 		"Restart=always",
+		"RestartPreventExitStatus=3",
 		"TimeoutStopSec=30",
 		"Delegate=yes",
+		"LimitCORE=0",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit file is missing %q:\n%s", want, unit)
@@ -286,7 +298,7 @@ func TestInstallRejectsAFileWhereTheBackupDirectoryBelongs(t *testing.T) {
 	h.installSelf("binary")
 	writeFile(t, h.layout.BackupsDir, "not a directory", 0644)
 	_, err := h.installer.Install(context.Background(), h.quiet())
-	if err == nil || !strings.Contains(err.Error(), "expected a directory") {
+	if err == nil || (!strings.Contains(err.Error(), "expected a directory") && !strings.Contains(err.Error(), "is not a directory")) {
 		t.Fatalf("blocked backup directory error=%v", err)
 	}
 	if got := readFile(t, h.layout.BackupsDir); got != "not a directory" {

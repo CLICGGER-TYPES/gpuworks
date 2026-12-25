@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Descriptions, Input, Modal, Popconfirm, Space, Spin, Typography, message } from "antd";
+import { Alert, Button, Descriptions, Input, Modal, Popconfirm, Space, Spin, Typography, message } from "antd";
 import { useTranslation } from "react-i18next";
 import { api, type PlatformSSHKey } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { formatTime } from "../../i18n/datetime";
+import SettingsSection from "./SettingsSection";
 
 // PlatformSSHKeyCard shows the server's own SSH key: the public half nodes
 // authorize, and the two ways to replace it.
@@ -53,7 +54,7 @@ export default function PlatformSSHKeyCard() {
   };
 
   return (
-    <Card
+    <SettingsSection
       title={t("sshKey.title")}
       extra={
         <Space>
@@ -98,6 +99,6 @@ export default function PlatformSSHKeyCard() {
           aria-label={t("sshKey.privateKey")}
         />
       </Modal>
-    </Card>
+    </SettingsSection>
   );
 }

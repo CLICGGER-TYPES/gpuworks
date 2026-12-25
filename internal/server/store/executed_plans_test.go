@@ -11,6 +11,9 @@ import (
 type executedPlan struct {
 	SQL  string
 	Plan []string
+	// Rows is how many rows the statement returned (gorm's RowsAffected of
+	// the read).
+	Rows int64
 }
 
 // uses reports whether the plan reads over index.
@@ -41,11 +44,12 @@ func executedPlans(t *testing.T, db *gorm.DB, call func()) []executedPlan {
 	type statement struct {
 		sql  string
 		vars []any
+		rows int64
 	}
 	var ran []statement
 	record := func(tx *gorm.DB) {
 		if tx.Error == nil && tx.Statement.SQL.Len() > 0 {
-			ran = append(ran, statement{tx.Statement.SQL.String(), append([]any(nil), tx.Statement.Vars...)})
+			ran = append(ran, statement{tx.Statement.SQL.String(), append([]any(nil), tx.Statement.Vars...), tx.RowsAffected})
 		}
 	}
 	const hook = "test:executed_plans"
@@ -67,7 +71,7 @@ func executedPlans(t *testing.T, db *gorm.DB, call func()) []executedPlan {
 		if err := db.Raw("EXPLAIN QUERY PLAN "+s.sql, s.vars...).Scan(&rows).Error; err != nil {
 			t.Fatalf("explain %s: %v", s.sql, err)
 		}
-		p := executedPlan{SQL: s.sql}
+		p := executedPlan{SQL: s.sql, Rows: s.rows}
 		for _, row := range rows {
 			p.Plan = append(p.Plan, row.Detail)
 		}

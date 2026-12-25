@@ -136,25 +136,25 @@ func (i *nodeImages) rpcImageSyncSend(ctx context.Context, params json.RawMessag
 func (i *nodeImages) imageSyncSend(ctx context.Context, params json.RawMessage, raw net.Conn) (any, error) {
 	var p proto.ImageSyncSendParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	p.TransferID = strings.TrimSpace(p.TransferID)
 	p.ImageRef, p.Token, p.Fingerprint = strings.TrimSpace(p.ImageRef), strings.TrimSpace(p.Token), strings.TrimSpace(p.Fingerprint)
 	if p.ImageRef == "" || p.Token == "" || p.Fingerprint == "" || len(p.Endpoints) == 0 {
-		return nil, errors.New("image sync send parameters are incomplete")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("image sync send parameters are incomplete"))
 	}
 	if p.RateLimitKBs < 0 {
-		return nil, errors.New("image sync rate limit must be non-negative")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("image sync rate limit must be non-negative"))
 	}
 	if p.TransferID == "" {
-		return nil, errors.New("image sync send requires transfer_id")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("image sync send requires transfer_id"))
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	i.syncMu.Lock()
 	if _, exists := i.sends[p.TransferID]; exists {
 		i.syncMu.Unlock()
 		cancel()
-		return nil, errors.New("image sync sender already owns this transfer_id")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("image sync sender already owns this transfer_id"))
 	}
 	i.sends[p.TransferID] = cancel
 	i.syncMu.Unlock()
@@ -164,13 +164,14 @@ func (i *nodeImages) imageSyncSend(ctx context.Context, params json.RawMessage, 
 		delete(i.sends, p.TransferID)
 		i.syncMu.Unlock()
 	}()
-	d, ok := i.deps.driver().(runtime.ImageArchiver)
+	driver := i.deps.driver()
+	d, ok := driver.(runtime.ImageArchiver)
 	if !ok {
-		return nil, fmt.Errorf("runtime %s does not support direct image save/load", i.driverName())
+		return nil, peerRefusal(proto.ErrorPeerSourceUnavailable, fmt.Errorf("runtime %s does not support direct image save/load", i.driverName()))
 	}
 	localIP, err := agentmodelsync.LocalIP(p.SourceIP)
 	if err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	transport := "direct"
 	if raw != nil {
@@ -178,7 +179,12 @@ func (i *nodeImages) imageSyncSend(ctx context.Context, params json.RawMessage, 
 	}
 	observe := i.deps.phaseReporter(p.ReportPhase, p.TransferID, transport)
 	writeArchive := func(w io.Writer) error {
-		return d.SaveImage(ctx, p.ImageRef, agentmodelsync.RateLimitedWriter(ctx, w, p.RateLimitKBs))
+		out := &archiveWriter{w: agentmodelsync.RateLimitedWriter(ctx, w, p.RateLimitKBs)}
+		err := d.SaveImage(ctx, p.ImageRef, out)
+		if sourceCopyFailed(ctx, err, out) {
+			return &sourceCopyError{err: err, code: imageSaveFailureCode(ctx, driver, p.ImageRef)}
+		}
+		return err
 	}
 	var result agentmodelsync.Result
 	if raw != nil {
@@ -190,7 +196,7 @@ func (i *nodeImages) imageSyncSend(ctx context.Context, params json.RawMessage, 
 		if p.AllowRelay && errors.Is(err, agentmodelsync.ErrDirectUnavailable) {
 			return proto.ImageSyncTransferResult{DirectDialError: err.Error()}, nil
 		}
-		return nil, err
+		return nil, peerRefusal(peerSendFailureCode(err), err)
 	}
 	return proto.ImageSyncTransferResult{Bytes: result.Bytes, SHA256: result.SHA256}, nil
 }
@@ -282,10 +288,10 @@ func (i *nodeImages) relayAttached(transferID string) <-chan struct{} {
 func (i *nodeImages) relaySend(ctx context.Context, params json.RawMessage, raw net.Conn) (any, error) {
 	var p proto.ImageSyncSendParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	if !p.AllowRelay {
-		return nil, errors.New("image relay is not authorized")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("image relay is not authorized"))
 	}
 	return i.imageSyncSend(ctx, params, raw)
 }

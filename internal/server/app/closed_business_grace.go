@@ -100,9 +100,10 @@ func (g *proofGrace) leadsUnlessHeld(leads func(context.Context) (bool, error)) 
 
 // enterProofGrace opens the grace window for a bare proof expiry: a member
 // whose generation is installed and not stopping, and whose proof's owner
-// has no refusal. It suspends business writes for a later same-generation
-// reopen, holds the controller stopped, and reports whether the window is
-// open. A proof that succeeded while the window opened reopens at once.
+// has no refusal or negative verdict. It suspends business writes for a later
+// same-generation reopen, holds the controller stopped, and reports whether
+// the window is open. A proof that succeeded while the window opened reopens
+// at once.
 //
 // The window is one proof window W at the member's storage tier: a renewal
 // that started by the expiry ends one way or the other within it
@@ -116,7 +117,7 @@ func (a *App) enterProofGrace() bool {
 		return false
 	}
 	eligibility := a.currentClosedMaterialEligibility()
-	if eligibility.refusedAs() != "" {
+	if eligibility.RefusedAs() != "" || eligibility.HadNegativeVerdict() {
 		return false
 	}
 	g := &a.proofGrace
@@ -131,7 +132,7 @@ func (a *App) enterProofGrace() bool {
 	g.suspension = a.store.SuspendBusinessWritesForReopen()
 	window := g.window
 	if window <= 0 {
-		window = eligibility.proofWindow()
+		window = eligibility.ProofWindow()
 	}
 	g.timer = time.AfterFunc(window, func() { a.proofGraceRanOut(seq) })
 	g.mu.Unlock()
@@ -213,6 +214,13 @@ func (a *App) resumeFromProofGrace() {
 	if err != nil {
 		// Not valid yet: stay in the window, which still bounds it.
 		return
+	}
+	// Reset the retained generation's session-observation clock before ending
+	// the grace window so requests admitted immediately do not see a stale
+	// observation start before runLeaderTerm wakes asynchronously (ADR 0147
+	// decision 5).
+	if g, ok := a.currentClosedBusiness().(interface{ noteObservationStart() }); ok {
+		g.noteObservationStart()
 	}
 	if !g.end(seq) {
 		// The window ended while the store reopened; whatever ended it

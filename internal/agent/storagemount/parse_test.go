@@ -21,12 +21,12 @@ func TestParseMountinfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []MountEntry{
-		{"/", "ext4", "/dev/sda1", "rw,relatime", "rw,errors=remount-ro"},
-		{"/mnt/with space", "nfs4", "nfs.example:/export dir", "rw,noatime", "rw,vers=4.2,rsize=1048576"},
-		{"/mnt/plain", "nfs", "10.0.0.5:/data/", "rw,relatime", "rw,vers=3,proto=tcp"},
-		{"/mnt/two", "nfs4", "a:/x", "ro", "ro,vers=4.1"},
-		{"/mnt/nosuper", "tmpfs", "tmpfs", "rw", ""},
-		{"/mnt/two", "nfs4", "b:/y", "ro", "ro,vers=4.0"},
+		{"22", "/", "ext4", "/dev/sda1", "rw,relatime", "rw,errors=remount-ro"},
+		{"36", "/mnt/with space", "nfs4", "nfs.example:/export dir", "rw,noatime", "rw,vers=4.2,rsize=1048576"},
+		{"40", "/mnt/plain", "nfs", "10.0.0.5:/data/", "rw,relatime", "rw,vers=3,proto=tcp"},
+		{"41", "/mnt/two", "nfs4", "a:/x", "ro", "ro,vers=4.1"},
+		{"43", "/mnt/nosuper", "tmpfs", "tmpfs", "rw", ""},
+		{"44", "/mnt/two", "nfs4", "b:/y", "ro", "ro,vers=4.0"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d entries, want %d: %+v", len(got), len(want), got)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/launchd"
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/uninstallcheck"
 )
 
@@ -21,7 +23,14 @@ func agentInstallationChecklist(ctx context.Context, state string) []uninstallch
 	}
 	binary, err := os.Executable()
 	if err != nil {
-		return []uninstallcheck.Item{{ID: "agent.safety.processes", Status: uninstallcheck.Unknown, Summary: "Current agent executable identity is unavailable"}}
+		return []uninstallcheck.Item{{
+			ID:      "agent.safety.processes",
+			Status:  uninstallcheck.Unknown,
+			Code:    proto.ErrorUninstallAgentExecutableUnavailable,
+			Summary: "Current agent executable identity is unavailable",
+			Details: []string{safeOSError(err)},
+			Action:  manualAgentUninstallAction(state),
+		}}
 	}
 	u := linuxUninstaller{binary: binary, procDir: "/proc", unitPath: agentUnitPath}
 	items := linuxAgentInstallationChecklist(u, state)
@@ -67,7 +76,21 @@ func linuxAgentInstallationChecklist(u linuxUninstaller, state string) []uninsta
 	processes := uninstallcheck.Item{ID: "agent.safety.processes", Status: uninstallcheck.Pass, Summary: "Matching agent run processes observed from executable and state identity", Action: "Only these matching agent processes are eligible for shutdown; workload processes are retained."}
 	pids, err := u.processes(state)
 	if err != nil {
-		processes.Status, processes.Summary = uninstallcheck.Unknown, "Agent process inventory could not be read"
+		processes.Status = uninstallcheck.Unknown
+		processes.Summary = "Agent process inventory could not be read"
+		processes.Action = manualAgentUninstallAction(state)
+		var invErr *processInventoryError
+		if errors.As(err, &invErr) {
+			processes.Code = invErr.code
+			if invErr.pid > 0 {
+				processes.Params = map[string]any{"pid": invErr.pid}
+				processes.Details = append(processes.Details, fmt.Sprintf("PID %d: %s", invErr.pid, invErr.detail))
+			} else if invErr.detail != "" {
+				processes.Details = append(processes.Details, invErr.detail)
+			}
+		} else {
+			processes.Details = append(processes.Details, safeOSError(err))
+		}
 	} else {
 		processes.Details = append(processes.Details, fmt.Sprintf("visible matching agent processes: %d", len(pids)))
 		for _, pid := range pids {
@@ -76,9 +99,13 @@ func linuxAgentInstallationChecklist(u linuxUninstaller, state string) []uninsta
 	}
 	items := []uninstallcheck.Item{service, processes}
 	if err == nil {
-		items = append(items, agentTCPListenerChecklist(u.procDir, pids))
+		items = append(items, agentTCPListenerChecklist(u.procDir, pids, u.readDir))
 	}
 	return items
+}
+
+func manualAgentUninstallAction(state string) string {
+	return fmt.Sprintf("Inspect /proc access or manually stop the agent running with --state %s, remove identity.json, gpuworks-agent.conf, gpuworks-agent.pid and %s under %s, then remove the node with DELETE /api/v1/nodes/{uuid}?force=true if needed.", state, agentLockFile, state)
 }
 
 func agentLaunchdChecklist(ctx context.Context, state string) []uninstallcheck.Item {

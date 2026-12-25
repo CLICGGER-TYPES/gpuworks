@@ -7,11 +7,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/imagecatalog/catalogmodel"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func Candidates(st *store.Store) ([]deploy.ImageCandidate, error) {
+// CatalogReader is the narrow read-only slice of the image catalog store used
+// to produce deployment candidates.
+type CatalogReader interface {
+	ListImages() ([]catalogmodel.Image, error)
+	GetImageSeries(id uint) (catalogmodel.ImageSeries, error)
+}
+
+func Candidates(st CatalogReader) ([]deploy.ImageCandidate, error) {
 	if st == nil {
 		return nil, nil
 	}
@@ -46,7 +53,7 @@ func Candidates(st *store.Store) ([]deploy.ImageCandidate, error) {
 	return out, nil
 }
 
-func Resolve(st *store.Store, target deploy.ImageTarget) deploy.ImageResolution {
+func Resolve(st CatalogReader, target deploy.ImageTarget) deploy.ImageResolution {
 	candidates, err := Candidates(st)
 	if err != nil {
 		if accelerator.RequiresVendorCatalogImage(target.Vendor) {

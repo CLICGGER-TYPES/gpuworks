@@ -110,3 +110,30 @@ func TestDistributedRecommendationStopsOnCancellation(t *testing.T) {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}
 }
+
+func TestCatalogRecommendationCandidateCounts(t *testing.T) {
+	for _, onlyThree := range []bool{false, true} {
+		seen := map[int]bool{}
+		got, err := PlanDistributedParallelism(t.Context(), ParallelismSpec{NNodes: 2, PP: 1}, 16, 0, true, func(spec ParallelismSpec) (DistributedTrial, error) {
+			n, _ := spec.GPUsPerNode()
+			if seen[n] {
+				t.Fatalf("retried width %d", n)
+			}
+			seen[n] = true
+			if onlyThree && n != 3 {
+				return DistributedTrial{}, ErrNoDistributedLayout
+			}
+			return DistributedTrial{}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if onlyThree {
+			if got.TP != 6 {
+				t.Fatalf("got %+v", got)
+			}
+		} else if len(seen) != 5 || got.TP != 2 {
+			t.Fatalf("got %+v after widths %v", got, seen)
+		}
+	}
+}

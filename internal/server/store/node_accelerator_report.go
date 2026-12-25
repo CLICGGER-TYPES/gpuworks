@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -77,7 +78,7 @@ func adoptCards(st proto.NodeStatus) cardAdoption {
 // failing: a failure keeps it, so it says how long the vendor tool has not
 // answered rather than restating the time of the latest report. storedTopo
 // is the node's topo_json before this report.
-func acceleratorReportUpdates(updates map[string]any, st proto.NodeStatus, now time.Time, adopt cardAdoption, failingSince *time.Time, storedTopo string) {
+func acceleratorReportUpdates(updates map[string]any, st proto.NodeStatus, now time.Time, adopt cardAdoption, failingSince *time.Time, storedTopo string, parseTopo TopologyParserFunc) {
 	if acceleratorProbeOK(st) {
 		updates["gpu_probe_error"] = ""
 		updates["gpu_probe_failed_at"] = nil
@@ -102,8 +103,12 @@ func acceleratorReportUpdates(updates map[string]any, st proto.NodeStatus, now t
 	// A matrix that parses replaces the stored topology. One that does not
 	// keeps a stored matrix (a garbled answer does not erase a good one) and
 	// otherwise leaves the cards' NUMA groups, which the report states anyway.
-	if tj := parseTopoJSON(st.TopoRaw, st.GPUs); tj != "" {
-		updates["topo_json"] = tj
+	var parsed string
+	if parseTopo != nil {
+		parsed = parseTopo(st.TopoRaw, st.GPUs)
+	}
+	if parsed != "" {
+		updates["topo_json"] = parsed
 	} else if !topoJSONHasMatrix(storedTopo) {
 		if tj := numaOnlyTopoJSON(st.GPUs); tj != "" && tj != storedTopo {
 			updates["topo_json"] = tj
@@ -411,7 +416,7 @@ func (s *Store) withCards(db *gorm.DB, query func(*gorm.DB) error) error {
 	if db == s.db {
 		return watchedConnection(db, run)
 	}
-	return db.Transaction(run)
+	return db.Transaction(run, &sql.TxOptions{ReadOnly: true})
 }
 
 // encodeCardProcesses stores the card's foreign processes as the snapshot

@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
+	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 	"gpuworks.ai/gpuworks/pkg/bench/tokenizer"
 )
 
@@ -20,35 +21,47 @@ import (
 // their local counts remain estimates, separate from endpoint-reported usage.
 func (e *execution) loadTokenizer(ctx context.Context) error {
 	e.dc.Mode = "estimate"
+	e.tokLoaded = ""
 	ref := strings.TrimSpace(e.run.TokenizerRef)
 	if ref != "" {
-		loaded, err := e.loadTokenizerRef(ctx, ref)
+		loaded, name, err := e.loadTokenizerRef(ctx, ref)
 		if err != nil {
 			e.hooks.Warn(proto.BenchmarkWarningTokenizerLoad)
 			return tokenizerLoadError(err)
 		}
-		e.tok, e.dc.Mode = loaded, "exact"
+		e.tok, e.tokLoaded, e.dc.Mode = loaded, name, "exact"
 	}
 	if (e.dc.Kind == "random" || e.dc.Kind == "agentic") && e.tok == nil {
 		return fmt.Errorf("%s token-length workload requires a tokenizer; select a model repository or upload tokenizer.json before evaluation", e.dc.Kind)
 	}
+	if e.tok == nil {
+		e.tokLoaded = metrics.TokenizerLoadedNone
+	}
 	return nil
 }
 
-// loadTokenizerRef loads ref. An engine reference asks the target itself
-// (tokenizer.LoadEngine); when the target does not serve tokenization and the
-// reference names a fallback, the fallback is loaded instead.
-func (e *execution) loadTokenizerRef(ctx context.Context, ref string) (*tokenizer.Tokenizer, error) {
+// loadTokenizerRef loads ref and says what it loaded, as the evidence names
+// it (metrics.EvidenceExecution.TokenizerLoaded). An engine reference asks
+// the target itself (tokenizer.LoadEngine); when the target does not serve
+// tokenization and the reference names a fallback, the fallback is loaded
+// instead, and the run is warned that its counts are not the engine's: the
+// configured reference alone reads the same either way.
+func (e *execution) loadTokenizerRef(ctx context.Context, ref string) (*tokenizer.Tokenizer, string, error) {
 	fallback, engine := tokenizer.IsEngineRef(ref)
 	if !engine {
-		return e.loadPlainRef(ctx, ref)
+		tok, err := e.loadPlainRef(ctx, ref)
+		return tok, ref, err
 	}
 	base, _ := loadgen.NormalizeBaseURL(e.run.Client.BaseURL)
 	tok, err := tokenizer.LoadEngine(ctx, tokenizer.Engine{HTTP: e.run.Client.HTTP, BaseURL: base, APIKey: e.run.Client.APIKey, Model: e.run.Model}, tokenizerSeed(e.run.ID))
 	if err == nil || fallback == "" || ctx.Err() != nil {
-		return tok, err
+		return tok, metrics.TokenizerLoadedEngine, err
 	}
-	return e.loadPlainRef(ctx, fallback)
+	tok, err = e.loadPlainRef(ctx, fallback)
+	if err == nil {
+		e.hooks.Warn(proto.BenchmarkWarningTokenizerEngineFallback)
+	}
+	return tok, fallback, err
 }
 
 // loadPlainRef loads a reference that is not the engine's: a file goes
@@ -68,8 +81,10 @@ func (e *execution) loadPlainRef(ctx context.Context, ref string) (*tokenizer.To
 // (tokenizer.EngineRef); what follows it is the fallback reference.
 const EngineTokenizerRef = tokenizer.EngineRef
 
-// TiktokenFile is the tiktoken vocabulary's file name in a model directory.
-const TiktokenFile = tokenizer.TiktokenFile
+// ModelTokenizerFiles lists the vocabulary paths in the order the loader uses.
+func ModelTokenizerFiles() [3]string {
+	return tokenizer.ModelFiles()
+}
 
 // IsTiktokenVocabulary reports whether raw is a tiktoken vocabulary a run
 // can load.
@@ -84,6 +99,10 @@ func tokenizerSeed(runID uint) int64 { return int64(runID) + 1 }
 
 // Load failures cross the persisted status boundary; URLs are not diagnostics.
 func tokenizerLoadError(err error) error {
+	var coded codedFailure
+	if errors.As(err, &coded) {
+		return err
+	}
 	cause := err
 	var transport *url.Error
 	if errors.As(err, &transport) {

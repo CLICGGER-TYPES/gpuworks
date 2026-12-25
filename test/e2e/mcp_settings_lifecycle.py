@@ -126,72 +126,46 @@ def test_mcp_toggle_runtime(page, context, server, artifacts, report, locale):
         artifacts.remember(cookie["value"])
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
     report["last_step"] = "login-and-settings-heading"
-    # The MCP card lives on the Security & access tab; entering through the real tab
-    # also puts its key in the URL fragment, so every reload below reopens that tab.
-    access = page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True)
+    # The MCP card lives in the Integrations category; entering through the real menu entry
+    # also puts its key in the URL fragment, so every reload below reopens that category.
+    menu = page.get_by_role("navigation", name=settings["page"]["nav"], exact=True)
+    access = menu.get_by_role("link", name=settings["page"]["tabs"]["integrations"], exact=True)
     access.click()
-    expect(access).to_have_attribute("aria-selected", "true")
-    expect(page).to_have_url(re.compile(r"/settings#access$"))
-    report["evidence"].append({"layer": "ui", "tab": "access", "selected": True, "url": page.url})
-    # 22.2: the tab is a URL fragment and the page replaces history rather than pushing it, so the
-    # invariant this can assert is that the URL and the selected tab never disagree - including when a
-    # fragment arrives from outside the tab strip. A deep link to #access is followed by checking that
-    # the tab it names is the one selected and that no other tab claims to be, which is exactly the
-    # mismatch the item describes; a back/forward expectation would be asserting a history behaviour
-    # this page deliberately does not have.
-    page.goto(server.base + "/settings#access")
-    expect(page.get_by_role("tab", selected=True)).to_have_count(1, timeout=10000)
-    check(page.get_by_role("tab", selected=True).inner_text() == settings["page"]["tabs"]["access"],
-          "a deep link to #access did not select the access tab")
-    expect(access).to_have_attribute("aria-selected", "true")
-    for other in page.get_by_role("tab").all():
-        if other.inner_text() != settings["page"]["tabs"]["access"]:
-            check(other.get_attribute("aria-selected") != "true",
-                  f"a second tab claimed selection next to #access: {other.inner_text()}")
-    report["evidence"].append({"layer": "ui", "deep_link": "#access",
-                               "url": page.url, "selected_tabs": 1})
-    # The other tabs are walked too: each is required to select itself, to put its own key in the
-    # fragment, and to keep exactly one tab selected, so a tab that rendered without claiming the URL
-    # - or a URL that moved without the selection following - is caught rather than only the one tab
-    # this case is about.
+    expect(access).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#integrations$"))
+    report["evidence"].append({"layer": "ui", "category": "integrations", "current": True, "url": page.url})
+    # 22.2: the category is a URL fragment and the page replaces history rather than pushing it, so the
+    # invariant this can assert is that the URL and the current menu entry never disagree - including when
+    # a fragment arrives from outside the menu. A deep link to #integrations is followed by checking that
+    # the entry it names is the current one and that no other entry claims to be.
+    page.goto(server.base + "/settings#integrations")
+    expect(menu.locator('[aria-current="page"]')).to_have_count(1, timeout=10000)
+    check(menu.locator('[aria-current="page"]').inner_text() == settings["page"]["tabs"]["integrations"],
+          "a deep link to #integrations did not make the integrations entry current")
+    report["evidence"].append({"layer": "ui", "deep_link": "#integrations",
+                               "url": page.url, "current_entries": 1})
+    # The other categories are walked too: each is required to become current, to put its own key in
+    # the fragment, and to keep exactly one entry current, so an entry that rendered without claiming the
+    # URL - or a URL that moved without the menu following - is caught.
     visited = []
-    for other in page.get_by_role("tab").all():
+    for other in menu.get_by_role("link").all():
         name = other.inner_text()
-        if name == settings["page"]["tabs"]["access"]:
+        if name == settings["page"]["tabs"]["integrations"]:
             continue
-        # The strip re-renders as each tab becomes active, so the click is made against a freshly
-        # located control and the loop waits for that specific tab to report itself selected before
-        # reading anything. Without that, the reading can land on the transition and attribute the
-        # previous tab's selection to this one.
-        target = page.locator(".settings-tabs > .ant-tabs-nav").get_by_role("tab", name=name, exact=True)
+        target = menu.get_by_role("link", name=name, exact=True)
         expect(target).to_have_count(1, timeout=10000)
         target.click()
-        for _ in range(100):
-            if target.get_attribute("aria-selected") == "true":
-                break
-            page.wait_for_timeout(100)
-        page.wait_for_timeout(200)
-        # The page's own tab strip is .settings-tabs; several cards render their own nested Tabs, so
-        # the selection has to be read from the top-level strip or a card's inner tab would be
-        # counted as a second selected page tab.
-        selected_names = [node.inner_text() for node in
-                          page.locator(".settings-tabs > .ant-tabs-nav").get_by_role("tab", selected=True).all()]
-        check(len(selected_names) == 1,
-              f"after clicking {name!r} more than one tab claimed selection: {selected_names}")
-        selected_name = selected_names[0]
-        check(selected_name == name,
-              f"clicking {name!r} selected {selected_name!r} instead")
+        expect(target).to_have_attribute("aria-current", "page", timeout=10000)
+        current = [node.inner_text() for node in menu.locator('[aria-current="page"]').all()]
+        check(current == [name], f"after clicking {name!r} the current entries were {current}")
         check(re.search(r"/settings#[^/]+$", page.url) is not None,
-              f"clicking {name!r} did not address the tab in the fragment: {page.url}")
-        second = [t for t in page.locator(".settings-tabs > .ant-tabs-nav").get_by_role("tab").all()
-                  if t.get_attribute("aria-selected") == "true"]
-        check(len(second) == 1, f"{name!r} left {len(second)} top-level tabs selected")
+              f"clicking {name!r} did not address the category in the fragment: {page.url}")
         visited.append(name)
-    check(len(visited) >= 2, f"the settings page exposed too few tabs to walk: {visited}")
-    report["evidence"].append({"layer": "ui", "tabs_walked": len(visited)})
-    page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True).click()
-    expect(access).to_have_attribute("aria-selected", "true")
-    report["last_step"] = "access-tab-selected"
+    check(len(visited) >= 2, f"the settings page exposed too few categories to walk: {visited}")
+    report["evidence"].append({"layer": "ui", "categories_walked": len(visited)})
+    access.click()
+    expect(access).to_have_attribute("aria-current", "page")
+    report["last_step"] = "integrations-category-current"
     report["preflight"] = "PASS"
     page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
     page.on("response", lambda r: bad_http.append({"path": urlsplit(r.url).path, "status": r.status}) if r.status >= 400 else None)
@@ -265,8 +239,8 @@ def test_mcp_toggle_runtime(page, context, server, artifacts, report, locale):
         read = page.request.get(server.base + STATUS)
         check(read.status == 200 and read.json() == expected, "toggle not persisted in independent GET")
         page.reload()
-        expect(page).to_have_url(server.base + "/settings#access")
-        expect(access).to_have_attribute("aria-selected", "true")
+        expect(page).to_have_url(server.base + "/settings#integrations")
+        expect(access).to_have_attribute("aria-current", "page")
         expect(switch).to_be_enabled()
         expect(switch).to_be_checked(checked=enabled)
         switch.scroll_into_view_if_needed()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/uninstallcheck"
 )
 
@@ -18,11 +19,11 @@ func (i *Installer) uninstallChecklist(ctx context.Context, req UninstallRequest
 		items = append(items, uninstallcheck.Item{ID: "server.purge", Status: uninstallcheck.Warn, Summary: "Purge removes the local database, master key, configuration, backups and logs", Action: "Save resource identifiers and a recovery backup before proceeding; removing these records cannot release remote resources or cancel cloud charges."})
 	}
 	if req.Resources == nil {
-		resources = []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Summary: "Resource inventory is unavailable", Action: "Inspect workloads and cloud reservations, or explicitly retain resources with --keep-resources."}}
+		resources = []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Code: messages.ErrorUninstallDatabaseNotInspected, Summary: "Resource inventory is unavailable", Action: "Inspect workloads and cloud reservations, or explicitly retain resources with --keep-resources."}}
 	} else {
 		resources = req.Resources(ctx, i.layout)
 		if len(resources) == 0 {
-			resources = []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Summary: "Resource inventory returned no observations", Action: "Inspect the database and remote resources before retrying."}}
+			resources = []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Code: messages.ErrorUninstallDatabaseNoObservations, Summary: "Resource inventory returned no observations", Action: "Inspect the database and remote resources before retrying."}}
 		}
 	}
 	items = append(items, resources...)

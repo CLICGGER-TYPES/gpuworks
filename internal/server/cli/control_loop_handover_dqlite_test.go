@@ -153,10 +153,14 @@ var handoverEvents = []handoverEvent{
 		led := leader
 		for {
 			now = c.leadership(t, nil, 2*time.Minute)
-			if last != nil && now != led {
+			if now != led {
 				// A follower's restart is not meant to move the leadership;
 				// this E10 covers an election as well as the lead step.
-				t.Logf("E10 includes an unplanned election: %s leads at %s after %s was restarted, %s led before", now.name, time.Now().Format(wallClock), last.name, led.name)
+				after := "before the first follower restart"
+				if last != nil {
+					after = fmt.Sprintf("after %s was restarted", last.name)
+				}
+				t.Logf("E10 includes an unplanned election: %s leads at %s %s, %s led before", now.name, time.Now().Format(wallClock), after, led.name)
 				led = now
 			}
 			var follower *clusterServeMember
@@ -181,15 +185,14 @@ var handoverEvents = []handoverEvent{
 		target := c.followersOf(now)[0]
 		c.upgradeReady(t, target)
 		response, err := app.ClusterUpgradeStep(background(), target.cfg(), enrollment.ClusterUpgradeLead, time.Minute)
-		if err != nil || response.Refused != "" || response.Error != "" {
-			t.Fatalf("lead on %s: %v (refused %q, error %q)", target.name, err, response.Refused, response.Error)
+		if err != nil || response.Refused != "" || response.Error != "" || !response.Leader {
+			t.Fatalf("lead on %s: %v (leader %t, refused %q, error %q)", target.name, err, response.Leader, response.Refused, response.Error)
 		}
-		// The step moved the leadership; the leader's own stop below must
-		// not be what moves it.
-		if next := c.leadership(t, nil, 2*time.Minute); next == now {
-			c.dumpTerms(t)
-			t.Fatalf("lead on %s was answered, but %s still leads", target.name, now.name)
-		}
+		// The lead step replies once target observes itself leading in the
+		// database, while each member's log records the role event and term
+		// transition asynchronously. Wait for leadership to settle off now
+		// before stopping now so its stop is never what moves it (GWKS-1065).
+		c.leadershipOtherThan(t, nil, now, 2*time.Minute)
 		stopped(t, now)
 		c.restart(t, now)
 	}},
@@ -333,8 +336,17 @@ func (c *handoverCluster) handover(t *testing.T, ev handoverEvent, watched uint,
 		t.Fatalf("scale to 2: %v", err)
 	}
 	c.stillInFlight(t)
+	// Re-read the settled leader right before the event begins: under load, an
+	// unplanned election while starting in-flight work can move leadership off
+	// the initial leader before applied, so the event and handover checks must
+	// measure against the member that actually led when the event began
+	// (GWKS-1065).
+	if current := c.leadership(t, nil, 3*time.Minute); current != leader {
+		t.Logf("leadership moved before %s began: %s -> %s", ev.key(), leader.name, current.name)
+		leader = current
+	}
 	applied := time.Now()
-	t.Logf("the event begins at %s", applied.Format(wallClock))
+	t.Logf("the event begins at %s (%s leads)", applied.Format(wallClock), leader.name)
 	ev.apply(t, c, leader)
 	next := c.leadership(t, nil, 3*time.Minute)
 	c.ledAt = time.Now()
@@ -359,7 +371,7 @@ func (c *handoverCluster) handover(t *testing.T, ev handoverEvent, watched uint,
 		// one: it learns of the move on its next observation, and the
 		// overlap is fenced by the business generation and bounded by the
 		// drain check, so the lag is only logged.
-		if !leader.began.After(since) {
+		if !leader.began.After(applied) {
 			ended, ok := leader.firstSince(termStop, applied)
 			if !ok {
 				c.dumpTerms(t)
@@ -373,7 +385,7 @@ func (c *handoverCluster) handover(t *testing.T, ev handoverEvent, watched uint,
 		}
 		t.Logf("the leadership moved to %v during the event and came back to %s", interim, leader.name)
 	}
-	if next != leader && leader.running() && !leader.began.After(since) && leader.recordedSince(termStop, since) == 0 {
+	if next != leader && leader.running() && !leader.began.After(applied) && leader.recordedSince(termStop, applied) == 0 {
 		c.dumpTerms(t)
 		t.Fatalf("%s lost the leadership to %s and its log records no end of its term", leader.name, next.name)
 	}
@@ -481,6 +493,7 @@ func (c *handoverCluster) recover(t *testing.T, watched uint) {
 // every event, and their checks place one more of each.
 func newHandoverCluster(t *testing.T) *handoverCluster {
 	t.Helper()
+	t.Setenv(handoverIgnoreSIGXFSZEnv, "1")
 	tier := storagetier.Standard
 	members := newThreeMemberServeClusterOnTier(t, tier)
 	c := &handoverCluster{root: t, members: members, extra: map[uint]int{}}

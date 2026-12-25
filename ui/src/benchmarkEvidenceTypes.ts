@@ -93,7 +93,10 @@ export interface BenchmarkPointEvidence {
     cache_policy: string;
     cache_state: string;
     retry_policy: string;
+    /** The tokenizer reference the run was configured with (the plan). */
     tokenizer_source: string;
+    /** The tokenizer the executor loaded: "engine", "none" or a reference; absent when the evidence did not record it. */
+    tokenizer_loaded?: string;
     local_token_count_method: string;
     detail_policy: string;
     warmup_requests: number;

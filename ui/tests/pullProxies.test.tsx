@@ -136,7 +136,8 @@ test("editing keeps the stored password when the field stays empty", async () =>
   assert.equal(update?.args[0], 1);
   assert.equal("password" in (update?.args[1] as object), false, "an omitted password keeps the stored one");
   assert.equal(fake.proxies[0].password, "s3cret");
-  assert.ok(rowText(rows()[0]).includes("changed") && rowText(rows()[0]).includes(text.passwordSet));
+  // The drawer closes before the list reloads; the edited row follows.
+  await waitFor(() => assert.ok(rowText(rows()[0]).includes("changed") && rowText(rows()[0]).includes(text.passwordSet)));
 });
 
 test("clearing the stored password sends an empty password", async () => {

@@ -25,6 +25,8 @@ make test-integration
 make test-coverage-report
 ```
 
+Replay the TranslateGemma PPU startup scripts offline with the native templates pinned by SHA-256. Set `TRANSLATEGEMMA_MODEL_ROOT` to a directory containing `translategemma-4b-it/chat_template.jinja` and `translategemma-27b-it/chat_template.jinja`, install Jinja2 and PyYAML for `CATALOG_PYTHON` (default `python3`), and run `make test-translategemma-ppu-chat`. The seed catalog test also runs this check. With no directory configured it reports a skip, or fails when `GPUWORKS_TEST_STRICT=1`. Once a directory is configured, both templates and the Python dependencies are required.
+
 The `tenantguard` build tag (`TEST_TAGS` in the Makefile) compiles the store's dynamic tenant check into the tests (ADR 0094 decision 5): a statement that reads or writes a tenant-owned table outside its tenant makes the test process print the statement and the stack and exit. It is passed by `make test` (the unit tests), `make test-integration`, the dqlite engine tests, `make test-coverage-report`, `make lint`, and the core Go unit tests of both CI pipelines; pass `-tags tenantguard` when running `go test` directly too. It is not passed by cases that start the server as its own process (the server in the L2, L3 and fleet performance cases is built as in production, without the check), by `make vet` (which checks the untagged build), or by a `go test -race` run before committing (add `-tags tenantguard` to include the check). Setting `TEST_TAGS=` empty turns the check off, only for investigating the check itself.
 
 The cluster engine's tagged tests (`make test-dqlite-engine`, `-tags dqlite,nosqlite3`) need `GPUWORKS_DQLITE_BIN` to name the database helper. A few cases in `internal/server/cluster` verify the behaviour of the patched go-dqlite client, while this repository's `go.mod` uses the unpatched release. Those cases first run a probe, which needs no helper, to tell which client is linked: with the patched client they run as usual; with the unpatched one and `GPUWORKS_DQLITE_CLIENT=upstream` they skip and state the reason; with the unpatched one and no such setting they fail, whatever `GPUWORKS_TEST_STRICT` says. `make test-dqlite-engine` sets `upstream` by default (`DQLITE_CLIENT=` removes it), runs with `-v`, reports the number of such skips at the end and keeps the full output in `bin/test-dqlite-engine.log`; these cases really run in the CI of the build with the cluster runtime, where such a skip fails the job. CI's `make test-dqlite-client` runs only the probe, in seconds, and checks that it reaches a verdict and finds the unpatched client under this repository's `go.mod` (the amendment to ADR 0080 decision 6).
@@ -34,6 +36,19 @@ The cluster engine's tagged tests (`make test-dqlite-engine`, `-tags dqlite,nosq
 Before committing, also run `go test -race` for relevant packages, perform compile-only checks (compile without executing) for test suites with explicit build tags, and run
 `make vet` and `git diff --check`. Only ordinary tests may use `t.Skip` when external capabilities are unavailable;
 with `GPUWORKS_TEST_STRICT=1`, missing critical dependencies must cause a failure.
+
+A case of the default suite that holds a wall-clock budget has that budget set for a build without the race detector. The race detector's instrumentation slows the same code several times over, up to tens of times, so a build with `-race` checks only results and structure (row counts, write counts, caps) and writes the time to the log without comparing it to the budget (unless the case sets a budget of its own for race builds, which is checked as usual); a package tells the two builds apart with a constant behind a pair of `race` / `!race` build tags. Without `-race` the budget applies as before and is not raised for this.
+
+Three kinds of request of a server started by `internal/testenv` stay on the machine: the distribution channel (update checks, notices, catalog updates), the
+usage report of the user experience improvement program and the community image browser all go through the harness's own transport
+(`testenv.Outside`, injected as `app.Config.OutsideTransport`); what else the server may ask outside (model metadata, the benchmark executor and so on) does not go through it. It serves, in process and the way an object store's public endpoint does, a
+distribution channel signed with a test key (`Env.Outside()` can publish catalogs to it); a request for any other host is refused and its address
+recorded, and the case fails for it at teardown.
+Tests in `internal/server/api` build `Deps` themselves: the default channel and the default community browser a `Deps` without `Outside` falls back to
+are replaced in that package's `TestMain` by a transport that refuses and records, so any case that reaches them fails the whole package with the
+addresses listed (with the case's name for cases built on `newTokenRig`); a case that reads the channel serves a local one with `newTestChannel`.
+Tests in `internal/server/app` start servers from a `Config` of their own, on the real transports: that package's `TestMain` points the test process's proxy environment at a recording proxy on the machine (which answers 502)
+and replaces the default resolver with one that refuses and records. What it catches is HTTP requests that go out through the proxy environment and DNS lookups: a case that makes either fails the whole package with the requests listed; a transport that ignores the proxy environment and dials an IP literal is not caught. The build with the cluster runtime (the `dqlite` tag) does not get this guard, but it too has no default usage-report endpoint (`usage_endpoints_test.go`).
 
 Server and agent logs from `internal/testenv` are discarded by default. `GPUWORKS_TESTENV_LOG=<path>` writes all of them to a file;
 `GPUWORKS_TESTENV_FAILURE_LOG_DIR=<dir>` keeps only those of failed cases: each case keeps its last 1 MiB in memory, written as
@@ -55,7 +70,7 @@ A local build does not update public image tags; check the [publication record](
 
 These tests measure elapsed time (wall-clock time) and resource consumption. They are excluded from the default test suite and explicitly enabled with `GPUWORKS_TEST_PERF=1`.
 Here, fleet means a test cluster running agents in bulk; churn means repeated cycles of deployment, image pulling, entering running, and deletion.
-The two multi-process tests referenced by CI have Make targets. Run the others directly with `go test`. Full commands, including `-tags`, `-timeout`, and scaling variables, are in the comments of each test function:
+The tests referenced by CI have Make targets. Run the others directly with `go test`. Full commands, including `-tags`, `-timeout`, and scaling variables, are in the comments of each test function:
 
 | Entry Point | Test | What It Measures |
 |---|---|---|
@@ -66,6 +81,7 @@ The two multi-process tests referenced by CI have Make targets. Run the others d
 | `go test` (see the test comments) | `TestDeleteModelsAtTheLimitHoldsTheWriterBriefly` in `internal/server/store` | A 200-model batch deletion beside concurrent heartbeats: in every round the transaction holds the writer connection (BEGIN to COMMIT) for no more than the batch-operation rules' 100 ms, and heartbeats take no more than 100 ms plus a heartbeat's time with no batch; the database is on disk |
 | `make test-fleet-log-scale-processes` | `TestFleetLogCenterScaleAcrossProcesses` | The same log center load, with the server and fleet in separate processes |
 | `make test-fleet-gateway-load-processes` | `TestFleetGatewayLoadAcrossProcesses` | `/v1` data plane: server process + multi-GPU fleet (streaming fake engines) + streaming clients. Reports req/s, TTFT/E2E, server CPU core usage and memory, server CPU per request, and replica distribution. The make target runs 1000 clients for 30 s by default. Use `GPUWORKS_GATEWAY_*` to adjust the workload configuration; see the baseline in `artifacts/archive/2026-09-24-gateway-load-acceptance/gateway-load-gpu2-2026-09-24/` |
+| `make test-residency-overlap-scale` | `TestTheOverlapLookOfASharingFleetAtScale` in `internal/server/app` | The residency arbiter's look, every tick, at the cards charged more than they hold, in process: 1000 nodes, 3000 deployments that share cards, 3000 instances, 120 ticks. Asserts the rows each tick reads into Go (none when nothing was written) and the budgets for the looks' CPU (20 s), the allocation of a tick with nothing written (8 MiB) and the process's peak RSS (200 MiB); the full re-read that comes every five minutes is not triggered in the case, and its cost is bounded by the first look, which reads every row too (2 s of CPU, 70 MiB) |
 
 Fleet tests use 1000 agents by default, half of which repeatedly cycle through deployment → image pulling → running → deletion. The database writes to disk
 to measure the real cost of writes; `:memory:` does not perform fsync (synchronizing data to disk), so it cannot measure this overhead. The tests assert that:
@@ -555,11 +571,11 @@ This guide documents testing methods. Put one-off run logs, screenshots, image d
 
 <!-- translation-source-sha256: cf050f579f9e11e63a486c32979a02668bea0ac21fb42e608532ae0ac54cee5b # Testing Guide -->
 
-<!-- translation-source-sha256: fbb4319ad988423e013b6443c01a4c4e26a9f5412fcd62dbd4fca719329ba2dd ## L1–L4 -->
+<!-- translation-source-sha256: 69028a50d808934618fe9ca1eac1d55fe40ec424ff59325518a6805c18d4111e ## L1–L4 -->
 
 <!-- translation-source-sha256: 3ba7708a8ba2ce5ae01ae06e412b83f612d7b50a50e05845477e247314880811 ## Fake Engine Generation Protocol -->
 
-<!-- translation-source-sha256: e51a7efca10d6542f3ba712e63f0ddee60bb9cf02af942428729ef828901ec18 ## Load Tests (Outside the Default Suite) -->
+<!-- translation-source-sha256: 660fcc5eea2219605093a75785b07f5d659a0c53ef355812b6ecfbdd022a4f91 ## Load Tests (Outside the Default Suite) -->
 
 <!-- translation-source-sha256: ea10648bbbf6c3fb314970aa99ad10cc447107683d3819ee90acefd36a9545c7 ### Two Configurations, One Shared Driver -->
 

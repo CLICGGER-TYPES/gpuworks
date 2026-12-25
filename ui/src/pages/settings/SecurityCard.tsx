@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Space, Typography, message } from "antd";
+import { Alert, Button, Space, Typography, message } from "antd";
 import { useTranslation } from "react-i18next";
 import { api, type SecuritySettings } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { useIsAdmin } from "../../components/useIsAdmin";
 import { Field, FieldDescription } from "../../components/ui/field";
 import { Switch } from "../../components/ui/switch";
+import SettingsSection from "./SettingsSection";
 
 const { Text } = Typography;
 
@@ -110,7 +111,7 @@ export default function SecurityCard() {
   ];
   return (
     <div id={SECURITY_ANCHOR} ref={cardRef}>
-      <Card
+      <SettingsSection
         title={t("security.title")}
         extra={<Button type="primary" loading={saving} disabled={!isAdmin || !loaded || !dirty} onClick={() => void save()}>{t("common.save")}</Button>}
       >
@@ -135,7 +136,7 @@ export default function SecurityCard() {
             ))}
           </div>
         </Space>
-      </Card>
+      </SettingsSection>
     </div>
   );
 }

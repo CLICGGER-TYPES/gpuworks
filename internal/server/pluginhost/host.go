@@ -335,6 +335,9 @@ func (h *Host) do(ctx context.Context, i *instance, req *http.Request, class Cla
 			return nil, CallFailed, messages.WrapProductError(messages.ErrorPluginRouteFailed,
 				"the plugin failed while handling the request; it may have been partly applied", map[string]any{"id": id}, err)
 		default:
+			// The request's headers never reached the plugin, but the
+			// call was marked before it was sent (pluginConn.do): a call
+			// that is not a read is no refusal here, whatever its code.
 			return nil, CallUnavailable, Unavailable(id, string(i.snapshot().State), err)
 		}
 	}

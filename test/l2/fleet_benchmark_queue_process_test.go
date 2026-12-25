@@ -227,24 +227,34 @@ func TestFleetBenchmarkQueueDrainAcrossProcesses(t *testing.T) {
 	t.Logf("drained %d runs in %s: server %.1f CPU-s (%.1f ms per run); beyond the idle rate, second fifth %.2f CPU-s, last fifth %.2f CPU-s",
 		total, drained.Round(time.Second), drainCPU, drainCPU*1000/float64(total), secondFifthCPU, lastFifthCPU)
 
-	var list struct {
-		Items []struct {
-			Name        string          `json:"name"`
-			State       string          `json:"state"`
-			Error       string          `json:"error"`
-			AdmittedAt  *time.Time      `json:"admitted_at"`
-			QueueWaitMS json.RawMessage `json:"queue_wait_ms"`
-			Queue       json.RawMessage `json:"queue"`
-		} `json:"items"`
+	type listedRun struct {
+		Name        string          `json:"name"`
+		State       string          `json:"state"`
+		Error       string          `json:"error"`
+		AdmittedAt  *time.Time      `json:"admitted_at"`
+		QueueWaitMS json.RawMessage `json:"queue_wait_ms"`
+		Queue       json.RawMessage `json:"queue"`
 	}
-	if err := client.GetJSON("/api/v1/benchmarks", &list); err != nil {
-		t.Fatal(err)
+	// The list answers one page at a time: read every page.
+	var listed []listedRun
+	for page := 1; len(listed) < total; page++ {
+		var list struct {
+			Items []listedRun `json:"items"`
+			Total int         `json:"total"`
+		}
+		if err := client.GetJSON(fmt.Sprintf("/api/v1/benchmarks?page=%d&page_size=200", page), &list); err != nil {
+			t.Fatal(err)
+		}
+		if list.Total != total || len(list.Items) == 0 {
+			t.Fatalf("page %d lists %d of %d runs, want a total of %d", page, len(list.Items), list.Total, total)
+		}
+		listed = append(listed, list.Items...)
 	}
-	if len(list.Items) != total {
-		t.Fatalf("%d runs listed, want %d", len(list.Items), total)
+	if len(listed) != total {
+		t.Fatalf("%d runs listed, want %d", len(listed), total)
 	}
 	waited := 0
-	for _, run := range list.Items {
+	for _, run := range listed {
 		if run.State != "done" {
 			t.Errorf("%s ended %s (%s), want done", run.Name, run.State, run.Error)
 			continue

@@ -217,8 +217,22 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 			"env":  envSchema(),
 			"pd_mode": map[string]any{
 				"type":        "string",
-				"enum":        pdmode.Names(),
-				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there.",
+				"enum":        pdmode.AcceptedNames(),
+				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there. Legacy mode IDs are accepted on import.",
+			},
+			"multi_node": map[string]any{
+				"type": "object", "additionalProperties": false, "required": []string{"nodes", "tp"},
+				"description": "Initial layout of an ordinary multi-node deployment. Each replica selects its own nodes.",
+				"properties": map[string]any{
+					"nodes":    map[string]any{"type": "integer", "minimum": 2},
+					"tp":       map[string]any{"type": "integer", "minimum": 1},
+					"pp":       map[string]any{"type": "integer", "minimum": 0},
+					"replicas": map[string]any{"type": "integer", "minimum": 0},
+				},
+			},
+			"pd_policy": map[string]any{
+				"type": "object", "additionalProperties": false, "description": "The gateway fallback and KV load failure choices for this PD mode.",
+				"properties": map[string]any{"fallback": map[string]any{"type": "string"}, "kv_load_failure": map[string]any{"type": "string"}},
 			},
 			"pd_roles": map[string]any{
 				"type":        "object",
@@ -301,16 +315,20 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 				"additionalProperties": false,
 				"required":             []string{"language", "resolver"},
 				"properties": map[string]any{
-					"language": map[string]any{"type": "string", "enum": []any{"starlark"}, "description": "Resolver language; starlark is the only supported one."},
-					"resolver": map[string]any{"type": "string", "minLength": 1, "description": "Starlark: def resolve(gpu) -> accept(...) or reject(reason)."},
+					"language":          map[string]any{"type": "string", "enum": []any{"starlark"}, "description": "Resolver language; starlark is the only supported one."},
+					"max_nodes":         map[string]any{"type": "integer", "minimum": 0, "description": "Maximum nodes per engine launch; zero or omitted means no template limit."},
+					"resolver":          map[string]any{"type": "string", "minLength": 1, "description": "Starlark: def resolve(gpu) -> accept(...) or reject(reason)."},
+					"require_spec_name": map[string]any{"type": "boolean", "description": "When true, require template_spec_name to select this spec for deployment."},
+					"docker_bridge":     map[string]any{"type": "boolean", "description": "Use Docker bridge networking with platform ports published on loopback. Single-node only."},
 				},
 			},
 			"api": map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
 				"properties": map[string]any{
-					"health_endpoint": map[string]any{"type": "string", "description": "HTTP health path, e.g. /health."},
-					"health_probe":    map[string]any{"type": "string", "enum": []any{"responds"}, "description": "responds: any HTTP answer below 500 from the health path counts as ready, for a service without a health endpoint. Absent: 200 is required."},
+					"chat_continuous_usage_stats": map[string]any{"type": "boolean", "description": "Whether the chat endpoint accepts stream_options.continuous_usage_stats."},
+					"health_endpoint":             map[string]any{"type": "string", "description": "HTTP health path, e.g. /health."},
+					"health_probe":                map[string]any{"type": "string", "enum": []any{"responds"}, "description": "responds: any HTTP answer below 500 from the health path counts as ready, for a service without a health endpoint. Absent: 200 is required."},
 					"routes": map[string]any{
 						"type":        "array",
 						"description": "Callable engines only: the engine's own HTTP interfaces, forwarded unread. Reachable at /serve/<served name><path>, and under /v1 when path starts with /v1/.",

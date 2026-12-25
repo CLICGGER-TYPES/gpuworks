@@ -49,6 +49,12 @@ type vendorBinary struct {
 	slot         chan struct{}
 	runningSince time.Time     // when the query holding the slot started; zero while idle
 	lastTook     time.Duration // how long its last finished query ran
+	// outwaited: a caller waited its whole vendorCLITimeout for a query
+	// that had not ended. The caller's wait and the query's run are timed
+	// apart (the query starts its own clock once it holds the slot), so
+	// this, not the two clocks agreeing, is what makes the CLI slow by the
+	// time that caller returns. The next query to finish clears it.
+	outwaited bool
 }
 
 var vendorQueries = struct {
@@ -58,7 +64,8 @@ var vendorQueries = struct {
 }{byKey: map[string]*vendorQuery{}, binaries: map[string]*vendorBinary{}}
 
 // VendorCLISlow reports whether a CLI answers slower than callers wait: its
-// last query ran past vendorCLITimeout, or the one running now has. Callers
+// last query ran past vendorCLITimeout, the one running now has, or a caller
+// waited that long for a query that is still not done. Callers
 // then skip optional queries (each one queues behind the others) and are
 // served earlier answers without waiting.
 func VendorCLISlow(name string) bool {
@@ -72,7 +79,7 @@ func vendorCLISlowLocked(name string) bool {
 	if b == nil {
 		return false
 	}
-	return b.lastTook > vendorCLITimeout || (!b.runningSince.IsZero() && time.Since(b.runningSince) > vendorCLITimeout)
+	return b.outwaited || b.lastTook > vendorCLITimeout || (!b.runningSince.IsZero() && time.Since(b.runningSince) > vendorCLITimeout)
 }
 
 // QueryVendorCLI runs a read-only query of a vendor CLI and returns its
@@ -113,6 +120,30 @@ func queryVendorCLI(ctx context.Context, name string, args ...string) (out strin
 	return queryVendorCLIOutput(ctx, false, name, args...)
 }
 
+func vendorBinaryLocked(name string) *vendorBinary {
+	b := vendorQueries.binaries[binaryKey(name)]
+	if b == nil {
+		b = &vendorBinary{slot: make(chan struct{}, 1)}
+		vendorQueries.binaries[binaryKey(name)] = b
+	}
+	return b
+}
+
+// optionalVendorRead never queues behind required reads, serves cached data or
+// leaves a background query running after its caller's budget expires.
+func optionalVendorRead(ctx context.Context, name string, args ...string) (string, error) {
+	vendorQueries.Lock()
+	b := vendorBinaryLocked(name)
+	vendorQueries.Unlock()
+	select {
+	case b.slot <- struct{}{}:
+		defer func() { <-b.slot }()
+		return RunVendorCLI(ctx, nil, name, args...)
+	default:
+		return "", ErrNoTurn
+	}
+}
+
 // queryVendorCLIOutput also returns when the run that produced the answer
 // started and when it completed: what the answer shows was read from the
 // driver somewhere between the two.
@@ -127,11 +158,7 @@ func queryVendorCLIOutput(ctx context.Context, stdoutOnly bool, name string, arg
 		q = &vendorQuery{}
 		vendorQueries.byKey[key] = q
 	}
-	b := vendorQueries.binaries[binaryKey(name)]
-	if b == nil {
-		b = &vendorBinary{slot: make(chan struct{}, 1)}
-		vendorQueries.binaries[binaryKey(name)] = b
-	}
+	b := vendorBinaryLocked(name)
 	if q.running == nil {
 		q.running = make(chan struct{})
 		go runVendorQuery(q, b, q.running, name, args, stdoutOnly)
@@ -158,6 +185,11 @@ func queryVendorCLIOutput(ctx context.Context, stdoutOnly bool, name string, arg
 	case <-wait.C:
 	}
 	vendorQueries.Lock()
+	if q.running == running {
+		// Still the run this caller waited for: the CLI answers slower
+		// than callers wait, whenever that run took its own start time.
+		b.outwaited = true
+	}
 	okOut, okBegan, okAt := q.okOut, q.okBegan, q.okAt
 	vendorQueries.Unlock()
 	if fresh(okAt) {
@@ -210,7 +242,7 @@ func runVendorQuery(q *vendorQuery, b *vendorBinary, done chan struct{}, name st
 		q.okOut, q.okBegan, q.okAt = q.out, start, now
 	}
 	q.running = nil
-	b.runningSince, b.lastTook = time.Time{}, took
+	b.runningSince, b.lastTook, b.outwaited = time.Time{}, took, false
 	vendorQueries.Unlock()
 	close(done)
 }

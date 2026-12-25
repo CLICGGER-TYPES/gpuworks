@@ -79,18 +79,26 @@ func (h *leadershipHandovers) end(now time.Time, handed bool) {
 type HandoverNode struct {
 	// Self is this member's node id.
 	Self uint64
+	// Leads reports, without I/O, whether this member's database node currently
+	// leads; nil falls back to querying Leader.
+	Leads func() bool
 	// Leader is the node that leads now.
 	Leader func(context.Context) (uint64, error)
 	// Voters are the voting members, this one included.
 	Voters func(context.Context) ([]uint64, error)
 	// Transfer asks the leader to hand the leadership to a member.
 	Transfer func(context.Context, uint64) error
+	// Changes is why this member leads; nil knows nothing.
+	Changes *LeaderChanges
 }
 
 // HandoverNode is this database's node for a handover of the leadership.
 func (d *Database) HandoverNode() HandoverNode {
 	return HandoverNode{
 		Self: d.ID,
+		Leads: func() bool {
+			return d.LocalLeadership().Leading
+		},
 		Leader: func(ctx context.Context) (uint64, error) {
 			leader, err := d.Leader(ctx)
 			return leader.ID, err
@@ -108,16 +116,19 @@ func (d *Database) HandoverNode() HandoverNode {
 			}
 			return voters, nil
 		},
-		Transfer: d.Transfer,
+		Transfer: d.transfer,
+		Changes:  &LeaderChanges{leadership: d.leadership},
 	}
 }
 
 // PeerStalls is what another member answers about its own database: how long
 // ago it last counted a stall past the election timeout, if it has since its
-// server started.
+// server started, and whether its window is currently unobserved (during
+// startup before its first countable interval, or during upgrade grace).
 type PeerStalls struct {
-	Since   time.Duration
-	Stalled bool
+	Since      time.Duration
+	Stalled    bool
+	Unobserved bool
 }
 
 // ErrStallsQuestionUnknown is a member's answer when its program does not
@@ -157,10 +168,27 @@ func StartStallHandover(ctx context.Context, node HandoverNode, ask func(context
 	}
 	h := newStallHandover(ctx, node, ask, processHandovers, time.Now, log)
 	unwatch := processStorageStalls.watchLeaderStalls(h.stalled)
+	mon := newCPUStallMonitor(func(stall, timeout time.Duration, notifyLeader bool) bool {
+		return processStorageStalls.observeProcessStall(stall, timeout, h.leadsNow(), notifyLeader)
+	})
+	h.runs.Go(func() { mon.run(h.ctx) })
 	return func() {
 		unwatch()
 		h.stop()
 	}
+}
+
+func (h *stallHandover) leadsNow() bool {
+	if h.node.Leads != nil {
+		return h.node.Leads()
+	}
+	if h.node.Leader == nil || h.node.Self == 0 {
+		return false
+	}
+	qCtx, cancel := context.WithTimeout(h.ctx, StallQuestionTimeout)
+	defer cancel()
+	leader, err := h.node.Leader(qCtx)
+	return err == nil && leader == h.node.Self
 }
 
 func newStallHandover(ctx context.Context, node HandoverNode, ask func(context.Context, uint64) (PeerStalls, error), handovers *leadershipHandovers, now func() time.Time, log func() *slog.Logger) *stallHandover {
@@ -202,10 +230,11 @@ func (h *stallHandover) stalled(s StallPastElection) {
 
 // stallHandoverReason says why a member cannot take the leadership.
 const (
-	stallReasonStalled  = "stalled"
-	stallReasonNoAnswer = "no_answer"
-	stallReasonUnknown  = "question_unknown"
-	stallReasonNotAsked = "not_asked"
+	stallReasonStalled    = "stalled"
+	stallReasonUnobserved = "unobserved"
+	stallReasonNoAnswer   = "no_answer"
+	stallReasonUnknown    = "question_unknown"
+	stallReasonNotAsked   = "not_asked"
 )
 
 // attempt hands the leadership over for one record and reports whether the
@@ -255,7 +284,7 @@ func (h *stallHandover) attempt(parent context.Context, s StallPastElection) boo
 		log.Info("database leadership kept after a stall", append(h.kept(s, stallKeptNotLeader), "members", members, "leader", leader)...)
 		return false
 	}
-	if err := h.node.Transfer(ctx, target); err != nil {
+	if err := h.node.handOver(ctx, target, stallNote(s)); err != nil {
 		log.Warn("database leadership handover after a stall refused", append([]any{"code", messages.ErrorClusterLeadershipStallHandoverRefused,
 			"member", h.node.Self, "target", target}, append(stallAttrs(s), "members", members, "err", err)...)...)
 		return false
@@ -281,6 +310,8 @@ func (h *stallHandover) judge(ctx context.Context, id uint64) string {
 		return stallReasonNoAnswer
 	case answer.Stalled && answer.Since < LeadershipHandoverInterval:
 		return stallReasonStalled
+	case answer.Unobserved:
+		return stallReasonUnobserved
 	}
 	return ""
 }
@@ -299,6 +330,10 @@ func (h *stallHandover) kept(s StallPastElection, reason string) []any {
 }
 
 func stallAttrs(s StallPastElection) []any {
-	return []any{"stall_ms", s.Stall().Milliseconds(), "log_write_max_ms", s.LogWrite.Milliseconds(),
+	attrs := []any{"stall_ms", s.Stall().Milliseconds(), "log_write_max_ms", s.LogWrite.Milliseconds(),
 		"loop_late_max_ms", s.LoopLate.Milliseconds(), "election_timeout_ms", s.ElectionTimeout.Milliseconds()}
+	if s.ProcessStall > 0 {
+		attrs = append(attrs, "process_stall_ms", s.ProcessStall.Milliseconds())
+	}
+	return attrs
 }

@@ -20,72 +20,80 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// PrepareClusterJoin publishes the member key and expected target before any
-// credential exchange. The same runtime lease protects both this operation and
-// normal startup. A published .join directory blocks standalone startup until
-// a later authorized coordinator completes membership and material installation.
-func PrepareClusterJoin(ctx context.Context, cfg Config, target ClusterJoinTarget) (result ClusterJoinInfo, resultErr error) {
+func prepareClusterJoinTarget(ctx context.Context, cfg Config, target ClusterJoinTarget) (root string, dbPath string, normalized ClusterJoinTarget, err error) {
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	address, err := identity.NormalizeMemberAddress(target.Address)
 	if err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	target.Address = address
 	if target.EnrollmentOrigin != "" && !enrollment.CanonicalEnrollmentOrigin(target.EnrollmentOrigin) {
-		return result, errors.New("join member public origin must be canonical HTTPS")
+		return "", "", ClusterJoinTarget{}, errors.New("join member public origin must be canonical HTTPS")
 	}
 	if (target.EnrollmentOrigin == "") != (target.EnrollmentListen == "") {
-		return result, errors.New("join public origin and local HTTPS listen address must be set together")
+		return "", "", ClusterJoinTarget{}, errors.New("join public origin and local HTTPS listen address must be set together")
 	}
 	if target.EnrollmentOrigin != "" {
 		if _, err := validateEnrollmentAddresses(target.EnrollmentListen, target.EnrollmentOrigin); err != nil {
-			return result, err
+			return "", "", ClusterJoinTarget{}, err
 		}
 	}
 	client, err := enrollment.NewClient(target.EnrollmentURL, target.ClusterID, target.CAFingerprint, target.Protocol)
 	if err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	client.Close()
 	if cfg.DataDir == "" {
-		return result, errors.New("join requires an explicit data directory")
+		return "", "", ClusterJoinTarget{}, errors.New("join requires an explicit data directory")
 	}
 	if err := store.CheckRestoreCompleted(cfg.DataDir); err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
-	root, err := filepath.EvalSymlinks(cfg.DataDir)
+	root, err = filepath.EvalSymlinks(cfg.DataDir)
 	if err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || owner.Uid != uint32(os.Geteuid()) {
-		return result, errors.New("prepare cluster join as the data directory owner")
+		return "", "", ClusterJoinTarget{}, errors.New("prepare cluster join as the data directory owner")
 	}
 	if cfg.DBPath == "" {
 		cfg.DBPath = filepath.Join(root, "gpuworks.db")
 	}
 	absoluteDB, err := filepath.Abs(cfg.DBPath)
 	if err != nil {
-		return result, err
+		return "", "", ClusterJoinTarget{}, err
 	}
 	databaseParent, err := filepath.EvalSymlinks(filepath.Dir(absoluteDB))
 	if err != nil || databaseParent != root || filepath.Base(absoluteDB) != "gpuworks.db" {
-		return result, errors.New("cluster join currently requires the managed gpuworks.db layout inside its data directory")
+		return "", "", ClusterJoinTarget{}, errors.New("cluster join currently requires the managed gpuworks.db layout inside its data directory")
 	}
-	path, release, err := store.LockRuntimeDatabase(cfg.DBPath)
+	return root, cfg.DBPath, target, nil
+}
+
+// PrepareClusterJoin publishes the member key and expected target before any
+// credential exchange. The same runtime lease protects both this operation and
+// normal startup. A published .join directory blocks standalone startup until
+// a later authorized coordinator completes membership and material installation.
+func PrepareClusterJoin(ctx context.Context, cfg Config, target ClusterJoinTarget) (result ClusterJoinInfo, resultErr error) {
+	root, dbPath, target, err := prepareClusterJoinTarget(ctx, cfg, target)
+	if err != nil {
+		return result, err
+	}
+	path, release, err := store.LockRuntimeDatabase(dbPath)
 	if err != nil {
 		return result, err
 	}
@@ -96,6 +104,13 @@ func PrepareClusterJoin(ctx context.Context, cfg Config, target ClusterJoinTarge
 	if err := store.CheckRestoreCompleted(root); err != nil {
 		return result, err
 	}
+	if err := reconcileJoinRotationCrashState(path); err != nil {
+		return result, err
+	}
+	return prepareClusterJoinLocked(ctx, root, path, target)
+}
+
+func prepareClusterJoinLocked(ctx context.Context, root, path string, target ClusterJoinTarget) (result ClusterJoinInfo, err error) {
 	dir := path + ".join"
 	if join, err := os.Lstat(dir); err == nil {
 		if !join.IsDir() || join.Mode()&os.ModeSymlink != 0 {

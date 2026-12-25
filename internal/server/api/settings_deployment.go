@@ -25,7 +25,7 @@ func (a *apiHandlers) deploymentPolicyBody(w http.ResponseWriter, body []byte) (
 	stored, err := a.d.Store.LookupSetting(store.SettingDeploymentPolicy)
 	if err != nil {
 		err = fmt.Errorf("read deployment policy: %w", err)
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return nil, errDeploymentPolicyRefused
 	}
 	policy := store.DeploymentPolicyFromSetting(stored)

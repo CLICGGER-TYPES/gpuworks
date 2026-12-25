@@ -1,5 +1,7 @@
 import type { CheckStatus } from "../checkStatus";
 
+import type { MemoryScope } from "./memoryScope";
+
 /** One value the agent read from the vendor tool, named as the tool names it. An empty name is a sentence from an older agent. */
 export interface GPUHealthField {
   name: string;
@@ -33,7 +35,7 @@ export interface CardHealthCard {
   can_recheck: boolean;
   cells: CardHealthCell[];
 }
-export interface CardHealthChecks {
+export interface CardHealthChecks extends MemoryScope {
   node_uuid: string;
   online: boolean;
   reports: boolean;

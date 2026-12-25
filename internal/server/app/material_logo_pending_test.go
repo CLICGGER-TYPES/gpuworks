@@ -54,18 +54,6 @@ func TestMaterialInventoryLeavesAnUnreceivedModelLogoPending(t *testing.T) {
 	if want := []string{"model-logos/" + unreceived}; !slices.Equal(inventory.Pending, want) {
 		t.Fatalf("pending references = %q, want %q", inventory.Pending, want)
 	}
-	local, err := persistLocalMaterialInventory(t.Context(), root, st, 7, inventory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := store.ClusterIdentity{ClusterID: strings.Repeat("a", 32)}
-	raw, err := buildMaterialManifest(root, inventory, local, identity, 7, strings.Repeat("b", 64))
-	if err != nil {
-		t.Fatalf("a member with a pending logo could not publish what it holds: %v", err)
-	}
-	if strings.Contains(string(raw), unreceived) {
-		t.Fatal("the manifest listed bytes this member does not hold")
-	}
 
 	// The window never hides a reference that is not a plain managed file.
 	outside := filepath.Join(t.TempDir(), "outside.png")
@@ -112,10 +100,10 @@ func TestMaterialInventoryLeavesAnUnreceivedModelLogoPending(t *testing.T) {
 	}
 }
 
-// The leader writes a new logo and commits its reference; its own periodic
-// check then runs before the pass that copies the bytes into its canonical
-// store and republishes. That difference is the pass's work, not a verdict.
-func TestMaterialSelfCheckLeavesAnUnpublishedModelLogoToTheNextPass(t *testing.T) {
+// A model logo is data-class material: no manifest lists it, so a logo
+// written and referenced after this member's publication changes nothing
+// its own check compares (ADR 0148 decision 2).
+func TestMaterialSelfCheckDoesNotSeeANewModelLogo(t *testing.T) {
 	f := newRestartMaterialFixture(t, "")
 	body := []byte("freshly registered model logo")
 	name := materialTestDigest(body) + ".jpg"
@@ -129,14 +117,8 @@ func TestMaterialSelfCheckLeavesAnUnpublishedModelLogoToTheNextPass(t *testing.T
 		t.Fatal(err)
 	}
 	pointer, err := f.check(t.Context())
-	if err == nil || pointer != (store.MaterialManifestRecord{}) {
-		t.Fatalf("an unpublished logo restored the old publication: %+v %v", pointer, err)
-	}
-	if !errors.Is(err, errMaterialInventoryUnpublished) {
-		t.Fatalf("self-check error = %v, want the unpublished answer", err)
-	}
-	if materialReplicationFailureInvalidates(err) {
-		t.Fatalf("an unpublished logo closed the member: %v", err)
+	if err != nil || pointer != f.pointer {
+		t.Fatalf("a new logo changed the member's own check: %+v %v", pointer, err)
 	}
 	if f.transfers.Load() != 0 {
 		t.Fatal("the self-check transferred bytes")
@@ -157,10 +139,11 @@ func TestMaterialSelfCheckOfAMemberWithAnUnreceivedLogoPasses(t *testing.T) {
 	}
 }
 
-// Published bytes stay binding: changed, missing or retargeted bytes at a
-// published logo path close the member, and so does a removed reference whose
-// published consumer file also disappeared.
-func TestMaterialSelfCheckStillRejectsChangedPublishedLogoBytes(t *testing.T) {
+// A logo's bytes are no verdict on the member that holds them: changed,
+// missing or unreferenced, its own check passes and keeps its publication
+// (ADR 0148 decision 3). The completion fetches a missing logo again and
+// the cleanup removes an unreferenced one (decision 4).
+func TestMaterialSelfCheckTakesNoVerdictOnLogoBytes(t *testing.T) {
 	logoPath := func(t *testing.T, f *restartMaterialFixture) string {
 		t.Helper()
 		var model store.Model
@@ -169,13 +152,7 @@ func TestMaterialSelfCheckStillRejectsChangedPublishedLogoBytes(t *testing.T) {
 		}
 		return filepath.Join(f.root, "model-logos", model.LogoPath)
 	}
-	t.Run("unchanged", func(t *testing.T) {
-		f := newRestartMaterialFixture(t, "published-logo")
-		if pointer, err := f.check(t.Context()); err != nil || pointer != f.pointer {
-			t.Fatalf("published logo fixture: %+v %v", pointer, err)
-		}
-	})
-	for _, change := range []string{"bytes", "missing", "removed-reference-and-file"} {
+	for _, change := range []string{"unchanged", "bytes", "missing", "removed-reference", "removed-reference-and-file"} {
 		t.Run(change, func(t *testing.T) {
 			f := newRestartMaterialFixture(t, "published-logo")
 			path := logoPath(t, f)
@@ -188,30 +165,21 @@ func TestMaterialSelfCheckStillRejectsChangedPublishedLogoBytes(t *testing.T) {
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
-			case "removed-reference-and-file":
+			case "removed-reference", "removed-reference-and-file":
 				if err := f.st.DB().Where("source_id = ?", "restart/published-logo").Delete(&store.Model{}).Error; err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
+				if change == "removed-reference-and-file" {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
-			_, err := f.check(t.Context())
-			if err == nil || errors.Is(err, errMaterialInventoryUnpublished) || !materialReplicationFailureInvalidates(err) {
-				t.Fatalf("changed published logo was not a verdict: %v", err)
+			if pointer, err := f.check(t.Context()); err != nil || pointer != f.pointer {
+				t.Fatalf("a %s logo changed the member's own check: %+v %v", change, pointer, err)
 			}
 		})
 	}
-	t.Run("removed-reference", func(t *testing.T) {
-		f := newRestartMaterialFixture(t, "published-logo")
-		if err := f.st.DB().Where("source_id = ?", "restart/published-logo").Delete(&store.Model{}).Error; err != nil {
-			t.Fatal(err)
-		}
-		_, err := f.check(t.Context())
-		if !errors.Is(err, errMaterialInventoryUnpublished) || materialReplicationFailureInvalidates(err) {
-			t.Fatalf("a deleted model's logo reference closed the member: %v", err)
-		}
-	})
 }
 
 // The unpublished answer is pending only on its own; joined to a verdict it
@@ -222,21 +190,5 @@ func TestMaterialUnpublishedInventoryIsPendingOnlyAlone(t *testing.T) {
 	}
 	if !materialReplicationFailureInvalidates(errors.Join(errMaterialInventoryUnpublished, errors.New("material digest differs"))) {
 		t.Fatal("a verdict joined to unpublished inventory was hidden")
-	}
-}
-
-// A pending reference is one no publication of this member covers. A path its
-// own published manifest lists and that is gone locally is lost material.
-func TestMaterialPendingReferenceListedInOwnPublicationIsLost(t *testing.T) {
-	published := materialManifest{Files: []materialManifestFile{
-		{Class: MaterialMasterSecret, Path: "master.key"},
-		{Class: MaterialModelLogo, Path: "model-logos/published.png"},
-	}}
-	if err := checkMaterialPendingUnpublished([]string{"model-logos/new.jpg"}, published); err != nil {
-		t.Fatalf("an unpublished pending reference was rejected: %v", err)
-	}
-	err := checkMaterialPendingUnpublished([]string{"model-logos/new.jpg", "model-logos/published.png"}, published)
-	if err == nil || !materialReplicationFailureInvalidates(err) || !strings.Contains(err.Error(), "model-logos/published.png") {
-		t.Fatalf("a lost published logo was left pending: %v", err)
 	}
 }

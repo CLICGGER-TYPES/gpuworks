@@ -31,10 +31,10 @@ type History struct {
 // days it falls on. Each call adds: seeding the same history twice counts it
 // twice.
 func (a *App) SeedHistory(ctx context.Context, h History) error {
-	if a.ops == nil || a.ops.stats == nil || len(h.Requests) != len(h.Weights) {
+	if a.ops == nil || a.ops.Stats() == nil || len(h.Requests) != len(h.Weights) {
 		return errors.New("statistics are not available")
 	}
-	loc := a.ops.location()
+	loc := a.ops.Location()
 	today := rollup.DayOf(time.Now(), loc)
 	days := map[rollup.Day]bool{}
 	mark := func(ms int64) {
@@ -56,17 +56,17 @@ func (a *App) SeedHistory(ctx context.Context, h History) error {
 	if err := a.store.AddUsage(ctx, acc.TakeUsage()); err != nil {
 		return err
 	}
-	if err := a.ops.stats.AddQuality(ctx, acc.TakeQuality()); err != nil {
+	if err := a.store.AddQuality(ctx, acc.TakeQuality()); err != nil {
 		return err
 	}
-	if err := a.ops.stats.AddGPUs(ctx, h.GPUs, h.GPUModels); err != nil {
+	if err := a.store.AddGPUs(ctx, h.GPUs, h.GPUModels); err != nil {
 		return err
 	}
-	if err := a.ops.stats.AddGPUTime(ctx, h.GPUTime, h.Capacity); err != nil {
+	if err := a.ops.Stats().AddGPUTime(ctx, h.GPUTime, h.Capacity); err != nil {
 		return err
 	}
 	for day := range days {
-		if err := a.ops.rollupDay(ctx, day, loc, true); err != nil {
+		if err := a.ops.RollupDay(ctx, day, loc, true); err != nil {
 			return err
 		}
 	}
@@ -84,8 +84,8 @@ type StatisticsCard struct {
 }
 
 // StatisticsCards are the cards of the online nodes and who holds them now.
-func (a *App) StatisticsCards() ([]StatisticsCard, error) {
-	snap, err := a.store.GPUTimeSnapshot()
+func (a *App) StatisticsCards(ctx context.Context) ([]StatisticsCard, error) {
+	snap, err := a.store.GPUTimeSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -66,15 +66,17 @@ type imageDeps struct {
 func (n *NodeRuntime) imageWork() *nodeImages {
 	n.images.wired.Do(func() {
 		n.images.wire(imageDeps{
-			log:           func() *slog.Logger { return n.log },
-			driver:        n.runtimeDriver,
-			report:        n.reportImageNode,
-			pullsImages:   func() bool { return n.host.PullsImages() },
-			puller:        func() *imagepull.Puller { return n.puller },
-			network:       n.network,
-			modelsRoot:    n.ModelsRoot,
-			stateDir:      func() string { return n.stateDir },
-			phaseReporter: n.peerTransferPhaseReporter,
+			log:         func() *slog.Logger { return n.log },
+			driver:      n.runtimeDriver,
+			report:      func(st proto.ImageNodeStatus) { n.link.reportImageNode(n.log, n.logWork(), st) },
+			pullsImages: func() bool { return n.host.PullsImages() },
+			puller:      func() *imagepull.Puller { return n.shared.puller },
+			network:     func() proto.NetworkConfig { return n.shared.network(n.serverURL) },
+			modelsRoot:  n.ModelsRoot,
+			stateDir:    func() string { return n.stateDir },
+			phaseReporter: func(enabled bool, id, transport string) func(string) {
+				return n.link.peerTransferPhaseReporter(n.log, enabled, id, transport)
+			},
 		})
 	})
 	return &n.images

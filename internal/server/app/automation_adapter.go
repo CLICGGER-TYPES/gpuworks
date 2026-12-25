@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -46,9 +47,12 @@ type automationAdapter struct {
 // nudges it, since a waiting wake may fit once another instance sleeps or
 // goes; a request the gateway holds for a sleeping deployment asks it to wake
 // that one.
-func runAutomation(ctx context.Context, st *store.Store, px *proxy.Proxy, acct *proxy.Accountant, host planning.HostMemory, scale func(deploymentID uint, role string, replicas int) error, waits *placewait.Registry, orders *lifecycle.Orders, wake *termWake, platform api.PlatformLimiter, log *slog.Logger) {
+func runAutomation(ctx context.Context, st *store.Store, px *proxy.Proxy, acct *proxy.Accountant, host planning.HostMemory, scale func(deploymentID uint, role string, replicas int) error, waits *placewait.Registry, orders *lifecycle.Orders, wake *termWake, platform api.PlatformLimiter, clusterMember bool, log *slog.Logger) {
 	adapter := &automationAdapter{store: st, acct: acct, host: host, scale: scale, waits: waits, orders: orders, log: log, now: time.Now}
 	evaluator := automation.New(adapter, adapter, log)
+	if clusterMember {
+		evaluator.WithTermIdleGrace()
+	}
 	if platform != nil {
 		// A schedule's order the server's limit refuses is skipped (ADR
 		// 0131 decision 4).
@@ -131,9 +135,10 @@ func (a *automationAdapter) WaitingWakes() ([]automation.WaitingWake, error) {
 // the deployment's: refused when the deployment cannot sleep, or at an
 // explicit L1 when a host cannot hold the weights; at the auto level
 // (automation.LevelAuto) it sleeps at L1, or at L2 where the host cannot hold
-// the weights. An instance whose wake has not landed is held back, and with
-// every one held back it is refused with automation.ErrWakeLanding.
-func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, instances []string) (automation.SleepResult, error) {
+// the weights. The order is written with its AUTO_SLEEP entry (record) in the
+// same transaction. An instance whose wake has not landed is held back, and
+// with every one held back it is refused with automation.ErrWakeLanding.
+func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, instances []string, record map[string]any) (automation.SleepResult, error) {
 	defer a.orders.Lock()()
 	dep, err := a.store.GetDeployment(deploymentID)
 	if err != nil {
@@ -153,6 +158,17 @@ func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, insta
 		}
 		if len(order.Instances) == 0 {
 			return automation.SleepResult{Slept: []string{}}, nil
+		}
+	}
+	if record != nil {
+		order.Record = func(o planning.SleepOrdered) store.EventRecord {
+			params := maps.Clone(record)
+			if len(o.HeldBack) > 0 {
+				params["instances"] = o.Instances
+			} else if instances != nil {
+				params["instances"] = order.Instances
+			}
+			return store.EventRecord{Kind: store.EventKindAutomation, Code: store.EventAutoSleep, Params: params}
 		}
 	}
 	ordered, refusal, err := planning.OrderSleep(a.store, dep, order, a.host)
@@ -349,11 +365,15 @@ func (a *automationAdapter) EndWaiting(deploymentID uint, uuids []string) error 
 //
 // The nodes it picks are written in the term's scheduling transaction
 // (planning.Scaling.Scheduling): a term another member's has superseded is
-// refused, and the refusal is the order cut short (automation.ErrOrderCut).
+// refused: the order cut short (automation.ErrOrderCut). A deployment changed
+// by another write meanwhile is automation.ErrOrderOvertaken.
 func (a *automationAdapter) ScaleReplicas(deploymentID uint, role string, replicas int) error {
 	err := a.scale(deploymentID, role, replicas)
 	if errors.Is(err, store.ErrStaleSchedulingGeneration) {
 		return fmt.Errorf("%w: %w", automation.ErrOrderCut, err)
+	}
+	if errors.Is(err, store.ErrStateChanged) {
+		return fmt.Errorf("%w: %w", automation.ErrOrderOvertaken, err)
 	}
 	return err
 }

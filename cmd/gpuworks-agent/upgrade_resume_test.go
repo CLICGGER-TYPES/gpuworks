@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,7 +43,12 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	checkHostJournal, err := guardHostJournal()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "host journal guard:", err)
+		os.Exit(1)
+	}
+	os.Exit(checkHostJournal(m.Run()))
 }
 
 type upgradeEndpoint struct {

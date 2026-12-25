@@ -80,6 +80,45 @@ func (s *Store) DatabaseNodeLeader() cluster.NodeLeader {
 	return s.nodeLeader()
 }
 
+// SetDatabaseNodeLeaderWatch installs the source WatchDatabaseNodeLeader reads,
+// beside SetDatabaseNodeLeader.
+func (s *Store) SetDatabaseNodeLeaderWatch(watch func() (cluster.NodeLeader, <-chan struct{})) {
+	if watch == nil || s == nil || s.storeState == nil {
+		return
+	}
+	s.nodeLeaderWatch = watch
+}
+
+// WatchDatabaseNodeLeader returns the current database node leader snapshot and
+// a channel closed on the next leadership Epoch advance; a store without a node
+// of its own returns (NodeLeader{Known: true}, nil).
+func (s *Store) WatchDatabaseNodeLeader() (cluster.NodeLeader, <-chan struct{}) {
+	if s == nil || s.storeState == nil || s.nodeLeaderWatch == nil {
+		return cluster.NodeLeader{Known: true}, nil
+	}
+	return s.nodeLeaderWatch()
+}
+
+// SetDatabaseLocalLeadership installs the source DatabaseLocalLeadership
+// reads, beside SetDatabaseNodeLeader.
+func (s *Store) SetDatabaseLocalLeadership(local func() cluster.LocalLeadership) {
+	if local == nil || s == nil || s.storeState == nil {
+		return
+	}
+	s.localLeadership = local
+}
+
+// DatabaseLocalLeadership reports whether this member's own database node
+// currently leads and how many leadership losses it has seen (ADR 0110
+// decision 12.6, GWKS-1012); a store without a node of its own returns the
+// zero value (Known=false). It does no I/O.
+func (s *Store) DatabaseLocalLeadership() cluster.LocalLeadership {
+	if s == nil || s.storeState == nil || s.localLeadership == nil {
+		return cluster.LocalLeadership{}
+	}
+	return s.localLeadership()
+}
+
 // ClusterMembershipNode is this member's own database node for a change of
 // the cluster membership (docs/adr/0137 decision 6); false on a store
 // without one.
@@ -89,6 +128,9 @@ func (s *Store) ClusterMembershipNode() (cluster.MembershipNode, bool) {
 	}
 	return *s.membershipNode, true
 }
+
+// SetDatabaseHandoverNode installs the node DatabaseHandoverNode returns.
+func (s *Store) SetDatabaseHandoverNode(node cluster.HandoverNode) { s.handoverNode = &node }
 
 // DatabaseHandoverNode is this member's own database node for a handover of
 // the leadership (ADR 0125 decision 9); false on a store without one.

@@ -1,11 +1,13 @@
 package planning
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
@@ -95,8 +97,8 @@ func TestCheckPDNetwork(t *testing.T) {
 		params map[string]any
 	}{
 		"HCCL across hosts on cards":          {hccl, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), "", nil},
-		"HCCL across hosts on the management": {hccl, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake", "network": "management"}},
-		"HCCL across hosts on host RDMA":      {hccl, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake", "network": "shared"}},
+		"HCCL across hosts on the management": {hccl, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "management"}},
+		"HCCL across hosts on host RDMA":      {hccl, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDNetworkAcceleratorRequired, map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "shared"}},
 		// On one host the KV never leaves it, whatever network it is on, or
 		// none (PDGroup's loopback group).
 		"HCCL on one host, management":            {hccl, one, networkGroup(netplan.TypeHostEthernet, none), "", nil},
@@ -105,13 +107,13 @@ func TestCheckPDNetwork(t *testing.T) {
 		"HCCL across hosts, a node without cards": {hccl, two, networkGroup(netplan.TypeAcceleratorRDMA, map[uint][]string{1: {"npu3"}, 2: nil}), messages.ErrorComputeNetworkNoCards, map[string]any{"node": "n2", "network": "shared"}},
 		"UCX on host RDMA":                        {ucx, two, networkGroup(netplan.TypeHostRDMA, none), "", nil},
 		"UCX on the management":                   {ucx, two, networkGroup(netplan.TypeHostEthernet, none), "", nil},
-		"UCX on cards":                            {ucx, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
-		"UCX on cards, one host":                  {ucx, one, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
+		"UCX on cards":                            {ucx, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
+		"UCX on cards, one host":                  {ucx, one, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkHostRequired, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
 		// A sleepable deployment cannot register its KV cache with an RDMA
 		// NIC, on one host or across hosts; over Ethernet, on one host's
 		// loopback, or with HCCL on the cards it sleeps.
-		"sleepable UCX on host RDMA":           {ucx, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
-		"sleepable UCX on host RDMA, one host": {ucx, one, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl", "network": "shared"}},
+		"sleepable UCX on host RDMA":           {ucx, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
+		"sleepable UCX on host RDMA, one host": {ucx, one, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-nixl-ucx", "network": "shared"}},
 		"sleepable UCX on the management":      {ucx, two, networkGroup(netplan.TypeHostEthernet, none), "", nil},
 		"sleepable UCX on one host, loopback":  {ucx, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, "", nil},
 		"sleepable HCCL across hosts on cards": {hccl, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), "", nil},
@@ -125,17 +127,208 @@ func TestCheckPDNetwork(t *testing.T) {
 		"sleepable Mooncake on one host":  {mooncake, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, "", nil},
 		// Mooncake over RDMA gets its devices only from a host RDMA network,
 		// so even one host needs one.
-		"Mooncake RDMA on host RDMA":           {rdma, two, networkGroup(netplan.TypeHostRDMA, none), "", nil},
-		"Mooncake RDMA on host RDMA, one host": {rdma, one, networkGroup(netplan.TypeHostRDMA, none), "", nil},
-		"Mooncake RDMA on the management":      {rdma, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake", "network": "management"}},
-		"Mooncake RDMA on one host, loopback":  {rdma, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake", "network": ""}},
-		"Mooncake RDMA on cards":               {rdma, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake", "network": "shared"}},
-		"sleepable Mooncake RDMA on host RDMA": {rdma, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-ppu-mooncake", "network": "shared"}},
+		"Mooncake RDMA on host RDMA":           {rdma, two, networkGroup(netplan.TypeHostRDMA, map[uint][]string{1: {"mlx5_0:1"}, 2: {"mlx5_1:1"}}), "", nil},
+		"Mooncake RDMA on host RDMA, one host": {rdma, one, networkGroup(netplan.TypeHostRDMA, map[uint][]string{1: {"mlx5_0:1"}}), "", nil},
+		"Mooncake RDMA without a rail":         {rdma, one, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDRDMAEndpoint, map[string]any{"node": "n1", "network": "shared"}},
+		"Mooncake RDMA on the management":      {rdma, two, networkGroup(netplan.TypeHostEthernet, none), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "management"}},
+		"Mooncake RDMA on one host, loopback":  {rdma, one, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": ""}},
+		"Mooncake RDMA on cards":               {rdma, two, networkGroup(netplan.TypeAcceleratorRDMA, cards), messages.ErrorPDNetworkRDMARequired, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "shared"}},
+		"sleepable Mooncake RDMA on host RDMA": {rdma, two, networkGroup(netplan.TypeHostRDMA, none), messages.ErrorPDSleepRDMAUnsupported, map[string]any{"mode": "vllm-ppu-mooncake-rdma", "network": "shared"}},
 	} {
 		sleepable := strings.HasPrefix(name, "sleepable ")
-		code, params := productCodeAndParams(t, CheckPDNetwork(tc.mode, tc.nodes, tc.group, sleepable))
+		code, params := productCodeAndParams(t, CheckPDNetwork(tc.mode, tc.nodes, tc.group, sleepable, nil))
 		if code != tc.code || !reflect.DeepEqual(params, tc.params) {
 			t.Errorf("%s: %s %v, want %s %v", name, code, params, tc.code, tc.params)
 		}
+	}
+}
+
+func inventoryNode(t *testing.T, id uint, name, raw string) store.Node {
+	t.Helper()
+	var inv proto.NetInventory
+	if err := json.Unmarshal([]byte(raw), &inv); err != nil {
+		t.Fatalf("decode inventory for %s: %v", name, err)
+	}
+	encoded, err := json.Marshal(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.Node{ID: id, UUID: name + "-uuid", Name: name, NetworkInventory: string(encoded)}
+}
+
+func TestCheckPDNetworkValidatesAcceleratorBootstrapInventory(t *testing.T) {
+	mode, ok := pdmode.Lookup("vllm-ascend-mooncake")
+	if !ok {
+		t.Fatal("vllm-ascend-mooncake is missing")
+	}
+	accelerator := netplan.Group{
+		Network: netplan.Network{ID: 7, Name: "npu-net", Type: netplan.TypeAcceleratorRDMA},
+		Ranks: map[uint]netplan.Resolved{
+			1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
+			2: {NodeID: 2, Interface: "br0", IP: "198.51.100.32", HCAs: []string{"npu3"}},
+		},
+	}
+	matching := inventoryNode(t, 1, "npu-a", `{"interfaces":[
+		{"name":"br0","addrs":["198.51.100.31/16"]},
+		{"name":"enp61s0f0","addrs":["100.64.29.209/30"]}
+	],"management":{"interface":"br0","ip":"198.51.100.31"},"accelerator_ports":[
+		{"name":"npu3","index":3,"ip":"203.0.113.59","netmask":"255.255.0.0","state":"UP"}
+	]}`)
+	// The card's RoCE address is deliberately different from the host's
+	// bootstrap address; that distinction is valid and must not be refused.
+	secondMatching := inventoryNode(t, 2, "npu-b", `{"interfaces":[
+		{"name":"br0","addrs":["198.51.100.32/16"]}
+	],"management":{"interface":"br0","ip":"198.51.100.32"},"accelerator_ports":[
+		{"name":"npu3","index":3,"ip":"203.0.113.82","netmask":"255.255.0.0","state":"UP"}
+	]}`)
+	wrongIPOnInterface := inventoryNode(t, 1, "npu-a", `{"interfaces":[
+		{"name":"br0","addrs":["198.51.100.99/16"]},
+		{"name":"enp61s0f0","addrs":["100.64.29.209/30"]}
+	],"management":{"interface":"br0","ip":"198.51.100.99"},"accelerator_ports":[
+		{"name":"npu3","index":3,"ip":"203.0.113.59","netmask":"255.255.0.0","state":"UP"}
+	]}`)
+	foreignIPOnInterface := inventoryNode(t, 1, "npu-a", `{"interfaces":[
+		{"name":"br0","addrs":["198.51.100.99/16"]},
+		{"name":"enp61s0f0","addrs":["198.51.100.31/16"]}
+	],"management":{"interface":"br0","ip":"198.51.100.31"}}`)
+	missingInterface := inventoryNode(t, 1, "npu-a", `{"interfaces":[
+		{"name":"enp61s0f0","addrs":["198.51.100.31/16"]}
+	],"management":{"interface":"enp61s0f0","ip":"198.51.100.31"}}`)
+	missingAddress := inventoryNode(t, 1, "npu-a", `{"interfaces":[
+		{"name":"br0"}
+	],"management":{"interface":"br0","ip":"198.51.100.31"}}`)
+	legacy := store.Node{ID: 1, UUID: "legacy-uuid", Name: "npu-legacy"}
+
+	for name, tc := range map[string]struct {
+		nodes  []store.Node
+		group  netplan.Group
+		code   string
+		params map[string]any
+	}{
+		"matching management bootstrap and distinct card RoCE addresses": {
+			[]store.Node{matching, secondMatching}, accelerator, "", nil,
+		},
+		"matching single-node accelerator bootstrap": {
+			[]store.Node{matching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31"}}}, "", nil,
+		},
+		"two hosts pinned to loopback bootstrap": {
+			[]store.Node{matching, secondMatching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{
+				1: {NodeID: 1, Interface: "br0", IP: "127.0.0.1", HCAs: []string{"npu3"}},
+				2: {NodeID: 2, Interface: "br0", IP: "198.51.100.32", HCAs: []string{"npu3"}},
+			}}, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "127.0.0.1"},
+		},
+		"two hosts pinned to the same reachable address": {
+			[]store.Node{matching, secondMatching}, netplan.Group{Network: accelerator.Network, Ranks: map[uint]netplan.Resolved{
+				1: {NodeID: 1, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
+				2: {NodeID: 2, Interface: "br0", IP: "198.51.100.31", HCAs: []string{"npu3"}},
+			}}, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-b", "interface": "br0", "ip": "198.51.100.31"},
+		},
+		"interface exists but bootstrap IP belongs to another interface": {
+			[]store.Node{wrongIPOnInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+		},
+		"foreign address on the resolved interface": {
+			[]store.Node{foreignIPOnInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+		},
+		"resolved interface missing from reported inventory": {
+			[]store.Node{missingInterface}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+		},
+		"resolved interface has no reported address": {
+			[]store.Node{missingAddress}, accelerator, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "npu-a", "interface": "br0", "ip": "198.51.100.31"},
+		},
+		"multi-node group names the inconsistent rank": {
+			[]store.Node{secondMatching, {ID: 1, UUID: "bad-uuid", Name: "bad-rank", NetworkInventory: wrongIPOnInterface.NetworkInventory}},
+			accelerator, messages.ErrorPDNetworkBootstrapMismatch,
+			map[string]any{"mode": "vllm-ascend-mooncake-hccl", "network": "npu-net", "node": "bad-rank", "interface": "br0", "ip": "198.51.100.31"},
+		},
+		"legacy node without inventory remains accepted": {
+			[]store.Node{legacy}, accelerator, "", nil,
+		},
+		"single-host loopback remains accepted": {
+			[]store.Node{matching}, netplan.Group{Ranks: map[uint]netplan.Resolved{1: {NodeID: 1, IP: "127.0.0.1"}}}, "", nil,
+		},
+	} {
+		code, params := productCodeAndParams(t, CheckPDNetwork(mode, tc.nodes, tc.group, false, nil))
+		if code != tc.code || !reflect.DeepEqual(params, tc.params) {
+			t.Errorf("%s: %s %v, want %s %v", name, code, params, tc.code, tc.params)
+		}
+	}
+
+	ipc, ok := pdmode.Lookup("sglang-ppu-ipc")
+	if !ok || ipc.Transport != pdmode.TransportIPC {
+		t.Fatalf("sglang-ppu-ipc = %+v %v", ipc, ok)
+	}
+	ppu := inventoryNode(t, 1, "ppu-a", `{"interfaces":[
+		{"name":"br0","addrs":["10.9.0.1/16"]}
+	],"management":{"interface":"br0","ip":"10.9.0.1"}}`)
+	// The compute network's CIDR selects no host bootstrap pair, which is
+	// what a PPU IPC placement looks like when the host address is outside
+	// the accelerator CIDR. IPC copies card to card and must not be refused.
+	ipcGroup := netplan.Group{
+		Network: netplan.Network{ID: 7, Name: "ppu-net", Type: netplan.TypeAcceleratorRDMA},
+		Ranks: map[uint]netplan.Resolved{
+			1: {NodeID: 1, HCAs: []string{"ppu0"}},
+		},
+	}
+	if err := CheckPDNetwork(ipc, []store.Node{ppu}, ipcGroup, false, nil); err != nil {
+		t.Fatalf("local PPU IPC on an accelerator network = %v, want accepted", err)
+	}
+	// The equivalent HCCL placement still needs a reported bootstrap pair:
+	// an accelerator network whose CIDR matched no host interface leaves it
+	// empty, which HCCL cannot use for its handshake.
+	code, params := productCodeAndParams(t, CheckPDNetwork(mode, []store.Node{ppu}, ipcGroup, false, nil))
+	if code != messages.ErrorPDNetworkBootstrapMismatch || params["ip"] != "" || params["network"] != "ppu-net" {
+		t.Fatalf("HCCL with no resolved bootstrap pair = %s %v, want %s", code, params, messages.ErrorPDNetworkBootstrapMismatch)
+	}
+}
+
+func TestKunlunTransportReportsTheAffectedRank(t *testing.T) {
+	nodes := []store.Node{{ID: 1, Name: "leader", GPUVendor: "kunlunxin"}, {ID: 2, Name: "worker", GPUVendor: "kunlunxin"}}
+	group := networkGroup(netplan.TypeHostRDMA, map[uint][]string{1: {"mlx5_0:1"}, 2: {"mlx5_1:1"}})
+	for id, rank := range group.Ranks {
+		rank.Interface = "rdma0"
+		group.Ranks[id] = rank
+	}
+	for _, tc := range []struct{ inventory, resource string }{
+		{"{}", ""}, {`{"cross_host_devices":{"/dev/xdrdrv":true}}`, ""}, {`{"cross_host_devices":{"/dev/xdrdrv":false}}`, "/dev/xdrdrv"},
+	} {
+		nodes[1].NetworkInventory = tc.inventory
+		err := CheckGroupNetwork(nodes, group)
+		if tc.resource == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		code, params := productCodeAndParams(t, err)
+		if code != messages.ErrorRankTransportDevice || params["node"] != "worker" || params["device"] != tc.resource {
+			t.Fatalf("wrong refusal: %v", err)
+		}
+	}
+	rank := group.Ranks[2]
+	rank.HCAs = nil
+	group.Ranks[2] = rank
+	code, params := productCodeAndParams(t, CheckGroupNetwork(nodes, group))
+	if code != messages.ErrorRankHostRDMA || params["node"] != "worker" {
+		t.Fatalf("missing rail: %v %v", code, params)
+	}
+	rank.HCAs = []string{"mlx5_1:1"}
+	for _, iface := range []string{"", "lo"} {
+		rank.Interface = iface
+		group.Ranks[2] = rank
+		code, params = productCodeAndParams(t, CheckGroupNetwork(nodes, group))
+		if code != messages.ErrorRankComputeInterface || params["node"] != "worker" {
+			t.Fatalf("interface %q: %v %v", iface, code, params)
+		}
+	}
+	rank.Interface = "rdma0"
+	group.Ranks[2] = rank
+	if err := CheckGroupNetwork(nodes[1:], group); err != nil {
+		t.Fatalf("single-node PP2: %v", err)
 	}
 }

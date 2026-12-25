@@ -1,0 +1,8 @@
+{
+  "code": "TEMPLATE_EXPORT_UNAVAILABLE",
+  "error": "the deployment cannot be saved as a template: pd",
+  "params": {
+    "reason": "pd",
+    "topology_issue": "topology_incomplete"
+  }
+}

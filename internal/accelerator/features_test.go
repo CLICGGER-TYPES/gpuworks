@@ -115,3 +115,11 @@ func TestCPUWeightOffloadIsOfferedOnlyWhereListed(t *testing.T) {
 		t.Fatal("Kunlun leaves out engine sleep and PD, so an unreadable command must still be refused")
 	}
 }
+
+func TestEngramInHostByDefaultOnlyWhereDeclared(t *testing.T) {
+	for vendor, want := range map[string]bool{VendorNVIDIA: true, VendorAMD: true, VendorAscend: false, VendorHygon: false, "": false} {
+		if got := EngramInHostByDefault(vendor); got != want {
+			t.Errorf("%q: %t, want %t", vendor, got, want)
+		}
+	}
+}

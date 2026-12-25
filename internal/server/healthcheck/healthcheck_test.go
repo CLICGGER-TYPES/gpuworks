@@ -100,6 +100,10 @@ func TestChecksAreTheSmallestRequestOfTheirKind(t *testing.T) {
 	if string(emb) != `{"input":"1"}` {
 		t.Errorf("embeddings payload = %s", emb)
 	}
+	rerank, _ := json.Marshal(Payload(KindRerank))
+	if string(rerank) != `{"documents":["1"],"query":"1"}` {
+		t.Errorf("rerank payload = %s", rerank)
+	}
 	completion, _ := json.Marshal(Payload(KindCompletions))
 	if string(completion) != `{"max_tokens":1,"prompt":"1","stream":false}` {
 		t.Errorf("completions payload = %s", completion)
@@ -137,7 +141,7 @@ func TestEachOutcomeIsRecordedWithItsTimeAndReplica(t *testing.T) {
 	c := newChecker(src, send)
 	round(c)
 
-	if got := c.Health(1); got.Status != StatusOK || len(got.Recent) != 1 || got.Recent[0] != (Probe{AtMS: got.Recent[0].AtMS, Status: StatusOK, LatencyMS: 120, HTTPStatus: 200, InstanceUUID: "i-1"}) {
+	if got := c.Health(1); got.Status != StatusOK || len(got.Recent) != 1 || got.Recent[0] != (Probe{AtMS: got.Recent[0].AtMS, Seq: 1, Status: StatusOK, LatencyMS: 120, HTTPStatus: 200, InstanceUUID: "i-1"}) {
 		t.Errorf("ok: %+v", got)
 	}
 	if got, _ := c.Health(2).Last(); got.Status != StatusFailed || got.HTTPStatus != 500 || got.Message != "engine error" || got.InstanceUUID != "i-2" {
@@ -263,5 +267,36 @@ func TestAStoppingServerRecordsNothingAndAListingErrorKeepsTheLastHealth(t *test
 	round(c)
 	if h := c.Health(1); h.Status != StatusOK || len(h.Recent) != 1 {
 		t.Errorf("a failed listing changed the health: %+v", h)
+	}
+}
+
+func TestRunRetriesFailedInitialListingBeforeNextRound(t *testing.T) {
+	clock := &fakeClock{t: time.UnixMilli(1_000_000)}
+	send := &fakeSender{clock: clock, replies: map[uint]Reply{1: {HTTPStatus: 200, InstanceUUID: "i-1"}}}
+	src := &fakeSource{
+		targets: []Target{{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true}},
+		err:     errors.New("database is busy"),
+	}
+	c := newChecker(src, send)
+	c.interval = time.Hour
+	c.recoverEvery = 5 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	// Clear the transient listing error after the initial Start failed.
+	time.Sleep(15 * time.Millisecond)
+	src.mu.Lock()
+	src.err = nil
+	src.mu.Unlock()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for c.Health(1).Status != StatusOK {
+		if time.Now().After(deadline) {
+			t.Fatalf("initial failed listing was not retried before the next round: %+v", c.Health(1))
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

@@ -7,14 +7,15 @@
       "ascend/patches/0002-synchronous-memory-ledger.patch",
       "ascend/patches/0003-dsmi-use-synchronous-ledger.patch",
       "ascend/patches/0004-account-acl-memory.patch",
-      "ascend/patches/0005-bind-refunds-to-allocations.patch"
+      "ascend/patches/0005-bind-refunds-to-allocations.patch",
+      "ascend/patches/0006-dsmi-fallback-to-dcmiv2-hbm.patch"
     ]
   },
   "ppu": {
     "upstream": "https://github.com/gpustack/gpustack-operator.git",
 	"commit": "fa399c037a96d2cb3e1e755e0a7dbce65773caeb",
 	"path": "csrc/thead/ppu-slicing-shim",
-    "patches": ["ppu/patches/0001-resolve-hggc-via-explicit-handle.patch", "ppu/patches/0002-map-hgml-quota-by-uuid.patch", "ppu/patches/0003-use-separate-device-uuids.patch"]
+    "patches": ["ppu/patches/0001-resolve-hggc-via-explicit-handle.patch", "ppu/patches/0002-map-hgml-quota-by-uuid.patch", "ppu/patches/0003-use-separate-device-uuids.patch", "ppu/patches/0004-route-explicit-hggc-driver-lookups.patch"]
   },
   "amd": {
     "upstream": "https://github.com/gpustack/gpustack-operator.git",

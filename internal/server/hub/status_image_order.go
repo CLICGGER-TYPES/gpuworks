@@ -2,16 +2,18 @@ package hub
 
 import (
 	"encoding/json"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
-// queuedNodeStatus carries receipt order within one live session. This is
-// internal queue metadata, not a new agent protocol or persisted schema.
+// queuedNodeStatus carries receipt order and timestamp within one live session.
+// This is internal queue metadata, not a new agent protocol or persisted schema.
 type queuedNodeStatus struct {
 	status        proto.NodeStatus
 	session       *Session
 	imageRevision uint64
+	observedAt    time.Time
 }
 
 // applyQueuedNodeStatus persists a status report from the node's current
@@ -39,7 +41,12 @@ func (h *Hub) applyQueuedNodeStatus(nodeUUID string, queued queuedNodeStatus) er
 	if s.imageStatusRevision.Load() != queued.imageRevision || s.imageStatusApplied != queued.imageRevision {
 		queued.status.Images = nil
 	}
-	_, err := s.applyCurrent(func(uint) error { return h.store.UpdateNodeStatus(nodeUUID, queued.status) })
+	observedAt := queued.observedAt
+	if observedAt.IsZero() && (h.clusterClock != nil || h.now != nil) {
+		observedAt = h.clusterNow()
+	}
+	s.noteSeenAt(observedAt)
+	_, err := s.applyCurrent(func(uint) error { return h.store.UpdateNodeStatusAt(nodeUUID, queued.status, observedAt) })
 	return err
 }
 

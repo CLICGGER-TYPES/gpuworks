@@ -7,14 +7,49 @@
 **前置条件**：
 
 - 已熟悉普通部署流程，见[部署模型、选卡与解释调度结果](deploy-models.md)。
-- 硬件与引擎符合所选 PD 模式：`vllm-nixl` 面向 NVIDIA 与 AMD，`vllm-ascend-mooncake` 面向昇腾，`vllm-mooncake` 面向海光 DCU（要求 vLLM 0.21 的海光镜像，见[海光 DCU](#海光-dcu)），`sglang-ppu-ipc` 面向 PPU（P、D 必须在同一节点），`sglang-ppu-mooncake`、`vllm-ppu-mooncake` 面向经 RoCE 网卡传 KV 的 PPU（可跨机），`sglang-mooncake` 面向海光 DCU 上的 SGLang（经 RDMA 网卡传 KV，见[海光 SGLang 经 Mooncake RDMA](#海光-sglang-经-mooncake-rdma)，未验证），`sglang-nixl` 面向 NVIDIA 上的 SGLang（经 UCX 传 KV）。
+- 硬件与引擎符合所选 PD 模式：`vllm-nixl-ucx` 面向 NVIDIA 与 AMD，`vllm-ascend-mooncake-hccl` 面向昇腾，`vllm-mooncake` 面向摩尔线程 S4000 与海光 DCU（要求 vLLM 0.21 的海光镜像，见[海光 DCU](#海光-dcu)），`sglang-ppu-mooncake-ipc` 面向 PPU（P、D 必须在同一节点），`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 面向经 RoCE 网卡传 KV 的 PPU（可跨机），`sglang-hygon-mooncake-rdma` 面向海光 DCU 上的 SGLang（经 RDMA 网卡传 KV，见[海光 SGLang 经 Mooncake RDMA](#海光-sglang-经-mooncake-rdma)，未验证），`sglang-nvidia-nixl-ucx` 面向 NVIDIA 上的 SGLang（经 UCX 传 KV）。
+- NVIDIA Mooncake RDMA 选用 `sglang-nvidia-mooncake-rdma`，仅支持 `docker` 和 `nerdctl`。节点须加载 NVIDIA peer memory，在共用的 `host_rdma` 参数网络上有可路由地址和 HCA。该模式尚待跨机实测，可手动配置。验证时检查 Mooncake 日志和对应 HCA 的收发计数。
 - PPU Mooncake 模式：节点在主机 RDMA 参数网络上，并已加载 `alixpu_peermem`（见[PPU 经 RDMA 传 KV](#ppu-经-rdma-传-kv)）。
-- `sglang-mooncake`：P、D 的节点共用一个主机 RDMA 参数网络（单机也一样）。
-- NVIDIA 与海光模式的 P、D 跨机时 KV 走参数网络，可选 RDMA 或以太网；昇腾模式跨机时必须共用加速器 RDMA 或加速器 HCCS 网络，且 prefill 与 decode 所在 NPU 在对应加速器网络上互通。配置与验证见[配置节点网络](configure-networks.md)。
+- `sglang-hygon-mooncake-rdma`：P、D 的节点共用一个主机 RDMA 参数网络（单机也一样）。
+- NVIDIA 与海光模式的 P、D 跨机时 KV 走参数网络，可选 RDMA 或以太网；昇腾模式跨机时必须共用加速器 RDMA、HCCS 或 UB 网络，且 prefill 与 decode 所在 NPU 在对应加速器网络上互通。配置与验证见[配置节点网络](configure-networks.md)。
 
 PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示，decode 实例从它那里取走 KV 后逐 token 生成。对外仍是
 一个部署、一个服务名，请求照常发给 `/v1`，由网关协调两组实例。设计与取舍见
 [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)。
+
+```mermaid
+sequenceDiagram
+    participant C as "客户端"
+    participant G as "GPUWorks 网关"
+    participant P as "Prefill 实例"
+    participant D as "Decode 实例"
+
+    rect rgb(235, 244, 255)
+        note over C,D: "顺序交接（vLLM NIXL / Mooncake）"
+        C->>G: "POST /v1/chat/completions"
+        G->>P: "发送完整提示（max_tokens=1）"
+        P-->>G: "返回 kv_transfer_params"
+        G->>D: "转发请求并附带 kv_transfer_params"
+        D->>P: "经参数网络（RDMA / TCP）拉取 KV"
+        P-->>D: "返回 KV Cache"
+        D-->>G: "流式生成后续 token"
+        G-->>C: "流式返回最终响应"
+    end
+
+    rect rgb(240, 250, 240)
+        note over C,D: "并发交接（SGLang NIXL / Mooncake / IPC）"
+        C->>G: "POST /v1/chat/completions"
+        par 并发下发（带 bootstrap 信息）
+            G->>P: "下发请求（仅做 Prefill）"
+        and
+            G->>D: "下发请求（等待 KV 并 Decode）"
+        end
+        D->>P: "按 bootstrap 信息拉取 KV"
+        P-->>D: "传输 KV Cache"
+        D-->>G: "流式生成并返回 token"
+        G-->>C: "流式返回最终响应"
+    end
+```
 
 ## 何时值得用
 
@@ -25,12 +60,12 @@ PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示
 
 ## 部署
 
-1. 部署页的 **节点放置** 选 **PD 分离**，再选 PD 模式。可选模式来自引擎档位：vLLM 有 `vllm-nixl`（NVIDIA、AMD）、
-   `vllm-ascend-mooncake`（昇腾）、`vllm-mooncake`（海光）、`vllm-ppu-mooncake`（PPU，RDMA），SGLang 有 `sglang-ppu-ipc`（PPU，同机）、
-   `sglang-ppu-mooncake`（PPU，RDMA）、`sglang-mooncake`（海光，RDMA，未验证）与 `sglang-nixl`（NVIDIA，UCX）。
+1. 部署页的 **节点放置** 选 **PD 分离**，再选 PD 模式。可选模式来自引擎档位：vLLM 有 `vllm-nixl-ucx`（NVIDIA、AMD）、
+   `vllm-ascend-mooncake-hccl`（昇腾）、`vllm-mooncake`（海光、摩尔线程）、`vllm-ppu-mooncake-rdma`（PPU，RDMA），SGLang 有 `sglang-ppu-mooncake-ipc`（PPU，同机）、
+   `sglang-ppu-mooncake-rdma`（PPU，RDMA）、`sglang-hygon-mooncake-rdma`（海光，RDMA，未验证）、`sglang-nvidia-mooncake-rdma`（NVIDIA，RDMA，未验证）与 `sglang-nvidia-nixl-ucx`（NVIDIA，UCX）。
 
-2. 选择放置方式（见[自动放置与手动放置](#自动放置与手动放置)），为 prefill 与 decode 各设 TP，并逐个添加实例：手动时每个实例选一个节点，可选钉卡；自动时实例可以不选节点，由平台挑。模式有 TP 规则：`vllm-nixl` 要求
-   decode TP ≥ prefill TP，`vllm-ascend-mooncake` 相反；其余模式平台不比较 TP，两边 TP 不同时由引擎配对，配不上时实例启动失败或首次交接失败，从实例日志看原因。`sglang-mooncake` 另要求 decode 的 PP 等于 prefill 的 PP 或为 1（见[海光 SGLang 经 Mooncake RDMA](#海光-sglang-经-mooncake-rdma)）。
+2. 选择放置方式（见[自动放置与手动放置](#自动放置与手动放置)），为 prefill 与 decode 各设 TP，并逐个添加实例：手动时每个实例选一个节点，可选钉卡；自动时实例可以不选节点，由平台挑。模式有 TP 规则：`vllm-nixl-ucx` 要求
+   decode TP ≥ prefill TP，`vllm-ascend-mooncake-hccl` 相反；其余模式平台不比较 TP，两边 TP 不同时由引擎配对，配不上时实例启动失败或首次交接失败，从实例日志看原因。`sglang-hygon-mooncake-rdma` 和 `sglang-nvidia-mooncake-rdma` 另要求 decode 的 PP 等于 prefill 的 PP 或为 1（见[海光 SGLang 经 Mooncake RDMA](#海光-sglang-经-mooncake-rdma)）。
    创建部署时 P、D 每个角色都需要至少一个实例。
 
 3. 一个实例要跨多台节点时，在该实例下 **添加节点**：第一台是 leader（对外服务），其余是 follower。此时必须写 TP，
@@ -40,24 +75,36 @@ PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示
 
    | 模式 | P 不可用时 | decode 取 KV 失败时 |
    |---|---|---|
-   | `vllm-nixl`、`vllm-ascend-mooncake`、`vllm-mooncake` | 默认由 decode 本地完成（`fallback: decode`），也可选返回 503（`fail`） | 默认报错（`kv_load_failure: fail`），可选本地重算（`recompute`） |
-   | `sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake` | 只支持返回 503，decode 不能独立完成 prefill | 不提供这项配置 |
-   | `vllm-ppu-mooncake` | 只支持返回 503（降级未验证） | 不提供这项配置 |
+   | `vllm-nixl-ucx`、`vllm-ascend-mooncake-hccl`、`vllm-mooncake` | 默认由 decode 本地完成（`fallback: decode`），也可选返回 503（`fail`） | 默认报错（`kv_load_failure: fail`），可选本地重算（`recompute`） |
+   | `sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma` | 只支持返回 503，decode 不能独立完成 prefill | 不提供这项配置 |
+   | `vllm-ppu-mooncake-rdma` | 只支持返回 503（降级未验证） | 不提供这项配置 |
 
    模式、TP、PP 与 KV 加载失败策略启动后不能改，需要克隆部署；提交前确认这些选择。
 
    模板可以声明 PD 版式：选中这样的模板时，表单自动切到 **PD 分离**、选上模板的模式，并按模板填好各角色的 TP、PP 和实例行。
    一个实例要跨多台节点时，实例行按手动放置留出空的 follower 槽位，你只需选节点；模板自带启动命令时，命令编辑框也已填好（手动模式，仍可改）。写法见[推理目录语法 · PD 版式与手工命令](../reference/inference-catalog-spec.md#pd-版式与手工命令)。
 
-5. 昇腾模式的 KV 走所选的加速器网络：910B/910 系列使用 NPU 自带的 RoCE 网口，A3/910C 灵衢网络使用 HCCS。跨机部署时这些节点必须共用一个加速器 RDMA 或加速器 HCCS 网络（见
+5. 昇腾模式的 KV 走所选的加速器网络：910B/910 系列使用 NPU 自带的 RoCE 网口，A3/910C 灵衢网络使用 HCCS，SuperPod 内的 1DMESH 直连可使用 UB。跨机部署时这些节点必须共用一个加速器 RDMA、HCCS 或 UB 网络（见
    [配置节点网络](configure-networks.md)），否则被拒绝；prefill 与 decode 所在的 NPU 还必须在对应网络上互通。RoCE 用
    `hccn_tool -i <卡号> -ping -g address <对端 IP>`，HCCS 用 `hccn_tool -i <卡号> -hccs_ping -g address <对端 IP>` 验证；`hccn_tool -i <卡号> -lldp -g` 可查看 RoCE 口的对端。
+
+   跨机使用 UB 时，预检会核对两端卡对的直连端点。固定卡必须接入所选网络，自动选卡时还会检查候选卡。单机 P/D 无需跨机 UB 链路。
 
    没有交换机、两台机器按卡号直连时，P、D 要选择实际互通的同号卡。
    在网络**内部测试**中运行**卡连通性 · 全卡矩阵**确认布线。
    系统按卡对读取最近一次已完成且有效的测试结果，结果须在 24 小时内且两端卡口地址匹配。
    P、D 各只有一个单节点实例且各固定一张卡时，实测不通会以 `PD_CARD_NETWORK_BLOCKED` 拒绝评估和创建。
    多卡、多实例等布局仍提示不通告警。缺少有效结果时，平台提示重测并允许提交。
+
+6. 预览按实例给出放置、显存与完整命令。KV Offload 只在 prefill 上生效，decode 不挂 KV 缓存层；不要在自定义参数里
+   写 `--kv-transfer-config` 或 `--kv-offloading-size`，平台会拒绝。
+
+7. 提交部署，在详情中确认 P、D 各角色达到期望的就绪数，再检查 prefill 实例时间线中的交接自检结果。
+   通过 Playground 或 `/v1/chat/completions` 发起请求，并在请求详情确认 prefill 实例与降级原因。
+   对顺序交接的 vLLM 模式，还能看到「PD Prefill」阶段；出现降级原因时，即使回复成功，也不能据此确认分离生效。
+{.steps}
+
+API 形式：`POST /api/v1/deployments` 的 `placement.pd`，字段见 [API 参考](../reference/api.md)。
 
 需要手写启动命令时，在命令预览点「编辑命令文本」：编辑框从服务端生成的脚本开始，prefill 与 decode 的命令放在按
 `${GPUWORKS_PD_ROLE}` 分支的 `case` 里，side channel 地址与端口等按实例才知道的值由变量或平台注入的环境变量给出。命令必须引用
@@ -66,7 +113,10 @@ PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示
 
 ### 内核让 UCX 卡住
 
-`vllm-nixl`、`sglang-nixl` 的 KV 经 NIXL 内置的 UCX 传输。UCX 1.20–1.22 在部分内核上（实测 Ubuntu 5.15.0-198、-203）读 IPv6
+> [!WARNING]
+> **部分 Linux 内核会导致 UCX/NIXL 在读取 IPv6 路由时永久阻塞**（实测 Ubuntu `5.15.0-198`、`-203`）。如果手动将 `vllm-nixl-ucx` / `sglang-nvidia-nixl-ucx` 部署到受影响节点且未先关闭整机 IPv6，引擎会在初始化 NIXL 时挂住、单线程占满 CPU，实例一直无法启动。
+
+`vllm-nixl-ucx`、`sglang-nvidia-nixl-ucx` 的 KV 经 NIXL 内置的 UCX 传输。UCX 1.20–1.22 在部分内核上（实测 Ubuntu 5.15.0-198、-203）读 IPv6
 路由时找不到结束标记而永久阻塞，引擎初始化 NIXL 时挂住、一个线程占满 CPU，实例一直起不来。agent 会探测这一点：
 
 - 节点详情出现提示「UCX/NIXL 在此节点会卡住（PD 分离不可用）」，带内核版本和可复制的修复命令；**诊断** 报告也列出
@@ -92,9 +142,13 @@ PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示
   上游已在 openucx/ucx #12182 修复，随后的 UCX 发布版带上它之后就不再需要。原因与取舍见
   [ADR 0028](../adr/0028-pd-disaggregated-deployment.md)。
 
+### PPU 同机 IPC
+
+`sglang-ppu-mooncake-ipc` 需要镜像里的 Mooncake IPC 补丁。镜像目录明确标为不支持时，预检查和创建都会返回 `PD_IMAGE_UNSUPPORTED`。例如，在 PPU 上部署 Qwen3-0.6B 时，选择带补丁的 `hggc13.0-sglang0.5.13-r3`。`hggc13.0-sglang0.5.23-r1` 和默认自动选择的 `hggc13.0-sglang0.5.23-r6` 均缺少此补丁。自定义镜像没有声明时，请先确认其支持同机 IPC。
+
 ### PPU 经 RDMA 传 KV
 
-`sglang-ppu-mooncake`、`vllm-ppu-mooncake` 用 Mooncake 经主机的 RoCE/IB 网卡直接读写卡的显存，所以：
+`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 用 Mooncake 经主机的 RoCE/IB 网卡直接读写卡的显存，所以：
 
 - 节点必须在一个**主机 RDMA** 参数网络上，单机部署也一样：只有这样实例才拿到 `/dev/infiniband`、不限量的锁页内存和
   `IPC_LOCK`，KV 走该网络声明的 HCA（SGLang 的 `--disaggregation-ib-device`、vLLM 的 `device_name`）。不满足时拒绝
@@ -112,15 +166,6 @@ PD 分离把一个模型的推理拆成两组实例：prefill 实例只算提示
 - vLLM 的 MooncakeConnector 在 prefill 的回复里不带交接参数，网关按 prefill 实例的 KV 端点自己生成
   `kv_transfer_params`（`remote_engine_id`、`remote_bootstrap_addr` 和每个请求一个 `transfer_id`）交给 decode。
 - 两个模式都开启后不能休眠：KV cache 显存注册给网卡后醒来申请不回（`PD_SLEEP_RDMA_UNSUPPORTED`）。
-
-6. 预览按实例给出放置、显存与完整命令。KV Offload 只在 prefill 上生效，decode 不挂 KV 缓存层；不要在自定义参数里
-   写 `--kv-transfer-config` 或 `--kv-offloading-size`，平台会拒绝。
-
-7. 提交部署，在详情中确认 P、D 各角色达到期望的就绪数，再检查 prefill 实例时间线中的交接自检结果。
-   通过 Playground 或 `/v1/chat/completions` 发起请求，并在请求详情确认 prefill 实例与降级原因。
-   对顺序交接的 vLLM 模式，还能看到「PD Prefill」阶段；出现降级原因时，即使回复成功，也不能据此确认分离生效。
-
-API 形式：`POST /api/v1/deployments` 的 `placement.pd`，字段见 [API 参考](../reference/api.md)。
 
 ## 自动放置与手动放置
 
@@ -166,10 +211,10 @@ P 与 D 要交换 KV，所以整个 PD 部署的实例都在同一张计算网�
 
 `vllm-mooncake` 使用 vLLM 自带的 MooncakeConnector，KV 由海光为 DTK 编译的 Mooncake 传输引擎搬运。
 
-- **镜像**：必须是 vLLM 0.21 的海光内置镜像 `gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4`，内置模板的 K100 / BW 启动规格用的就是它。
+- **镜像**：启用 PD 时请选择海光 vLLM 0.21 内置镜像 `gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4`。部分 K100 / BW 规格默认选择普通部署用的 vLLM 0.18.1。
   `-r1` 的连接器拉取 KV 失败时不报错：decode 仍返回 200 且内容是错的，`kv_load_failure` 不生效，失败的块还会留在前缀缓存里；r2 修复了这一点，PD 部署不要再用 r1。
   `-r2` 不支持下面的混合模型；`-r3` 能跑，但偶尔会把正在接收远端 KV 的块清零，导致 decode 回答错误，混合模型请用 r4。
-  vLLM 0.18.1 的海光镜像没有 Mooncake，不能用于 PD。
+  海光 vLLM 0.18.1 r2 镜像缺少 Mooncake。如果评估或创建时返回 `PD_MOONCAKE_IMAGE_UNSUPPORTED`，请换用上面的镜像或关闭 PD 分离。
 - **传输协议**：平台按 P、D 共用的参数网络选择：主机 RDMA 网络用 `rdma`，以太网、管理网络或同机用 `tcp`。
 - **TP**：平台不比较；真机只验证过两边 TP 相等，不等时能否配对取决于镜像里的 vLLM 与 Mooncake 版本，配不上时实例启动失败或首次交接失败。
 - **GDN 混合模型**（Qwen3.5、Qwen3.6、Qwen3.8 等含线性注意力或 Mamba 层的模型）：需要 r4 镜像。
@@ -183,14 +228,15 @@ P 与 D 要交换 KV，所以整个 PD 部署的实例都在同一张计算网�
   查询失败或还有 TP rank 没登记时，网关跳过这个 prefill 实例；所有实例都不可用时按 `fallback` 处理，原因记为 `prefill_no_bootstrap`。
 - **自检**：连接器不导出传输字节数，交接自检只根据 decode 是否正常回答判断，传输方式记 `unmeasured`。
 - **休眠**：与 NIXL 一样，可休眠的部署不能使用主机 RDMA 参数网络。
+- **摩尔线程**也使用 `vllm-mooncake`。MTT S4000 已验证单机双卡、TP 1、vLLM 0.28.1、Mooncake TCP 和 NHD KV 布局。本节海光镜像配置仅适用于 DCU。
 - **验证状态**：已在海光 K100 上验证（同机两卡、TP 1，Docker 与 runveil）；跨机、`rdma` 协议与 TP > 1 未验证。
   GDN 混合模型在 K100 上用 Qwen3.5-0.8B 与 `hygon/Qwen3.8-27B-Channel-INT8-w8a8` 验证（同机两卡、TP 1、`tcp`）：输出与不开 PD 的部署逐字一致，
   拉取失败时 `fail` 返回 500 且 decode 继续服务，`recompute` 重算出正确结果；BW 上未验证。
 
 ### 海光 SGLang 经 Mooncake RDMA
 
-`sglang-mooncake` 在海光 DCU 上用 SGLang 的 Mooncake 传输后端（海光为 DTK 构建的 SGLang 带 Mooncake 传输引擎），KV 经主机的 RDMA 网卡传输。
-P 与 D 并发收到请求，网关不等 prefill，与 `sglang-nixl` 同一种交接线协议。**该模式未验证**：评估给出 `PD_UNVERIFIED_COMBINATION` 警告，尚未在平台上端到端跑通。
+`sglang-hygon-mooncake-rdma` 在海光 DCU 上用 SGLang 的 Mooncake 传输后端（海光为 DTK 构建的 SGLang 带 Mooncake 传输引擎），KV 经主机的 RDMA 网卡传输。
+P 与 D 并发收到请求，网关不等 prefill，与 `sglang-nvidia-nixl-ucx` 同一种交接线协议。**该模式未验证**：评估给出 `PD_UNVERIFIED_COMBINATION` 警告，尚未在平台上端到端跑通。
 
 - **网络**：节点必须共用一个**主机 RDMA** 参数网络，单机也一样，否则拒绝 `PD_NETWORK_RDMA_REQUIRED`。可休眠的部署不能用这类网络（`PD_SLEEP_RDMA_UNSUPPORTED`）。
   不需要 `alixpu_peermem` 这类 PPU 模块。
@@ -233,9 +279,9 @@ P 与 D 并发收到请求，网关不等 prefill，与 `sglang-nixl` 同一种�
 在部署详情打开 **调整角色**，修改各角色的实例（`PUT /api/v1/deployments/{id}/pd`）。被去掉的实例先排空再停。
 
 - 自动放置的部署新增实例时可以不写节点：平台把它们放进已有实例所在的那张网络、那种架构里，并按放置策略挑。写了节点的实例按你写的放，并和其他实例一起过 PD 的常规校验。没有节点放得下新实例返回 409 `UNIT_PLACEMENT_NONE`。
-- `vllm-nixl`、`vllm-ascend-mooncake`、`vllm-mooncake` 支持将 prefill 缩到 0，此时请求有意全部由 decode 完成，不计为降级。
+- `vllm-nixl-ucx`、`vllm-ascend-mooncake-hccl`、`vllm-mooncake` 支持将 prefill 缩到 0，此时请求有意全部由 decode 完成，不计为降级。
   这与仍期望 P 实例、但 P 故障时按 `fallback` 选择降级或返回 503 不同。
-- `sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake`、`vllm-ppu-mooncake` 的 P、D 都必须保留实例。
+- `sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma`、`vllm-ppu-mooncake-rdma` 的 P、D 都必须保留实例。
 
 ### 重试一个实例
 
@@ -255,11 +301,13 @@ P 与 D 并发收到请求，网关不等 prefill，与 `sglang-nixl` 同一种�
 
 ### 监控
 
+![PD 分离部署与交接监控视图](../assets/screenshots/readme/pd.zh.webp)
+
 服务页的 PD 卡片给出：
 
 - **PD 有效性**：decode 的提示 token 中，经 KV 传输得到的比例；分母包括传输、本地计算和缓存命中的 token。
   偏低不能单独证明交接失败，应结合 P 的期望数量、休眠状态、降级原因和交接自检结果判断。
-- **降级率与主要原因**：降级请求数占网关请求数的比例，并按原因汇总。`vllm-nixl`、`vllm-ascend-mooncake`、`vllm-mooncake` 主动将 P 缩到 0 或全部休眠时，
+- **降级率与主要原因**：降级请求数占网关请求数的比例，并按原因汇总。`vllm-nixl-ucx`、`vllm-ascend-mooncake-hccl`、`vllm-mooncake` 主动将 P 缩到 0 或全部休眠时，
   请求由 decode 独立完成，不计为降级。
 - **prefill 阶段平均与 P95**（网关等 prefill 实例的时间）、prefill 实例的排队、平均提示长度；
 - **KV 传输**：平均 / P95 传输时间、平均大小、吞吐、失败与过期次数，取自 vLLM NIXL 连接器的 `vllm:nixl_*` 指标，按次传输统计、
@@ -269,7 +317,7 @@ P 与 D 并发收到请求，网关不等 prefill，与 `sglang-nixl` 同一种�
   持续续约）到期前没被拉走、只好释放的请求数，说明 prefill 之后请求没有到达
   decode（客户端断开、交给 decode 失败）或 decode 实例出了故障。
 
-  `vllm-ascend-mooncake` 与 `vllm-mooncake` 的连接器不导出这些指标，卡片显示「引擎不提供」；`vllm-ascend-mooncake` 的单次传输时间只在 decode 实例日志里
+  `vllm-ascend-mooncake-hccl` 与 `vllm-mooncake` 的连接器不导出这些指标，卡片显示「引擎不提供」；`vllm-ascend-mooncake-hccl` 的单次传输时间只在 decode 实例日志里
   （`KV cache transfer for request … took … ms`）。
 
 ### 请求
@@ -290,7 +338,7 @@ vLLM 模式都采用顺序交接：请求视图在「网关」之后单列「PD 
 #### 查看 Trace
 
 顺序交接导出的 OTel trace 里 prefill 阶段是 `pd.prefill` 子 span。
-`sglang-nixl`、`sglang-mooncake`、`sglang-ppu-ipc`、`sglang-ppu-mooncake` 并发调用 P、D，网关不等待 P 回复，因此没有独立的 `pd.prefill` 子 span。
+`sglang-nvidia-nixl-ucx`、`sglang-hygon-mooncake-rdma`、`sglang-nvidia-mooncake-rdma`、`sglang-ppu-mooncake-ipc`、`sglang-ppu-mooncake-rdma` 并发调用 P、D，网关不等待 P 回复，因此没有独立的 `pd.prefill` 子 span。
 
 ### 评测
 

@@ -1,6 +1,6 @@
 # ADR 0120: 控制面集群里只写在一个成员上的数据，按类别复制、转发或扇出读取
 
-日期：2026-12-04 · 状态：已接受（2026-12-05，GWKS-712；八个产品问题的决定见「产品负责人决定（2026-12-05）」）；补充决策 6.5（2026-12-09，GWKS-804，产品负责人决定）；实施步骤 1、2 已实施（GWKS-796，取回路径评测分词器与批处理文件共用），步骤 3 与决策 1.6 的输出与错误文件已实施（GWKS-797），步骤 5 已实施（GWKS-797），步骤 6 里决策 4.2 的日志、指标与请求记录读取已实施（GWKS-797，实施细则见决策 4.2 的补充），步骤 8 已实施（2026-12-09，GWKS-804）；决策 5 与步骤 7 本期以过渡代替，集群上拒绝插件的安装与升级（GWKS-804，见文末修订（2026-12-09）），完整方案见 GWKS-1019；其余步骤尚未实施。补充 [ADR 0095](0095-material-references-bind-through-publication.md) 决策 5：`batch-file`、`plugin-package` 自第一天起是待复制类别（见 0095 末尾的补充）。与 [ADR 0103](0103-metering-facts.md) 衔接：卡时与它的写出、周期与水位归 0103，本 ADR 不重复定义；补充 0103 决策 2：写出结果未知时按写出者行的 `last_flush_ms` 判断是否已提交（见 0103 末尾的补充，待 0103 的负责人确认）
+日期：2026-12-04 · 状态：已接受（2026-12-05，GWKS-712；八个产品问题的决定见「产品负责人决定（2026-12-05）」）；补充决策 6.5（2026-12-09，GWKS-804，产品负责人决定）；补充决策 8「内存态读取」（2026-12-07 产品负责人决定，GWKS-831 已实施）；补充决策 9「CompShare 已信任的 SSH 主机密钥」（2026-12-07 产品负责人决定，GWKS-832 已实施）；实施步骤 1、2 已实施（GWKS-796，取回路径评测分词器与批处理文件共用），步骤 3 与决策 1.6 的输出与错误文件已实施（GWKS-797），步骤 5 已实施（GWKS-797），步骤 6 里决策 4.2 的日志、指标与请求记录读取已实施（GWKS-797，实施细则见决策 4.2 的补充），步骤 8 已实施（2026-12-09，GWKS-804），步骤 10 已实施（GWKS-831），步骤 11 已实施（GWKS-832）；产品负责人决定 1 在控制台接口上的答复修订（2026-12-11，产品负责人决定，见文末修订（2026-12-11））；决策 8 第 3 条修订（2026-12-22，产品负责人决定，见文末修订（2026-12-22））；决策 5 与步骤 7 本期以过渡代替，集群上拒绝插件的安装与升级（GWKS-804，见文末修订（2026-12-09）），完整方案见 GWKS-1019；其余步骤尚未实施。补充 [ADR 0095](0095-material-references-bind-through-publication.md) 决策 5：`batch-file`、`plugin-package` 自第一天起是待复制类别（见 0095 末尾的补充）。与 [ADR 0103](0103-metering-facts.md) 衔接：卡时与它的写出、周期与水位归 0103，本 ADR 不重复定义；补充 0103 决策 2：写出结果未知时按写出者行的 `last_flush_ms` 判断是否已提交（见 0103 末尾的补充，0103 的负责人已于 2026-12-09 确认）；决策 7.2 对内嵌目录包的例外见 [ADR 0151](0151-start-steps-in-a-cluster.md)；决策 4.1 由 [ADR 0155](0155-observability-durability-and-backup.md) 修订（四份观测数据库的双副本同步、集群备份与按来源恢复）
 
 ## 背景
 
@@ -14,6 +14,8 @@
 | 日志、指标与请求记录的历史 | 每个成员自己的 `logs.db`、`metrics.db`、`ux.db`、`stats.db` | 历史按「当时谁是 leader」分散在三个成员上，控制台只读当前 leader 的那一份，换主后历史断开 |
 | 插件包 | 安装到处理请求的成员的数据目录 | 新 leader 上没有装过的插件包（进程放在 leader 上已由 GWKS-705 完成） |
 | 写在 `server.yaml` 里的设置 | 更新通道与自动检查、用量上报、出站策略、监听地址 | 只写进当时 leader 所在成员的文件；换主后回到新 leader 自己文件里的值 |
+| 内存态读取（控制台事件流、拒绝环、卡健康片段、传输观察） | 当前 leader 进程内存（`bus`、`hub` 拒绝环与 peer 传输观察、`cardhealth` 节点最新快照） | 换主后新 leader 从空内存开始：SSE 断线重连，拒绝环、卡健康当前表格与 peer 传输观察没有换主之前的记录，但原先界面与 API 不说明起点，容易被误认为完整历史 |
+| CompShare 已信任的 SSH 主机密钥 | 成员本地 `compshare-hostkeys.json`（按 `host:port` 键存） | 不进复制库；换主后新 leader 重新首次信任，进行中的租机可能重复信任并打开一次中间人窗口，且按地址键存会在公网 IP 回收复用时误伤新实例 |
 
 复制数据库里的设置，有几项被各成员读进进程内的副本、只在本进程写入时更新（数据保留、请求追踪导出、拉取源规则与代理），API key 的校验缓存也是这样。这一部分不在本 ADR 里，由 GWKS-712 的代码分支处理：其他成员每 5 秒重读一次。本 ADR 只处理上表的数据。
 
@@ -74,7 +76,7 @@
 
 ### 4. 日志、指标与请求记录：原始数据每个成员一份，读取扇出合并；统计汇总进复制库，只由 leader 写
 
-1. **原始数据不复制。** 日志行、指标样本与请求记录的写入量按秒计，经 Raft 复制会把数据库日志与 dqlite 的内存撑大，也会让每一次 agent 上报都等多数成员确认。它们留在接收它的成员上（当时的 leader）。成员丢失时，它那一段原始历史永久丢失（产品负责人决定 2）。
+1. **原始数据不复制。** 日志行、指标样本与请求记录的写入量按秒计，经 Raft 复制会把数据库日志与 dqlite 的内存撑大，也会让每一次 agent 上报都等多数成员确认。它们留在接收它的成员上（当时的 leader）。成员丢失时，它那一段原始历史永久丢失（产品负责人决定 2）。*（由 [ADR 0155](0155-observability-durability-and-backup.md) 修订：四份观测数据库纳入默认开启的 v2 集群备份与按来源恢复，并按来源隔离双副本同步至 `obs-replicas/<origin>/`、在源成员离线或恢复后仅回退扇出读取。）*
 2. **读取扇出合并。** 控制台与 API 的日志检索、指标查询与请求记录分页，由 leader 经成员通道问每个成员、按时间合并。请求记录与日志检索是游标分页：合并后的游标带上每个成员各自的位置（成员 ID → 该成员的游标），下一页按各自的位置继续；某个成员中途不再应答时，这一页标 `partial: true` 与 `unavailable_members`，它的位置原样留在游标里，恢复后下一页从那里接上。控制台在图表与列表上标出「成员 X 没有应答，这段时间的数据可能不全」，不把缺口画成零。
    **补充（2026-12-09，GWKS-797）：读取的实现细则。** 原文没有写到的几点按下面执行：
    - 扇出、合并与分页只有一份实现（`internal/server/memberdata`），业务只写「本成员怎么答」和「怎么合并」；决策 3 的诊断包列表用同一份。成员问答通道一次应答不超过 64 KiB，由回答的成员按它切页或分轮，提问的成员从不截断应答。
@@ -118,6 +120,7 @@
 3. 出站策略全集群一份，意味着每个成员都要能经同一个代理出网、内网放行名单对每个成员都成立（产品负责人决定 4）。
 4. 监听地址（`PUT /api/v1/server/listen`）与重启（`POST /api/v1/server/restart`）是按成员的，在集群上回 409 `SERVER_SETTING_PER_MEMBER`，参数给出应当使用的做法：监听地址在该成员的 `server.yaml` 里改、再按集群文档逐台重启成员（产品负责人决定 5）。
 5. **功能体验环境在集群上不提供**（补充，2026-12-09，GWKS-804；产品负责人 2026-12-09 决定）。体验环境是 server 旁边另起的进程和它自己的数据目录（`<数据目录>/experience`），在集群上只会起在处理请求的那个成员上，换主后设置卡片显示「已关闭」而进程仍在旧成员上运行，再开一次会在新 leader 上起第二套。它是单机演示用的，不复制、不随任期迁移：集群成员上 `GET /api/v1/experience`、`PUT /api/v1/experience/enabled`、`POST /api/v1/experience/reset`、`POST /api/v1/experience/password` 都回 409 `EXPERIENCE_CLUSTER_MEMBER`（`reason` 为 `cluster_member`），什么都不启动；设置页不显示这张卡片。单机行为不变。
+6. **登录策略（`auth`）与会话时长（`session_idle_timeout`、`session_max_lifetime`）在集群上进复制库**（补充，GWKS-1017）。它们决定同一用户在哪个成员上登录与续期，是业务策略而非成员本机事实：在集群上按决策 6.1 同样经 `replicated.Setting[T]` 存为 `auth_policy` 与 `session_policy` 两行设置，由 leader 用自己 `server.yaml` 初始化、各成员每 5 秒跟随、启动时与本机 `server.yaml` 不同记一行 Warn（只列键名），经 `PUT /api/v1/settings/auth_policy` 与 `PUT /api/v1/settings/session_policy` 保存一次全员生效；单机仍由 `server.yaml` 持有。`auth` 节当前只含登录策略字段（`local_password`、`external.provision`），不含主机本地文件路径；涉及本机文件（如 TLS 证书与私钥 `tls_cert_file`、`tls_key_file`）的键始终保留为按成员配置，不随 `auth_policy` 复制。`plugins` 与 `storage_denied_paths` 指向成员本机文件与目录，保持按成员配置。
 
 ### 7. 数据目录里的每个路径登记为一类，物料经类型化句柄写入
 
@@ -131,7 +134,7 @@
 
    物料类别的列表、集群备份打包的路径、恢复放回的路径都从登记表派生，不再各写一份清单。每个类别的消费方路径规则与接收方式（不安装、只核对、整包安装、随包到达、逐文件安装）同样写在登记表里：物料清单的扫描、接收方的安装与核对、消费方路径校验都按类别查登记表；新类别缺少清单扫描时，生成清单直接失败。
 2. **物料经 `memberdata.Materials.Put` 写入。** 它在多数成员持有内容之后才返回与位置无关的引用（`artifact://<内容名>`，与决策 2.1 的分词器引用同一形式），调用方此后才提交点名它的行；缺字节的成员经 `Materials.Fetch` 从持有者取回。单机上 `Put` 立即返回。批处理文件（决策 1）走这条路径；分词器按产品负责人决定 7 不等多数，沿用决策 2 的写法。
-3. **CompShare 的 SSH 主机密钥 `compshare-hostkeys.json` 是物料，归 `ssh-host-keys` 类别**（产品负责人 2026-12-09 决定）。它与 `ssh-hostkeys.json` 同样是首次信任的记录，换主后新 leader 重新首次信任等于静默降级。不新增类别，因为清单里的类别列表是成员间协议的一部分。
+3. **CompShare 的 SSH 主机密钥 `compshare-hostkeys.json` 曾作为过渡归入 `ssh-host-keys` 类别**（2026-12-09），现由决策 9 取代：CompShare 已信任的主机密钥按云厂商实例 ID 迁入复制库表 `provider_ssh_host_keys`（GWKS-832），旧的 `compshare-hostkeys.json` 与导入完成后改名的 `compshare-hostkeys.json.imported` 在登记表里改为按设计只在本成员（只读迁移与读时兼容来源）。`ssh-host-keys` 类别留在只追加的类别列表里，继续承载 `ssh-hostkeys.json`。
 4. **守卫**（`scripts/arch-constraints.md`）：
    - 预算 `server_datadir_paths_undeclared`（0）：server 生产代码里 `filepath.Join(<数据目录>, "<字面量>")` 的顶层名必须登记；
    - 预算 `api_os_file_writes`：API handler 里直接创建或写文件的调用只降不升；
@@ -145,6 +148,40 @@
    - `initial-credentials`：本主机安装时打印的首个管理员密码，在别的主机上没有意义。
    - `plugins/`（含其下的索引）：集群上先不支持插件，安装与升级回 409 `PLUGIN_CLUSTER_UNSUPPORTED`，装有插件的数据目录不能建集群或加入（`CLUSTER_PLUGINS_INSTALLED`），见文末修订（2026-12-09）；完整设计见 GWKS-1019。
    - `experience/`：体验环境只随单机运行，集群上回 409 `EXPERIENCE_CLUSTER_MEMBER`（决策 6.5，GWKS-804）。
+
+### 8. 内存态读取不进复制库，换主后标明本任期起点；控制台事件流在 3 秒内重连
+
+前面七条处理写在成员磁盘上的数据；还有四类读取只存在于当前 leader 的进程内存里，换主后新 leader 从空内存开始（2026-12-07 产品负责人决定，GWKS-831）：
+
+1. **四类内存态读取都不进复制库，也不跨成员扇出。** 它们都是短暂的进程内状态或实时通知流，换主后会自行恢复（agent 重连后在下一个上报周期内补齐卡健康快照，被拒绝的 agent 会定期重试，进行中的 peer 中继绑定在旧 leader 的连接上，控制台事件流重连后会触发页面重新拉取权威状态）。写入复制库只会为瞬时观测增加 Raft 写事务与常驻内存。
+   - **控制台事件流**（`GET /api/v1/events`）：进程内 `bus.Bus` 推送的变更通知流。
+   - **拒绝环**（`GET /api/v1/agent/rejects`）：`hub` 内存里保留最近 64 条 agent 握手拒绝记录的环形缓冲。
+   - **卡健康片段**（`GET /api/v1/nodes/{uuid}/health-checks`）：`cardhealth` 内存里保存的节点各卡最新检查快照表格。（故障记录 `GET /api/v1/nodes/{uuid}/health-records` 存在复制库并在任期开始时经 `Tracker.Reload` 重载；单项详情 `GET /api/v1/nodes/{uuid}/health-checks/detail` 经 RPC 实时读 agent 内存；两者都不属于 server 内存态读取。）
+   - **传输观察**（`GET /api/v1/peer-transfers`）：`hub` 内存里记录的本进程 peer 传输活跃状态与累计计数。
+2. **线上响应带上本任期起点，单机省略。** 集群成员在任期（`leaderterm.Current`）运行期间记录本任期开始的 UTC 墙钟时刻；上述四个接口的响应由服务端统一带上 `since`（RFC3339 UTC）与 `since_reason: "leader_change"`：
+   - `GET /api/v1/events`：连接建立后的首帧 `event: node` 数据为 `{"reason":"connected","since":"...","since_reason":"leader_change"}`；
+   - `GET /api/v1/agent/rejects`、`GET /api/v1/nodes/{uuid}/health-checks`、`GET /api/v1/peer-transfers`：顶层响应对象带 `since` 与 `since_reason`。
+
+   单机部署没有集群任期与换主，服务端省略这两个字段，响应格式与原行为一致。
+3. **控制台不自行推断集群身份，按服务端字段标明起点。** 凡响应带 `since` 且 `since_reason` 为 `leader_change` 时，界面按本地时钟格式化为 `自 HH:MM（换主）起`（跨天含日期），明确告诉用户当前内容从这次换主开始、不假装完整历史：
+   - 计划外的换主在各页面上方提示一次：何时、从哪个成员换到哪个成员、为什么，用户可确认；计划内的换主不提示。集群成员的「设置 › 版本与更新」在当前版本信息里用一行只读文字「当前 leader 接管时间」显示接管时刻与任何一种换主的原因（2026-12-22 修订，见文末）；
+   - 拒绝环提示、节点/卡健康检查标签页、peer 传输观测详情各自展示该起点标示。
+4. **控制台事件流在断开后 3 秒内重连到新 leader。** 共享 worker 的流客户端在连接断开或收到可重试的 `event: end` 后按 2 秒（带 0.8–1.0 抖动，≤ 2 s）重连，收到集群 503 拒绝时按 `Retry-After` 重连，无 `Retry-After` 的首次拒绝按 3 秒内重连；无共享 worker 时的原生 `EventSource` 回退路径同样在 3 秒内重连。服务端每 2 秒发送 `event: ping` 保活，4 秒无帧即由静默看门狗主动关闭并立即重连，避免地址切换后半开连接静默挂起。
+
+### 9. CompShare 已信任的 SSH 主机密钥进复制库，按云厂商实例 ID 核对
+
+CompShare 实例的 SSH 首次信任记录不再写成员本地的 `compshare-hostkeys.json`，改存复制库（2026-12-07 产品负责人决定，GWKS-832）：
+
+1. **按云厂商实例 ID 存带类型的复制表。** 新增平台归属表 `provider_ssh_host_keys`（`ProviderSSHHostKey`，`Ownership: platform.`），唯一键 `(provider_kind, external_id)`，保存首次信任的 SHA-256 指纹与当时观测到的 `endpoint`（仅作辅助信息与旧文件匹配）。按云厂商实例 ID 而非公网 `host:port` 键存，避免了云厂商回收公网 IP 给新实例时误拒新实例，也不再依赖成员本地文件复制。
+2. **首次信任由当时的 leader 原子写入，任何 leader 均按复制库核对。** CompShare 的 SSH 预检查、server 主动连接端口探测与一键安装都使用按实例 ID 绑定的主机密钥校验器：
+   - 先查复制库 `(compshare, external_id)`：命中时严格比对指纹，不符即以 `SSH_HOST_KEY_MISMATCH` 拒绝，绝不覆盖已有记录，也不作为可重试连接错误回退；
+   - 未命中时由当前 leader 执行首次信任（`INSERT ... ON CONFLICT DO NOTHING`）：并发或换主竞态下只有一个指纹提交，其余调用读回已提交指纹并核对，不符即拒绝；
+   - 复制库读写失败直接报错，绝不静默降级为首次信任。
+3. **旧本地文件 `compshare-hostkeys.json` 的迁移与读时兼容。** 新写入永不再创建或修改 `compshare-hostkeys.json`。升级后保留单向只读兼容（`compat: until v26.12`）：
+   - 单机启动与集群 leader 任期开始时，按已同步的 CompShare `provider_instances`（`public_ip:ssh_port` 及 `ssh_connections`）匹配旧文件条目并导入复制库（不覆盖已有记录）；全部条目导入完成后将旧文件改名为 `compshare-hostkeys.json.imported`；
+   - 启动时尚未匹配到实例的条目留在只读旧文件中，首次连接该实例且复制库尚无记录时按 `endpoint` 命中旧指纹，将其原子提升进复制库并按它核对，防止升级后首次连接打开中间人窗口；
+   - 损坏的旧 `compshare-hostkeys.json` 会被拒绝，不会静默回退到首次信任。
+   - `compshare-hostkeys.json` 与 `compshare-hostkeys.json.imported` 在 `memberdata` 登记为按设计只在本成员（`KindMemberLocalByDesign`），不再作为物料备份或复制；复制库里的 `provider_ssh_host_keys` 随数据库一并复制和备份。
 
 ## 不采用的方案
 
@@ -185,6 +222,8 @@
 7. 插件包复制（决策 5）。本期以过渡代替，见文末修订（2026-12-09）；完整方案在 GWKS-1019 重新设计。测试：经 A 安装插件，换主到 B，插件在 B 上可用且与安装的包摘要相同；旧 leader 上的插件进程已停（GWKS-705 的任期结束）；第三个成员缺包时不被关闭。
 8. `server.yaml` 设置进复制库与按成员设置的拒绝（决策 6）。测试：经 A 改出站策略，换主到 B 后 B 按新策略放行与拒绝；更新通道同样；集群上自动检查只提示不执行；`PUT /server/listen` 与 `POST /server/restart` 回 409 `SERVER_SETTING_PER_MEMBER`；单机上这两个接口不变。
 9. 数据目录登记表（决策 7）：登记表、`Materials.Put`、批处理文件改经它写入、备份与恢复的清单从登记表派生、物料清单扫描与接收方安装和消费方路径校验按登记表查类别、CompShare 主机密钥进物料清单、四个预算。测试：每个登记路径恰好一类且写明理由；每个物料路径是它类别的消费方路径、在备份里、由恢复放回；每个类别都写明接收方式；物料清单收录 `compshare-hostkeys.json`；达不到多数时 `Put` 不返回引用。
+10. 内存态读取起点标明与 SSE 重连（决策 8，GWKS-831）：`leaderterm.Current` 记录本任期开始时刻，集群成员在四个内存态读取接口下发 `since` 与 `since_reason: "leader_change"`（单机省略），控制台在拒绝环、卡健康与传输观测界面展示「自 HH:MM（换主）起」，在「设置 › 版本与更新」展示当前 leader 接管时间与原因，并在计划外换主后提示原因（2026-12-22 修订），事件流断开后 ≤ 3 秒重连到新 leader。测试：四个接口的单机省略与集群任期起点线上 JSON 契约用例、四个前端组件的中英文展示用例、SSE 断开 ≤ 3 秒重连用例。
+11. CompShare 已信任的 SSH 主机密钥进复制库（决策 9，GWKS-832）：新增带类型的 `provider_ssh_host_keys` 表与迁移，`compshare` 驱动按云厂商实例 ID 经复制库核对与原子首次信任（不符回 `SSH_HOST_KEY_MISMATCH`），旧 `compshare-hostkeys.json` 只读导入与读时提升兼容，登记表改为按设计只在本成员。测试：表迁移与并发原子首次信任 `-race` 用例、换主后新 leader 按复制库核对并拒绝中间人密钥用例、公网地址复用给新实例不冲突用例、旧 `compshare-hostkeys.json` 迁移/改名/读时提升/损坏拒绝用例。
 
 每一步都要有在 master 上失败的测试，三成员的用 dqlite 标签与真实辅助程序。真机上的「换主后成员本地数据」回归用例按本 ADR 的定义断言：批次续跑、分词器可用、诊断包可下载或写明所在成员、观测历史连续或标出缺口、插件在新 leader 上可用、设置不回退。
 
@@ -199,8 +238,9 @@
   - 批次行上的结果段列表（每段的摘要与长度）：没有现成的数据能说出一个批次的结果由哪些段组成。
   - 复制库里的汇总表：是 `stats.db` 服务质量、GPU 利用与调度活动各表的搬迁，表结构不变；新的是它们所在的位置。卡时不搬（ADR 0103 的 `card_time_hourly`）。
   - 设置键：更新通道、自动检查、用量上报、出站策略四项从 `server.yaml` 搬进 settings 表，各一个键。
-  - DTO 字段：诊断包列表的 `member`、`unavailable_members`，扇出读取响应的 `partial`、`unavailable_members` 与带成员位置的游标；它们描述的是读取时的事实，不持久化。
+  - DTO 字段：诊断包列表的 `member`、`unavailable_members`，扇出读取响应的 `partial`、`unavailable_members` 与带成员位置的游标，以及内存态读取响应（事件流首帧、拒绝环、卡健康快照、传输观察）的 `since`、`since_reason`；它们描述的是读取时的事实，不持久化。
   - 本成员 `stats.db` 里的「已导入」标记：只在本成员上，防止重启时重复导入。
+  - `provider_ssh_host_keys`（决策 9，GWKS-832）：CompShare API 不返回实例的 SSH 主机公钥指纹，只能在首次连接时观测并持久保存，无法从现有数据推出；按 `(provider_kind, external_id)` 存进复制库后任何 leader 都能核对。
 - 新增物料类别 `batch-file`、`plugin-package`，新增码 `BATCH_FILE_NOT_REPLICATED`、`BATCH_FILE_LOST`、`BATCH_FILE_MEMBER_UNAVAILABLE`（持有字节的成员都没有应答，可重试的 503，与无人持有的 `BATCH_FILE_LOST` 区分）、`MATERIAL_RECEIVER_FULL`、`BENCHMARK_TOKENIZER_NOT_ON_NODE`、`DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`、`SERVER_SETTING_PER_MEMBER`、`EXPERIENCE_CLUSTER_MEMBER`（决策 6.5），批次状态原因 `results_replication_lagging`，各有 en/zh 文案。
 
 ## 修订（2026-12-09）：集群上先不支持插件，决策 5 的复制方案另行设计
@@ -244,3 +284,29 @@
 
    在那之前，决策 5 的第 1–3 条与实施步骤第 7 步不实施。
 6. **`storage.ha: shipped` 从未实现。** 清单的这个字段只做了语法校验，单机和集群上都没有实现「随 server 数据库复制」。[ADR 0071](0071-installable-extensions.md) 决策 18 与[插件协议与线上格式](../reference/plugin-protocol.md)按此更正：`shipped` 只是声明，当前不复制。它在集群上的含义随 GWKS-1019 确定。
+
+## 修订（2026-12-11）：控制台的批处理上传达不到多数时回 500
+
+产品负责人 2026-12-11 决定：控制台创建批处理任务时上传达不到多数成员，回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`（`refused_code` 为 `BATCH_FILE_NOT_REPLICATED`），不再回可重试的 503。理由：回答之前文件已写在本成员、字节已送到其他成员，按 [ADR 0147](0147-one-cluster-refusal-and-console-reconnect.md) 决策 2 这不是「没有运行」；仍然什么都不提交。OpenAI 兼容的上传照旧回 503，是 ADR 0147 决策 2 已知的例外。
+
+## 修订（2026-12-22）：换主提示说明原因，计划内的换主不提示
+
+产品负责人 2026-12-22 决定：决策 8 第 3 条原先让控制台在每个页面上方提示「实时更新：自 HH:MM（换主）起」，不说原因，也不区分计划内外。换主提示保留，但只在真的发生了计划外换主时出现，并且说清原因。
+
+1. **计划外的换主在页面上方提示。** 说明何时、从哪个成员换到哪个成员、为什么（带数字，例如「磁盘停顿了 2.4 秒（上限 1.5 秒）」）、意味着什么、该检查什么。用户可按次确认，下一次换主再提示。原因查不到时直说原因未知，并指向上一任 leader 的日志，不猜。
+2. **没有异常时不提示。** 数据库进程启动后的第一个任期、成员正常停止或重启、升级与成员变更要求的交接都不提示；单机没有这些字段。
+3. **设置里保留一行。** 「当前 leader 接管时间」显示这次换主的时刻与原因，每一种换主都显示；数据库进程启动后的第一个任期没有换主，显示任期起点。
+4. **原因由新 leader 回答，只在内存里。** 交出领导权的成员知道原因，接手的成员只知道自己被要求接手，或多久没听到 leader。所以交出方在请求交接之前，经成员通道把一条带码和参数的说明发给接手的成员（正常停止时在停止开始时发给所有其他成员）；新 leader 用这条说明和自己数据库节点的角色记录得出原因。每个成员只留最近一次接管和一条说明，不落库、不写复制库。任期开始和事件流首帧都不等待其他成员；旧 leader 之后不在了也不影响。
+   - 说明带有交出方与它领导的 raft 任期号，只用于接在该任期之后的那次换主，所以短时间内连续换主不会张冠李戴；停顿、磁盘余量与按要求交接的说明还须在 30 秒之内，且接手的成员确实是被要求接手的。
+   - 说明送不到（旧版本、网络）时交接照常进行，原因记为未知。交接最多为说明等 0.2 秒，之后照常请求交接，说明在后台继续送，1 秒后放弃；换主之后才送到的说明同样有效。等待期间本成员若已不再领导，就放弃这次交接。
+   - 只有被要求停止才算正常停止：停止期间才当选的成员也会发说明；因自身故障退出的成员不发，原因记为未知并提示。接手的成员自己后来又请求过接手时，更早的说明（那次交接被拒绝了）不再作数。
+   - 没有听到 leader 而发起选举的，新 leader 自己知道多久没听到、上限是多少。
+5. **线上字段。** 只有 `GET /api/v1/events` 的首帧在 `since` 旁边带可选的 `leader_change`：`{at, notice, code, params, message}`，只给平台管理员，因为它写出成员地址。是否提示（`notice`）由服务端决定；控制台清单（`GET /api/v1/console/manifest`）另用 `leader_change_notice` 说此刻要不要提示。码为 `CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL`、`CLUSTER_LEADERSHIP_HANDED_OVER_FOR_STORAGE`、`CLUSTER_LEADER_SILENT`、`CLUSTER_LEADERSHIP_REGAINED`、`CLUSTER_LEADER_CHANGE_UNKNOWN`（提示），以及 `CLUSTER_LEADERSHIP_HANDED_OVER`、`CLUSTER_LEADERSHIP_HANDED_OVER_ON_REQUEST`（不提示）。
+6. **其余起点标示不变。** 拒绝环、卡健康与传输观测仍就地标明「自 HH:MM（换主）起」，因为它们说明那里的表格为什么短。
+
+**提示的打开与收起（实现上的选择，不属于上面的产品负责人决定）：**
+
+- **没有要提示的换主时，提示不打开事件流。** 每个页面本来就读控制台清单、每 60 秒重读一次；只有清单带 `leader_change_notice: true` 时，提示才订阅事件流并显示首帧里的换主。单机从不带它，不为提示付出任何连接。代价是新的换主最多晚约一分钟提示（到下一次重读清单时），已经打开事件流的页面也一样。
+- **超过 24 小时的换主不再提示。** 按服务端时钟计算，到时服务端不再给出 `leader_change_notice`，首帧里的 `notice` 也为假；一直开着的控制台在下一次重读清单时收起提示，不用刷新页面。设置里仍显示最近一次换主与原因。
+
+**没有选的做法：** 由新 leader 去问旧 leader，在旧 leader 停机时恰好问不到，还会让首帧等待；把原因写进复制库，要为一条提示新增持久化事实。

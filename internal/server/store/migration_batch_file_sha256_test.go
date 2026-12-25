@@ -94,7 +94,7 @@ func TestBatchFileDigestReadsAndTakeOver(t *testing.T) {
 	ctx := t.Context()
 	digest := strings.Repeat("a", 64)
 	for _, f := range []BatchFile{
-		{ID: "file-000000000000000000000001", Purpose: BatchFilePurposeInput, Filename: "a.jsonl", SHA256: digest},
+		{ID: "file-000000000000000000000001", Purpose: BatchFilePurposeInput, Filename: "a.jsonl", Bytes: 5, SHA256: digest},
 		{ID: "file-000000000000000000000002", Purpose: BatchFilePurposeInput, Filename: "old.jsonl"},
 		{ID: "file-000000000000000000000003", Purpose: BatchFilePurposeOutput, Filename: "old-out.jsonl"},
 	} {
@@ -103,7 +103,7 @@ func TestBatchFileDigestReadsAndTakeOver(t *testing.T) {
 		}
 	}
 	got, err := s.BatchFileDigestsAcrossTenants(ctx)
-	if err != nil || len(got) != 1 || got[0] != (BatchFileDigest{ID: "file-000000000000000000000001", SHA256: digest}) {
+	if err != nil || len(got) != 1 || got[0] != (BatchFileDigest{ID: "file-000000000000000000000001", SHA256: digest, Bytes: 5}) {
 		t.Fatalf("digests = %+v, %v", got, err)
 	}
 	without, err := s.BatchFilesWithoutDigest(ctx, []string{"file-000000000000000000000001", "file-000000000000000000000002", "file-ffffffffffffffffffffffff"})

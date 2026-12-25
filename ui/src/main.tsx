@@ -8,6 +8,7 @@ import zhCN from "antd/locale/zh_CN";
 import { BrowserRouter } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import App from "./App";
+import { startConsoleManifestRefresh } from "./extensions/featureAccess";
 import consoleI18n, { consoleLanguageReady } from "./i18n";
 import { registerExtensionLocales } from "./extensions";
 import { darkPreview, themeConfig } from "./theme/tokens";
@@ -20,6 +21,7 @@ import "./pages/evaluations/benchmarkReportExport.css";
 import "./pages/settings/updates.css";
 
 function Root() {
+  React.useEffect(startConsoleManifestRefresh, []);
   const { i18n } = useTranslation();
   const antdLocale = i18n.resolvedLanguage === "zh" ? zhCN : enUS;
 

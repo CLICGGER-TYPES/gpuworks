@@ -12,9 +12,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
-// The checks go to the deployments with the check on, each with what its
-// model serves: chat first, else text completion, else embeddings; a stopped one is listed
-// inactive, and one serving neither is not checked.
+// Only deployments with a supported check and the switch on are listed.
+// Stopped deployments are listed as inactive.
 func TestHealthSourceListsTheCheckedDeploymentsAndWhatToAsk(t *testing.T) {
 	st, err := store.Open(memdb.DSN(t, "health_source"), bus.New())
 	if err != nil {
@@ -31,6 +30,8 @@ func TestHealthSourceListsTheCheckedDeploymentsAndWhatToAsk(t *testing.T) {
 	chat := model("chat", `[{"type":"openai.embeddings","endpoint":"/v1/embeddings"},{"type":"openai.chat","endpoint":"/v1/chat/completions"}]`)
 	emb := model("emb", `[{"type":"openai.embeddings","endpoint":"/v1/embeddings"}]`)
 	rerank := model("rerank", `[{"type":"openai.rerank","endpoint":"/v1/rerank"}]`)
+	chatRerank := model("chat-rerank", `[{"type":"openai.chat"},{"type":"openai.rerank","endpoint":"/rerank"}]`)
+	image := model("image", `[{"type":"openai.image.generate"}]`)
 	decision := model("decision", `[{"type":"systemone.decide","endpoint":"/v1/systemone"}]`)
 	completion := model("completion", `[{"type":"openai.embeddings","endpoint":"/v1/embeddings"},{"type":"openai.completions","endpoint":"/v1/completions"}]`)
 	deployment := func(name string, modelID uint, state store.DeploymentState, on bool, threshold int) uint {
@@ -47,7 +48,10 @@ func TestHealthSourceListsTheCheckedDeploymentsAndWhatToAsk(t *testing.T) {
 	b := deployment("b", emb, store.DeployActive, true, 5)
 	c := deployment("c", chat, store.DeployStopped, true, 60)
 	deployment("off", chat, store.DeployActive, false, 60)
-	deployment("ranker", rerank, store.DeployActive, true, 60)
+	deployment("ranker-off", rerank, store.DeployActive, false, 60)
+	deployment("image", image, store.DeployActive, true, 60)
+	ranker := deployment("ranker", rerank, store.DeployActive, true, 60)
+	dual := deployment("dual", chatRerank, store.DeployActive, true, 15)
 	d := deployment("translate", completion, store.DeployActive, true, 30)
 	e := deployment("triage", decision, store.DeployActive, true, 10)
 
@@ -59,6 +63,8 @@ func TestHealthSourceListsTheCheckedDeploymentsAndWhatToAsk(t *testing.T) {
 		{DeploymentID: a, Kind: healthcheck.KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true},
 		{DeploymentID: b, Kind: healthcheck.KindEmbeddings, Path: "/v1/embeddings", Threshold: 5 * time.Second, Active: true},
 		{DeploymentID: c, Kind: healthcheck.KindChat, Path: "/v1/chat/completions", Threshold: time.Minute},
+		{DeploymentID: ranker, Kind: healthcheck.KindRerank, Path: "/v1/rerank", Threshold: time.Minute, Active: true},
+		{DeploymentID: dual, Kind: healthcheck.KindRerank, Path: "/rerank", Threshold: 15 * time.Second, Active: true},
 		{DeploymentID: d, Kind: healthcheck.KindCompletions, Path: "/v1/completions", Threshold: 30 * time.Second, Active: true},
 		{DeploymentID: e, Kind: healthcheck.KindDecision, Path: "/v1/systemone", Threshold: 10 * time.Second, Active: true},
 	}

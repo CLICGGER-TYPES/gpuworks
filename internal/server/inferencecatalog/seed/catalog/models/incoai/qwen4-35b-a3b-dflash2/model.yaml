@@ -1,0 +1,6 @@
+model_id: incoai/qwen4-35b-a3b-dflash2
+source: upstream
+display_title: Qwen4-35B-A3B-DFlash2
+release_date: '2026-12-08'
+specs: []
+input_modalities: [text]

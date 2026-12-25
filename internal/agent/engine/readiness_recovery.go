@@ -78,10 +78,11 @@ func (e *Engine) checkEngineReadiness(ctx context.Context, serving servingInstan
 		e.mu.Unlock()
 		return
 	}
-	delete(e.servingEpoch, spec.UUID)
-	e.inFlight[spec.UUID] = true
+	r := e.instanceLocked(spec.UUID)
+	r.servingEpoch = 0
+	r.inFlight = true
 	attemptCtx, cancel := context.WithCancel(ctx)
-	e.inFlightCancel[spec.UUID] = cancel
+	r.inFlightCancel = cancel
 	e.mu.Unlock()
 	defer e.finishEnsure(current)
 	if probeErr != nil {

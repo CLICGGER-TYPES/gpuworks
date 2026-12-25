@@ -2,8 +2,8 @@
 // dictionary (role_options / type_options); the unions here only name them.
 
 export type NetworkRole = "storage_sync" | "compute" | "serving";
-export type NetworkType = "host_ethernet" | "host_rdma" | "accelerator_rdma" | "accelerator_hccs";
-export type LinkLayer = "infiniband" | "roce" | "hccs";
+export type NetworkType = "host_ethernet" | "host_rdma" | "accelerator_rdma" | "accelerator_hccs" | "accelerator_ub";
+export type LinkLayer = "infiniband" | "roce" | "hccs" | "ub";
 
 export interface NetworkNodeFilters {
   roles?: string[];
@@ -41,6 +41,8 @@ export interface Network {
   interface: string;
   /** The management network: read-only, listed as id 0. */
   builtin: boolean;
+  /** Management only: roles carried on at least one node. Older servers omit this. */
+  carried_roles?: NetworkRole[];
   attachments: NetworkAttachment[];
   resolved_node_count: number;
   warning_node_count: number;
@@ -146,9 +148,9 @@ export type NetworkTestKind = "tcp" | "rdma_tool" | "card_ping" | "card_matrix";
 /**
  * How two nodes' cards reach each other in a card test, read by the server
  * from the run's results: every pair (full), exactly the same-named cards
- * (diagonal), some (mixed), none, or not probed at all (untested).
+ * (diagonal), some (mixed), partly probed (incomplete), none, or untested.
  */
-export type CardShape = "full" | "diagonal" | "mixed" | "none" | "untested";
+export type CardShape = "full" | "diagonal" | "mixed" | "incomplete" | "none" | "untested";
 
 /** The size of a test request, computed by the server without starting it. */
 export interface NetworkTestEstimate {
@@ -292,6 +294,10 @@ export interface AcceleratorPort {
   /** Why the card's port cannot carry traffic; absent when it can. */
   gap?: RailGap;
   hccs_gap?: RailGap;
+  ub_domain?: string;
+  ub_state?: string;
+  ub_gap?: RailGap;
+  ub_speed_gbps?: number;
 }
 
 export interface NodeLoadedNetwork {

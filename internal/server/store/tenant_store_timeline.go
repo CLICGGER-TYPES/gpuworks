@@ -33,7 +33,13 @@ const (
 // json_extract raises on malformed JSON, so such a row falls back to comparing
 // the raw text. That keeps distinct historical entries distinct instead of
 // silently collapsing them into one.
+//
+// An entry about the collection of an instance's log (EventKindLog) is never
+// a sample of the one before it: the store writes at most one per instance
+// in instanceLogFollowEntryEvery, and each is a break of its own with its
+// own time. Its id keeps it apart.
 const eventFoldKey = `COALESCE(instance_uuid,'') || char(31) || COALESCE(kind,'') || char(31) || COALESCE(code,'') || char(31) ||
+	CASE WHEN kind = 'log' THEN id ELSE '' END || char(31) ||
 	CASE WHEN json_valid(data)
 		THEN COALESCE(json_extract(data,'$.state'),'') || char(31) || COALESCE(json_extract(data,'$.phase'),'')
 		ELSE COALESCE(data,'')
@@ -118,6 +124,28 @@ func (t *TenantStore) instanceEventDeployments(uuid string) ([]uint, error) {
 func (t *TenantStore) eventsUnder(db *gorm.DB, parent string) *gorm.DB {
 	return db.Model(&InstanceEvent{}).Joins("JOIN "+parent+" ON "+parent+".id = instance_events.deployment_id").
 		Where(parent+".tenant_id = ?", t.id)
+}
+
+// hasRecentLogFollowEntry reports whether the instance has an entry of code
+// written within instanceLogFollowEntryEvery. It reads the instance's
+// entries of that span only: the span is turned into an id range by the
+// created_at index, and the instance's rows in it come from
+// (instance_uuid, id) (TestRecentLogFollowEntryReadsTheInstancesRecentRowsOnTheReadHandle);
+// the kind is kept off (kind, id), which would read every instance's log
+// entries of the span. It reads on the read handle: a report that is
+// dropped takes no turn on the single writer.
+func (t *TenantStore) hasRecentLogFollowEntry(inst *Instance, code string) (bool, error) {
+	since := time.Now().UTC().Add(-instanceLogFollowEntryEvery)
+	ids, empty, err := t.s.historyIDRange(since, time.Time{})
+	if err != nil || empty {
+		return false, err
+	}
+	var recent []InstanceEvent
+	err = t.eventsUnder(t.reader(), "deployments").Select("instance_events.id").
+		Where("instance_events.instance_uuid = ? AND instance_events.id >= ? AND +instance_events.kind = ? AND instance_events.code = ? AND instance_events.created_at >= ?",
+			inst.UUID, ids.from, EventKindLog, code, since).
+		Limit(1).Find(&recent).Error
+	return len(recent) > 0, err
 }
 
 // DeploymentTimeline returns one page of a deployment's folded timeline in

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, Descriptions, Popconfirm, Space, Switch, Typography, message } from "antd";
+import { Button, Descriptions, Popconfirm, Space, Switch, Typography, message } from "antd";
 import { ExportOutlined, LoadingOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { api, type ExperienceStatus } from "../../api";
 import { apiErrorText } from "../../apiError";
+import SettingsSection from "./SettingsSection";
 
 const { Text } = Typography;
 
@@ -74,7 +75,7 @@ export default function ExperienceCard() {
   );
 
   return (
-    <Card id={EXPERIENCE_ANCHOR} title={t("experience.title")} extra={toggle} styles={status.enabled || status.error ? undefined : { body: { display: "none" } }}>
+    <SettingsSection id={EXPERIENCE_ANCHOR} title={t("experience.title")} extra={toggle}>
       {!status.enabled && status.error && <Text type="danger">{t("experience.exited", { error: status.error })}</Text>}
       {status.enabled && !status.ready && (
         <Text type="secondary"><LoadingOutlined style={{ marginRight: 8 }} />{t("experience.starting")}</Text>
@@ -99,6 +100,6 @@ export default function ExperienceCard() {
           </Space>
         </Space>
       )}
-    </Card>
+    </SettingsSection>
   );
 }

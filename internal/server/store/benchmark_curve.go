@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -8,7 +9,6 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 const (
@@ -26,14 +26,6 @@ type BenchmarkCurveSample struct {
 	TTFTP50     float64 `json:"ttft_p50"`
 	TPOTP50     float64 `json:"tpot_p50"`
 	LatencyP99  float64 `json:"latency_p99"`
-}
-
-func curveSample(at time.Time, sample metrics.ProcessSample) BenchmarkCurveSample {
-	return BenchmarkCurveSample{
-		T: at.UTC().UnixMilli(), OutputTput: sample.OutputTput,
-		TotalTput: sample.TotalTput, RequestTput: sample.RequestTput,
-		TTFTP50: sample.TTFTP50, TPOTP50: sample.TPOTP50, LatencyP99: sample.LatencyP99,
-	}
 }
 
 // appendBoundedCurve preserves the full time span while keeping recent samples
@@ -58,7 +50,7 @@ func appendBoundedCurve(samples []BenchmarkCurveSample, sample BenchmarkCurveSam
 // AppendCurveSample appends one process sample to point seq's curve under
 // the term's context: the curve writer's form for the server executor
 // (BenchmarkExecutionWrites).
-func (w BenchmarkExecutionWrites) AppendCurveSample(runID uint, seq int, at time.Time, sample metrics.ProcessSample) error {
+func (w BenchmarkExecutionWrites) AppendCurveSample(runID uint, seq int, at time.Time, sample BenchmarkCurveSample) error {
 	return w.s.AppendBenchmarkCurveSample(runID, seq, at, sample)
 }
 
@@ -67,10 +59,11 @@ func (w BenchmarkExecutionWrites) AppendCurveSample(runID uint, seq int, at time
 // complete; UpsertBenchmarkPoint preserves the curve when final results arrive.
 // The run is any tenant's (an agent's report, or the server executor's) and
 // its point is written through the run's tenant (ADR 0099 decision 6).
-func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sample metrics.ProcessSample) error {
+func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sample BenchmarkCurveSample) error {
 	if runID == 0 || seq <= 0 {
 		return nil
 	}
+	sample.T = at.UTC().UnixMilli()
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		// Samples can follow a terminal status, but cannot outlive their run.
 		// The no-op parent write serializes this transaction with deletion
@@ -97,7 +90,7 @@ func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sa
 				return err
 			}
 		}
-		samples = appendBoundedCurve(samples, curveSample(at, sample))
+		samples = appendBoundedCurve(samples, sample)
 		raw, err := json.Marshal(samples)
 		if err != nil {
 			return err
@@ -114,20 +107,25 @@ func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sa
 // executor's, the detail sink's, or one the API adds to a run it has just
 // created in the caller's tenant.
 func (s *Store) AddBenchmarkWarning(id uint, warning string) error {
+	return s.AddBenchmarkWarningContext(context.Background(), id, warning)
+}
+
+// AddBenchmarkWarningContext is AddBenchmarkWarning on ctx: a request's
+// write reaches its write ledger (ADR 0147 decision 3 B).
+func (s *Store) AddBenchmarkWarningContext(ctx context.Context, id uint, warning string) error {
 	if warning == "" {
 		return nil
 	}
-	if _, err := s.GetBenchmarkRun(id); err != nil {
+	run, err := s.GetBenchmarkRun(id)
+	if err != nil {
 		return err
 	}
-	if err := s.db.Transaction(func(tx *gorm.DB) error {
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return mergeBenchmarkWarnings(tx, id, []string{warning})
 	}); err != nil {
 		return err
 	}
-	if s.Bus != nil {
-		s.Bus.PublishChange("benchmark", fmt.Sprint(id), "warning")
-	}
+	s.publishOwned(run.TenantID, "benchmark", fmt.Sprint(id), "warning")
 	return nil
 }
 

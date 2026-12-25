@@ -38,7 +38,7 @@ func addCloudKubernetesSources(db *gorm.DB) error {
 // clusters, by the cloud's cluster ID.
 func (s *Store) KubeClustersFromProvider(providerID uint) (map[string]KubeCluster, error) {
 	var rows []KubeCluster
-	if err := s.db.Where("provider_id = ?", providerID).Find(&rows).Error; err != nil {
+	if err := s.reader().Where("provider_id = ?", providerID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[string]KubeCluster, len(rows))

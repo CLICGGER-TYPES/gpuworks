@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
@@ -72,8 +73,8 @@ func memberUnavailable(id string, tried int) *Error {
 // ensureLocal brings the bytes of f to this server's disk when they are not
 // there and another member holds them. It reports false when they are not
 // here and cannot be brought: a file no member is known to hold, a single
-// server, or ErrNotHeld, with the number of members tried; any other error
-// is returned.
+// server, or a fetch nothing served (memberdata.FetchFailed), with the
+// number of members it asked; any other error is returned.
 func (s *Service) ensureLocal(ctx context.Context, f File) (here bool, tried int, err error) {
 	path, err := s.filePath(f.ID)
 	if err != nil {
@@ -97,12 +98,10 @@ func (s *Service) ensureLocal(ctx context.Context, f File) (here bool, tried int
 	_ = tmp.Close()
 	defer os.Remove(tmp.Name())
 	if err := s.cfg.Materials.Fetch(ctx, memberdata.Ref{Class: memberdata.ClassBatchFile, Name: f.SHA256, SHA256: f.SHA256, Size: f.Bytes}, tmp.Name()); err != nil {
-		if errors.Is(err, ErrNotHeld) {
-			var notHeld *NotHeldError
-			if errors.As(err, &notHeld) {
-				tried = notHeld.Tried
-			}
-			return false, tried, nil
+		// A fetch nothing served, whatever its holders answered, leaves the
+		// file not here (ADR 0148 decision 8).
+		if memberdata.FetchFailed(err) {
+			return false, memberdata.FetchTried(err), nil
 		}
 		return false, 0, err
 	}
@@ -129,6 +128,33 @@ func fileDigest(path string) (string, error) {
 // IsFileID reports whether name is the id of a stored file, and so the name
 // its bytes are kept under: not a partial result or an unfinished upload.
 func IsFileID(name string) bool { return idPattern.MatchString(name) }
+
+const segmentFilePrefix = "seg-"
+
+// SegmentFileName is the consumer file name under batch-files/ for a
+// replicated partial-result segment with SHA-256 digest (ADR 0120 decision
+// 1.4).
+func SegmentFileName(digest string) string { return segmentFilePrefix + digest }
+
+// SegmentFileDigest answers the SHA-256 carried by a replicated segment file
+// name (seg-<64 lowercase hex>), false for any other name.
+func SegmentFileDigest(name string) (string, bool) {
+	digest, ok := strings.CutPrefix(name, segmentFilePrefix)
+	if !ok || len(digest) != 64 || strings.ToLower(digest) != digest {
+		return "", false
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return "", false
+	}
+	return digest, true
+}
+
+// IsSegmentFile reports whether name is a replicated partial-result segment
+// file (seg-<sha256>).
+func IsSegmentFile(name string) bool {
+	_, ok := SegmentFileDigest(name)
+	return ok
+}
 
 // LocalFileIDs lists the ids of the files whose bytes are on this server's
 // disk, for a member that takes over the files written before their digest

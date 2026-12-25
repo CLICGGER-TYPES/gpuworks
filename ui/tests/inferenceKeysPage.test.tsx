@@ -302,3 +302,47 @@ test("a viewer the manifest lists no apikeys.read to sees only the platform toke
     resetConsoleManifestForTest();
   }
 });
+
+test("a tenant's administrator manages keys without the priority control or a link to Usage analytics, and the classes are never read", async () => {
+  const { consoleManifestApi } = await import("../src/consoleManifest.ts");
+  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  const originalManifest = consoleManifestApi.manifest;
+  const originalClasses = api.priorityClasses;
+  const tenantActions = ["apikeys.read", "apikeys.manage", "apikeys.manage_all", "usage.read_keys", "platform_tokens.manage"];
+  const edit = i18n.t("apikeys:priority.editAria", { name: "svc" });
+  const counts = { requests: 2, no_usage: 0, prompt_tokens: 40, completion_tokens: 2, reasoning_tokens: 0, reasoning_reported: 0, cached_tokens: 0, cache_reported: 0, cache_reported_prompt: 0 };
+  try {
+    for (const c of [
+      { actions: tenantActions, platform: false },
+      { actions: [...tenantActions, "usage.read", "priority_classes.read", "priority_classes.assign"], platform: true },
+    ]) {
+      resetConsoleManifestForTest();
+      consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions: c.actions });
+      let classReads = 0;
+      api.priorityClasses = async () => {
+        classReads++;
+        return { items: [], min_value: -100, max_value: 100, policies: ["within_ceiling"], default_policy: "within_ceiling", ceiling_policies: ["within_ceiling"] };
+      };
+      setup([{ name: "svc", prefix: "gw-svc000000", user_id: 7, created_at: "2026-12-01T00:00:00Z", ...all, priority: { class: "", ceiling: "", policy: "within_ceiling" } }]);
+      analyticsApi.keyUsage = async () => ({ items: [{ prefix: "gw-svc000000", today: counts, last_7_days: counts }], time_zone: "UTC" });
+      assert.ok(await screen.findByText("gw-svc000000"));
+      assert.ok(screen.getByRole("button", { name: k.create.button }), "keys are created");
+      assert.ok(screen.getByRole("button", { name: i18n.t("apikeys:scope.editAria", { name: "svc" }) }), "and scoped");
+      assert.equal((await screen.findAllByText("42")).length, 2, "both periods' tokens show");
+      if (c.platform) {
+        assert.ok(await screen.findByRole("button", { name: edit }));
+        assert.equal(screen.getAllByText("42").filter((el) => el.closest("a")).length, 2, "the tokens open Usage analytics");
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.ok(screen.queryByRole("button", { name: edit }) === null, "no priority control without priority_classes.assign");
+        assert.equal(classReads, 0, "the platform's classes are not asked for");
+        assert.equal(screen.getAllByText("42").filter((el) => el.closest("a")).length, 0, "no link to a page the viewer may not open");
+      }
+      cleanup();
+    }
+  } finally {
+    consoleManifestApi.manifest = originalManifest;
+    api.priorityClasses = originalClasses;
+    resetConsoleManifestForTest();
+  }
+});

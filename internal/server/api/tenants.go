@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -192,6 +193,10 @@ func (a *apiHandlers) listTenants(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.TenantList{List: dto.NewList(tenantDTOs(rows, a.platformChangeRefusal() == nil)), TenantListState: a.tenantListState(int64(len(rows)))})
 }
 
+// tenantCapacityRetryAfter is when a creation refused because the
+// capacity in force is not read yet may be sent again.
+const tenantCapacityRetryAfter = time.Second
+
 // createTenant creates a tenant and, when the body names one, its first
 // administrator. The refusals of the administrator are those of POST
 // /api/v1/users; the tenancy records of this server's data files are raised
@@ -237,8 +242,10 @@ func (a *apiHandlers) createTenant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, refusal)
 		return
 	case errors.Is(err, store.ErrTenantCapacityNotRead) && errors.As(err, &refusal):
-		w.Header().Set("Retry-After", "1")
-		writeErr(w, http.StatusServiceUnavailable, refusal)
+		// Refused before anything was written, and the capacity is read
+		// within a moment: a refusal, retryable after a second (ADR 0147
+		// decision 2).
+		writeErr(w, http.StatusServiceUnavailable, messages.Retryable(refusal.Code(), tenantCapacityRetryAfter, refusal.Params(), refusal.Error()).Wrapping(err))
 		return
 	case errors.Is(err, store.ErrTenantSlugTaken):
 		writeProductError(w, http.StatusConflict, ErrorTenantSlugTaken, "another tenant has this slug", map[string]any{"slug": req.Slug})

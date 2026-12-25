@@ -21,6 +21,19 @@ type Migration struct {
 	Apply   func(tx *gorm.DB) error
 }
 
+// RenumberedMigration declares that a step of a MigrationSet was recorded
+// under an earlier version number (From) with the exact same Name and schema
+// effect before moving to To. Both From and Name must match a recorded row
+// for it to be accepted as To and rewritten in place during migration while
+// preserving its applied_at timestamp.
+//
+// compat: until v26.12 extension steps recorded under a superseded pre-release numbering
+type RenumberedMigration struct {
+	From int
+	To   int
+	Name string
+}
+
 // MigrationSet is the schema of one extension a separately built server
 // adds. Its steps are recorded in namespace_migrations under Namespace,
 // apart from the core schema_migrations, so the two numberings never meet.
@@ -43,6 +56,11 @@ type MigrationSet struct {
 	// Migrations run in ascending Version order; versions start at 1 and
 	// never repeat, and a step's Name never changes once released.
 	Migrations []Migration
+	// Renumbered lists steps recorded by an earlier build under a superseded
+	// version number with the same Name and schema effect. Read checks accept
+	// matching markers as their canonical To steps, and migrateNamespace
+	// rewrites them in place while preserving applied_at.
+	Renumbered []RenumberedMigration
 }
 
 // ReservedExtensionTablePrefix is kept free of core tables (a test holds the
@@ -84,6 +102,7 @@ func (set MigrationSet) validate() error {
 		return fmt.Errorf("namespace %s: table prefix %q must match %s and not start with sqlite_", set.Namespace, set.TablePrefix, tablePrefixPattern)
 	}
 	last := 0
+	known := make(map[int]string, len(set.Migrations))
 	for _, m := range set.Migrations {
 		switch {
 		case m.Version <= last:
@@ -93,7 +112,32 @@ func (set MigrationSet) validate() error {
 		case m.Apply == nil:
 			return fmt.Errorf("namespace %s: migration %d (%s) has no Apply", set.Namespace, m.Version, m.Name)
 		}
+		known[m.Version] = m.Name
 		last = m.Version
+	}
+	seenFrom := make(map[int]bool, len(set.Renumbered))
+	seenTo := make(map[int]bool, len(set.Renumbered))
+	for _, r := range set.Renumbered {
+		switch {
+		case r.From < 1:
+			return fmt.Errorf("namespace %s: renumbered migration from version %d must be at least 1", set.Namespace, r.From)
+		case r.From == r.To:
+			return fmt.Errorf("namespace %s: renumbered migration %d cannot map to itself", set.Namespace, r.From)
+		case strings.TrimSpace(r.Name) == "" || len(r.Name) > 128:
+			return fmt.Errorf("namespace %s: renumbered migration %d needs a name of at most 128 bytes", set.Namespace, r.From)
+		case known[r.From] != "":
+			return fmt.Errorf("namespace %s: renumbered from version %d is already a current migration", set.Namespace, r.From)
+		case known[r.To] == "":
+			return fmt.Errorf("namespace %s: renumbered target version %d does not exist in migrations", set.Namespace, r.To)
+		case known[r.To] != r.Name:
+			return fmt.Errorf("namespace %s: renumbered migration %d -> %d names %q, but migration %d is named %q", set.Namespace, r.From, r.To, r.Name, r.To, known[r.To])
+		case seenFrom[r.From]:
+			return fmt.Errorf("namespace %s: renumbered from version %d is declared twice", set.Namespace, r.From)
+		case seenTo[r.To]:
+			return fmt.Errorf("namespace %s: renumbered target version %d is declared twice", set.Namespace, r.To)
+		}
+		seenFrom[r.From] = true
+		seenTo[r.To] = true
 	}
 	return nil
 }
@@ -148,6 +192,104 @@ func migrateNamespaces(db *gorm.DB, sets []MigrationSet) error {
 	return nil
 }
 
+type namespaceMarkerRemap struct {
+	from      NamespaceMigration
+	toVersion int
+}
+
+type resolvedNamespaceMarkers struct {
+	applied       map[int]bool
+	directApplied map[int]bool
+	canonical     []markerKey
+	remaps        []namespaceMarkerRemap
+}
+
+// resolveNamespaceMarkers validates every recorded marker of set against
+// set.Migrations and any exact (From, Name) entry in set.Renumbered. Every
+// row is verified before any rewrite runs, so one unknown or misnamed row
+// rejects the entire namespace without mutating the database.
+//
+// compat: until v26.12 accept and canonicalize renumbered extension markers
+func resolveNamespaceMarkers(rows []NamespaceMigration, set MigrationSet) (resolvedNamespaceMarkers, error) {
+	known := make(map[int]string, len(set.Migrations))
+	highest := 0
+	for _, m := range set.Migrations {
+		known[m.Version] = m.Name
+		highest = m.Version
+	}
+	renumbered := make(map[int]RenumberedMigration, len(set.Renumbered))
+	for _, r := range set.Renumbered {
+		renumbered[r.From] = r
+	}
+	out := resolvedNamespaceMarkers{
+		applied:       make(map[int]bool, len(rows)),
+		directApplied: make(map[int]bool, len(rows)),
+		canonical:     make([]markerKey, 0, len(rows)),
+	}
+	for _, row := range rows {
+		if name, ok := known[row.Version]; ok {
+			if name != row.Name {
+				return resolvedNamespaceMarkers{}, fmt.Errorf("migration %d is recorded as %q, this binary names it %q", row.Version, row.Name, name)
+			}
+			out.directApplied[row.Version] = true
+			if !out.applied[row.Version] {
+				out.applied[row.Version] = true
+				out.canonical = append(out.canonical, markerKey{Version: row.Version, Name: row.Name})
+			}
+			continue
+		}
+		if r, ok := renumbered[row.Version]; ok && r.Name == row.Name {
+			out.remaps = append(out.remaps, namespaceMarkerRemap{from: row, toVersion: r.To})
+			if !out.applied[r.To] {
+				out.applied[r.To] = true
+				out.canonical = append(out.canonical, markerKey{Version: r.To, Name: r.Name})
+			}
+			continue
+		}
+		if row.Version > highest {
+			return resolvedNamespaceMarkers{}, fmt.Errorf("%w: migration %d (%s) recorded, this binary knows up to %d", ErrNamespaceTooNew, row.Version, row.Name, highest)
+		}
+		return resolvedNamespaceMarkers{}, fmt.Errorf("migration %d (%s) is recorded but this binary does not have it", row.Version, row.Name)
+	}
+	return out, nil
+}
+
+// rewriteRenumberedNamespaceMarkers rewrites superseded recorded markers to
+// their canonical version numbers in one transaction, preserving applied_at.
+// When the canonical marker already exists (verified to carry the exact same
+// Name), the duplicate superseded marker is deleted instead of colliding on
+// the primary key.
+//
+// compat: until v26.12 rewrite renumbered extension markers in place
+func rewriteRenumberedNamespaceMarkers(db *gorm.DB, namespace string, remaps []namespaceMarkerRemap, directApplied map[int]bool) error {
+	if len(remaps) == 0 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, rm := range remaps {
+			var res *gorm.DB
+			if directApplied[rm.toVersion] {
+				res = tx.Exec(
+					`DELETE FROM namespace_migrations WHERE namespace = ? AND version = ? AND name = ?`,
+					namespace, rm.from.Version, rm.from.Name,
+				)
+			} else {
+				res = tx.Exec(
+					`UPDATE namespace_migrations SET version = ? WHERE namespace = ? AND version = ? AND name = ?`,
+					rm.toVersion, namespace, rm.from.Version, rm.from.Name,
+				)
+			}
+			if res.Error != nil {
+				return fmt.Errorf("rewrite migration %d (%s) to %d: %w", rm.from.Version, rm.from.Name, rm.toVersion, res.Error)
+			}
+			if res.RowsAffected != 1 {
+				return fmt.Errorf("rewrite migration %d (%s) to %d: affected %d rows, want 1", rm.from.Version, rm.from.Name, rm.toVersion, res.RowsAffected)
+			}
+		}
+		return nil
+	})
+}
+
 // migrateNamespace applies the steps of set the database has not recorded.
 // Unlike the core chain, a recorded step under another name is a hard error:
 // a namespace is young enough never to have renamed a released step.
@@ -156,24 +298,9 @@ func migrateNamespace(db *gorm.DB, set MigrationSet) error {
 	if err := db.Where("namespace = ?", set.Namespace).Order("version").Find(&rows).Error; err != nil {
 		return err
 	}
-	known := make(map[int]string, len(set.Migrations))
-	highest := 0
-	for _, m := range set.Migrations {
-		known[m.Version] = m.Name
-		highest = m.Version
-	}
-	applied := make(map[int]bool, len(rows))
-	for _, row := range rows {
-		name, ok := known[row.Version]
-		switch {
-		case !ok && row.Version > highest:
-			return fmt.Errorf("%w: migration %d (%s) recorded, this binary knows up to %d", ErrNamespaceTooNew, row.Version, row.Name, highest)
-		case !ok:
-			return fmt.Errorf("migration %d (%s) is recorded but this binary does not have it", row.Version, row.Name)
-		case name != row.Name:
-			return fmt.Errorf("migration %d is recorded as %q, this binary names it %q", row.Version, row.Name, name)
-		}
-		applied[row.Version] = true
+	resolved, err := resolveNamespaceMarkers(rows, set)
+	if err != nil {
+		return err
 	}
 	if len(rows) == 0 {
 		// The first step of a namespace must find its prefix unused, or the
@@ -186,8 +313,11 @@ func migrateNamespace(db *gorm.DB, set MigrationSet) error {
 			return fmt.Errorf("%w: %q already names %s before this namespace's first migration", ErrOutsideTablePrefix, set.TablePrefix, strings.Join(taken, ", "))
 		}
 	}
+	if err := rewriteRenumberedNamespaceMarkers(db, set.Namespace, resolved.remaps, resolved.directApplied); err != nil {
+		return err
+	}
 	for _, m := range set.Migrations {
-		if applied[m.Version] {
+		if resolved.applied[m.Version] {
 			continue
 		}
 		if err := applyNamespaceMigration(db, set, m); err != nil {

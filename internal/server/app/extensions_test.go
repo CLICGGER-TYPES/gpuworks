@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/securefile"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -34,6 +35,31 @@ func (serviceModule) Run(ctx context.Context) error { <-ctx.Done(); return nil }
 func (serviceModule) Placement() (ServicePlacement, string) { return OnLeader, "" }
 
 func (serviceModule) Handover() ServiceHandover { return Forgets("a test service keeps nothing") }
+
+// auditModule is a module of a build that keeps audit events.
+type auditModule struct{ namedModule }
+
+func (auditModule) UsesAuditStore() {}
+
+// The store keeps audit events when a module says the build does, and only
+// then.
+func TestAuditIsEnabledByAModule(t *testing.T) {
+	for name, c := range map[string]struct {
+		ext  Extensions
+		want bool
+	}{
+		"community":       {Extensions{}, false},
+		"other modules":   {Extensions{Modules: []Module{namedModule("a"), migratingModule{"b", "b"}}}, false},
+		"an audit module": {Extensions{Modules: []Module{namedModule("a"), auditModule{"b"}}}, true},
+	} {
+		if got := AuditEnabled(c.ext); got != c.want {
+			t.Errorf("%s: AuditEnabled = %v, want %v", name, got, c.want)
+		}
+		if got := storeOptions(Config{Extensions: c.ext}, securefile.Policy{}).Audit; got != c.want {
+			t.Errorf("%s: the store options say %v, want %v", name, got, c.want)
+		}
+	}
+}
 
 // runOnlyModule has a background loop and no Placement: a Service written
 // before placements were declared.

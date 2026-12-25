@@ -17,11 +17,15 @@ func (c *Controller) pushRemoveInstances(nodeUUID string, uuids []string) error 
 // download the pull source rules forbid on node is not sent: the error says
 // so (planning.WeightsFetchRefusal turns it into a deployment's refusal).
 func (c *Controller) pushModelFile(node *store.Node, mf *store.ModelFile, model *store.Model) error {
-	task, ok := c.store.ModelFileTask(mf, model)
+	return c.pushModelFileOn(c.store, c.networks, node, mf, model)
+}
+
+func (c *Controller) pushModelFileOn(st *store.Store, nets Networks, node *store.Node, mf *store.ModelFile, model *store.Model) error {
+	task, ok := st.ModelFileTask(mf, model)
 	if !ok {
 		return nil
 	}
-	if err := planning.PlanModelFileTask(c.store, c.networks.Resolve, node, &task, model.DisplayName()); err != nil {
+	if err := planning.PlanModelFileTask(st, nets.Resolve, node, &task, model.DisplayName()); err != nil {
 		c.log.Warn("model download not sent", "model", model.ID, "node", node.UUID, "err", err)
 		return err
 	}

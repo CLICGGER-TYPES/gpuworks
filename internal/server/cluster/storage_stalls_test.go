@@ -286,4 +286,93 @@ func TestADatabaseConfigFilesStallsIntoTheWindowItNamesElseTheProcessWindow(t *t
 	if got := (DatabaseConfig{stalls: own}).stallWindow(); got != own {
 		t.Fatalf("a configuration naming its window files into %p, want %p", got, own)
 	}
+	if got := singleDatabaseConfig("/d", "127.0.0.1:9001", "gpuworks.db", nil).stallWindow(); got != nil {
+		t.Fatalf("single-member configuration files into %p, want nil (disabled)", got)
+	}
+}
+
+// Under a staggered start a member may wait alone without quorum longer than
+// stallsStartGrace before the cluster elects a leader and log replay begins.
+// The startup exclusion must anchor to when the member first sees a leader,
+// not burn out while waiting alone.
+func TestStorageStallsAnchorStartGraceToFirstLeaderOnStaggeredStart(t *testing.T) {
+	s, clock, _ := newTestStalls(t)
+	var leaderStalls int
+	s.watchLeaderStalls(func(StallPastElection) { leaderStalls++ })
+	tracker := newRoleTracker(func() *slog.Logger { return slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)) })
+	tracker.stalls = s
+	tracker.started = s.noteProcessStart()
+	over := "at=1 event=health trigger=interval election_timeout_ms=150 log_write_max_ms=1250 loop_late_max_ms=1235"
+
+	// Alone without quorum for 2 minutes (past the 90 s start grace from launch).
+	tracker.record("at=1 event=state old=UNAVAILABLE new=FOLLOWER term=5 id=1 address=a:9001")
+	clock.advance(2 * time.Minute)
+	tracker.record(over)
+	if got := s.report(); got.OverMinutes != 0 || leaderStalls != 0 {
+		t.Fatalf("record while alone before first leader counted: %+v leaderStalls=%d", got, leaderStalls)
+	}
+
+	// Quorum forms and this member becomes leader; replay stalls within 90 s
+	// of seeing the first leader are still dropped.
+	tracker.record("at=2 event=state old=FOLLOWER new=CANDIDATE term=6 id=1 address=a:9001")
+	tracker.record("at=3 event=state old=CANDIDATE new=LEADER term=6 id=1 address=a:9001")
+	clock.advance(5 * time.Second)
+	tracker.record(over)
+	clock.advance(84 * time.Second) // 89 s after first leader
+	tracker.record(over)
+	if got := s.report(); got.OverMinutes != 0 || leaderStalls != 0 {
+		t.Fatalf("startup replay within 90 s of first leader counted: %+v leaderStalls=%d", got, leaderStalls)
+	}
+
+	// At 90 s after first leader, stalls count and trigger leaderStalls.
+	clock.advance(time.Second)
+	tracker.record(over)
+	if got := s.report(); got.OverMinutes != 1 || leaderStalls != 1 {
+		t.Fatalf("after 90 s from first leader: %+v leaderStalls=%d, want 1 over minute and 1 leader stall", got, leaderStalls)
+	}
+}
+
+// A newly started member excludes its own records during stallsStartGrace and
+// does not complete a countable post-grace interval until stallsCleanAfterStart
+// after seeing its first leader; until then (and during upgrade grace) its
+// peerStatus reports Unobserved so stall handover does not treat it as clean.
+func TestStorageStallsPeerStatusMarksStartingAndUpgradingUnobserved(t *testing.T) {
+	s, clock, _ := newTestStalls(t)
+	if got := s.peerStatus(); got.Stalled || got.Unobserved {
+		t.Fatalf("fresh window without started process: %+v, want observed clean", got)
+	}
+	s.noteProcessStart()
+	if got := s.peerStatus(); !got.Unobserved || got.Stalled {
+		t.Fatalf("before first leader: %+v, want unobserved", got)
+	}
+	clock.advance(time.Minute)
+	s.noteFirstLeader()
+	if got := s.peerStatus(); !got.Unobserved {
+		t.Fatalf("at first leader: %+v, want unobserved", got)
+	}
+	// At 80 s (like the third staggered member when the leader hits its 2-minute tick): still unobserved.
+	clock.advance(80 * time.Second)
+	if got := s.peerStatus(); !got.Unobserved {
+		t.Fatalf("80 s after first leader: %+v, want unobserved", got)
+	}
+	// Just before stallsCleanAfterStart (2m45s, covering 90s grace + up to 60s
+	// ticker phase + 15s margin): still unobserved.
+	clock.advance(stallsCleanAfterStart - 80*time.Second - time.Second)
+	if got := s.peerStatus(); !got.Unobserved {
+		t.Fatalf("just before stallsCleanAfterStart: %+v, want unobserved", got)
+	}
+	// Once stallsCleanAfterStart elapses, the peer is observed clean.
+	clock.advance(time.Second)
+	if got := s.peerStatus(); got.Unobserved || got.Stalled {
+		t.Fatalf("after stallsCleanAfterStart: %+v, want observed clean", got)
+	}
+	// Upgrade grace also marks the member unobserved until upgradeGrace passes.
+	s.awaitUpgrade()
+	if got := s.peerStatus(); !got.Unobserved {
+		t.Fatalf("during upgrade grace: %+v, want unobserved", got)
+	}
+	clock.advance(stallsUpgradeGrace)
+	if got := s.peerStatus(); got.Unobserved {
+		t.Fatalf("after upgrade grace: %+v, want observed", got)
+	}
 }

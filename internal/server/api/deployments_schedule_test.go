@@ -294,6 +294,25 @@ func TestScheduleValidation(t *testing.T) {
 	}
 }
 
+// What the path names is looked up before the body is read: a missing
+// deployment or order is a 404 even when the body is malformed.
+func TestScheduleOfAMissingDeploymentIsNotFoundWhateverTheBody(t *testing.T) {
+	rig := newScheduleRig(t)
+	missing := &store.Deployment{ID: 999999}
+	for _, tc := range []struct{ name, method, path string }{
+		{"POST to a missing deployment", http.MethodPost, schedPath(missing, "schedule")},
+		{"PUT to a missing deployment", http.MethodPut, schedPath(missing, "schedule/1")},
+		{"PUT to a missing order", http.MethodPut, schedPath(rig.sleepable, "schedule/999999")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := rig.do(rig.session, tc.method, tc.path, `{"action":`)
+			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"code":"NOT_FOUND","error":"not found"}` {
+				t.Fatalf("%d %s, want 404 NOT_FOUND", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
 // A multi-node deployment the platform places takes a replica-count order, as
 // a single-node one does: its new replicas get their nodes when they grow.
 func TestScheduleReplicasOfAnAutomaticallyPlacedMultiNodeDeployment(t *testing.T) {

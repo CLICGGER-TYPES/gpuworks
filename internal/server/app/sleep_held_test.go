@@ -63,7 +63,7 @@ func TestARequestWakesOnlyThePlatformsSleepers(t *testing.T) {
 	if err := st.OrderInstancesSleepHeld(dep.ID, []string{"auto-1", "auto-3"}, 2, proto.SleepModeWait, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := res.Yield(dep.ID, []string{"auto-2"}, false); err != nil {
+	if _, err := res.Yield(dep.ID, []string{"auto-2"}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	asleepAt(t, st, 2, "auto-1", "auto-3")
@@ -115,7 +115,7 @@ func TestARequestWakesOnlyThePlatformsSleepers(t *testing.T) {
 // the schedule's wake wakes them all and lifts every hold.
 func TestAScheduledSleepAndWakeHoldAndReleaseEveryReplica(t *testing.T) {
 	auto, res, st, dep := heldFixture(t)
-	if _, err := auto.Sleep(dep.ID, 2, true, nil); err != nil {
+	if _, err := auto.Sleep(dep.ID, 2, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	asleepAt(t, st, 2, "auto-1", "auto-2", "auto-3")

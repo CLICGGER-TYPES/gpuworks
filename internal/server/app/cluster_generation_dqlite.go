@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net/http"
@@ -58,12 +59,12 @@ func (a *App) generationWatch() *clustergeneration.Watch {
 // member's. Any certificate the cluster authority issued for this cluster is
 // answered, admitted or not: the members that must hear a higher generation
 // are those a restore revoked.
-func clusterGenerationHandler(bundle *enrollmentBundle, requests *materialRequestTracker, watch *clustergeneration.Watch) (http.HandlerFunc, error) {
+func clusterGenerationHandler(bundle *enrollmentBundle, requests *materials.RequestTracker, watch *clustergeneration.Watch) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || watch == nil {
 		return nil, errors.New("the cluster generation question requires an enrollment identity and a generation watch")
 	}
 	clusterID := bundle.info.ClusterID
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
@@ -168,7 +169,7 @@ func (a *App) askClusterGeneration(ctx context.Context, bundle *enrollmentBundle
 	}
 	clusterID := bundle.info.ClusterID
 	done := watch.Round(ctx, peers, func(ctx context.Context, peer clustergeneration.Peer, mine uint64) (clustergeneration.Answer, error) {
-		client, err := memberMaterialClient(bundle, peer.Origin, peer.Key)
+		client, err := materials.MemberMaterialClient(bundle.materialBundle(), peer.Origin, peer.Key)
 		if err != nil {
 			return clustergeneration.Answer{}, err
 		}
@@ -190,29 +191,20 @@ func (a *App) askClusterGeneration(ctx context.Context, bundle *enrollmentBundle
 // answerSuperseded answers a refusal for reason with the coded answer of a
 // member whose data a restore superseded, and reports whether it did. The
 // state lasts until an operator acts: no Retry-After.
-func answerSuperseded(w http.ResponseWriter, reason string, eligibility *materialEligibility) bool {
+func answerSuperseded(w http.ResponseWriter, reason string, eligibility *materials.Eligibility) bool {
 	if reason != refusalDataSuperseded {
 		return false
 	}
-	superseded := eligibility.supersededBy()
+	superseded := eligibility.SupersededBy()
 	if superseded == nil {
 		return false
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	messages.WriteHTTPError(w, http.StatusServiceUnavailable, superseded.ProductError())
+	// A refusal someone has to end: code and params as before, no
+	// Retry-After, in the refusal's one shape (ADR 0147 decision 3 A).
+	// Close the connection so keep-alive clients behind a TCP entry leave
+	// this superseded member once readyz removes it from the pool.
+	w.Header().Set("Connection", "close")
+	product := superseded.ProductError()
+	messages.WriteRefusal(w, messages.Persistent(product.Code(), product.Params(), product.Error()).Because(w.Header().Get(businessRefusalHeader)))
 	return true
-}
-
-// supersededBy is the refusal of a member whose data a restore superseded,
-// nil when the last proof did not end on it.
-func (e *materialEligibility) supersededBy() *clustergeneration.SupersededError {
-	if e == nil {
-		return nil
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.refusal != refusalDataSuperseded {
-		return nil
-	}
-	return e.superseded
 }

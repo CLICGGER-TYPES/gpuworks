@@ -21,6 +21,13 @@ export const WIDE_ONLY = "hidden @[860px]:table-cell";
 const NARROW_ONLY = "block @[860px]:hidden";
 
 const POWER_STATUS: Record<string, "success" | "neutral" | "warning"> = { running: "success", stopped: "neutral", unknown: "warning" };
+const CURRENCY_SYMBOL: Record<string, string> = { CNY: "¥", USD: "$" };
+
+/** The symbol or code of the server's price currency; no symbol when the price is unpriced. */
+function currencyLabel(code?: string): string {
+  const normalized = code?.toUpperCase() ?? "";
+  return normalized ? CURRENCY_SYMBOL[normalized] ?? `${normalized} ` : "";
+}
 
 /** How an instance is reached: each connection the vendor gives, with the ssh command to copy. */
 function Connections({ inst }: { inst: ProviderInstance }) {
@@ -98,7 +105,7 @@ export default function InstanceRow({ inst, index, columns, indent, powering, on
       <TableCell className="whitespace-nowrap">
         <Badge status={POWER_STATUS[inst.power] ?? "warning"}>{POWER_STATUS[inst.power] ? t(`instances.power.${inst.power}`) : inst.power || t("instances.power.unknown")}</Badge>
       </TableCell>
-      {columns.price && <TableCell className="whitespace-nowrap">{t("instances.pricePerHour", { price: inst.price_per_hr.toFixed(2) })}</TableCell>}
+      {columns.price && <TableCell className="whitespace-nowrap">{t("instances.pricePerHour", { currency: currencyLabel(inst.price_currency), price: inst.price_per_hr.toFixed(2) })}</TableCell>}
       {columns.region && <TableCell className={`whitespace-nowrap ${WIDE_ONLY}`}>{inst.region || "—"}</TableCell>}
       {columns.type && <TableCell className="whitespace-nowrap">{type}</TableCell>}
       <TableCell className="whitespace-nowrap"><Connections inst={inst} /></TableCell>

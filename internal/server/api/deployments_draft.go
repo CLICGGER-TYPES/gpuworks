@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -36,6 +37,12 @@ func (a *apiHandlers) getDeploymentDraft(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	refusal, err := a.storeDeployments().CloneRefusalOf(dep)
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	draft.CloneEligible = dto.EligibilityOf(refusal)
 	writeJSON(w, http.StatusOK, draft)
 }
 
@@ -61,7 +68,7 @@ func deploymentShape(dep *store.Deployment) (string, error) {
 }
 
 // Request fields an edit cannot change (dto.DeploymentDraft.Locked). What a
-// deployment is - its model, template, engine and names - is fixed for every
+// deployment is - its model, template, engine and served name - is fixed for every
 // shape; a multi-node or PD deployment also names its nodes, its replicas
 // (placement.units, the nodes each replica's ranks run on) and its dGPU slice
 // rank by rank, which PUT /deployments/{id}/replicas and /deployments/{id}/pd
@@ -69,7 +76,7 @@ func deploymentShape(dep *store.Deployment) (string, error) {
 var (
 	lockedIdentityFields = []string{
 		"model_id", "template_id", "template_spec_source", "template_spec_name", "scenario",
-		"engine", "target_vendor", "name", "served_name", "model_source", "nnodes",
+		"engine", "target_vendor", "served_name", "model_source", "nnodes",
 	}
 	lockedPerRankFields = []string{
 		"node_uuid", "node_uuids", "node_requirements", "placement_mode", "placement_strategy",
@@ -105,7 +112,7 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		ModelID: dep.ModelID, TemplateID: dep.TemplateID,
 		TemplateSpecSource: dep.TemplateSpecSource, TemplateSpecName: dep.TemplateSpecName, Scenario: dep.TemplateScenario,
 		Name: dep.Name, ServedName: dep.ServedName, Engine: dep.Engine, Image: dep.Image,
-		ExtraArgs: dep.ExtraArgs, Sleepable: dep.Sleepable,
+		ExtraArgs: deployment.EditableExtraArgs(dep), Sleepable: dep.Sleepable,
 		Replicas: max(dep.Replicas, 1), RoutingPolicy: dep.RoutingPolicy,
 		StartTimeoutSec: dep.StartTimeoutSec, HealthCheckThresholdSec: dep.HealthCheckThresholdSec,
 		PartitionBackend: dep.PartitionBackend, PlacementStrategy: string(dep.PlacementStrategy),
@@ -114,14 +121,8 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	}
 	// The deployment's own container limits, when it states any.
 	deployment.KeepStoredContainerResources(&req, dep)
-	// The switch the deployment runs with, which an edit sends back: one
-	// stored on where its launch does not allow it is off.
-	priority, err := deployment.StoredPriorityScheduling(dep, planning.RequirementVendor(reqs), shape == deploymentShapePD)
-	if err != nil {
-		return dto.DeploymentDraft{}, err
-	}
 	healthCheck, tokenize := dep.HealthCheck, !dep.TokenizeDisabled
-	req.HealthCheck, req.TokenizeEnabled, req.PriorityScheduling = &healthCheck, &tokenize, &priority
+	req.HealthCheck, req.TokenizeEnabled = &healthCheck, &tokenize
 	if dep.VRAMLimitBytes > 0 {
 		req.VRAMLimitGiB = float64(dep.VRAMLimitBytes) / (1 << 30)
 	}
@@ -154,17 +155,27 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	}
 	stated := planning.RequirementsOfDeployment(reqs, shape != deploymentShapeSingle)
 	req.TargetVendor = stated.TargetVendor
+	var targetNode *store.Node
 	if shape == deploymentShapeSingle {
 		req.PlacementMode = "auto"
 		if stated.ManualNode != "" {
 			// A manual placement is stored as a requirement naming its node.
 			req.PlacementMode, req.NodeUUID = "manual", stated.ManualNode
-		} else if node, err := a.d.Store.NodeByID(dep.NodeID); err == nil {
-			req.NodeUUID = node.UUID
+			if dep.PriorityScheduling && req.TargetVendor == "" {
+				targetNode, err = a.d.Store.NodeByUUID(stated.ManualNode)
+			}
+		} else if dep.NodeID != 0 {
+			targetNode, err = a.d.Store.NodeByID(dep.NodeID)
+			if err == nil {
+				req.NodeUUID = targetNode.UUID
+			}
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return dto.DeploymentDraft{}, err
 		}
 	} else {
 		// A multi-node or PD deployment says whether the platform places it.
-		req.PlacementMode = unitsPlacementMode(dep)
+		req.PlacementMode = deployment.UnitsPlacementMode(dep)
 	}
 	if shape == deploymentShapeMulti {
 		ids, err := dep.StoredNodeIDs()
@@ -176,12 +187,18 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 			if err != nil {
 				return dto.DeploymentDraft{}, err
 			}
+			if len(req.NodeUUIDs) == 0 {
+				targetNode, req.NodeUUID = node, node.UUID
+			}
 			req.NodeUUIDs = append(req.NodeUUIDs, node.UUID)
 		}
-		if len(req.NodeUUIDs) > 0 {
-			req.NodeUUID = req.NodeUUIDs[0]
-		}
 	}
+	vendor := planning.RequirementVendor(planning.WithNodeVendor(reqs, targetNode))
+	priority, err := deployment.StoredPriorityScheduling(dep, vendor, shape == deploymentShapePD)
+	if err != nil {
+		return dto.DeploymentDraft{}, err
+	}
+	req.PriorityScheduling = &priority
 	if len(stated.Stated) > 0 {
 		req.NodeRequirements = stated.Stated
 	}
@@ -194,13 +211,17 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		return dto.DeploymentDraft{}, err
 	}
 	draft := dto.DeploymentDraft{
-		Deployment: req, Revision: revision, Locked: lockedFields(shape), TemplateParamKeys: templateKeys,
+		GPUSelection: deployment.GPUSelection(dep, reqs),
+		Deployment:   req, Revision: revision, Locked: lockedFields(shape), TemplateParamKeys: templateKeys,
 	}
 	// These keys are a form hint. Historical argument text must still open
 	// for correction if it cannot be parsed or its engine has no dictionary.
+	var parsedExtra []string
 	if args, err := deploy.ParseArgsText(req.ExtraArgs); err == nil {
+		parsedExtra = args
 		draft.ExtraArgParamKeys, _ = deploy.SharedFlagParamKeys(dep.Engine, args)
 	}
+	draft.CompositeFlagParams, _ = deploy.CompositeFlagParams(dep.Engine, snapshot.ExtraArgs, parsedExtra)
 	return draft, nil
 }
 

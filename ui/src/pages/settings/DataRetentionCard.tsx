@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Button, Card, Form, InputNumber, Modal, Select, Skeleton, Space, Switch, Tag, Typography, message } from "antd";
+import { Alert, Button, Form, InputNumber, Modal, Select, Skeleton, Space, Switch, Tag, Typography, message } from "antd";
 import { useTranslation } from "react-i18next";
 import { api, type DataRetention, type DataRetentionStatus, type DataRetentionStore, type DataRetentionView } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { formatBytes } from "../../format";
 import { formatTime } from "../../i18n/datetime";
+import SettingsSection from "./SettingsSection";
 
 const { Text, Paragraph } = Typography;
 
@@ -152,7 +153,7 @@ export default function DataRetentionCard() {
   };
 
   return (
-    <Card
+    <SettingsSection
       id={DATA_RETENTION_ANCHOR}
       title={t("dataRetention.title")}
       extra={
@@ -162,7 +163,7 @@ export default function DataRetentionCard() {
         </Space>
       }
     >
-      <Space direction="vertical" size={12} style={{ width: "100%", maxWidth: 900 }}>
+      <Space direction="vertical" size={12} style={{ width: "100%" }}>
         <Text type="secondary">{t("dataRetention.description")}</Text>
         {loadError && <Alert type="error" showIcon message={loadError} />}
         {!draft && !loadError && <Skeleton active paragraph={{ rows: 6 }} />}
@@ -170,7 +171,7 @@ export default function DataRetentionCard() {
           <>
             <Alert type="info" showIcon message={t("dataRetention.configNote")} />
             {GROUPS.map((g) => (
-              <Card key={g.key} size="small" type="inner" title={
+              <SettingsSection key={g.key} group title={
                 <Space size={8}>
                   {t(`dataRetention.groups.${g.key}.title`)}
                   {g.key === "usage" && <Tag color="blue">{t("dataRetention.billing")}</Tag>}
@@ -204,9 +205,9 @@ export default function DataRetentionCard() {
                   g.stores.map((kind) => <div key={kind}>{holding(store(kind))}</div>)
                 )}
                 {g.key === "requests" && <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 4 }}>{t("dataRetention.requestsNote")}</Text>}
-              </Card>
+              </SettingsSection>
             ))}
-            <Card size="small" type="inner" title={t("dataRetention.groups.zone.title")}>
+            <SettingsSection group title={t("dataRetention.groups.zone.title")}>
               <Paragraph type="secondary" style={{ marginBottom: 8 }}>{t("dataRetention.groups.zone.description")}</Paragraph>
               <Select
                 showSearch
@@ -216,7 +217,7 @@ export default function DataRetentionCard() {
                 options={zones.map((z) => ({ value: z, label: z === view?.server_time_zone ? t("dataRetention.serverZone", { zone: z }) : z }))}
                 style={{ width: 320, maxWidth: "100%" }}
               />
-            </Card>
+            </SettingsSection>
             {status && (status.retain.error || status.rollup.error || status.usage_flush.error) && (
               <Alert type="warning" showIcon message={t("dataRetention.passFailed")} description={[status.retain.error, status.rollup.error, status.usage_flush.error].filter(Boolean).join("; ")} />
             )}
@@ -226,6 +227,6 @@ export default function DataRetentionCard() {
           </>
         )}
       </Space>
-    </Card>
+    </SettingsSection>
   );
 }

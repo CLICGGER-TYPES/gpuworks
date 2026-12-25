@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -30,12 +31,12 @@ import (
 // noteEngines records the processes listed on a card that is ours and not
 // examined: every one of them could be our engine's, so the reading after
 // our instances leave knows them (leavingEngines).
-func (o *cardOccupancy) noteEngines(ident string, procs []gpu.ComputeProcess, bdf string) {
+func (o *cardOccupancy) noteEngines(ident string, procs []gpu.ComputeProcess, card proto.GPUInfo) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	listed := map[int]string{}
 	for _, proc := range procs {
-		if gpu.SameBDF(proc.PCIeBDF, bdf) {
+		if proc.OnCard(card.PCIeBDF, card.Index) {
 			listed[proc.PID] = proc.Name
 		}
 	}
@@ -54,7 +55,7 @@ func (o *cardOccupancy) noteEngines(ident string, procs []gpu.ComputeProcess, bd
 // it then (engines), or taken for theirs on a card read as shared (own).
 // Those still listed under the same PID and name stay recorded for the next
 // reading.
-func (o *cardOccupancy) leavingEngines(ident string, procs []gpu.ComputeProcess, bdf string) map[int]string {
+func (o *cardOccupancy) leavingEngines(ident string, procs []gpu.ComputeProcess, card proto.GPUInfo) map[int]string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	were := map[int]string{}
@@ -66,7 +67,7 @@ func (o *cardOccupancy) leavingEngines(ident string, procs []gpu.ComputeProcess,
 	}
 	still := map[int]string{}
 	for _, proc := range procs {
-		if name, ok := were[proc.PID]; ok && name == proc.Name && gpu.SameBDF(proc.PCIeBDF, bdf) {
+		if name, ok := were[proc.PID]; ok && name == proc.Name && proc.OnCard(card.PCIeBDF, card.Index) {
 			still[proc.PID] = name
 		}
 	}
@@ -84,7 +85,7 @@ func (o *cardOccupancy) leavingEngines(ident string, procs []gpu.ComputeProcess,
 // releaseLeft lets a card go at once when it was found free and every
 // process of its last answer was one of our own engines leaving (engines).
 // A card anybody else held as well keeps its release rounds (remember).
-func (o *cardOccupancy) releaseLeft(ident string, engines map[int]string, bdf string) {
+func (o *cardOccupancy) releaseLeft(ident string, engines map[int]string, card proto.GPUInfo) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	held := o.last[ident]
@@ -94,7 +95,7 @@ func (o *cardOccupancy) releaseLeft(ident string, engines map[int]string, bdf st
 	// remember writes the file: the card is absent from its next answer.
 	delete(o.last, ident)
 	delete(o.freeRounds, ident)
-	slog.Info("card let go by the platform's own engine", "card", bdf)
+	slog.Info("card let go by the platform's own engine", "card", accelerator.CardIdent(card.UUID, card.PCIeBDF))
 }
 
 // onlyEngines is whether every process is one of engines, by PID and name.

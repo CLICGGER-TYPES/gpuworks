@@ -14,9 +14,9 @@ import (
 // Apply only the semantic changes made by installConfig to the original YAML.
 // Comparing typed configurations avoids a second list of installer-owned keys
 // and keeps unmodified operator fields, explicit defaults and comments intact.
-func (i *Installer) installConfigPayload(config serverconfig.File) ([]byte, error) {
+func (i *Installer) installConfigPayload(config serverconfig.File, isolate bool) ([]byte, error) {
 	payload, err := serverconfig.Render(config)
-	if err != nil || !i.layout.InSharedRoot() {
+	if err != nil || (!isolate && !i.layout.InSharedRoot()) {
 		return payload, err
 	}
 	old, err := os.ReadFile(i.layout.ConfigPath())

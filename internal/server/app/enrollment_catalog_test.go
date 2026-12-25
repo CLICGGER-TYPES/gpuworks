@@ -96,13 +96,41 @@ func checkEnrollmentCatalogTransfer(t *testing.T, st *store.Store, catalog *pack
 	if asset, err := target.ReadDocumentation(digest, "org/model", "README.en.md"); err != nil || string(asset) != "source package" {
 		t.Fatalf("receiver lost bytes when source member failed: %q %v", asset, err)
 	}
-	// Malformed references must not produce a partial index.
+	// A malformed reference is wrong by itself, the same on every member: the
+	// index leaves its row out and lists the rest, and never echoes the value
+	// (ADR 0095 decision 12).
+	second, _, err := catalog.Put(fstest.MapFS{"manifest.yaml": fsys["manifest.yaml"], "models/org/model/model.yaml": fsys["models/org/model/model.yaml"], "models/org/model/README.en.md": {Data: []byte("second package")}})
+	if err != nil || second == digest {
+		t.Fatal("second package", second, err)
+	}
+	other := store.InferenceModel{ModelID: "org/second", Source: "user", PackageDigest: second}
+	if err := st.DB().Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := st.DB().Model(&row).Update("package_digest", "private-invalid").Error; err != nil {
 		t.Fatal(err)
 	}
-	raw = request(admitted, "POST", base, "", 503)
+	raw = request(admitted, "POST", base, "", 200)
 	if bytes.Contains(raw, []byte("private-invalid")) {
 		t.Fatal("reference data leaked")
+	}
+	var listed []string
+	if err := json.Unmarshal(raw, &wire); err != nil || json.Unmarshal(wire["digests"], &listed) != nil || len(listed) != 1 || listed[0] != second {
+		t.Fatalf("index with the malformed row left out and the other listed (%s): %s %v", second, raw, err)
+	}
+	if err := st.DB().Model(&row).Update("package_digest", digest).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Delete(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	// With the malformed row the only reference left, the index is empty, not
+	// null.
+	if err := st.DB().Model(&row).Update("package_digest", "private-invalid").Error; err != nil {
+		t.Fatal(err)
+	}
+	if index, err := client.FetchCatalogIndex(t.Context(), cert, key); err != nil || index.Digests == nil || len(index.Digests) != 0 {
+		t.Fatal("the index with only a malformed reference", index, err)
 	}
 	if err := st.DB().Model(&row).Update("package_digest", digest).Error; err != nil {
 		t.Fatal(err)

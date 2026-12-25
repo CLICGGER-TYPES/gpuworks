@@ -365,6 +365,8 @@ export interface BenchmarkMeta {
   conflict_kinds: BenchmarkMetaOption[];
   /** How long a run may stay queued before it is canceled, in seconds. */
   queue_max_wait_s: number;
+  /** This account runs evaluations from the server only: offer no node. */
+  server_origin_only?: boolean;
   tokenizer_schemes: Record<string, string>;
   detail_cap_mb: { default: number; min: number; max: number; unit: string };
   load_defaults: BenchmarkLoadDefaults;

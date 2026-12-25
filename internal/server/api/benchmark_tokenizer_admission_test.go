@@ -42,7 +42,7 @@ func TestCreateBenchmarkRejectsEmptyExplicitTokenizerReference(t *testing.T) {
 						if reference != "omitted" {
 							body["tokenizer_ref"] = reference
 						}
-						before, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+						before, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -60,7 +60,7 @@ func TestCreateBenchmarkRejectsEmptyExplicitTokenizerReference(t *testing.T) {
 						if rec.Code != http.StatusBadRequest || wire.Code != ErrorBenchmarkParameterInvalid || wire.Params.Field != "tokenizer_ref" {
 							t.Errorf("missing tokenizer admitted or wrong error: status=%d body=%s", rec.Code, rec.Body.String())
 						}
-						after, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+						after, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -159,7 +159,7 @@ func TestCreateBenchmarkRefusesATokenizerFileTheRunCannotRead(t *testing.T) {
 				body["tokenizer_source"] = tc.source
 			}
 			raw, _ := json.Marshal(body)
-			before, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+			before, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +174,7 @@ func TestCreateBenchmarkRefusesATokenizerFileTheRunCannotRead(t *testing.T) {
 			if rec.Code != http.StatusBadRequest || wire.Code != tc.code || wire.Params["tokenizer_ref"] != tc.reference {
 				t.Fatalf("status=%d body=%s, want 400 %s naming the reference", rec.Code, rec.Body.String(), tc.code)
 			}
-			after, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+			after, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 			if err != nil {
 				t.Fatal(err)
 			}

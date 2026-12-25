@@ -1,3 +1,4 @@
+import type { LinkLayer, NetworkType } from "../networkTypes";
 import type { ProductMessage } from "../apiError";
 import type { PdRoleName } from "./engines";
 import type { ProductWarning } from "./scheduling";
@@ -6,10 +7,10 @@ import type { ProductWarning } from "./scheduling";
 export interface InstanceComputeNetwork {
   name: string;
   management: boolean;
-  type: "host_ethernet" | "host_rdma" | "accelerator_rdma" | "accelerator_hccs";
+  type: NetworkType;
   interface: string;
   ip: string;
-  link_layer?: "infiniband" | "roce" | "hccs";
+  link_layer?: LinkLayer;
 }
 
 // --- VRAM breakdown -------------------------------------------------------
@@ -29,7 +30,7 @@ export interface Breakdown {
   grade: string;
   tensor_parallel: number;
   max_model_len: number;
-  source?: "estimate" | "measured";
+  source?: "estimate" | "catalog" | "measured";
   gpu_memory_utilization?: number;
   capacity_bytes?: number;
   kv_pool_bytes?: number;

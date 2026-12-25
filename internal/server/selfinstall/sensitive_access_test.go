@@ -45,9 +45,19 @@ func writeSensitive(t *testing.T, path string, mode os.FileMode) {
 
 func sensitiveLayout(t *testing.T) Layout {
 	t.Helper()
-	layout := NewLayout(filepath.Join(mustEvalSymlinks(t, t.TempDir()), "install"), "", "")
-	for _, dir := range []string{layout.Dir, layout.DataDir, layout.LogsDir, layout.BackupsDir} {
-		if err := os.MkdirAll(dir, 0775); err != nil {
+	root := mustEvalSymlinks(t, t.TempDir())
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	layout := NewLayout(filepath.Join(root, "install"), "", "")
+	if err := os.MkdirAll(layout.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(layout.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{layout.DataDir, layout.LogsDir, layout.BackupsDir} {
+		if err := os.MkdirAll(dir, 0o775); err != nil {
 			t.Fatal(err)
 		}
 	}

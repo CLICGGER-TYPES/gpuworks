@@ -68,7 +68,7 @@ func TestSettingLatencyDiagnosticsPreserveTransactionAndNotificationResults(t *t
 			t.Fatal(err)
 		}
 		defer st.db.Callback().Query().Remove("test:notification-barrier")
-		if err := st.SetBusinessSetting(t.Context(), key, value); err != nil {
+		if err := st.SetBusinessSetting(t.Context(), testAudit(), key, value); err != nil {
 			t.Fatal(err)
 		}
 		if queries != 0 || st.GetSetting(key) != value {
@@ -86,7 +86,7 @@ func TestSettingLatencyDiagnosticsPreserveTransactionAndNotificationResults(t *t
 		output.Reset()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := st.SetBusinessSetting(ctx, key, `"not committed"`); !errors.Is(err, context.Canceled) {
+		if err := st.SetBusinessSetting(ctx, testAudit(), key, `"not committed"`); !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancellation changed: %v", err)
 		}
 		if st.GetSetting(key) != value {
@@ -113,7 +113,7 @@ func TestSettingLatencyDiagnosticsPreserveTransactionAndNotificationResults(t *t
 			t.Fatal(err)
 		}
 		defer st.db.Callback().Query().Remove("test:notification-failure")
-		if err := st.SetBusinessSetting(t.Context(), key, changed); err != nil {
+		if err := st.SetBusinessSetting(t.Context(), testAudit(), key, changed); err != nil {
 			t.Fatalf("notify error changed committed result: %v", err)
 		}
 		if st.GetSetting(key) != changed {
@@ -148,7 +148,7 @@ func TestSettingLatencyDiagnosticsPreserveTransactionAndNotificationResults(t *t
 			t.Fatal(err)
 		}
 		defer st.db.Callback().Create().Remove(callback)
-		if err := st.SetBusinessSetting(t.Context(), "DO-NOT-LOG-failed-target", value); !errors.Is(err, cause) {
+		if err := st.SetBusinessSetting(t.Context(), testAudit(), "DO-NOT-LOG-failed-target", value); !errors.Is(err, cause) {
 			t.Fatalf("target error changed: %v", err)
 		}
 		rows := settingDiagnosticRecords(t, output.String())
@@ -160,7 +160,7 @@ func TestSettingLatencyDiagnosticsPreserveTransactionAndNotificationResults(t *t
 	t.Run("nil-context-diagnostics-only-normalization", func(t *testing.T) {
 		output.Reset()
 		var absent context.Context // a caller that passes no context at all
-		if err := st.SetBusinessSetting(absent, key, value); err != nil {
+		if err := st.SetBusinessSetting(absent, testAudit(), key, value); err != nil {
 			t.Fatal(err)
 		}
 		rows := settingDiagnosticRecords(t, output.String())

@@ -40,7 +40,8 @@
         {{ range .RegularPagesRecursive.ByWeight }}
           <article id="page-{{ .File.UniqueID }}" data-page-path="{{ .RelPermalink }}" data-source-path="{{ .Params.source_path | default .File.Path }}">
             <h1>{{ .Title }}</h1>
-            {{ partial "print/page-content.html" (dict "page" .) }}
+            {{- $rendered := partialCached "print/page-content.html" (dict "page" .) .Site.BaseURL .Language.Lang .Site.Version.Name .Site.Role.Name .Path -}}
+            {{ $rendered.plain }}
           </article>
         {{ end }}
       {{ end }}

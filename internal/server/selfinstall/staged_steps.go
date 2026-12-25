@@ -207,6 +207,9 @@ func (i *Installer) stepCommand(ctx context.Context, cmd Command, stderr io.Writ
 // `version` that failed or timed out) has no steps: answered is false, as
 // it was for every release before.
 func (i *Installer) probeStagedSteps(ctx context.Context, staged, release string) (answered bool, err error) {
+	if err := i.verifyStagedBeforeExec(staged); err != nil {
+		return false, fmt.Errorf("refusing to probe staged binary steps: %w", err)
+	}
 	out, runErr := i.stepCommand(ctx, Command{Path: staged, Args: []string{ServiceStoppedStepsCommand, "version"}}, io.Discard, stepsVersionTimeout)
 	if runErr != nil {
 		return false, nil //nolint:nilerr // A release that cannot answer has no steps, as before the protocol.
@@ -244,6 +247,9 @@ func readAnswer(out string, err error) (StepsAnswer, bool) {
 // whether its steps have work. A refusal is the step's code; anything that
 // is not a complete answer is a StagedStepsError.
 func (i *Installer) checkStagedSteps(ctx context.Context, binary, release string, account ServiceAccount) (bool, error) {
+	if err := i.verifyStagedBeforeExec(binary); err != nil {
+		return false, fmt.Errorf("refusing to run staged binary check: %w", err)
+	}
 	out, err := i.stepCommand(ctx, Command{Path: binary, Args: []string{ServiceStoppedStepsCommand, "check", "--dir", i.layout.Dir}}, i.stepLog(account), stepsCheckTimeout)
 	answer, ok := readAnswer(out, err)
 	switch {

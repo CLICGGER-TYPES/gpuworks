@@ -5,7 +5,6 @@ import { api, type PriorityClass, type PriorityClasses } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Container, ContainerBody, ContainerHeader } from "../../components/ui/container";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
@@ -14,6 +13,7 @@ import { confirm, message } from "../../ui-kit/feedback";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
 import { NumberInput } from "../../ui-kit/NumberInput";
+import SettingsSection from "./SettingsSection";
 
 export const PRIORITY_ANCHOR = "request-priority";
 
@@ -145,15 +145,10 @@ export default function PrioritySettingsCard() {
     onOk: () => act(() => api.deletePriorityClass(c.name), t("priority.deleted")),
   });
   return (
-    <Container id={PRIORITY_ANCHOR}>
-      <ContainerHeader>
-        <span className="inline-flex items-center gap-1 font-semibold">
-          {t("priority.title")}
-          <HelpTip content={t("priority.help")} label={t("priority.helpLabel")} />
-        </span>
-        {isAdmin && <Button variant="primary" size="sm" onClick={() => setDialog({ open: true, editing: null })}>{t("priority.create")}</Button>}
-      </ContainerHeader>
-      <ContainerBody>
+    <SettingsSection id={PRIORITY_ANCHOR} title={<span className="inline-flex items-center gap-1">
+      {t("priority.title")}
+      <HelpTip content={t("priority.help")} label={t("priority.helpLabel")} />
+    </span>} extra={isAdmin && <Button variant="primary" size="sm" onClick={() => setDialog({ open: true, editing: null })}>{t("priority.create")}</Button>}>
         {loadError && <Notice tone="danger" title={loadError} action={<Button size="sm" variant="secondary" onClick={load}>{tc("actions.retry")}</Button>} />}
         {!isAdmin && <p className="mb-2 text-label text-fg-muted">{t("priority.adminOnly")}</p>}
         <Table aria-label={t("priority.title")}>
@@ -197,12 +192,11 @@ export default function PrioritySettingsCard() {
             ))}
           </TableBody>
         </Table>
-      </ContainerBody>
       {data && (
         <ClassDialog open={dialog.open} editing={dialog.editing} bounds={data}
           onClose={() => setDialog({ open: false, editing: null })}
           onSaved={() => { setDialog({ open: false, editing: null }); message.success(t("priority.saved")); load(); }} />
       )}
-    </Container>
+    </SettingsSection>
   );
 }

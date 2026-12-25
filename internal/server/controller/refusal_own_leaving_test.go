@@ -18,10 +18,29 @@ import (
 // drains or is being removed, and once it is gone the replacement is placed
 // on its card (GWKS-881).
 func TestRollingRestartWaitingForItsOwnDrainedCardIsNotARefusal(t *testing.T) {
-	st, hub, nodes, model := poolFixture(t, "roll_own_card", 2, 1)
+	t.Run("only the platform card", func(t *testing.T) {
+		testRollingRestartWaitingForItsOwnCard(t, false)
+	})
+	t.Run("with an outside workload on the second card", func(t *testing.T) {
+		testRollingRestartWaitingForItsOwnCard(t, true)
+	})
+}
+
+func testRollingRestartWaitingForItsOwnCard(t *testing.T, mixed bool) {
+	t.Helper()
+	cards := 1
+	if mixed {
+		cards++
+	}
+	st, hub, nodes, model := poolFixture(t, "roll_own_card", 2, cards)
+	if mixed {
+		for _, node := range nodes {
+			holdCard(t, st, node, 1)
+		}
+	}
 	dep := poolDeployment(t, st, model, nodes[0].ID, 2, store.PlacementSpread, nil)
 	c := New(st, hub, nil)
-	c.SetInstanceViews(fakeDrainProbe{}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{}, nil))
 	reconcile := func() []store.Instance {
 		t.Helper()
 		if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
@@ -118,6 +137,8 @@ func TestAPoolReplicaThatFitsNowhereIsStillARefusal(t *testing.T) {
 func TestOnlyARefusalItsOwnLeavingInstanceExplainsIsNotRecorded(t *testing.T) {
 	cardsTaken := scheduler.Reason{Code: scheduler.ReasonNoFreeGPU}
 	notCards := scheduler.Reason{Code: scheduler.ReasonInsufficientDisk}
+	lowBudget := scheduler.Reason{Code: scheduler.ReasonGPUUtilizationTooLow}
+	foreignOnly := scheduler.Reason{Code: scheduler.ReasonGPUsHeldOutsidePlatform}
 	poolRefusal := func(node *store.Node, refusal scheduler.Reason) scheduler.Reason {
 		return scheduler.Reason{Code: scheduler.ReasonPoolNoFit, Params: map[string]any{
 			"closest": []map[string]any{{"node": node.UUID, "name": node.DisplayName(), "reason": refusal}},
@@ -136,6 +157,15 @@ func TestOnlyARefusalItsOwnLeavingInstanceExplainsIsNotRecorded(t *testing.T) {
 		}, true},
 		{"pool, the leaving instance's node refused for another reason", func(leaving, _ *store.Node) (scheduler.Reason, *rankPlace) {
 			return poolRefusal(leaving, notCards), nil
+		}, true},
+		{"pool, returning the old cards cannot raise their utilization budget", func(leaving, _ *store.Node) (scheduler.Reason, *rankPlace) {
+			return poolRefusal(leaving, lowBudget), nil
+		}, true},
+		{"rank, returning the old cards cannot raise their utilization budget", func(leaving, _ *store.Node) (scheduler.Reason, *rankPlace) {
+			return lowBudget, &rankPlace{Rank: 1, Node: leaving}
+		}, true},
+		{"pool, outside processes alone withhold the cards", func(leaving, _ *store.Node) (scheduler.Reason, *rankPlace) {
+			return poolRefusal(leaving, foreignOnly), nil
 		}, true},
 		{"rank, cards taken on the leaving instance's node", func(leaving, _ *store.Node) (scheduler.Reason, *rankPlace) {
 			return cardsTaken, &rankPlace{Rank: 1, Node: leaving}

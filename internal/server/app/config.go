@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -88,6 +89,12 @@ type Config struct {
 	// and edition) that update checks, notices, catalog updates and console
 	// upgrades read; the zero value is distribution.Community().
 	Distribution distribution.Profile
+	// OutsideTransport, when set, carries what the server asks outside the
+	// installation of its own accord (the distribution channel with its
+	// notices, the usage report and the community image browser) in place
+	// of the server's outbound transport. Only an in-process harness sets
+	// it, so that a test server asks nothing outside the machine.
+	OutsideTransport http.RoundTripper
 	// PeerRelay is machine-scoped archive relay policy, resolved at startup.
 	PeerRelay serverconfig.PeerRelay
 	// Experience, when set, makes this server the experience environment's

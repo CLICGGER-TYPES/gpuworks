@@ -295,7 +295,7 @@ test("the legend lists outside processes and their headroom apart, the headroom 
   const tip = within(legend).getByRole("button", { name: i18n.t("composition.helpLabel", { name: gpus.composition.headroom }) });
   const user = userEvent.setup({ document: dom.window.document });
   await user.hover(tip);
-  assert.ok(await screen.findByText(/Settings › Nodes & deployments › Deployment/));
+  assert.ok(await screen.findByText(/Settings › Inference services › Deployment/));
   view.unmount();
 
   const none = render(<I18nextProvider i18n={i18n}><GPUMemoryComposition gpu={{ ...held, available_bytes: 12 * GIB }} /></I18nextProvider>);

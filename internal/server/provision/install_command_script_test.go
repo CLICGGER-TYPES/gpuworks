@@ -1,8 +1,11 @@
 package provision
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -10,14 +13,57 @@ import (
 // secret (the token): each must stay one shell word, quotes included.
 func TestScriptInstallCommandQuotesEveryArgument(t *testing.T) {
 	got := ScriptInstallCommand("https://control.example/o'mal/", "tok'en", "agent_dial", "")
-	want := `curl -fsSL 'https://control.example/o'\''mal/install.sh' | sh -s -- --server 'https://control.example/o'\''mal' --token 'tok'\''en'`
+	want := `curl -fsSL --retry 5 'https://control.example/o'\''mal/install.sh' | sh -s -- --server 'https://control.example/o'\''mal' --token 'tok'\''en'`
 	if got != want {
 		t.Fatalf("command = %s\nwant      %s", got, want)
 	}
 	got = ScriptInstallCommand("http://10.0.0.1:8800", "t", "server_dial", ":19090")
-	want = `curl -fsSL 'http://10.0.0.1:8800/install.sh' | sh -s -- --server 'http://10.0.0.1:8800' --token 't' --connect-mode server_dial --listen ':19090'`
+	want = `curl -fsSL --retry 5 'http://10.0.0.1:8800/install.sh' | sh -s -- --server 'http://10.0.0.1:8800' --token 't' --connect-mode server_dial --listen ':19090'`
 	if got != want {
 		t.Fatalf("server_dial command = %s\nwant %s", got, want)
+	}
+}
+
+// GWKS-1027 / ADR 0147 decision 9: a transient 503 refusal with Retry-After
+// during control-plane leadership handover is retried by the install command
+// so the user sees the install succeed rather than failing on the handover.
+func TestScriptInstallCommandRetriesTransientRefusal(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("no curl")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/install.sh" {
+			http.NotFound(w, r)
+			return
+		}
+		if hits.Add(1) <= 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Gpuworks-Refusal", "no_known_leader")
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code":"CLUSTER_MEMBER_NOT_READY","error":"member business service is not ready","retry":true}` + "\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/x-shellscript")
+		_, _ = w.Write([]byte("#!/bin/sh\necho \"installed $*\"\n"))
+	}))
+	defer srv.Close()
+
+	cmdLine := ScriptInstallCommand(srv.URL, "tok-handover", "agent_dial", "")
+	out, err := exec.Command("sh", "-c", cmdLine).CombinedOutput()
+	if err != nil {
+		t.Fatalf("install command failed across transient 503 refusals: %v\n%s", err, out)
+	}
+	if got := hits.Load(); got != 3 {
+		t.Fatalf("hits = %d, want 3 (2 refused + 1 succeeded)", got)
+	}
+	if !strings.Contains(string(out), "installed --server "+srv.URL+" --token tok-handover") {
+		t.Fatalf("unexpected output: %q", out)
 	}
 }
 
@@ -29,7 +75,7 @@ func TestScriptInstallStepsFailWhenTheDownloadFails(t *testing.T) {
 		"script=$(mktemp)\n" +
 		"trap 'rm -f \"$script\"' EXIT\n" +
 		"n=0\n" +
-		"until curl -fsSL --connect-timeout 10 -o \"$script\" 'http://10.0.0.1:8800/install.sh'; do n=$((n+1)); [ \"$n\" -ge 3 ] && exit 1; sleep 1; done\n" +
+		"until curl -fsSL --retry 5 --connect-timeout 10 -o \"$script\" 'http://10.0.0.1:8800/install.sh'; do n=$((n+1)); [ \"$n\" -ge 3 ] && exit 1; sleep 1; done\n" +
 		`sh "$script" --server 'http://10.0.0.1:8800' --token 't'\''k'`
 	if got != want {
 		t.Fatalf("steps =\n%s\nwant\n%s", got, want)

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
@@ -98,7 +100,7 @@ func (s *Store) LoadPushedState(ctx context.Context) (pstate.Snapshot, error) {
 			snap.Clock = &clocks[0]
 		}
 		return nil
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	return snap, err
 }
 
@@ -176,10 +178,21 @@ func (s *Store) WritePushedState(ctx context.Context, b *pstate.Batch) (pstate.R
 	if errors.Is(err, ErrStaleSchedulingGeneration) {
 		return pstate.Result{}, fmt.Errorf("%w: %w", pstate.ErrTermEnded, err)
 	}
+	if stopGaveUp(err) {
+		return pstate.Result{}, fmt.Errorf("%w: %w", pstate.ErrMemberStopping, err)
+	}
 	if err != nil {
 		return pstate.Result{}, err
 	}
 	return res, nil
+}
+
+// stopGaveUp reports a call a stopping member gave up (ADR 0112 decision 9):
+// one that found no database leader before the stop deadline (a write, or
+// the read a write transaction starts with), or a write whose commit lost
+// the leader on the round trip.
+func stopGaveUp(err error) bool {
+	return errors.Is(err, cluster.ErrStopNotSent) || errors.Is(err, ErrStopWriteOutcomeUnknown)
 }
 
 // writePushedTable applies one table write in tx; stale reports a write

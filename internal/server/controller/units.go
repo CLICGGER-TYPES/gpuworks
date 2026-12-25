@@ -53,6 +53,9 @@ type unitDeployment struct {
 	// instances those are, resolved once the instances are matched.
 	replaces  map[unitRef][]store.Instance
 	surgeFrom map[unitRef]unitRef
+	// refused marks that an earlier unit already recorded a wait or refusal
+	// during this pass so later units do not fight over LatestScheduleEvent.
+	refused bool
 }
 
 // unitRef names a unit of a deployment by role and index.
@@ -82,6 +85,10 @@ func (c *Controller) reconcileUnits(ctx context.Context, dep *store.Deployment, 
 		return err
 	}
 	deployment.insts = insts
+	for _, inst := range insts {
+		// What a refusal later in the pass is compared with (placedSince).
+		c.pool.notePlaced(dep.ID, inst.CreatedAt)
+	}
 	if waiting, err := c.settleRetiring(ctx, dep, insts); err != nil || waiting {
 		return err
 	}
@@ -220,7 +227,7 @@ func (c *Controller) reconcileUnits(ctx context.Context, dep *store.Deployment, 
 		}
 		nodes, ready := c.unitNodes(ctx, dep, deployment, model, slot.Unit, rec)
 		if !ready {
-			placementResolved = false
+			placementResolved, deployment.refused = false, true
 			// unitNodes records why; a pool replica's refusal is recorded in its pool.
 			continue
 		}
@@ -228,7 +235,7 @@ func (c *Controller) reconcileUnits(ctx context.Context, dep *store.Deployment, 
 			placementResolved = false
 			// The generation it replaces still listens on the master port.
 			c.log.Info("replica waits for the generation it replaces to leave its leader node", "dep", dep.ID, "unit", slot.Key, "leaving", leaving.UUID)
-			c.recordWaitingOnNode(dep, waitingStageGeneration, nodes[0].DisplayName())
+			c.recordUnitWait(dep, deployment, waitingStageGeneration, nodes[0].DisplayName())
 			continue
 		}
 		for _, node := range nodes {
@@ -240,10 +247,10 @@ func (c *Controller) reconcileUnits(ctx context.Context, dep *store.Deployment, 
 			return err
 		}
 		if !ready {
-			// A model still arriving names the rank's node that lacks it.
 			if modelWaiting != nil {
-				c.recordWaitingOnNode(dep, waitingStageModelArriving, modelWaiting.DisplayName())
+				c.recordUnitWait(dep, deployment, waitingStageModelArriving, modelWaiting.DisplayName())
 			}
+			deployment.refused = true
 			continue
 		}
 		launched, err := c.launchGeneration(ctx, deployment, model, slot, nodes, len(attempts)+1, rec)
@@ -319,7 +326,7 @@ func (c *Controller) prepareUnits(dep *store.Deployment, pd *planning.PDPlacemen
 		resolved, groupErr := c.networks.ComputeGroup(out.members)
 		group, err := planning.PDGroup(out.members, resolved, groupErr)
 		if err == nil {
-			err = planning.CheckPDNetwork(out.pd.mode, out.members, group, dep.Sleepable)
+			err = planning.CheckPDNetwork(out.pd.mode, out.members, group, dep.Sleepable, pd)
 		}
 		if err != nil {
 			c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": "PD compute network: " + err.Error()}})

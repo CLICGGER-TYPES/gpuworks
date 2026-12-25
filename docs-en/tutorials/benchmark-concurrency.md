@@ -61,7 +61,8 @@ Automatic mode obtains the tokenizer from the target machine or model repository
 
 3. Click **Start Evaluation** to open the details page. In **Target Under Test**, check the service name and the `server` load origin.
 
-If a message says that this evaluation conflicts with one that has not finished, click the **Queue** button (it shows the position and the longest wait): this evaluation starts by itself once the earlier one ends. The list shows its position and which evaluation it is waiting for, and **Run lifecycle** on the detail page records how long it queued. Do not click **Start now anyway**: two evaluations sending load at once distort each other's measurements. If the service returns an error because it does not support `ignore_eos`, disable fixed output length and run again. Interpret the results using the actual OSL in the report; do not assume that every request generates 128 tokens.
+> [!TIP] Queue Conflicting Evaluations Instead of Running in Parallel
+> If a message says that this evaluation conflicts with one that has not finished, click the **Queue** button (it shows the position and the longest wait): this evaluation starts by itself once the earlier one ends. The list shows its position and which evaluation it is waiting for, and **Run lifecycle** on the detail page records how long it queued. Do not click **Start now anyway**: two evaluations sending load at once distort each other's measurements. If the service returns an error because it does not support `ignore_eos`, disable fixed output length and run again. Interpret the results using the actual OSL in the report; do not assume that every request generates 128 tokens.
 
 ## 3. Read the Report From Four Perspectives
 
@@ -85,6 +86,67 @@ The following measurements come from the `tutorial-performance-random` run on 20
 | `1` | `10 / 10` | `1561.21` | `31.38` | `20.04` |
 | `2` | `20 / 20` | `1638.67` | `21.51` | `32.80` |
 | `4` | `40 / 40` | `4878.68` | `16.59` | `41.07` |
+
+```echarts {height="340px"}
+title:
+  text: "Concurrency 1 / 2 / 4: Throughput vs. Per-User Speed & TTFT P50"
+  left: center
+  textStyle:
+    fontSize: 14
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: cross
+legend:
+  bottom: 0
+grid:
+  top: 56
+  left: 56
+  right: 76
+  bottom: 48
+xAxis:
+  type: category
+  data:
+    - "Concurrency 1"
+    - "Concurrency 2"
+    - "Concurrency 4"
+yAxis:
+  - type: value
+    name: "tok/s"
+    min: 0
+    max: 60
+  - type: value
+    name: "TTFT P50 (ms)"
+    min: 0
+    max: 6000
+series:
+  - name: "Average Output Throughput (tok/s)"
+    type: bar
+    yAxisIndex: 0
+    barMaxWidth: 44
+    label:
+      show: true
+      position: top
+    data: [20.04, 32.80, 41.07]
+  - name: "Per-User Output Speed (tok/s/user)"
+    type: line
+    yAxisIndex: 0
+    symbolSize: 8
+    label:
+      show: true
+      position: top
+    data: [31.38, 21.51, 16.59]
+  - name: "TTFT P50 (ms)"
+    type: line
+    yAxisIndex: 1
+    symbolSize: 8
+    lineStyle:
+      type: dashed
+    label:
+      show: true
+      position: top
+    data: [1561.21, 1638.67, 4878.68]
+```
 
 ![Completed report: success rate, time to first token, per-user output speed, and overall throughput for three concurrency points](../assets/screenshots/en/tutorial-benchmark-random-results.png)
 
@@ -110,8 +172,10 @@ This small random workload teaches you how to run performance evaluations; it do
 
 <!-- translation-source-sha256: 826f273e909923da1f8d36f6b055deda3bc93c4320a8dfe7c6faf7acc07cadf6 ## 1. Select the Service Under Test -->
 
-<!-- translation-source-sha256: 9a1dc75c9cbeb7fe382729712db551d94e913d826ce0c660b0244c4d0bf9fc50 ## 2. Configure and Start the Built-In Random Workload -->
+<!-- translation-source-sha256: 5fb6288a3b4e573afd3cd7dbdc6f248d628df8b27a23f958dd0364920cb5f943 ## 2. Configure and Start the Built-In Random Workload -->
 
-<!-- translation-source-sha256: 89c1f8c536e452d0dfea344f68f6e1342575696ee5f866a0d0380ae98db62e6a ## 3. Read the Report From Four Perspectives -->
+<!-- translation-source-sha256: 9aef2be477c6057d8683c3291fb2171d187a38237f5e17169e08cc703c929593 ## 3. Read the Report From Four Perspectives -->
 
 <!-- translation-source-sha256: 9396ea6609ef74d192d68c2fb81a245777c736b684b352615a5075e3d0ea2a7e ## 4. Save the Report -->
+
+<!-- translation-localized-code-block: 6ccfc39806f33d413ceb03612a226ec975f613f3f74167eacdf618997225a516 4f0e0b144c9190f68a01f47fd385c829c5256846671012ebae464790ef0c1552 -->

@@ -16,6 +16,9 @@ var (
 	ErrBatchFileInUse = errors.New("a batch that has not finished uses the file")
 	// ErrBatchTerminal: the batch has finished, so the change is refused.
 	ErrBatchTerminal = errors.New("the batch has finished")
+	// ErrBatchSegmentConflict: another leader already recorded a different
+	// partial-result segment at the same index.
+	ErrBatchSegmentConflict = errors.New("a different batch result segment was already recorded at this index")
 )
 
 // BatchOwnerFilter narrows a tenant's listing to a user, and to its original
@@ -66,13 +69,13 @@ func (s *Store) UnfinishedBatches() ([]Batch, error) {
 // StartBatch moves a validated batch to in_progress; false when it was
 // already past validating (a resumed batch, or one cancelled meanwhile).
 func (s *Store) StartBatch(id string, at time.Time) (bool, error) {
-	res := acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchValidating).
-		Updates(map[string]any{"status": BatchInProgress, "in_progress_at": at.UTC()})
+	tenant, res := updateReturningTenant[Batch](acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchValidating),
+		map[string]any{"status": BatchInProgress, "in_progress_at": at.UTC()})
 	if res.Error != nil {
 		return false, res.Error
 	}
 	if res.RowsAffected > 0 {
-		s.Bus.PublishChange("batch", id, BatchInProgress)
+		s.publishOwned(tenant, "batch", id, BatchInProgress)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -93,13 +96,52 @@ func (s *Store) SaveBatchProgress(ctx context.Context, id string, p BatchProgres
 		Updates(map[string]any{"completed": p.Completed, "failed": p.Failed, "checkpoint_offset": p.Offset}).Error
 }
 
+// AppendBatchResultSegment records seg at expectedCount on an unfinished
+// batch once a majority of the control-plane members hold its bytes (ADR 0120
+// decision 1.4). Repeating the exact same segment at expectedCount is
+// idempotent (safe to retry after an unknown commit outcome); a different
+// segment at expectedCount, or an out-of-sequence index, is
+// ErrBatchSegmentConflict.
+func (s *Store) AppendBatchResultSegment(ctx context.Context, id string, seg BatchResultSegment, expectedCount int) error {
+	if !materialDigest(seg.SHA256) || seg.Bytes <= 0 || expectedCount < 0 {
+		return errors.New("a batch result segment needs a SHA-256, a positive length and a non-negative index")
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var b Batch
+		if err := acrossTenants(tx).db.Model(&Batch{}).Where("id = ?", id).First(&b).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if BatchTerminal(b.Status) {
+			return ErrBatchTerminal
+		}
+		var cur []BatchResultSegment
+		if err := segmentsOf(markTenant(tx, b.TenantID), []string{id}).Order("batch_id, seq").Find(&cur).Error; err != nil {
+			return err
+		}
+		if len(cur) > expectedCount {
+			if cur[expectedCount].SHA256 == seg.SHA256 && cur[expectedCount].Bytes == seg.Bytes {
+				return nil
+			}
+			return ErrBatchSegmentConflict
+		}
+		if len(cur) < expectedCount {
+			return ErrBatchSegmentConflict
+		}
+		row := BatchResultSegment{BatchID: id, Seq: expectedCount, SHA256: seg.SHA256, Bytes: seg.Bytes}
+		return markTenant(tx, b.TenantID).Create(&row).Error
+	})
+}
+
 // BeginBatchFinalize moves an in_progress batch to finalizing, when the
 // executor starts assembling its files; a cancelling batch keeps its status.
 func (s *Store) BeginBatchFinalize(id string, at time.Time) error {
-	res := acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchInProgress).
-		Updates(map[string]any{"status": BatchFinalizing, "finalizing_at": at.UTC()})
+	tenant, res := updateReturningTenant[Batch](acrossTenants(s.db).db.Model(&Batch{}).Where("id = ? AND status = ?", id, BatchInProgress),
+		map[string]any{"status": BatchFinalizing, "finalizing_at": at.UTC()})
 	if res.Error == nil && res.RowsAffected > 0 {
-		s.Bus.PublishChange("batch", id, BatchFinalizing)
+		s.publishOwned(tenant, "batch", id, BatchFinalizing)
 	}
 	return res.Error
 }
@@ -108,14 +150,14 @@ func (s *Store) BeginBatchFinalize(id string, at time.Time) error {
 // code and message), or clears it with empty ones. A finished batch keeps
 // the error it finished with; HoldBatch leaves it as it is.
 func (s *Store) HoldBatch(id, code, message string) error {
-	res := acrossTenants(s.db).db.Model(&Batch{}).
-		Where("id = ? AND status NOT IN ?", id, []string{BatchFailed, BatchCompleted, BatchExpired, BatchCancelled}).
-		Updates(map[string]any{"error_code": code, "error_message": message})
+	tenant, res := updateReturningTenant[Batch](acrossTenants(s.db).db.Model(&Batch{}).
+		Where("id = ? AND status NOT IN ?", id, []string{BatchFailed, BatchCompleted, BatchExpired, BatchCancelled}),
+		map[string]any{"error_code": code, "error_message": message})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected > 0 {
-		s.Bus.PublishChange("batch", id, "held")
+		s.publishOwned(tenant, "batch", id, "held")
 	}
 	return nil
 }
@@ -147,6 +189,7 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 	if column == "" {
 		return errors.New("not a terminal batch status: " + f.Status)
 	}
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var b Batch
 		if err := acrossTenants(tx).db.Model(&Batch{}).Where("id = ?", id).First(&b).Error; err != nil {
@@ -158,6 +201,7 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 		if BatchTerminal(b.Status) {
 			return ErrBatchTerminal
 		}
+		tenant = b.TenantID
 		update := map[string]any{
 			"status": f.Status, column: at, "completed": f.Completed, "failed": f.Failed,
 			"error_code": f.ErrorCode, "error_message": f.ErrorMessage,
@@ -180,12 +224,17 @@ func (s *Store) FinishBatch(id string, f BatchFinish) error {
 		if f.Error != nil {
 			update["error_file_id"] = f.Error.ID
 		}
-		return tenantBatches(markTenant(tx, b.TenantID), b.TenantID).Where("id = ?", id).Updates(update).Error
+		if err := tenantBatches(markTenant(tx, b.TenantID), b.TenantID).Where("id = ?", id).Updates(update).Error; err != nil {
+			return err
+		}
+		// ADR 0120 decision 1.6: output and error files replace the
+		// partial-result segments once the batch ends.
+		return segmentsOf(markTenant(tx, b.TenantID), []string{id}).Delete(&BatchResultSegment{}).Error
 	})
 	if err != nil {
 		return err
 	}
-	s.Bus.PublishChange("batch", id, f.Status)
+	s.publishOwned(tenant, "batch", id, f.Status)
 	return nil
 }
 

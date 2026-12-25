@@ -3,15 +3,15 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,18 +35,18 @@ import (
 // (TestMaterialManifestCompletedProgressOutlivesHeaderWindow,
 // TestMaterialManifestProgressStillFailsClosed).
 func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
-	for _, mode := range []string{"complete", "corrupt-stage", "cancel", "owner-close", "write-failure", "data-root-replaced"} {
+	for _, mode := range []string{"complete", "corrupt-copy", "cancel", "owner-close", "write-failure", "data-root-replaced"} {
 		t.Run(mode, func(t *testing.T) {
-			dataDir, receiver, manifest, files, digest := receivedPackageRootFixture(t)
+			dataDir, receiver, manifest, files, digest := receivedTrustRootFixture(t)
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
+			t.Cleanup(requests.CloseAdmissions)
 			var completed, received atomic.Int32
 			var installErr error
 			done := make(chan struct{})
 			moved := dataDir + "-original"
 			t.Cleanup(func() { _ = os.RemoveAll(moved) })
 			const idle, deadline = 30 * time.Second, time.Minute
-			client, origin := materialManifestProgressPeerIdle(t, idle, requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+			client, origin := materialManifestProgressPeerIdle(t, idle, requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 				defer close(done)
 				ctx, cancel := context.WithCancel(r.Context())
 				defer cancel()
@@ -55,32 +55,23 @@ func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
 				progress := func() error {
 					n := completed.Add(1)
 					if n == 1 {
-						// At least one complete owned package file must exist before progress.
-						var copied string
-						_ = filepath.WalkDir(filepath.Join(dataDir, "catalog-packages"), func(name string, e fs.DirEntry, err error) error {
-							if err == nil && !e.IsDir() && strings.Contains(name, ".material-package-") {
-								copied = name
-							}
-							return err
-						})
-						if copied == "" {
-							t.Error("progress preceded a completed package file")
+						// The first installed file of the manifest must be complete at
+						// its consumer path before the first progress frame.
+						copied := filepath.Join(dataDir, filepath.FromSlash(manifest.Files[0].Path))
+						body, err := os.ReadFile(copied)
+						if err != nil || !bytes.Equal(body, files[manifest.Files[0].Path]) {
+							t.Errorf("progress preceded a completed consumer file: %v", err)
 							return errors.New("no completed file")
 						}
-						body, err := os.ReadFile(copied)
-						if err != nil || len(body) == 0 {
-							t.Error("completed copy has no bytes")
-							return errors.New("no copied bytes")
-						}
 						switch mode {
-						case "corrupt-stage":
+						case "corrupt-copy":
 							if err := os.WriteFile(copied, []byte("changed after copy"), 0600); err != nil {
 								t.Error(err)
 							}
 						case "cancel":
 							cancel()
 						case "owner-close":
-							requests.closeAdmissions()
+							requests.CloseAdmissions()
 						case "write-failure":
 							return errors.New("progress write stopped")
 						case "data-root-replaced":
@@ -144,7 +135,7 @@ func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
 					t.Fatalf("the installation did not send a progress frame for every completed file: completed=%d received=%d", completed.Load(), received.Load())
 				}
 				for name, body := range files {
-					got, e := os.ReadFile(filepath.Join(dataDir, "catalog-packages", digest, name))
+					got, e := os.ReadFile(filepath.Join(dataDir, filepath.FromSlash(name)))
 					if e != nil || string(got) != string(body) {
 						t.Fatalf("consumer did not receive complete bytes: %v", e)
 					}
@@ -175,7 +166,7 @@ func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
 func TestMaterialInstalledProgressStillRechecksBytes(t *testing.T) {
 	for _, mode := range []string{"corrupt-next", "cancel", "callback-error"} {
 		t.Run(mode, func(t *testing.T) {
-			_, receiver, manifest, _, _ := receivedPackageRootFixture(t)
+			_, receiver, manifest, _, _ := receivedTrustRootFixture(t)
 			if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
 				t.Fatal(err)
 			}
@@ -188,9 +179,9 @@ func TestMaterialInstalledProgressStillRechecksBytes(t *testing.T) {
 					switch mode {
 					case "corrupt-next":
 						// Alter a later consumer while the proof is in progress; no caching
-						// may replace the next byte read or the package's full validation.
+						// may replace the next byte read.
 						f := manifest.Files[len(manifest.Files)-1]
-						return os.WriteFile(filepath.Join(filepath.Dir(receiver.root), f.Path), []byte("bad consumer"), 0600)
+						return os.WriteFile(filepath.Join(filepath.Dir(receiver.Root()), f.Path), []byte("bad consumer"), 0600)
 					case "cancel":
 						cancel()
 					case "callback-error":
@@ -213,15 +204,15 @@ func TestMaterialInstalledProgressStillRechecksBytes(t *testing.T) {
 func TestMaterialManifestCompletedProgressSampling(t *testing.T) {
 	for _, mode := range []string{"complete", "cancel-suppressed", "owner-close-suppressed", "stall"} {
 		t.Run(mode, func(t *testing.T) {
-			_, receiver, manifest, _, digest := receivedPackageRootFixture(t)
+			_, receiver, manifest, _, digest := receivedTrustRootFixture(t)
 			if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
 				t.Fatal(err)
 			}
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
+			t.Cleanup(requests.CloseAdmissions)
 			var completed, frames atomic.Int32
 			done := make(chan struct{})
-			client, origin := materialManifestProgressPeer(t, requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+			client, origin := materialManifestProgressPeer(t, requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 				defer close(done)
 				ctx, cancel := context.WithCancel(r.Context())
 				defer cancel()
@@ -234,7 +225,7 @@ func TestMaterialManifestCompletedProgressSampling(t *testing.T) {
 						case "cancel-suppressed":
 							cancel()
 						case "owner-close-suppressed":
-							requests.closeAdmissions()
+							requests.CloseAdmissions()
 						case "stall":
 							<-ctx.Done()
 							return ctx.Err()
@@ -277,4 +268,51 @@ func TestMaterialManifestCompletedProgressSampling(t *testing.T) {
 			}
 		})
 	}
+}
+
+// receivedTrustRootFixture is a received manifest of the classes a manifest
+// still lists (ADR 0148 decision 2): agent overrides and the SSH host keys,
+// installed file by file, and the master key, which is only compared with the
+// one this member already holds. files are the installed ones, by path; the
+// manifest's first entry is installed and its last is checked after it.
+func receivedTrustRootFixture(t *testing.T) (string, *materialReceiver, materialManifest, map[string][]byte, string) {
+	t.Helper()
+	dataDir := t.TempDir()
+	replicaDir := filepath.Join(dataDir, "material-replicas")
+	if err := os.Mkdir(replicaDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := newMaterialReceiver(replicaDir, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := []byte("shared master key this member already holds")
+	if err := os.WriteFile(filepath.Join(dataDir, "master.key"), master, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		"dl/gpuworks-agent-linux-amd64": []byte("custom amd64 agent binary"),
+		"dl/gpuworks-agent-linux-arm64": []byte("custom arm64 agent binary"),
+		"ssh-hostkeys.json":             []byte("ssh host key pins of the managed nodes"),
+	}
+	manifest := materialManifest{SourceMemberID: 1, Files: []materialManifestFile{
+		manifestFile(MaterialAgentOverride, "dl/gpuworks-agent-linux-amd64", files["dl/gpuworks-agent-linux-amd64"]),
+		manifestFile(MaterialAgentOverride, "dl/gpuworks-agent-linux-arm64", files["dl/gpuworks-agent-linux-arm64"]),
+		manifestFile(MaterialMasterSecret, "master.key", master),
+		manifestFile(MaterialSSHHostKeys, "ssh-hostkeys.json", files["ssh-hostkeys.json"]),
+	}}
+	for _, file := range manifest.Files {
+		body := files[file.Path]
+		if file.Class == MaterialMasterSecret {
+			body = master
+		}
+		if _, err := receiver.Receive(t.Context(), file.SHA256, bytes.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dataDir, receiver, manifest, files, materialTestDigest(encoded)
 }

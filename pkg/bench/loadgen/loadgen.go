@@ -242,8 +242,9 @@ func (c Client) Do(ctx context.Context, req Request) (out Result, err error) {
 		out = parsed
 		if parseErr != nil {
 			out.Metrics.ErrorStage = "stream"
+			return out, parseErr
 		}
-		return out, parseErr
+		return out, abortedError(&out)
 	}
 	var v struct {
 		Choices []struct {
@@ -276,7 +277,22 @@ func (c Client) Do(ctx context.Context, req Request) (out Result, err error) {
 	out.Metrics.Latency = time.Since(out.Metrics.StartedAt)
 	out.UsageJSON = append(json.RawMessage(nil), v.Usage...)
 	applyServerUsage(&out)
-	return out, nil
+	return out, abortedError(&out)
+}
+
+// finishReasonAbort is what an engine ends an answer with when it cut the
+// answer short itself: it was put to sleep, stopped or gave its cards up.
+const finishReasonAbort = "abort"
+
+// abortedError fails a request whose complete, HTTP 200 answer was cut short
+// by the engine. The output, timing and usage that did arrive stay on the
+// result, as they do for a stream that breaks off.
+func abortedError(out *Result) error {
+	if out.Metrics.FinishReason != finishReasonAbort {
+		return nil
+	}
+	out.Metrics.ErrorStage = "aborted"
+	return errors.New(`the engine cut the answer short (finish_reason "abort")`)
 }
 
 func applyUsageFallback(out *Result, req Request) {

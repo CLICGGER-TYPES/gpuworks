@@ -5,6 +5,7 @@ import "time"
 type ClusterInvitationRequest struct {
 	ValidForSeconds            *int64 `json:"valid_for_seconds,omitempty"`
 	AuthorizedEnrollmentOrigin string `json:"authorized_enrollment_origin,omitempty"`
+	ReplacesKeyFingerprint     string `json:"replaces_key_fingerprint,omitempty"`
 }
 
 type ClusterInvitationResponse struct {
@@ -13,6 +14,7 @@ type ClusterInvitationResponse struct {
 	Protocol                   uint      `json:"protocol"`
 	EnrollmentURL              string    `json:"enrollment_url"`
 	AuthorizedEnrollmentOrigin string    `json:"authorized_enrollment_origin,omitempty"`
+	ReplacesKeyFingerprint     string    `json:"replaces_key_fingerprint,omitempty"`
 	Token                      string    `json:"token"`
 	ExpiresAt                  time.Time `json:"expires_at"`
 }
@@ -43,4 +45,7 @@ type ClusterCertificateResponse struct {
 	// StorageTier is the timing profile every member of this cluster runs,
 	// absent for the standard one. A joining member must start with it.
 	StorageTier string `json:"storage_tier,omitempty"`
+	// ReplacesKeyFingerprint is non-empty when the invitation bound this
+	// admission to a one-shot replacement (ADR 0137 decision 22).
+	ReplacesKeyFingerprint string `json:"replaces_key_fingerprint,omitempty"`
 }

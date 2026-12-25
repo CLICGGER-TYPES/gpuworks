@@ -67,7 +67,7 @@ type countedSleeps struct {
 	orders *atomic.Int32
 }
 
-func (c countedSleeps) Sleep(_ uint, level int, _ bool, _ []string) (automation.SleepResult, error) {
+func (c countedSleeps) Sleep(_ uint, level int, _ bool, _ []string, _ map[string]any) (automation.SleepResult, error) {
 	c.orders.Add(1)
 	return automation.SleepResult{Level: level}, nil
 }
@@ -168,7 +168,7 @@ func TestAnOfflineNodeIsRecoveredByOneMember(t *testing.T) {
 		var probes atomic.Int32
 		recoverers := make([]*recovery.Recoverer, len(stores))
 		for i, st := range stores {
-			recoverers[i] = recovery.New(st, nil, nil, countedProbes{&probes}, log, recovery.Config{Enabled: true})
+			recoverers[i] = recovery.New(st.RecoveryRepo(), nil, nil, countedProbes{&probes}, log, recovery.Config{Enabled: true})
 		}
 		outcomes := make([]recovery.Outcome, len(recoverers))
 		together(len(recoverers), func(member int) {

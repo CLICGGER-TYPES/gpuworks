@@ -16,6 +16,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -49,6 +51,45 @@ func (e *storageFilesError) Unwrap() error { return e.err }
 
 func storageFilesRefusal(status int, code, fallback string, params map[string]any) error {
 	return &storageFilesError{status: status, err: productError(code, fallback, params)}
+}
+
+// storageFilesUnavailable refuses an operation before anything was sent to
+// the node: a 503 refusal (ADR 0147 decision 2), retryable after retry when
+// the state ends by itself (zero: someone has to act).
+func storageFilesUnavailable(code, fallback string, params map[string]any, retry time.Duration) error {
+	if retry > 0 {
+		return &storageFilesError{status: http.StatusServiceUnavailable, err: messages.Retryable(code, retry, params, fallback)}
+	}
+	return &storageFilesError{status: http.StatusServiceUnavailable, err: messages.Persistent(code, params, fallback)}
+}
+
+// storageFileDataLaneRetry is how long a transfer waits for the node's data
+// lane to attach again (ADR 0147 decision 3 A).
+const storageFileDataLaneRetry = 2 * time.Second
+
+// storageFileSharedWaitBudget bounds the combined wait across candidate nodes
+// of a shared storage transfer (matching hub.dataLaneReattachWait, ADR 0024).
+const storageFileSharedWaitBudget = 5 * time.Second
+
+// isDataLaneUnavailable reports whether err represents a retryable data-lane
+// or reconnecting-session unavailability (tunnelerr.ErrDataLaneUnavailable)
+// without importing tunnelerr or parsing error text.
+func isDataLaneUnavailable(err error) bool {
+	var unavailable interface{ DataLaneUnavailable() bool }
+	return errors.As(err, &unavailable) && unavailable.DataLaneUnavailable()
+}
+
+func storageFilesDataLaneUnavailable(node *store.Node) error {
+	name := nodeDisplayName(node)
+	return &storageFilesError{
+		status: http.StatusServiceUnavailable,
+		err: messages.Retryable(
+			ErrorStorageFileDataLaneUnavailable,
+			storageFileDataLaneRetry,
+			map[string]any{"node": name},
+			"node "+name+" has no data connection for a transfer now; retry shortly",
+		).Because("data_lane_unavailable"),
+	}
 }
 
 // writeStorageFilesErr answers err with its own status when it carries one.
@@ -111,15 +152,15 @@ func (a *apiHandlers) storageFilesTargetFor(r *http.Request, nodeUUID string, ne
 		}
 	}
 	if a.d.CallNode == nil || a.d.NodeStreams == nil {
-		return nil, storageFilesRefusal(http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		return nil, storageFilesUnavailable(ErrorNodeRPCUnavailable, "node RPC is not configured", nil, 0)
 	}
 	var node *store.Node
 	if uuid := strings.TrimSpace(nodeUUID); uuid != "" {
-		node, err = a.namedStorageFilesNode(storage, uuid, need)
+		node, err = a.namedStorageFilesNode(r.Context(), storage, uuid, need)
 	} else if !proto.StorageShared(storage.Type) {
 		return nil, storageFilesRefusal(http.StatusBadRequest, ErrorStorageFileNodeRequired, "a local storage is browsed on one node: name it with node_uuid", map[string]any{"storage": storage.Name})
 	} else {
-		node, err = a.pickStorageFilesNode(storage, need)
+		node, err = a.pickStorageFilesNode(r.Context(), storage, need)
 	}
 	if err != nil {
 		return nil, err
@@ -133,7 +174,7 @@ func (a *apiHandlers) storageFilesTargetFor(r *http.Request, nodeUUID string, ne
 	return &storageFilesTarget{storage: storage, node: node, writable: writable}, nil
 }
 
-func (a *apiHandlers) namedStorageFilesNode(storage *store.Storage, uuid string, need storageFilesNeed) (*store.Node, error) {
+func (a *apiHandlers) namedStorageFilesNode(ctx context.Context, storage *store.Storage, uuid string, need storageFilesNeed) (*store.Node, error) {
 	unavailable := func() error {
 		return storageFilesRefusal(http.StatusConflict, ErrorStorageUnavailableOnNode, "storage "+storage.Name+" is not usable on node "+uuid,
 			map[string]any{"storage": storage.Name, "node": uuid})
@@ -150,9 +191,6 @@ func (a *apiHandlers) namedStorageFilesNode(storage *store.Storage, uuid string,
 	} else if !applies {
 		return nil, unavailable()
 	}
-	if a.d.Online != nil && !a.d.Online(node.UUID) {
-		return nil, storageFilesRefusal(http.StatusConflict, ErrorNodeOffline, "node "+nodeDisplayName(node)+" is offline", map[string]any{"node": nodeDisplayName(node)})
-	}
 	state, err := a.d.Store.StorageNodeStateFor(storage.ID, node.ID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && state.State != proto.StorageStateReady) {
 		return nil, unavailable()
@@ -164,7 +202,36 @@ func (a *apiHandlers) namedStorageFilesNode(storage *store.Storage, uuid string,
 		return nil, storageFilesRefusal(http.StatusConflict, ErrorStorageNotWritable, "node "+nodeDisplayName(node)+" cannot write to storage "+storage.Name,
 			map[string]any{"storage": storage.Name, "node": nodeDisplayName(node)})
 	}
-	if err := a.storageFilesNodeReady(node, need.stream); err != nil {
+	if need.stream {
+		online := a.d.Online == nil || a.d.Online(node.UUID)
+		if online && !a.storageFilesCapable(node) {
+			return nil, storageFilesRefusal(http.StatusConflict, ErrorStorageFileAgentUnsupported, "the agent on "+nodeDisplayName(node)+" is too old for storage files; upgrade it",
+				map[string]any{"node": nodeDisplayName(node)})
+		}
+		if !online || !a.d.NodeStreams.DataLaneAttached(node.UUID) {
+			if err := a.d.NodeStreams.AwaitDataLane(ctx, node.UUID); err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if isDataLaneUnavailable(err) {
+					return nil, storageFilesDataLaneUnavailable(node)
+				}
+				return nil, storageFilesRefusal(http.StatusConflict, ErrorNodeOffline, "node "+nodeDisplayName(node)+" is offline", map[string]any{"node": nodeDisplayName(node)})
+			}
+		}
+		if !a.storageFilesCapable(node) {
+			return nil, storageFilesRefusal(http.StatusConflict, ErrorStorageFileAgentUnsupported, "the agent on "+nodeDisplayName(node)+" is too old for storage files; upgrade it",
+				map[string]any{"node": nodeDisplayName(node)})
+		}
+		return node, nil
+	}
+	if a.d.Online != nil && !a.d.Online(node.UUID) {
+		if a.nodeSessionReconnecting(node.UUID) {
+			return nil, messages.NodeSessionReconnectingRefusal(node.UUID)
+		}
+		return nil, storageFilesRefusal(http.StatusConflict, ErrorNodeOffline, "node "+nodeDisplayName(node)+" is offline", map[string]any{"node": nodeDisplayName(node)})
+	}
+	if err := a.storageFilesNodeReady(node, false); err != nil {
 		return nil, err
 	}
 	return node, nil
@@ -178,8 +245,7 @@ func (a *apiHandlers) storageFilesNodeReady(node *store.Node, stream bool) error
 			map[string]any{"node": nodeDisplayName(node)})
 	}
 	if stream && !a.d.NodeStreams.DataLaneAttached(node.UUID) {
-		return storageFilesRefusal(http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable, "node "+nodeDisplayName(node)+" has no data connection for a transfer now; retry shortly",
-			map[string]any{"node": nodeDisplayName(node)})
+		return storageFilesDataLaneUnavailable(node)
 	}
 	return nil
 }
@@ -192,14 +258,23 @@ func (a *apiHandlers) storageFilesCapable(node *store.Node) bool {
 // (writable for a write), an agent that serves storage files and an attached
 // data lane, for every operation, so a metadata call never lands on a node
 // that is half connected. A read prefers a node that could also write, so the
-// listing's writable flags hold for the next action. When no node fits, the
-// reason the candidates had is the answer.
-func (a *apiHandlers) pickStorageFilesNode(storage *store.Storage, need storageFilesNeed) (*store.Node, error) {
+// listing's writable flags hold for the next action. For a transfer (upload or
+// download), when no node has an attached data lane immediately, it waits for
+// a capable online node's data lane to attach or for a ready node whose agent
+// is reconnecting (ADR 0024). When no node fits, the reason the candidates had
+// is the answer.
+func (a *apiHandlers) pickStorageFilesNode(ctx context.Context, storage *store.Storage, need storageFilesNeed) (*store.Node, error) {
 	var rejected error
+	var waitCandidates []*store.Node
+	seenCandidates := map[string]bool{}
 	accept := func(node *store.Node) bool {
 		if err := a.storageFilesNodeReady(node, true); err != nil {
 			if rejected == nil {
 				rejected = err
+			}
+			if a.storageFilesCapable(node) && !seenCandidates[node.UUID] {
+				seenCandidates[node.UUID] = true
+				waitCandidates = append(waitCandidates, node)
 			}
 			return false
 		}
@@ -211,22 +286,94 @@ func (a *apiHandlers) pickStorageFilesNode(storage *store.Storage, need storageF
 		}
 	}
 	node, err := a.pickStorageNode(storage, need.write, accept)
-	if err != nil && rejected != nil {
-		return nil, rejected
+	if err == nil {
+		return node, nil
 	}
-	if err != nil {
-		var product interface{ Code() string }
-		if errors.As(err, &product) {
-			return nil, &storageFilesError{status: http.StatusConflict, err: err}
+	if need.stream {
+		if len(waitCandidates) > 0 {
+			if picked, waitErr := a.awaitFirstStorageFilesNode(ctx, waitCandidates); waitErr != nil {
+				return nil, waitErr
+			} else if picked != nil {
+				return picked, nil
+			}
+		} else if rejected == nil {
+			if picked, waitErr := a.awaitSharedStorageFilesNode(ctx, storage, need.write); waitErr != nil {
+				return nil, waitErr
+			} else if picked != nil {
+				return picked, nil
+			}
 		}
 	}
-	return node, err
+	if rejected != nil {
+		return nil, rejected
+	}
+	var product interface{ Code() string }
+	if errors.As(err, &product) {
+		return nil, &storageFilesError{status: http.StatusConflict, err: err}
+	}
+	return nil, err
+}
+
+func (a *apiHandlers) awaitSharedStorageFilesNode(ctx context.Context, storage *store.Storage, write bool) (*store.Node, error) {
+	nodes, err := planning.OnlineStorageNodes(a.d.Store, nil, storage, write)
+	if err != nil {
+		return nil, err
+	}
+	return a.awaitFirstStorageFilesNode(ctx, nodes)
+}
+
+// awaitFirstStorageFilesNode waits up to storageFileSharedWaitBudget (bounded
+// by ctx) across candidates for a capable node with an attached data lane. An
+// immediate unavailability on one candidate (such as a single-lane agent) falls
+// through to later candidates, and if a wait ends without attaching, remaining
+// candidates are re-checked in case another node came up meanwhile.
+func (a *apiHandlers) awaitFirstStorageFilesNode(ctx context.Context, candidates []*store.Node) (*store.Node, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, storageFileSharedWaitBudget)
+	defer cancel()
+	var unavailable *store.Node
+	for i, node := range candidates {
+		if err := a.d.NodeStreams.AwaitDataLane(waitCtx, node.UUID); err == nil {
+			if a.storageFilesCapable(node) {
+				return node, nil
+			}
+			continue
+		} else if ctx.Err() != nil {
+			return nil, ctx.Err()
+		} else if isDataLaneUnavailable(err) || waitCtx.Err() != nil {
+			if unavailable == nil {
+				unavailable = node
+			}
+			if ready := a.firstReadyStorageFilesNode(candidates[i+1:]); ready != nil {
+				return ready, nil
+			}
+			if waitCtx.Err() != nil {
+				break
+			}
+		}
+	}
+	if unavailable != nil {
+		return nil, storageFilesDataLaneUnavailable(unavailable)
+	}
+	return nil, nil
+}
+
+func (a *apiHandlers) firstReadyStorageFilesNode(nodes []*store.Node) *store.Node {
+	for _, node := range nodes {
+		if (a.d.Online == nil || a.d.Online(node.UUID)) && a.storageFilesCapable(node) && a.d.NodeStreams.DataLaneAttached(node.UUID) {
+			return node
+		}
+	}
+	return nil
 }
 
 // storageFilesAgentErr maps an agent's refusal (an RPC error, or an
 // upload/download answer's code) to a product error and its status. Anything
 // that is not a proto.StorageFilesError is a failed operation.
 func storageFilesAgentErr(target *storageFilesTarget, err error) error {
+	var msgRefusal *messages.Refusal
+	if errors.As(err, &msgRefusal) {
+		return err
+	}
 	refusal := &proto.StorageFilesError{Code: proto.StorageFilesErrFailed, Detail: err.Error()}
 	errors.As(err, &refusal)
 	detail := refusal.Detail
@@ -254,6 +401,10 @@ func (a *apiHandlers) callStorageFiles(ctx context.Context, target *storageFiles
 	defer cancel()
 	raw, err := a.d.CallNode(callCtx, target.node.UUID, method, params)
 	if err != nil {
+		var refusal *messages.Refusal
+		if errors.As(err, &refusal) {
+			return nil, refusal
+		}
 		return nil, storageFilesAgentErr(target, err)
 	}
 	return raw, nil
@@ -292,7 +443,33 @@ func (a *apiHandlers) listStorageFiles(w http.ResponseWriter, r *http.Request) {
 		writeStorageFilesErr(w, r, storageFilesAgentErr(target, fmt.Errorf("bad list answer: %w", err)))
 		return
 	}
-	writeJSON(w, http.StatusOK, storageFileListDTO(target, rel, page))
+	out := storageFileListDTO(target, rel, page)
+	if target.storage.Type == proto.StorageLocal {
+		dirs := []string{rel}
+		for _, item := range out.Items {
+			if item.Dir && !item.Symlink {
+				dirs = append(dirs, item.Path)
+			}
+		}
+		actions, err := a.d.Store.LocalModelDirectoryActions(target.storage.ID, target.node.ID, dirs)
+		if err != nil {
+			writeStorageFilesErr(w, r, err)
+			return
+		}
+		actionFor := func(rel string) *dto.StorageDirectoryModelAction {
+			if action, ok := actions[rel]; ok {
+				return &dto.StorageDirectoryModelAction{FileID: action.FileID, RegisterPath: action.RegisterPath}
+			}
+			return nil
+		}
+		out.ModelAction = actionFor(rel)
+		for i := range out.Items {
+			if item := &out.Items[i]; item.Dir && !item.Symlink {
+				item.ModelAction = actionFor(item.Path)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func storageFileListDTO(target *storageFilesTarget, rel string, page proto.StorageFilesListResult) dto.StorageFileList {

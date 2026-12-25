@@ -131,16 +131,21 @@ func countSchedulable(gpus []GPU) int {
 }
 
 // noSchedulableGPUReason says why a node none of whose cards takes work
-// cannot take this request, naming what an operator would act on. A card
-// held outside the platform is named before a fault: freeing it is the
-// quicker remedy, and it is not something a health alert would show. A
-// partition that could share such a card but sleeps is told that instead.
-// Cards an extension holds come next, also before a fault; such a card is
-// not named for its outside processes, since enabling scheduling on it,
-// which that refusal suggests, is refused while it is held.
+// cannot take this request, naming what an operator would act on. A node
+// whose runtime does not carry the cards is named first: no decision about
+// a card places work on it. A card held outside the platform comes next,
+// before a fault: freeing it is the quicker remedy, and it is not
+// something a health alert would show. A partition that could share such
+// a card but sleeps is told that instead. Cards an extension holds come
+// next, also before a fault; such a card is not named for its outside
+// processes, since enabling scheduling on it, which that refusal suggests,
+// is refused while it is held.
 func noSchedulableGPUReason(req Request, node string, gpus []GPU) Reason {
 	if len(gpus) == 0 {
 		return Reason{Code: ReasonNoOwnedGPU}
+	}
+	if reason, ok := runtimeRefusedReason(gpus); ok {
+		return reason
 	}
 	for _, g := range gpus {
 		if (g.HeldOutsidePlatform || g.withheld > 0) && !g.HeldByHolder {
@@ -151,6 +156,19 @@ func noSchedulableGPUReason(req Request, node string, gpus []GPU) Reason {
 		return reason
 	}
 	return Reason{Code: ReasonNoHealthyGPU}
+}
+
+// runtimeRefusedReason names the cards this node's runtime does not carry
+// (GPU.RuntimeRefusal), when there are any among gpus. The refusal is the
+// snapshot's own, with the facts the node reported against what the vendor
+// requires.
+func runtimeRefusedReason(gpus []GPU) (Reason, bool) {
+	for _, g := range gpus {
+		if g.RuntimeRefusal != nil {
+			return *g.RuntimeRefusal, true
+		}
+	}
+	return Reason{}, false
 }
 
 // holderHeldReason names the cards an extension holds out of scheduling

@@ -29,12 +29,24 @@ type fakeCatalogTemplates struct {
 	calls []string
 }
 
-func (f *fakeCatalogTemplates) Export(_ context.Context, id uint, includeEnv []string) (dto.CatalogTemplateExport, error) {
-	f.calls = append(f.calls, fmt.Sprintf("%d %v", id, includeEnv))
+func (f *fakeCatalogTemplates) Export(_ context.Context, id uint, includeEnv []string, redactSecrets, readsTemplates bool) (dto.CatalogTemplateExport, error) {
+	call := fmt.Sprintf("%d %v", id, includeEnv)
+	if redactSecrets {
+		call += " redacted"
+	}
+	if !readsTemplates {
+		call += " without templates"
+	}
+	f.calls = append(f.calls, call)
 	return f.out, f.err
 }
 
 func catalogTemplateRouter(t *testing.T, exporter CatalogTemplates) (http.Handler, string, string) {
+	t.Helper()
+	return catalogTemplateRouterWithSnapshot(t, exporter, "")
+}
+
+func catalogTemplateRouterWithSnapshot(t *testing.T, exporter CatalogTemplates, snapshot string) (http.Handler, string, string) {
 	t.Helper()
 	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
@@ -47,7 +59,7 @@ func catalogTemplateRouter(t *testing.T, exporter CatalogTemplates) (http.Handle
 	// exporter does (ADR 0099 decision 6), so deployment 7 is a row. A test
 	// that builds the router twice opens the same database again.
 	if _, err := st.InTenant(store.DefaultTenantID).Deployment(7); errors.Is(err, store.ErrNotFound) {
-		if _, err := createDeployment(st, &store.Deployment{ID: 7, Name: "exported", ServedName: "exported"}); err != nil {
+		if _, err := createDeployment(st, &store.Deployment{ID: 7, Name: "exported", ServedName: "exported", CatalogSelectionSnapshot: snapshot}); err != nil {
 			t.Fatal(err)
 		}
 	} else if err != nil {
@@ -221,5 +233,105 @@ func TestInferenceTemplateDeleteRequiresAdministrator(t *testing.T) {
 		if code != tc.status {
 			t.Errorf("%s delete = %d %s, want %d", tc.role, code, body, tc.status)
 		}
+	}
+}
+
+func TestCatalogTemplateAttachmentRequiresTemplateManagement(t *testing.T) {
+	exporter := &fakeCatalogTemplates{out: dto.CatalogTemplateExport{Package: []byte("package")}}
+	// As persisted by deploy.CatalogSelection.Encode for an attached file.
+	router, member, admin := catalogTemplateRouterWithSnapshot(t, exporter, `{"runtime_assets":[{"file":"init.py"}]}`)
+	const path = "/api/v1/deployments/7/catalog-template"
+	if code, body := callRouter(t, router, member, http.MethodPost, path, "{}"); code != http.StatusForbidden || strings.Contains(body, "package_base64") {
+		t.Fatalf("unexpected member response %d", code)
+	}
+	if len(exporter.calls) != 0 {
+		t.Fatal("member triggered a probe before authorization")
+	}
+	code, body := callRouter(t, router, admin, http.MethodPost, path, "{}")
+	var out dto.CatalogTemplateExport
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil || string(out.Package) != "package" {
+		t.Fatalf("admin export %d", code)
+	}
+	// Pin the public key and the padded base64 encoding independently of
+	// the Go field tag used to decode the response above.
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &wire); err != nil || string(wire["package_base64"]) != `"cGFja2FnZQ=="` {
+		t.Fatalf("attachment wire value = %s, error = %v", wire["package_base64"], err)
+	}
+}
+
+func TestCatalogTemplateChecksPackageAfterSnapshotChanges(t *testing.T) {
+	// The second read sees a package that the first snapshot did not have.
+	exporter := &fakeCatalogTemplates{out: dto.CatalogTemplateExport{Package: []byte("package")}}
+	router, member, _ := catalogTemplateRouter(t, exporter)
+	code, body := callRouter(t, router, member, http.MethodPost, "/api/v1/deployments/7/catalog-template", "{}")
+	if code != http.StatusForbidden || len(exporter.calls) != 1 || strings.Contains(body, "package_base64") {
+		t.Fatalf("unexpected member response %d, calls %d", code, len(exporter.calls))
+	}
+}
+
+func TestCatalogTemplateUnreadableSnapshotDoesNotStartExport(t *testing.T) {
+	exporter := &fakeCatalogTemplates{}
+	router, member, _ := catalogTemplateRouterWithSnapshot(t, exporter, `{"runtime_assets":`)
+	code, _ := callRouter(t, router, member, http.MethodPost, "/api/v1/deployments/7/catalog-template", "{}")
+	if code != http.StatusInternalServerError || len(exporter.calls) != 0 {
+		t.Fatalf("invalid selection: response %d, calls %d", code, len(exporter.calls))
+	}
+}
+
+// A deployment whose template is gone, or is another account's private copy,
+// is still there: the export answers, with the exporter's own refusal or as a
+// preview nobody may save.
+func TestCatalogTemplateExportWithoutReadableProvenance(t *testing.T) {
+	exporter := &fakeCatalogTemplates{err: messages.NewProductError(messages.ErrorTemplateExportUnavailable, "the source template is gone", map[string]any{"reason": "template_missing"})}
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	signer, admin := roleTestToken(t, st, "admin")
+	rel, _, err := st.StoreCommunitySpec(store.VerifiedCommunitySpec{
+		HubID: "hub", PlanID: "P1", ReleaseID: "R1", Version: "1", PublisherID: "author", PublisherKind: "individual",
+		ManifestSHA: "manifest", ReceivedFileSHA: "file", Manifest: []byte("signed"),
+		Model: store.InferenceModel{ModelID: "org/market", Source: "user", Specs: []store.InferenceSpecRow{{Name: "plan", Source: "user", Engine: "vllm", Quantization: "bf16", Image: "vllm:1", WeightSources: "[]", GPUs: "{}"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ImportUserInferenceCatalog([]store.InferenceModel{{ModelID: "org/private", Specs: []store.InferenceSpecRow{{Name: "mine", Engine: "vllm", Quantization: "bf16", Image: "vllm:1", WeightSources: "[]", GPUs: "{}"}}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	private, err := st.InferenceModelByModelID("org/private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Account 9999 is not the caller.
+	if err := st.DB().Create(&store.PrivateOrigin{TenantID: store.DefaultTenantID, OwnerAccountID: 9999, PrivateID: private.Specs[0].ID, LocalReleaseID: rel.ID, ConfigSHA: "sha"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, dep := range []*store.Deployment{
+		{ID: 7, Name: "gone", ServedName: "gone", TemplateID: 4242, TemplateSpecSource: "user", TemplateSpecName: "gone"},
+		{ID: 8, Name: "theirs", ServedName: "theirs", TemplateID: private.ID, TemplateSpecSource: "user", TemplateSpecName: "mine"},
+	} {
+		if _, err := createDeployment(st, dep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := Router(Deps{Store: st, AuthSigner: signer, CatalogTemplates: exporter})
+	code, body := callRouter(t, router, admin, http.MethodPost, "/api/v1/deployments/7/catalog-template", "")
+	if code != http.StatusConflict || !strings.Contains(body, "template_missing") {
+		t.Fatalf("template gone = %d %s, want 409 template_missing", code, body)
+	}
+	exporter.err, exporter.out = nil, dto.CatalogTemplateExport{ModelID: "org/private", YAML: "models: []\n", Verified: true, Saveable: true, SaveDigest: "digest"}
+	code, body = callRouter(t, router, admin, http.MethodPost, "/api/v1/deployments/8/catalog-template", "")
+	var out dto.CatalogTemplateExport
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusOK || !out.Managed || out.Saveable || out.SaveToken != "" || out.YAML == "" {
+		t.Fatalf("another account's copy = %d %s, want a read-only preview", code, body)
+	}
+	if code, _ := callRouter(t, router, admin, http.MethodPost, "/api/v1/deployments/99/catalog-template", ""); code != http.StatusNotFound {
+		t.Fatalf("missing deployment = %d, want 404", code)
 	}
 }

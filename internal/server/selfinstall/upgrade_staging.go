@@ -54,12 +54,19 @@ func (i *Installer) upgradeStagingDirectory() (string, error) {
 	if i.staging != nil {
 		return i.staging.dir, nil
 	}
-	if !i.installedInSharedRoot() {
+	if !i.installedInSharedRoot() && !i.stagePrivate {
 		if err := mkdirAll(i.layout.TmpDir(), dirMode); err != nil {
 			return "", err
 		}
 		i.staging = &upgradeStaging{dir: i.layout.TmpDir()}
 		return i.staging.dir, nil
+	}
+	parentInfo, err := trustedWriteParent(i.layout.Dir, -1)
+	if err != nil {
+		return "", fmt.Errorf("refusing to stage upgrade under untrusted install directory %s: %w", i.layout.Dir, err)
+	}
+	if parentInfo.Mode()&os.ModeSetgid != 0 || parentInfo.Mode().Perm()&0o022 != 0 {
+		return "", fmt.Errorf("refusing to stage upgrade under untrusted install directory %s: mode %s must not be setgid or writable beyond root", i.layout.Dir, octalMode(parentInfo.Mode()))
 	}
 	dir := i.layout.upgradeStagingDir()
 	// A run that died before its cleanup leaves the directory behind; one
@@ -76,7 +83,11 @@ func (i *Installer) upgradeStagingDirectory() (string, error) {
 		return "", err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create the private staging directory %s: %w; a server in the shared application root %s is upgraded as root (for example `sudo %s upgrade`)",
+		if i.installedInSharedRoot() {
+			return "", fmt.Errorf("create the private staging directory %s: %w; a server in the shared application root %s is upgraded as root (for example `sudo %s upgrade`)",
+				dir, err, i.layout.Dir, i.layout.Binary())
+		}
+		return "", fmt.Errorf("create the private staging directory %s: %w; a root-owned installation at %s is upgraded as root (for example `sudo %s upgrade`)",
 			dir, err, i.layout.Dir, i.layout.Binary())
 	}
 	info, err := lstatOwned(dir)
@@ -213,7 +224,20 @@ func (i *Installer) installStagedBinary(ctx context.Context, staged string) erro
 	if err := os.Rename(staged, target); err != nil {
 		return err
 	}
-	return i.rootOwnSharedBinary(ctx)
+	return i.ensureRootOwnedBinary(ctx, target)
+}
+
+// verifyStagedBeforeExec checks that a staged binary in the private staging
+// directory still matches its verified directory inode and SHA-256 before root
+// executes it.
+func (i *Installer) verifyStagedBeforeExec(path string) error {
+	if i.staging == nil || i.staging.private == nil {
+		return nil
+	}
+	if filepath.Clean(path) != i.staging.staged {
+		return nil
+	}
+	return i.staging.verify(path)
 }
 
 // verify checks the private staging directory and the staged binary in it.

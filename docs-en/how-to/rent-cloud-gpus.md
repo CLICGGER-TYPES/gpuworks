@@ -16,6 +16,8 @@ to create or delete instances, see [Create and Release Instances Through the API
 
 ## Add a Cloud Account
 
+![External Platforms page for adding public cloud accounts and syncing instance inventories (Chinese UI)](../assets/screenshots/providers.png)
+
 1. Open **External Platforms** under **Compute** in the left menu (path: `/providers`).
 2. Click **Add External Platform**, or click a provider card under **Quick Connect** in the center of the page to preselect its type. The small mark beside a provider's name on its card opens the provider's official website.
 3. Select the vendor in the **External platform** field, enter a **Name** (required; choose your own) and the fields under **Credentials**, then click **Add**.
@@ -51,7 +53,7 @@ in the list: **fields left blank retain their existing values**. You cannot chan
    | Instance | Name at the cloud provider, with the instance ID on the line below |
    | GPU | Model and GPU count returned by the provider (for example, `L20 ×1`); **Not returned** if the model is unavailable |
    | Status | Running / Stopped / Unknown |
-   | Price | Hourly price (for example, `¥1.98/hr`); if the provider returns no price, this may display `¥0.00/hr`, which does not mean it is free. The column appears only for providers that supply prices |
+   | Price | Hourly price (for example, `¥1.98/hr`); if the provider returns no price, this may display `¥0.00/hr`, which does not mean it is free; the same applies to AutoDL subscription instances, because the API gives only the pay-as-you-go rate. The column appears only for providers that supply prices |
    | Region, Type | Region (no such column for a private cloud); type is **Container** or **Virtual machine**, and the column appears only when the provider has more than one kind of instance |
    | Connection | Endpoints offered by the provider: **Direct** or **External platform proxy** (SSH, with a copyable `ssh` command; endpoints marked **Terminal only** support connections but cannot install the agent). Alibaba Cloud also offers **Cloud Assistant** (no SSH needed) |
    | Actions | **Power on** or **Power off** (where the provider supports power control) and **Install Agent**; an instance that has already joined shows **Onboarded** |
@@ -95,12 +97,15 @@ SSH installation uses the platform key by default, so you usually do not need to
 
 Once the platform public key is written successfully, subsequent recovery uses the platform key. If writing fails, the credentials that worked for this attempt may be retained. See report items such as `SSH authentication` and `Platform key` for the actual result. If precheck indicates that the public key is added only during installation, other checks requiring a login continue during installation.
 
-**RunPod public key or port changes may require restart confirmation.** When `INSTANCE_RESTART_REQUIRED` appears, the pod has not yet been modified. Only after confirmation does the platform update the configuration, restart, and continue installation. **Restarting clears nonpersistent volumes, and port mappings (including SSH) may be reassigned**. Save data you need to keep first. If you cannot accept a restart, cancel and use working login credentials or another connection method. Use **Platform key (provider)** and **Server-dial port** in the report to check the results.
+> [!CAUTION]
+> **A RunPod restart triggered by public key or port changes clears the container disk and nonpersistent volumes, and may reassign port mappings (including SSH).** When `INSTANCE_RESTART_REQUIRED` appears, the pod has not been modified yet; back up any data you need to keep before confirming. If you cannot accept a restart, cancel and supply a working private key under **Advanced Settings** or use another connection method.
+
+Use **Platform key (provider)** and **Server-dial port** in the report to check the results.
 
 ### Provider Differences for Server-Initiated Connections
 
 - **Alibaba Cloud**: uploads the agent over SSH; the instance does not need to download files from the server. Precheck reads security groups and reports failure if inbound allow rules are missing. If only some sources are allowed, it prompts you to check the server's outbound address. It does not automatically modify security groups. If the agent is running but the server cannot connect yet, allow access and wait for automatic connection; no reinstallation is needed.
-- **CompShare**: container instances (pods) are reachable only through TCP ports forwarded by the provider, using a different port number on `…podtcp.compshare.cn`. SSH is forwarded this way too, with port 23 inside the container. When both address fields are blank, the driver first selects an already open TCP port with no listening process, preferring the **Agent listen address** port (3389 by default). If none is available, it opens one through `UpdateCompShareInstancePorts`, preserving existing HTTP/TCP ports. The change takes effect immediately without restarting the container. The listen port and forwarded address are saved on the node, and the checklist includes `Server-dial port`. Each instance supports at most 10 open TCP ports, including SSH. If all 10 are open and occupied, installation fails; close one under the provider console's port configuration or use an agent-initiated connection. VM instances have a public IP, so the server connects directly to the listen port (default: `:3389`), which the security group must allow.
+- **CompShare**: container instances (pods) are reachable only through TCP ports forwarded by the provider, using a different port number on `…podtcp.compshare.cn`. SSH is forwarded this way too, with port 23 inside the container. When both address fields are blank, the driver first selects an already open TCP port with no listening process, preferring the **Agent listen address** port (3389 by default). If none is available, it opens one through `UpdateCompShareInstancePorts`, preserving existing HTTP/TCP ports. The change takes effect immediately without restarting the container. The listen port and forwarded address are saved on the node, and the checklist includes `Server-dial port`. Each instance supports at most 10 open TCP ports, including SSH. If all 10 are open and occupied, installation fails; close one under the provider console's port configuration or use an agent-initiated connection. VM instances have a public IP, so the server connects directly to the listen port (default: `:3389`), which the security group must allow. CompShare instances verify SSH host keys with trust on first use (TOFU), persisting fingerprints by cloud provider instance ID in the replicated database (`provider_ssh_host_keys`). After a control-plane cluster leader change, the new leader verifies against the replicated fingerprint instead of re-trusting on first use, and refuses mismatched host keys with `SSH_HOST_KEY_MISMATCH`. On upgrade from earlier versions, any member-local `compshare-hostkeys.json` entries matching synced instances are imported automatically into the replicated database and the file is renamed to `compshare-hostkeys.json.imported` once all entries are imported; unmatched entries are promoted and verified on first connection to their instance.
 - **AutoDL**: one-click installation does not offer this direction. If a usable TCP endpoint is available, configure it according to the provider's documentation, then connect manually through [Add Compute Nodes](connect-nodes.md).
 - **Vast.ai, RunPod**: when both fields are blank, installation selects an already mapped TCP port that has no listening process and is not SSH, and records the actual listen port and public mapped address. Precheck only indicates that this is checked during installation; it does not incorrectly test the default port.
 - **Vast.ai with no free mapped port**: use an agent-initiated connection or choose an instance template with spare mapped ports. Do not assume that arbitrary container ports are externally accessible.
@@ -111,6 +116,12 @@ Cloud one-click installation is one way to [connect nodes](connect-nodes.md). Yo
 Rented nodes have the system labels `gpuworks.ai/provider` (cloud provider) and `gpuworks.ai/region` (region). Use them to create [sync groups](configure-pull-settings.md#同步组): cloud hosts across different providers or regions usually cannot reach each other and should not copy models or images between one another.
 
 ## Stop and Release Instances to Avoid Further Charges
+
+> [!CAUTION]
+> **Critical billing boundaries to prevent ongoing cloud charges**:
+> - **Alibaba Cloud “Power off” continues billing**: GPUWorks performs a **normal stop** that retains GPUs and fixed public IPs; powering off does not release the instance or stop charges.
+> - **Deleting a cloud account does NOT destroy cloud instances or clusters**: clicking **Delete** on the External Platforms list removes only the account, credentials, and records in GPUWorks; cloud machines and onboarded nodes keep running and incurring charges.
+> - **Release instances in the provider's console or through a supported REST API**, and verify billing has stopped in the provider's billing console.
 
 In GPUWORKS, you can do the following:
 
@@ -193,12 +204,6 @@ For an agent-initiated connection, check whether `server_url` is reachable from 
 **An instance was accidentally left running and incurred charges**
 GPUWORKS does not automatically release cloud instances, and deleting a cloud account does not release them either. Destroy unused instances in the provider's console, or use the API above if needed. After destruction, delete the corresponding offline node under **Compute Nodes** in GPUWORKS.
 
-## Related Documentation
-
-- [Connect, Upgrade, and Uninstall Nodes](connect-nodes.md)
-- [Give the Console a Public Address](expose-public-address.md)
-- [Troubleshooting](troubleshooting.md)
-- [Testing Guide (Cloud L4 Cases and Cleanup)](../dev/testing.md)
 ## Alibaba Cloud
 
 **Credentials**: enter AccessKey ID and AccessKey Secret. AccessKeys from either the primary account or a RAM user work. A primary account's AccessKey has all account permissions. **Creating a RAM user with only the permissions below is recommended**; use its AccessKey.
@@ -326,28 +331,35 @@ For GPUWORKS to apply the manifest, the cluster's API Server needs a public addr
 
 **DOKS clusters**: an expanded account lists the account's DOKS clusters below the “Standalone instances” group, one group per cluster showing its NVIDIA GPU node pools (AMD node pools are not listed). Connect it with “Connect” in the group header, settling the node pools in the drawer (all are chosen by default); after that, the agent runs only on the nodes of the chosen pools (selected by the node label `doks.digitalocean.com/node-pool-id`). GPUWORKS can apply the manifest with a kubeconfig valid for 15 minutes, or you can run kubectl yourself; see [Connect Managed Kubernetes from a Public Cloud](connect-managed-kubernetes.md).
 
+## Related Documentation
+
+- [Connect, Upgrade, and Uninstall Nodes](connect-nodes.md)
+- [Give the Console a Public Address](expose-public-address.md)
+- [Troubleshooting](troubleshooting.md)
+- [Testing Guide (Cloud L4 Cases and Cleanup)](../dev/testing.md)
+
 <!-- translation-source-sha256: 3dd8ce915dc76c2fe902e474524dc82141d712f5375d0d0588f18d417d7d5b3a # Rent Cloud GPUs -->
 
-<!-- translation-source-sha256: ac9008c6f305007e033792428b164f795abf0574cdcabd468dd20b567dab5982 ## Add a Cloud Account -->
+<!-- translation-source-sha256: 6583ac0df142c31ef57202d3d234d27cd2448e8bd0fa6492415183dbc8328561 ## Add a Cloud Account -->
 
-<!-- translation-source-sha256: 1f588c5aad3b7b6e89a3765584fc5cf0da8d16532e42bed4f18389c5fbd85a47 ## Sync Instances and Check Types, Regions, and Prices -->
+<!-- translation-source-sha256: 9ae47dba3feb27b5789c68543803c1a1967245cbd02be61b7fea938006c7c958 ## Sync Instances and Check Types, Regions, and Prices -->
 
 <!-- translation-source-sha256: 43e0cce09166291c6a4e7ecf3aee6f07c62b6ff5e80c5f045aacb9653bbfc82a ## Install the Agent to Add the Instance to Compute Nodes -->
 
-<!-- translation-source-sha256: 6f4db04e26c9b78bcea1762993c5c579d50c3296de3bf6bf807a4f6ce574a9ae ### Credentials and Possible Restart Confirmation -->
+<!-- translation-source-sha256: 32ec2f8b1387905c9e71a5fc16d0e31e18d9b43c878fa1358341c481103d818a ### Credentials and Possible Restart Confirmation -->
 
-<!-- translation-source-sha256: 2591a04758642a4de483b5251210e44e0dcff24f40f045804aae3600bf1574da ### Provider Differences for Server-Initiated Connections -->
+<!-- translation-source-sha256: 050d9b2fab8f9b0ef2d7f35874565e78a04b75eb729d33287725ba88deb57a22 ### Provider Differences for Server-Initiated Connections -->
 
-<!-- translation-source-sha256: 430af03bea1d10f9d86b3c872cd7c5e2b12d06f34fae8e9bc56b30e67c448062 ## Stop and Release Instances to Avoid Further Charges -->
+<!-- translation-source-sha256: b24216f1d1c2ffffe14cdfe330c84fe4a7a3aabc4adfd863371cd9371f773b8c ## Stop and Release Instances to Avoid Further Charges -->
 
 <!-- translation-source-sha256: 0a4e73fd79bb372bfa67d943a5fc98d1a46504a9982abd2206e9d3ac8c389ab5 ## Create and Release Instances Through the API -->
 
 <!-- translation-source-sha256: c4455e0b6606a913399937f55da02ed097d48b0d7201310c24910de14c357256 ## Frequently Asked Questions -->
 
-<!-- translation-source-sha256: 18a80284e64e53762e1626decb4a47a6aa8772b8edf25696480cd9ccbb6bffbc ## Related Documentation -->
-
 <!-- translation-source-sha256: 917952ef969835cccedfa4bf756130b1b82d6c0b5ab95697cea48bea33247457 ## Alibaba Cloud -->
 
-<!-- translation-source-sha256: 79e9a03ab0d203c798d34ec2f432fce9dca053646bec7168e46c72b8341da6e6 ## DigitalOcean -->
+<!-- translation-source-sha256: 3173f28f182ebeb894d95d7b7ef41fd2c3204629024b5fda6983f9e867ab39af ## DigitalOcean -->
+
+<!-- translation-source-sha256: 18a80284e64e53762e1626decb4a47a6aa8772b8edf25696480cd9ccbb6bffbc ## Related Documentation -->
 
 <!-- translation-localized-code-block: 675cedb48fb1b362779834db30153097fcf32f7c5f9318873f06457c6c403f15 1baa9c3c2dfe0f872ddb2db8ddc99d366787581ddae4535f41ac3467f3e20e68 -->

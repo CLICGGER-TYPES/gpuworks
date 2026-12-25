@@ -10,17 +10,15 @@ This guide explains how to install, verify, upgrade, and uninstall the GPUWorks 
 - You need a release package to install or upgrade. If the host cannot download it from the internet, download it on another machine and copy it to the host. For upgrades, see [Offline Upgrade](#离线升级).
 - Using systemd on Linux or launchd on Mac requires root or sudo. The installer calls sudo by its absolute path `/usr/bin/sudo`, not whatever comes first on PATH under that name (such as gcc-toolset's sudo wrapper script on EL8); run as root, it uses no sudo. Without sudo, install to a user directory; see [Systemd and Nohup](#systemd-与-nohup). For container environments, first read the persistence requirements in [Run in a Container](#在容器里运行).
 
-## Replace an Existing Inference Platform
+**Global port quick reference**: Use the table below when planning firewall rules and security groups (see [Configure Node Networks](configure-networks.md) for details):
 
-When replacing another inference platform on the same host or reusing its GPU nodes, complete this manual handover before running the installation command. To update an existing GPUWorks installation, use the [Upgrade](#升级) procedure in this guide.
-
-The GPUWorks installer checks whether it can bind the configured listening addresses. This check does not identify other inference platforms, stop their services, or migrate their configuration. An available port does not mean that the selected GPU has been released.
-
-1. **Record and back up the old environment.** Identify the old platform's control plane, node services, inference processes or containers, service management method, listening ports, and installation and data directories. Back up its configuration and data, and record the current application endpoint, models, and settings needed for a rollback.
-2. **Stop the services being replaced.** During an agreed cutover window, pause the affected application requests. Use the old platform's management tools to stop its control plane, its node services on the selected nodes, and their inference processes or containers. Also handle their boot startup, container restart policies, or supervisors, and confirm that the services will not restart automatically. Act on each identified service, process, or container individually, and retain the old data.
-3. **Confirm port and GPU availability.** Check that the listening addresses and ports selected for GPUWorks (port `8800` by default) are available. Confirm that the old inference processes have exited and that resource usage on the selected GPUs is as expected. Investigate and resolve any remaining occupancy before installing.
-4. **Install into separate directories.** Choose GPUWorks installation and data directories separate from the old platform. Do not use the old platform's database or state directory as the GPUWorks data directory. Install the control plane as described below, then [connect the nodes](connect-nodes.md), register models, and create deployments and inference tokens. A fresh server comes with no inference token, and `/v1` requires a key by default, so it refuses every inference request until the first token is created; for genuine anonymous access an administrator must turn on `inference_open_access` under **Settings → Security**, see [Gateway Authentication](../reference/openai-gateway.md#认证). To reuse old model files, first confirm their format, paths, and read permissions, then follow the model registration procedure. Installation does not automatically import model records, deployments, or tokens from the old platform.
-5. **Verify before switching the endpoint.** Complete the health check below, confirm that the nodes are online, and [verify an actual inference request](../tutorials/getting-started.md#6-调用并验证回答). Then update the API address, model names, and tokens used by the application. To roll back, first stop the relevant GPUWorks deployments and conflicting services, then restore the old services and application endpoint from the backups and records. Avoid having both platforms compete for the same port or GPU.
+| Default port | Listening host | Direction | Purpose |
+|---|---|---|---|
+| `8800/tcp` (configurable) | Control plane host | Browser / clients / nodes → Control plane | Web console, OpenAI-compatible API gateway (`/v1`), and agent-initiated dual-lane WebSocket (`agent_dial`) |
+| `18800/tcp` (configurable) | Compute node (`server_dial` only) | Control plane → Compute node | Agent listening port in server-initiated connection mode (`3389` by default on CompShare) |
+| `19443/tcp` | Compute node (when service network is configured) | Control plane → Node service IP | Agent TLS forwarding port on the service network; the gateway forwards traffic here to the local engine loopback port |
+| `29500/tcp` (default `master_port`) and dynamic compute-network ports | Multi-node / PD compute nodes | Compute node ↔ Compute node | Multi-node distributed rendezvous, NCCL / HCCL / UCX / Mooncake collective communication, and PD KV transfer (allow interconnect traffic across nodes on the compute network) |
+{.full-width}
 
 ## Installation
 
@@ -118,6 +116,18 @@ For the password change in this section and subsequent maintenance commands, use
 
 Next, [connect a node and deploy your first model](../tutorials/getting-started.md). Nodes must be able to access the control plane. If you need a domain or a public endpoint, see [Give the Console a Public Address](expose-public-address.md). After deploying, create an inference token on the **API Tokens** page before calling `/v1`: a fresh server ships with no token and `/v1` requires a key by default, so it refuses every inference request until one exists; anonymous access is a separate administrator switch, see [Gateway Authentication](../reference/openai-gateway.md#认证).
 
+## Replace an Existing Inference Platform
+
+When replacing another inference platform on the same host or reusing its GPU nodes, complete this manual handover before running the installation command. To update an existing GPUWorks installation, use the [Upgrade](#升级) procedure in this guide.
+
+The GPUWorks installer checks whether it can bind the configured listening addresses. This check does not identify other inference platforms, stop their services, or migrate their configuration. An available port does not mean that the selected GPU has been released.
+
+1. **Record and back up the old environment.** Identify the old platform's control plane, node services, inference processes or containers, service management method, listening ports, and installation and data directories. Back up its configuration and data, and record the current application endpoint, models, and settings needed for a rollback.
+2. **Stop the services being replaced.** During an agreed cutover window, pause the affected application requests. Use the old platform's management tools to stop its control plane, its node services on the selected nodes, and their inference processes or containers. Also handle their boot startup, container restart policies, or supervisors, and confirm that the services will not restart automatically. Act on each identified service, process, or container individually, and retain the old data.
+3. **Confirm port and GPU availability.** Check that the listening addresses and ports selected for GPUWorks (port `8800` by default) are available. Confirm that the old inference processes have exited and that resource usage on the selected GPUs is as expected. Investigate and resolve any remaining occupancy before installing.
+4. **Install into separate directories.** Choose GPUWorks installation and data directories separate from the old platform. Do not use the old platform's database or state directory as the GPUWorks data directory. Install the control plane as described in [Installation](#安装), then [connect the nodes](connect-nodes.md), register models, and create deployments and inference tokens. A fresh server comes with no inference token, and `/v1` requires a key by default, so it refuses every inference request until the first token is created; for genuine anonymous access an administrator must turn on `inference_open_access` under **Settings → Network & security → Security**, see [Gateway Authentication](../reference/openai-gateway.md#认证). To reuse old model files, first confirm their format, paths, and read permissions, then follow the model registration procedure. Installation does not automatically import model records, deployments, or tokens from the old platform.
+5. **Verify before switching the endpoint.** Complete the health check in [Verification and First Login](#验证与首次登录), confirm that the nodes are online, and [verify an actual inference request](../tutorials/getting-started.md#6-调用并验证回答). Then update the API address, model names, and tokens used by the application. To roll back, first stop the relevant GPUWorks deployments and conflicting services, then restore the old services and application endpoint from the backups and records. Avoid having both platforms compete for the same port or GPU.
+
 ## Systemd and Nohup
 
 If root/sudo is available and systemd is running, the installer configures a systemd service. Otherwise, it uses a nohup background process. Add `--no-systemd` to explicitly choose a background process.
@@ -197,12 +207,13 @@ Review the following effects before choosing a console, command-line, or offline
 
 The control plane must be managed by systemd, launchd, or `serve --supervise`, must run the binary in the installation directory, and its service account must be able to write to that directory. If these conditions are not met, the page explains why and provides commands to resolve the issue.
 
-1. As an administrator, open **Settings → General → Version and updates** and check the current version of **Server**.
+1. As an administrator, open **Settings → Version & updates** and check the current version of **Server**.
 2. Under **Update channel**, select **Release** (stable releases) or **Nightly** (rolling previews), click **Check for updates**, and verify the latest server version.
 3. Click **Select upgrade version** on the **Server** row. Choose a published release or build, review the current version, target and restart impact, then click **Confirm upgrade**.
 4. Wait for the page to recover. Confirm that it reports that the server now runs the target version, and that the **Current** version matches the target. If the new version does not respond within 5 minutes, the result remains unconfirmed. The page checks every 15 seconds, and **Recheck running version** checks immediately. A confirmed return to the previous version displays a rollback notice. See [Troubleshooting](#排查).
 
-**If the server cannot access the release source**, click **Upload release** in the same row and select a `gpuworks-<release_id>-<os>-<arch>.tar.gz` matching the server's operating system and architecture. **Selecting the file immediately starts upload and upgrade; the online upgrade confirmation page does not appear again.** After completion, verify the result as described in step 4.
+> [!CAUTION]
+> **Uploading a release package has no second confirmation**: if the server cannot access the release source, clicking **Upload release** in the same row and selecting a `gpuworks-<release_id>-<os>-<arch>.tar.gz` matching the server's OS and architecture **immediately starts the upload, backup, and restart upgrade** without showing the online upgrade confirmation dialog. Verify the file and `SHA256SUMS` locally beforehand, then confirm the result as described in step 4.
 
 If no upgrade action is available on the page:
 
@@ -297,7 +308,8 @@ sudo ./gpuworks uninstall --purge --yes --json   # Remove data and output a repo
 
 Noninteractive execution requires `--yes` (except for previews); `--quiet` does not skip confirmation. For items retained, such as unknown files, service accounts, and groups, see [CLI Uninstall Details](../reference/cli.md#gpuworks-uninstall).
 
-The expose public endpoint for the same installation is also closed. **Uninstalling the control plane does not remove remote agents, inference services, rented cloud machines, or Cloudflare tunnels / DNS**. Handle them separately; cloud resources may continue to incur charges.
+> [!CAUTION]
+> **Uninstalling the control plane does not destroy remote nodes or rented cloud instances.** The expose public endpoint for the same installation is closed, but remote agents, inference services, rented cloud machines, and Cloudflare tunnels / DNS remain untouched and cloud resources may continue to incur charges. Stop or release them separately.
 
 ## Troubleshooting
 
@@ -338,9 +350,7 @@ The page waits only 5 minutes, less than the server's confirmation window. You m
 
 <!-- translation-source-sha256: a89c83a8453bfba3b21cd04a5227d8245022112493522ce7bb5f9fe3975812dd # Install and Upgrade the Control Plane -->
 
-<!-- translation-source-sha256: a01a622d0dbe44545ff49117231f8c0d2fc49023b36cae6feb804f705c1dd745 ## Prerequisites -->
-
-<!-- translation-source-sha256: 11939a84f84a3ba2459a11deede92420a868ba9a1423f80aadede6834a8c2b8b ## Replace an Existing Inference Platform -->
+<!-- translation-source-sha256: 5c643c3cf7def0cd7919bffc7739639d2960549f2e5dfc5df12966abf40d589c ## Prerequisites -->
 
 <!-- translation-source-sha256: 283dc47b83caaed2e53e1f59eaa05167b5d26010ef41dc7efa0ccff61adb6b52 ## Installation -->
 
@@ -349,6 +359,8 @@ The page waits only 5 minutes, less than the server's confirmation window. You m
 <!-- translation-source-sha256: 41f79ec2b33e0d0f2fa6eeb2fb550c54ad397b10582ce1b60fe780426a701bf4 ### Manual Install -->
 
 <!-- translation-source-sha256: d2cda12b1d76135579588852433052bfce4bdac24532d83f0d1c2943cb66868e ## Verification and First Login -->
+
+<!-- translation-source-sha256: 59f4d6b4221b654aae994e685c747a3e646ffe5519ed61fe5f54f76beb5f0f5f ## Replace an Existing Inference Platform -->
 
 <!-- translation-source-sha256: 6393b5a804719e75a13b7443adf9b3fbf4f3e0bd2b98ad9ca3c67134cdec8d43 ## Systemd and Nohup -->
 
@@ -360,13 +372,13 @@ The page waits only 5 minutes, less than the server's confirmation window. You m
 
 <!-- translation-source-sha256: 4aaa59286e4f9c6e414bc95811809390476d8017c486979892599b99f2d13a05 ## Upgrade -->
 
-<!-- translation-source-sha256: a7de64a2b3279a0b066ac3ea4f27f02788e4b6a047804607371f157e745ed392 ### Upgrade in the Console -->
+<!-- translation-source-sha256: bcd82851b2871db8734f8caca390c75d99a38a8d7e4306355c8c847740b0c613 ### Upgrade in the Console -->
 
 <!-- translation-source-sha256: 75130e53015a0e4a5313b84185c132ebabea2d5914a37dd402490e7f9258eeb0 ### Upgrade from the Command Line -->
 
 <!-- translation-source-sha256: 69e5b33511d86c750d9263b1f02898b2b1fd8aec17d0c17e732b720d9ca800b4 ### Offline Upgrade -->
 
-<!-- translation-source-sha256: e8fc994ce278f3448289dcbadecc2bb3150f01003a8db3cd734225ec4b03d906 ## Uninstall -->
+<!-- translation-source-sha256: e03a653936335c07c79d1c13a1a3df729bf382963315008f823f14594075d525 ## Uninstall -->
 
 <!-- translation-source-sha256: 72793c5ddfa604d466bc8ac89835403022d0f3a9720601170b73a9402c13bcd4 ## Troubleshooting -->
 
@@ -375,8 +387,6 @@ The page waits only 5 minutes, less than the server's confirmation window. You m
 <!-- translation-localized-code-block: 5846ca9eedd24f71306cab5c0c641ac91d93017a204a10590d0da44869aca60c d30b290861df40db339879702ea834f9a0133c1811b5c3e1b4315db3810ae76b Translate the editorial arrow annotation for the password prompt; actual CLI prompt text unchanged. -->
 
 <!-- translation-localized-code-block: 5e39ad4e967ab522280dcf50bf738ec0bda0ead57e8cc62bfb507186fc142032 3b97e82a02b8ad42b870dad3ff601553828968e7146d828efc110fde90a6eea5 Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
-
-<!-- translation-localized-code-block: a2a7d849742d4bc1b49eee629e9d586337d74603ea8592f6d24f2d3add8c1044 a51c2a29d1d5cfacb1af2136ca8e39aa3fcad8ea6674d3de2abc2c7c8f624e7b Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 
 <!-- translation-localized-code-block: f0b38b5e68e138a05b5cbd313cf1014cb6614ad9ef5469dfa703fcdd1cc9155f 0d3b3889d02db3ff61a19c7ca7ad3712d1bb6010a6416388d4488fee5cbd52bf Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
 

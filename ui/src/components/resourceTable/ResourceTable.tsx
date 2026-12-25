@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode, type Key } from "react";
-import { type ColumnDef, type ColumnFiltersState, type SortingState, type RowSelectionState, type ExpandedState } from "@tanstack/react-table";
+import { type ColumnDef, type ColumnFiltersState, type SortingState, type RowSelectionState, type ExpandedState, type Table as DataTable } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -40,7 +40,9 @@ export interface ResourceColumnBase<T> {
   dataIndex?: string | number | readonly (string | number)[];
   // Method syntax: a caller narrows the value to the field it renders.
   render?(value: any, record: T, index: number): ReactNode;
-  align?: "left" | "right" | "center";
+  // No align option: every column, numbers included, is left-aligned like
+  // its header (whose title, sort and filter marks are a flex row that
+  // text-align does not move), so a header always sits over its values.
   /** Cells already end in an ellipsis on one line; true only restates it. */
   ellipsis?: boolean;
   className?: string;
@@ -70,6 +72,15 @@ export interface ResourceRowSelection<T> {
   preserveSelectedRowKeys?: boolean;
   onChange?: (keys: Key[], rows: T[], info: { type: "multiple" }) => void;
   getCheckboxProps?: (record: T) => { disabled?: boolean; title?: string; "aria-label"?: string; name?: string };
+  /**
+   * With selectAll the header checkbox chooses every row that can be chosen
+   * and the filters leave, on every page, and is named by its label; without
+   * it, the header checkbox chooses the page shown. Client-side lists only:
+   * combining selectAll with server pagination throws, because the table only
+   * holds the loaded page (all-results actions on server-paged lists send the
+   * filter to the server instead; see docs/dev/batch-operations.md).
+   */
+  selectAll?: { label: string };
 }
 
 export interface ResourceExpandIconProps<T> {
@@ -99,6 +110,25 @@ let measureContext: CanvasRenderingContext2D | null | undefined;
 // Measured titles, by label and marks: reading the body font forces a style
 // recalculation, which each render of a long list used to pay once per column.
 const titleWidths = new Map<string, number>();
+
+// SelectAllRows is the header checkbox of a table whose selectAll is set: it
+// chooses or clears every row the filters leave that can be chosen, on every
+// page; with none to choose it is disabled.
+function SelectAllRows<T>({ table, label }: { table: DataTable<T>; label: string }) {
+  const rows = table.getFilteredRowModel().rows.filter((row) => row.getCanSelect());
+  const all = rows.length > 0 && rows.every((row) => row.getIsSelected());
+  const some = rows.some((row) => row.getIsSelected());
+  return <Checkbox aria-label={label} disabled={rows.length === 0} checked={all} indeterminate={!all && some}
+    onCheckedChange={(checked) => table.setRowSelection((current) => {
+      const next = { ...current };
+      for (const row of rows) {
+        if (checked) next[row.id] = true;
+        else delete next[row.id];
+      }
+      return next;
+    })} />;
+}
+
 /** Width a header needs: the title in the header font, cell padding, and the sort and filter marks. */
 function titleWidth(label: string, sortable: boolean, filterable: boolean) {
   if (measureContext === undefined) {
@@ -128,6 +158,8 @@ export type ResourceColumn<T> = ResourceColumnBase<T> & {
   /** The column's name in the settings drawer when the title is not plain text. */
   label?: string;
   role?: "name" | "actions";
+  /** A key column whose text must be read whole (an image reference, a path): it wraps onto up to this many lines instead of ending in an ellipsis. */
+  lines?: number;
   defaultHidden?: boolean;
   /** Sorts a client-side list by this value. */
   sortValue?: (row: T) => SortValue;
@@ -187,6 +219,9 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
   /** Filters set outside the columns, applied by the owner to data: listed and cleared with the column filters. */
   extraFilters?: ToolbarFilter[];
 }) {
+  if (rowSelection?.selectAll && pagination) {
+    throw new Error("ResourceTable: rowSelection.selectAll cannot be used with server pagination");
+  }
   const { t } = useTranslation("common");
   const rows = data ?? EMPTY_ROWS;
   const [prefs, setPrefs] = useState<ColumnPrefs>(() => loadColumnPrefs(tableId, columns));
@@ -285,7 +320,7 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
     : Math.max(widthOf(column, prefs), titleWidth(labelOf(column), !!table.getColumn(column.key)?.getCanSort(), !!column.filters)));
   const totalWidth = widths.reduce((sum, width) => sum + width, (rowSelection ? 48 : 0) + (expandable ? 36 : 0));
   const pinnedStyle = (column: ResourceColumn<T>, index: number): CSSProperties => ({
-    width: widths[index], minWidth: widths[index], textAlign: column.align,
+    width: widths[index], minWidth: widths[index],
     ...(column.role === "name" ? { position: "sticky", left: (rowSelection ? 48 : 0) + (expandable ? 36 : 0), zIndex: 1, backgroundColor: "var(--surface-floating)" } : {}),
     ...(column.role === "actions" ? { position: "sticky", right: 0, zIndex: 1, backgroundColor: "var(--surface-floating)" } : {}),
   });
@@ -340,7 +375,7 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
           opaque sticky cells, so the name and action columns lost them. */}
       <Table variant="bordered" size="md" className="border-separate border-spacing-0" containerClassName="max-w-full overflow-x-auto [container-type:inline-size]" style={{ tableLayout: "fixed", width: totalWidth, minWidth: "100%" }} aria-busy={loading}>
         <TableHeader><TableRow>
-          {rowSelection && <TableHead style={{ width: 48, position: "sticky", left: 0, zIndex: 2, background: "var(--surface-raised)" }}><Checkbox aria-label={t("resourceTable.selectPage")} checked={table.getIsAllPageRowsSelected()} indeterminate={table.getIsSomePageRowsSelected()} onCheckedChange={(checked) => table.toggleAllPageRowsSelected(checked)} /></TableHead>}
+          {rowSelection && <TableHead style={{ width: 48, position: "sticky", left: 0, zIndex: 2, background: "var(--surface-raised)" }}>{rowSelection.selectAll ? <SelectAllRows table={table} label={rowSelection.selectAll.label} /> : <Checkbox aria-label={t("resourceTable.selectPage")} checked={table.getIsAllPageRowsSelected()} indeterminate={table.getIsSomePageRowsSelected()} onCheckedChange={(checked) => table.toggleAllPageRowsSelected(checked)} />}</TableHead>}
           {expandable && <TableHead style={{ width: 36, position: "sticky", left: rowSelection ? 48 : 0, zIndex: 2, background: "var(--surface-raised)" }} />}
           {arranged.map((column, index) => {
             const control = table.getColumn(column.key)!;
@@ -384,7 +419,11 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
               onClick={(event) => { props.onClick?.(event); if (expandable?.expandRowByClick && row.getCanExpand() && !(event.target as HTMLElement).closest("button,a,input,[role=checkbox]")) expand(); }}>
               {rowSelection && <TableCell className="resource-table-pinned resource-table-cell" style={{ position: "sticky", left: 0, zIndex: 1, backgroundColor: "var(--surface-floating)" }}><Checkbox title={checkboxProps?.title} aria-label={checkboxProps?.["aria-label"] ?? t("resourceTable.selectRow", { name: row.id })} checked={row.getIsSelected()} disabled={!row.getCanSelect()} onCheckedChange={(checked) => row.toggleSelected(checked)} onClick={(event) => event.stopPropagation()} /></TableCell>}
               {expandable && <TableCell className="resource-table-pinned resource-table-cell" style={{ position: "sticky", left: rowSelection ? 48 : 0, zIndex: 1, backgroundColor: "var(--surface-floating)" }}>{row.getCanExpand() && (expandable.expandIcon ? expandable.expandIcon({ prefixCls: "resource-table", expanded: row.getIsExpanded(), expandable: true, record: row.original, onExpand: (_record, event) => { event.stopPropagation(); expand(); } }) : <Button size="xs" variant="ghost" iconOnly aria-label={t(row.getIsExpanded() ? "resourceTable.collapseRow" : "resourceTable.expandRow")} aria-expanded={row.getIsExpanded()} onClick={(event) => { event.stopPropagation(); expand(); }}>{row.getIsExpanded() ? <ExpandedIcon size={16} /> : <CollapsedIcon size={16} />}</Button>)}</TableCell>}
-              {row.getVisibleCells().map((cell, cellIndex) => <TableCell key={cell.id} className={["resource-table-cell whitespace-nowrap", arranged[cellIndex].role === "actions" ? "" : "overflow-hidden text-ellipsis", arranged[cellIndex].role === "name" ? "resource-table-name" : "", arranged[cellIndex].role === "name" || arranged[cellIndex].role === "actions" ? "resource-table-pinned" : "", arranged[cellIndex].className].filter(Boolean).join(" ")} style={pinnedStyle(arranged[cellIndex], cellIndex)}>{typeof cell.column.columnDef.cell === "function" ? cell.column.columnDef.cell(cell.getContext()) : cell.column.columnDef.cell}</TableCell>)}
+              {row.getVisibleCells().map((cell, cellIndex) => <TableCell key={cell.id} className={["resource-table-cell", arranged[cellIndex].lines ? "resource-table-wrap" : "whitespace-nowrap", arranged[cellIndex].role === "actions" || arranged[cellIndex].lines ? "" : "overflow-hidden text-ellipsis", arranged[cellIndex].role === "name" ? "resource-table-name" : "", arranged[cellIndex].role === "name" || arranged[cellIndex].role === "actions" ? "resource-table-pinned" : "", arranged[cellIndex].className].filter(Boolean).join(" ")} style={pinnedStyle(arranged[cellIndex], cellIndex)}>{(() => {
+                const content = typeof cell.column.columnDef.cell === "function" ? cell.column.columnDef.cell(cell.getContext()) : cell.column.columnDef.cell;
+                const lines = arranged[cellIndex].lines;
+                return lines ? <div className="resource-table-lines" style={{ WebkitLineClamp: lines }}>{content}</div> : content;
+              })()}</TableCell>)}
             </TableRow>{row.getIsExpanded() && expandable?.expandedRowRender && <TableRow><TableCell colSpan={arranged.length + (rowSelection ? 1 : 0) + 1}>
               {/* A row's detail holds to the visible part of a table wider than its container, as the empty state does: its far side is never scrolled out of view. */}
               <div className="sticky left-3 w-[calc(100cqw-1.5rem)]">{expandable.expandedRowRender(row.original, row.index, 0, true)}</div>

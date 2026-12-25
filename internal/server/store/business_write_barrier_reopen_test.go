@@ -44,7 +44,7 @@ func TestBusinessWritesReopenWithinTheSameSuspension(t *testing.T) {
 	<-inFlight
 
 	suspended := st.SuspendBusinessWritesForReopen()
-	if err := st.SetBusinessSetting(t.Context(), key, `"suspended"`); !errors.Is(err, ErrBusinessWritesClosed) {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"suspended"`); !errors.Is(err, ErrBusinessWritesClosed) {
 		t.Fatalf("a write during the suspension = %v; want closed", err)
 	}
 	if err := st.OpenBusinessWrites(); err == nil {
@@ -55,7 +55,7 @@ func TestBusinessWritesReopenWithinTheSameSuspension(t *testing.T) {
 	if err := st.ReopenBusinessWrites(suspended); !errors.Is(err, notEligible) {
 		t.Fatalf("reopen while ineligible = %v; want the eligibility error", err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), key, `"ineligible"`); !errors.Is(err, ErrBusinessWritesClosed) {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"ineligible"`); !errors.Is(err, ErrBusinessWritesClosed) {
 		t.Fatalf("a write after a refused reopen = %v; want closed", err)
 	}
 
@@ -63,7 +63,7 @@ func TestBusinessWritesReopenWithinTheSameSuspension(t *testing.T) {
 	if err := st.ReopenBusinessWrites(suspended); err != nil {
 		t.Fatalf("reopen of the same suspension with a request in flight = %v", err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), key, `"reopened"`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"reopened"`); err != nil {
 		t.Fatalf("a write after the reopen = %v", err)
 	}
 	close(release)
@@ -77,7 +77,7 @@ func TestBusinessWritesReopenWithinTheSameSuspension(t *testing.T) {
 	if err := st.ReopenBusinessWrites(first); !errors.Is(err, ErrBusinessWritesResuspended) {
 		t.Fatalf("reopen across a later suspension = %v; want closed", err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), key, `"after a later suspension"`); !errors.Is(err, ErrBusinessWritesClosed) {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"after a later suspension"`); !errors.Is(err, ErrBusinessWritesClosed) {
 		t.Fatalf("a write after a refused reopen = %v; want closed", err)
 	}
 }

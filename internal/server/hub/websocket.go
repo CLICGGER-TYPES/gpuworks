@@ -50,7 +50,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// No overall deadline: this is a long-lived connection. yamux keepalive and
 	// the application heartbeat detect death.
 	ctx := context.Background()
-	netConn := wsconn.Wrap(websocket.NetConn(ctx, c, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(ctx, c, websocket.MessageBinary), c.CloseNow)
 	stopClose := context.AfterFunc(sessionCtx, func() { _ = netConn.Close() })
 	defer stopClose()
 

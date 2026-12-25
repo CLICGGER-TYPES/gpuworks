@@ -71,6 +71,42 @@ type DataRetentionStatus struct {
 	// UsageFlush is the last token usage write: its rows and how long it
 	// took, the cost that grows with the key x deployment combinations used.
 	UsageFlush UsageFlush `json:"usage_flush"`
+	// Metering is where the metering periods stand (ADR 0103 decision 2).
+	Metering MeteringStatus `json:"metering"`
+}
+
+// MeteringStatus is where the metering periods stand: the last closed hour,
+// and the hour now with the minutes of it the scheduling leader sampled
+// card time in so far. A close that stalls keeps ClosedThroughMS behind;
+// a sampler that stalls keeps CardSamples behind the minutes of the hour.
+type MeteringStatus struct {
+	// FirstPeriodMS is the start of the first metering period: an hour
+	// before it is neither sampled nor closed.
+	FirstPeriodMS int64 `json:"first_period_ms"`
+	// ClosedThroughMS is the start of the last closed hour, 0 before any.
+	ClosedThroughMS int64 `json:"closed_through_ms"`
+	// HourMS is the start of the hour now, by the server's clock.
+	HourMS int64 `json:"hour_ms"`
+	// CardSamples counts the minutes of that hour sampled and written so
+	// far; PartialSamples the minutes of it begun and not finished: cut
+	// part-way, so some deployments hold their card time and others miss
+	// it, or being written at that moment (ADR 0103, amendment of
+	// 2026-12-10). A minute missing from both was not written at all.
+	CardSamples    int64 `json:"card_samples"`
+	PartialSamples int64 `json:"partial_samples"`
+	// MinuteKeyLeadMS is how far the key of that hour's last minute is
+	// ahead of the server's clock, 0 when it is not: a scheduling leader's
+	// clock ran ahead (ADR 0103 refinement 8.10).
+	MinuteKeyLeadMS int64 `json:"minute_key_lead_ms"`
+	// DroppedPendingRows counts the token usage rows writers dropped
+	// because whether they had committed could not be told (ADR 0103
+	// refinement 8.8), summed over the periods that recorded drops: the
+	// token usage is short by them. DroppedLatestRecordedHourMS is the
+	// newest period that recorded a drop, 0 when none did: the hour the drop
+	// was recorded in, not the hour the dropped usage belonged to, which is
+	// that hour or an earlier one.
+	DroppedPendingRows          int64 `json:"dropped_pending_rows"`
+	DroppedLatestRecordedHourMS int64 `json:"dropped_latest_recorded_hour_ms"`
 }
 
 // StatisticsBackfill is how far back the fill reaches (Unix ms) per store.
@@ -87,6 +123,17 @@ type UsageFlush struct {
 	Rows  int    `json:"rows"`
 	MS    int64  `json:"ms"`
 	Error string `json:"error,omitempty"`
+	// LateRows counts the rows this process moved from a closed metering
+	// hour to the first open one since it started (ADR 0103 decision 2):
+	// token usage rows on every member, and card time rows on the
+	// scheduling leader.
+	LateRows int64 `json:"late_rows"`
+	// UnresolvedWrites counts this process's writes whose outcome is not
+	// known yet, kept to be told committed or not by the next write that
+	// succeeds; UnresolvedSinceMS is when the oldest of them was made, 0
+	// when there is none (ADR 0103 refinement 8.8).
+	UnresolvedWrites  int   `json:"unresolved_writes"`
+	UnresolvedSinceMS int64 `json:"unresolved_since_ms"`
 }
 
 // AnalyticsRange is the span a statistics answer covers, as the server

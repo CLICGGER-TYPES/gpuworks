@@ -44,7 +44,8 @@ func TestGrantClusterMembershipRetriesAnInterruptedLeaderObservation(t *testing.
 					}
 					return slices.Clone(live), nil
 				})
-				revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
+				revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
+				members := grant.Authorized()
 				if err != nil || revision == 0 || len(members) != 2 {
 					t.Fatalf("interrupted observation escaped: rev=%d members=%d err=%v calls=%d", revision, len(members), err, calls.Load())
 				}
@@ -81,7 +82,8 @@ func TestGrantClusterMembershipRetriesAnInterruptedGrantTransaction(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
+	revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
+	members := grant.Authorized()
 	if err != nil || revision == 0 || len(members) != 2 || !failed.Load() {
 		t.Fatalf("interrupted grant escaped: rev=%d members=%d err=%v injected=%v", revision, len(members), err, failed.Load())
 	}
@@ -111,10 +113,10 @@ func TestGrantClusterMembershipKeepsThePartitionedRefusalBounded(t *testing.T) {
 		return nil, dqlitedriver.ErrNoAvailableLeader
 	})
 	started := time.Now()
-	revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
+	revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
 	elapsed := time.Since(started)
-	if !errors.Is(err, dqlitedriver.ErrNoAvailableLeader) || revision != 0 || members != nil {
-		t.Fatalf("partitioned member returned rev=%d members=%v err=%v", revision, members, err)
+	if !errors.Is(err, dqlitedriver.ErrNoAvailableLeader) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+		t.Fatalf("partitioned member returned rev=%d grant=%v err=%v", revision, grant, err)
 	}
 	if elapsed < 240*time.Millisecond || elapsed > 400*time.Millisecond || calls.Load() != 2 {
 		t.Fatalf("partitioned refusal took %s over %d observations, want the 250ms window and 2 observations", elapsed, calls.Load())
@@ -143,9 +145,9 @@ func TestGrantClusterMembershipDoesNotRetryDefinitiveFailures(t *testing.T) {
 				calls.Add(1)
 				return nil, failure
 			})
-			revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
-			if !errors.Is(err, failure) || revision != 0 || members != nil || calls.Load() != 1 {
-				t.Fatalf("definitive failure: rev=%d members=%v err=%v observations=%d, want it returned after one", revision, members, err, calls.Load())
+			revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
+			if !errors.Is(err, failure) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 || calls.Load() != 1 {
+				t.Fatalf("definitive failure: rev=%d grant=%v err=%v observations=%d, want it returned after one", revision, grant, err, calls.Load())
 			}
 		})
 	}

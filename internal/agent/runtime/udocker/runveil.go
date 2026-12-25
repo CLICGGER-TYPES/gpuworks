@@ -210,7 +210,7 @@ func (d *Driver) runveilExec(ctx context.Context, command *runveil.Command, grou
 	}
 	cmd.Env = command.Env
 	cmd.Dir = processDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if d.runUser != "" {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(d.runUID), Gid: uint32(d.runGID), Groups: groups}
 	}

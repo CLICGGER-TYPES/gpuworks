@@ -29,6 +29,8 @@ type runningBundle struct {
 	cancel context.CancelFunc
 	// done is closed when the build has returned.
 	done chan struct{}
+	// written is closed when the first outcome's manifest is written.
+	written chan struct{}
 	// finished is set, under Manager.mu, by the first outcome written;
 	// kept says that outcome keeps the archive (ready).
 	finished, kept bool
@@ -68,7 +70,7 @@ func (m *Manager) inTerm() bool {
 func (m *Manager) owns(id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.bundle != nil && m.bundle.begun.ID == id || m.finishing[id]
+	return m.bundle != nil && m.bundle.begun.ID == id || m.finishing[id] != nil
 }
 
 // stopBundle ends run with the term: its context is the term's and has

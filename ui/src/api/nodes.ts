@@ -144,6 +144,7 @@ export interface Node {
   mem_total_gib: number;
   disk_total_gib: number;
   gpu_count: number;
+  has_gpu: boolean | null;
   /** Why the last accelerator probe failed, and when; absent once one succeeds. */
   gpu_probe_error?: string;
   /**
@@ -236,6 +237,7 @@ export interface Node {
   server_dial_listen?: string;
   agent_version?: string;
   agent_eligibility?: string;
+  access_address_state?: string;
   agent_version_change?: AgentVersionChange;
   caps?: string[];
   last_remote_addr?: string;

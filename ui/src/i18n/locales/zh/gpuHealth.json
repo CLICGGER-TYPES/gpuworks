@@ -1,0 +1,6 @@
+{
+  "runtimeRefusal": {
+    "unsupported": "{{vendor}} 需要 {{required}}；此节点报告 {{actual}}。",
+    "unreported": "{{vendor}} 需要 {{required}}；此节点尚未上报完整的运行时信息。"
+  }
+}

@@ -28,7 +28,8 @@ func TestGrantClusterMembershipRetriesATransientViewChange(t *testing.T) {
 		}
 		return slices.Clone(stable), nil
 	})
-	revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
+	revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
+	members := grant.Authorized()
 	if err != nil || revision == 0 || len(members) != 1 || members[0].ID != 1 || calls.Load() < 3 {
 		t.Fatalf("transient view change was not retried: rev=%d members=%#v err=%v calls=%d", revision, members, err, calls.Load())
 	}
@@ -54,8 +55,8 @@ func TestGrantClusterMembershipObservationFailsBeforeTheGrantBudget(t *testing.T
 func TestGrantClusterMembershipReturnsOnlyLiveAdmittedMembers(t *testing.T) {
 	st, id, admissions := membershipFixture(t)
 	requester := admissions[2].KeyFingerprint
-	if revision, members, err := st.GrantClusterMembership(t.Context(), id, requester); err == nil || revision != 0 || members != nil {
-		t.Fatalf("SQL fixture invented live membership %d %#v %v", revision, members, err)
+	if revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester); err == nil || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+		t.Fatalf("SQL fixture invented live membership %d %#v %v", revision, grant, err)
 	}
 	calls := 0
 	live := []cluster.Member{{ID: 2, Address: "SEED.Example.:09010", Role: "voter"}, {ID: 1, Address: admissions[1].Address, Role: "stand-by"}}
@@ -74,7 +75,8 @@ func TestGrantClusterMembershipReturnsOnlyLiveAdmittedMembers(t *testing.T) {
 		}
 		return result, nil
 	})
-	revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
+	revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
+	members := grant.Authorized()
 	expected := []ClusterTransportMember{{ID: 1, Address: admissions[1].Address, Role: "stand-by", KeyFingerprint: admissions[1].KeyFingerprint}, {ID: 2, Address: admissions[0].Address, Role: "voter", KeyFingerprint: admissions[0].KeyFingerprint}}
 	if err != nil || revision != 3 || !reflect.DeepEqual(members, expected) || calls != 2 {
 		t.Fatalf("live snapshot %d %#v %v calls%d", revision, members, err, calls)
@@ -90,8 +92,8 @@ func TestGrantClusterMembershipReturnsOnlyLiveAdmittedMembers(t *testing.T) {
 	for _, mutate := range []func(*ClusterIdentity){func(v *ClusterIdentity) { v.ClusterID = strings.Repeat("f", 32) }, func(v *ClusterIdentity) { v.CAFingerprint = strings.Repeat("f", 64) }, func(v *ClusterIdentity) { v.Protocol++ }} {
 		other := id
 		mutate(&other)
-		if revision, members, err := st.GrantClusterMembership(t.Context(), other, requester); !errors.Is(err, ErrClusterIdentityConflict) || revision != 0 || members != nil {
-			t.Fatalf("transport authority replaced %d %#v %v", revision, members, err)
+		if revision, grant, err := st.GrantClusterMembership(t.Context(), other, requester); !errors.Is(err, ErrClusterIdentityConflict) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+			t.Fatalf("transport authority replaced %d %#v %v", revision, grant, err)
 		}
 	}
 	if calls != 2 {
@@ -99,8 +101,8 @@ func TestGrantClusterMembershipReturnsOnlyLiveAdmittedMembers(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if revision, members, err := st.GrantClusterMembership(canceled, id, requester); !errors.Is(err, context.Canceled) || revision != 0 || members != nil {
-		t.Fatalf("canceled snapshot %d %#v %v", revision, members, err)
+	if revision, grant, err := st.GrantClusterMembership(canceled, id, requester); !errors.Is(err, context.Canceled) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+		t.Fatalf("canceled snapshot %d %#v %v", revision, grant, err)
 	}
 }
 
@@ -108,7 +110,7 @@ func TestGrantClusterMembershipRejectsChangingAndUnauthorizedTopology(t *testing
 	st, id, admissions := membershipFixture(t)
 	requester := admissions[2].KeyFingerprint
 	base := []cluster.Member{{ID: 1, Address: admissions[0].Address, Role: "voter"}, {ID: 2, Address: admissions[1].Address, Role: "spare"}}
-	for _, name := range []string{"before failure", "after failure", "changed address", "changed role", "changed ID", "unknown member", "zero ID", "duplicate ID", "duplicate address", "invalid role", "empty", "oversized"} {
+	for _, name := range []string{"before failure", "after failure", "changed address", "changed role", "changed ID", "zero ID", "duplicate ID", "duplicate address", "invalid role", "empty", "oversized"} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
 			failure := errors.New("injected live membership error")
@@ -134,8 +136,6 @@ func TestGrantClusterMembershipRejectsChangingAndUnauthorizedTopology(t *testing
 					if calls%2 == 0 {
 						live[1].ID = 3
 					}
-				case "unknown member":
-					live[1].Address = "unknown.example:9010"
 				case "zero ID":
 					live[0].ID = 0
 				case "duplicate ID":
@@ -152,13 +152,24 @@ func TestGrantClusterMembershipRejectsChangingAndUnauthorizedTopology(t *testing
 				return live, nil
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-			revision, members, err := st.GrantClusterMembership(ctx, id, requester)
+			revision, grant, err := st.GrantClusterMembership(ctx, id, requester)
 			cancel()
-			if err == nil || revision != 0 || members != nil {
-				t.Fatalf("invalid topology partially returned %d %#v %v", revision, members, err)
+			if err == nil || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+				t.Fatalf("invalid topology partially returned %d %#v %v", revision, grant, err)
 			}
 		})
 	}
+	t.Run("unknown member is skipped from Authorized and kept in Counted", func(t *testing.T) {
+		st.bindClusterMembership(id, func(context.Context) ([]cluster.Member, error) {
+			live := slices.Clone(base)
+			live[1].Address = "unknown.example:9010"
+			return live, nil
+		})
+		revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
+		if err != nil || revision == 0 || len(grant.Authorized()) != 1 || len(grant.Counted()) != 2 {
+			t.Fatalf("unknown member: rev=%d auth=%d counted=%d err=%v", revision, len(grant.Authorized()), len(grant.Counted()), err)
+		}
+	})
 	calls := 0
 	st.bindClusterMembership(id, func(context.Context) ([]cluster.Member, error) { calls++; return base, nil })
 	before, err := st.ClusterAdmissionForVerifiedKey(t.Context(), id.ClusterID, requester)
@@ -172,10 +183,10 @@ func TestGrantClusterMembershipRejectsChangingAndUnauthorizedTopology(t *testing
 	lost := errors.New("committed membership grant acknowledgment lost")
 	previous := st.db.Statement.ConnPool
 	st.db.Statement.ConnPool = &catalogGCUnknownCommitPool{DB: pool, failure: lost}
-	revision, members, err := st.GrantClusterMembership(t.Context(), id, requester)
+	revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester)
 	st.db.Statement.ConnPool = previous
-	if !errors.Is(err, lost) || revision != 0 || members != nil || calls != 1 {
-		t.Fatalf("unknown commit leaked topology %d %#v %v calls%d", revision, members, err, calls)
+	if !errors.Is(err, lost) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 || calls != 1 {
+		t.Fatalf("unknown commit leaked topology %d %#v %v calls%d", revision, grant, err, calls)
 	}
 	after, err := st.ClusterAdmissionForVerifiedKey(t.Context(), id.ClusterID, requester)
 	if err != nil || after.MaterialGrantSequence != before.MaterialGrantSequence+1 {
@@ -188,10 +199,11 @@ func TestGrantClusterMembershipRejectsChangingAndUnauthorizedTopology(t *testing
 		t.Fatal(err)
 	}
 	// The revoked member is still in the database's member list. It is not
-	// a member any more: the grant succeeds and leaves it out.
-	revision, members, err = st.GrantClusterMembership(t.Context(), id, requester)
-	if err != nil || revision == 0 || len(members) != len(base)-1 {
-		t.Fatalf("grant beside a revoked live member: %d %#v %v", revision, members, err)
+	// authorized any more, yet remains in Counted().
+	revision, grant, err = st.GrantClusterMembership(t.Context(), id, requester)
+	members := grant.Authorized()
+	if err != nil || revision == 0 || len(members) != len(base)-1 || len(grant.Counted()) != len(base) {
+		t.Fatalf("grant beside a revoked live member: %d %#v %v", revision, grant, err)
 	}
 	for _, member := range members {
 		if member.KeyFingerprint == admissions[1].KeyFingerprint || member.Address == admissions[1].Address {
@@ -201,15 +213,15 @@ func TestGrantClusterMembershipRejectsChangingAndUnauthorizedTopology(t *testing
 	if _, err := st.RevokeClusterAdmission(t.Context(), id.ClusterID, requester); err != nil {
 		t.Fatal(err)
 	}
-	if revision, members, err := st.GrantClusterMembership(t.Context(), id, requester); !errors.Is(err, ErrClusterAdmissionRejected) || revision != 0 || members != nil {
-		t.Fatalf("revoked requester exported topology %d %#v %v", revision, members, err)
+	if revision, grant, err := st.GrantClusterMembership(t.Context(), id, requester); !errors.Is(err, ErrClusterAdmissionRejected) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+		t.Fatalf("revoked requester exported topology %d %#v %v", revision, grant, err)
 	}
 }
 
 func TestLiveClusterAdmissionBindingRejectsDuplicateKeysAndAddresses(t *testing.T) {
 	live := []cluster.Member{{ID: 1, Address: "one.example:9010", Role: "voter"}, {ID: 2, Address: "two.example:9010", Role: "spare"}}
 	valid := []ClusterAdmission{{KeyFingerprint: strings.Repeat("a", 64), Address: live[0].Address}, {KeyFingerprint: strings.Repeat("b", 64), Address: live[1].Address}}
-	for _, name := range []string{"key", "address", "invalid key", "invalid address", "no admission"} {
+	for _, name := range []string{"key", "address", "invalid key", "invalid address"} {
 		t.Run(name, func(t *testing.T) {
 			admissions := slices.Clone(valid)
 			switch name {
@@ -221,8 +233,6 @@ func TestLiveClusterAdmissionBindingRejectsDuplicateKeysAndAddresses(t *testing.
 				admissions[1].KeyFingerprint = "invalid"
 			case "invalid address":
 				admissions[1].Address = "TWO.example:9010"
-			case "no admission":
-				admissions = admissions[:1]
 			}
 			if members, err := bindLiveClusterAdmissions(live, admissions); err == nil || members != nil {
 				t.Fatalf("invalid admission binding %#v %v", members, err)
@@ -241,13 +251,16 @@ func TestLiveClusterAdmissionBindingRejectsDuplicateKeysAndAddresses(t *testing.
 		{"a revoked member still in the database is left out",
 			[]ClusterAdmission{valid[0], {KeyFingerprint: keyB, Address: live[1].Address, RevokedAt: &revokedAt}},
 			[]ClusterTransportMember{one}, false},
-		{"a member that joined again on the same address with a new key is bound to the new key",
-			[]ClusterAdmission{valid[0], {KeyFingerprint: keyB, Address: live[1].Address, RevokedAt: &revokedAt}, {KeyFingerprint: keyC, Address: live[1].Address}},
+		{"a member that joined again on the same address with a new key binds by MemberID",
+			[]ClusterAdmission{valid[0], {KeyFingerprint: keyB, Address: live[1].Address, RevokedAt: &revokedAt}, {KeyFingerprint: keyC, Address: live[1].Address, MemberID: 2}},
 			[]ClusterTransportMember{one, {ID: 2, Address: live[1].Address, Role: "spare", KeyFingerprint: keyC}}, false},
-		{"a member with no admission at all is unknown",
-			[]ClusterAdmission{valid[0]}, nil, true},
-		{"a revoked admission at another address does not excuse an unknown member",
-			[]ClusterAdmission{valid[0], {KeyFingerprint: keyB, Address: "gone.example:9010", RevokedAt: &revokedAt}}, nil, true},
+		{"a member on a reused address with unwritten MemberID is skipped as unbound",
+			[]ClusterAdmission{valid[0], {KeyFingerprint: keyB, Address: live[1].Address, RevokedAt: &revokedAt}, {KeyFingerprint: keyC, Address: live[1].Address}},
+			[]ClusterTransportMember{one}, false},
+		{"a member with no admission at all is skipped from Authorized",
+			[]ClusterAdmission{valid[0]}, []ClusterTransportMember{one}, false},
+		{"a revoked admission at another address leaves the unbound member skipped",
+			[]ClusterAdmission{valid[0], {KeyFingerprint: keyB, Address: "gone.example:9010", RevokedAt: &revokedAt}}, []ClusterTransportMember{one}, false},
 		{"address history: a later member at an address whose only admission is an old revoked one is left out, not refused",
 			[]ClusterAdmission{valid[0], {KeyFingerprint: keyC, Address: live[1].Address, RevokedAt: &revokedAt}},
 			[]ClusterTransportMember{one}, false},
@@ -295,8 +308,8 @@ func TestGrantClusterMembershipBoundsBothLiveObservations(t *testing.T) {
 		}
 		return nil, probe
 	})
-	if revision, members, err := st.GrantClusterMembership(t.Context(), id, strings.Repeat("c", 64)); !errors.Is(err, probe) || revision != 0 || members != nil {
-		t.Fatalf("bounded observation %#v %d %v", members, revision, err)
+	if revision, grant, err := st.GrantClusterMembership(t.Context(), id, strings.Repeat("c", 64)); !errors.Is(err, probe) || revision != 0 || len(grant.Authorized()) != 0 || len(grant.Counted()) != 0 {
+		t.Fatalf("bounded observation %#v %d %v", grant, revision, err)
 	}
 	expected = time.Now().Add(200 * time.Millisecond)
 	shorter, cancel := context.WithDeadline(t.Context(), expected)
@@ -326,7 +339,8 @@ func TestGrantClusterMembershipKeysIncrementsTheSetInOneObservation(t *testing.T
 		calls++
 		return slices.Clone(live), nil
 	})
-	revision, members, err := st.GrantClusterMembershipKeys(t.Context(), id, []string{admissions[2].KeyFingerprint, admissions[0].KeyFingerprint})
+	revision, grant, err := st.GrantClusterMembershipKeys(t.Context(), id, []string{admissions[2].KeyFingerprint, admissions[0].KeyFingerprint})
+	members := grant.Authorized()
 	expected := []ClusterTransportMember{
 		{ID: 1, Address: admissions[0].Address, Role: "voter", KeyFingerprint: admissions[0].KeyFingerprint},
 		{ID: 2, Address: admissions[1].Address, Role: "voter", KeyFingerprint: admissions[1].KeyFingerprint},

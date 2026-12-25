@@ -15,6 +15,9 @@ Both the console and the inference node run on this Mac. The Mac uses the `host`
 
 ## 1. Download the Release Package and Install the Console
 
+> [!TIP] Recommended: One-line installer for the latest stable release
+> To install the latest stable release without manual steps, run `bash <(curl -fsSL https://dl.gpuworks.ai/get.sh) -- --addr 127.0.0.1:8800 --quiet`. The script selects the fastest mirror and verifies checksums automatically. The manual download steps below (using nightly as an example) show how to verify every step yourself.
+
 1. In a terminal on this Mac, create a download directory and download the current nightly Apple silicon release package and checksum file.
 
    ```bash
@@ -70,7 +73,8 @@ Both the console and the inference node run on this Mac. The Mac uses the `host`
 
 ![The local node mac-local is online, with a 1× M5 GPU and 32 GiB of system memory](../assets/screenshots/en/tutorial-mac-node-ready.png)
 
-The system's `32 GiB` is the total unified memory; you cannot treat all of it as GPU memory available to the model. In this example, the platform detects a GPU working set of approximately `21.3 GiB`. Subsequent deployment evaluation uses the GPU working set and the selected resource parameters.
+> [!NOTE] Unified memory vs. GPU working set
+> The system's `32 GiB` is the total unified memory; you cannot treat all of it as GPU memory available to the model. In this example, the platform detects a GPU working set of approximately `21.3 GiB`. Subsequent deployment evaluation uses the GPU working set and the selected resource parameters.
 
 ### If a LaunchAgents Directory Permission Error Occurs
 
@@ -157,9 +161,9 @@ Stopping the deployment retains its configuration, model files, and environment 
 
 <!-- translation-source-sha256: 7c0882e26f18118c7f7fbcf78c1e69aac44ce303281aa3dec23b2018cad748d0 ## Before You Begin -->
 
-<!-- translation-source-sha256: 33fa14864f768d551ccba565972031cf0be6251ad69919d3e3e39d98762ada61 ## 1. Download the Release Package and Install the Console -->
+<!-- translation-source-sha256: 8cf17a22129cccfbddc5223ecc5e0097863645269c1acf4387c72e000158b71a ## 1. Download the Release Package and Install the Console -->
 
-<!-- translation-source-sha256: 6db3d37e2dc621578c796ee27387d0a410cdf7b6f69ba8b3506f71f765f1afb0 ## 2. Connect This Mac to the Console -->
+<!-- translation-source-sha256: 65930114a4aab32dee6a1b0574a1017a72429720ae5d4f2237142b4f180fcd13 ## 2. Connect This Mac to the Console -->
 
 <!-- translation-source-sha256: cf66fe11339f206eb622f310eb77fded0dfafb564838123103da23b9739352c3 ### If a LaunchAgents Directory Permission Error Occurs -->
 

@@ -208,17 +208,22 @@ type LogEntry struct {
 }
 
 // LogsPage is the /logs/search body: {"items": [...]} plus the omitempty
-// "total", "total_capped" and "truncated". "items" is required and no other
+// "total", "total_capped", "truncated", "cursor" (present while a page is
+// left to read) and the coverage of a read across control-plane members
+// ("partial", "unavailable_members"). "items" is required and no other
 // top-level key is accepted.
 type LogsPage struct {
-	Items       []LogEntry
-	Total       int64
-	TotalCapped bool
-	Truncated   bool
+	Items              []LogEntry
+	Total              int64
+	TotalCapped        bool
+	Truncated          bool
+	Cursor             string
+	Partial            bool
+	UnavailableMembers []string
 }
 
 func (p *LogsPage) UnmarshalJSON(data []byte) error {
-	fields, err := envelopeFields(data, []string{"items"}, "total", "total_capped", "truncated")
+	fields, err := envelopeFields(data, []string{"items"}, "total", "total_capped", "truncated", "cursor", "partial", "unavailable_members")
 	if err != nil {
 		return err
 	}
@@ -227,7 +232,10 @@ func (p *LogsPage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*p = LogsPage{Items: items}
-	for key, dst := range map[string]any{"total": &p.Total, "total_capped": &p.TotalCapped, "truncated": &p.Truncated} {
+	for key, dst := range map[string]any{
+		"total": &p.Total, "total_capped": &p.TotalCapped, "truncated": &p.Truncated,
+		"cursor": &p.Cursor, "partial": &p.Partial, "unavailable_members": &p.UnavailableMembers,
+	} {
 		if raw, ok := fields[key]; ok {
 			if err := json.Unmarshal(raw, dst); err != nil {
 				return fmt.Errorf("logs page %s: %w", key, err)

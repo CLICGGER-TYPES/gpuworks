@@ -133,6 +133,12 @@ func (e *Evaluator) settleOverlap(now time.Time, o Overlap, seen map[overlapPair
 			}
 			continue
 		}
+		if reason == yieldpolicy.ReasonTurn {
+			if until, waiting := e.inTermIdleWindow(now, holder.Policy.IdleRelease()); waiting {
+				r.overlapDueAt(until)
+				continue
+			}
+		}
 		r.looked[holder.DeploymentID] = true
 		e.sleepHolder(holder.DeploymentID, holder.Instances, false, map[string]any{
 			"trigger": TriggerPreempt, "reason": string(reason), "for_deployment": other.DeploymentID,

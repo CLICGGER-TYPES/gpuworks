@@ -42,6 +42,37 @@ flowchart TB
 
 所有调用方只与 server 交互：管理面接受管理会话（网页使用 HttpOnly Cookie，其他客户端可使用绑定会话的 JWT）及平台 API Token，`/v1` 数据面用 API key，请求由网关选出副本后经已建立的连接转发到节点上的实例。
 
+下面的交互式思维导图按模块展开整个平台的能力版图（点击节点可折叠/展开，支持缩放）：
+
+```markmap
+# GPUWorks 平台全景
+## 控制面（server 单二进制）
+- Web UI（中英双语 + 试验场 + AI 助手）
+- REST API 与 MCP 端点
+- OpenAI 兼容网关（/v1/* + 路由与优先级）
+- 调度器（显存估算 + 解释放置 + 出让策略）
+- 控制器（期望状态对账 + 扩缩容 + 故障转移）
+- 存储（SQLite · 指标 · 日志 · 请求追踪 · OTLP）
+## 节点端（gpuworks-agent）
+- 硬件探测（CLI / sysfs，零 NVML cgo）
+- 容器与本机运行时（Docker / nerdctl / runveil / host）
+- 双通道复用（ctrl 控制面 + data 数据面）
+- 模型与镜像同步（直连 peer sync + 中继回落）
+## 异构加速器支持
+- NVIDIA CUDA（整卡 / dGPU HAMi-core / Sleep / PD）
+- AMD ROCm（Instinct / Ryzen AI Max / dGPU / PD）
+- 华为昇腾 CANN（910B / 910C / 310P / dGPU / PD）
+- 平头哥 PPU（HGGC / dGPU / Sleep / PD）
+- 海光 DCU（DTK / 原生 vdev / Sleep / PD）
+- 昆仑芯 XRE · 摩尔线程 MUSA · 天数智芯 CoreX
+- Apple Silicon（vllm-metal / MLX / llama.cpp）
+## 算力来源与生态
+- 自有裸机与多机 RDMA / HCCS 网络
+- 公有云租机与私有云（阿里云 / RunPod / Vast / DO / AutoDL / CompShare / ZStack）
+- Kubernetes 与 Slurm（含 E-HPC）集群共存借卡
+- 内置 418 模型 × 1,337 规格目录与评测系统
+```
+
 ## 连接与流
 
 agent 主动连接 `wss://server/api/v1/agent/connect`，升级后通过 yamux 复用。默认使用**两条**独立的 WebSocket 加 yamux 通道：
@@ -55,7 +86,7 @@ agent 主动连接 `wss://server/api/v1/agent/connect`，升级后通过 yamux �
 
 - `ctrl`：双向 JSON Lines 控制消息，envelope 为 `{"t":"...","id":...,"d":{...}}`；
 - `telemetry`：agent 在数据通道上打开，上送指标与日志批次，格式与 ctrl 消息相同；server 不支持（老版本）或 agent 不开数据通道（`--data-lane=false`）时这些批次仍走 ctrl；数据通道在握手后 30 秒内未连上时，该连接先走 ctrl，连上后切到数据通道，见 [ADR 0064](../adr/0064-telemetry-stream-on-the-data-lane.md)；
-- `logtail`：实时日志追踪，按行传输容器输出；server 在 hello 里宣告 `logtail.end` 时，agent 在流的最后写一个结束帧（`\x1e` 加 JSON `{"code", "runtime"?, "restarts"?}`），说明跟随为什么结束：`LOG_FOLLOW_CONTAINER_STOPPED`（容器没在运行）、`LOG_FOLLOW_BROKEN`（容器运行中，运行时的日志读取进程反复刚开始就退出）、`LOG_FOLLOW_UNAVAILABLE`（打不开容器日志）、`LOG_FOLLOW_NO_RUNTIME`（节点没有配置容器运行时）；以 `\x1e` 开头的容器行前面再加一个 `\x1e`，读取端去掉它，所以容器输出不会被读成结束帧。没有宣告这项能力的老 server 收到的是不带结束帧的原始行；老 agent 的流没有结束帧，server 把它当作原因未知的结束；
+- `logtail`：实时日志追踪，按行传输容器输出；server 在 hello 里宣告 `logtail.end` 时，agent 在流的最后写一个结束帧（`\x1e` 加 JSON `{"code", "runtime"?, "restarts"?}`），说明跟随为什么结束：`LOG_FOLLOW_CONTAINER_STOPPED`（容器没在运行）、`LOG_FOLLOW_BROKEN`（容器运行中，运行时的日志读取进程反复刚开始就退出）、`LOG_FOLLOW_UNAVAILABLE`（打不开容器日志）、`LOG_FOLLOW_NO_RUNTIME`（节点没有配置容器运行时）；以 `\x1e` 开头的容器行前面再加一个 `\x1e`，读取端去掉它，所以容器输出不会被读成结束帧。没有宣告这项能力的老 server 收到的是不带结束帧的原始行；老 agent 的流没有结束帧，server 把它当作原因未知的结束。日志采集的跟随判定为 `LOG_FOLLOW_BROKEN` 时，agent 另在 ctrl 上发一条 `status.instance_log_follow`（`{"uuid", "end"}`，同一次中断只发一次），server 把它记成该实例时间线上的一条记录（kind 为 `log`，码与参数相同）；同一实例一小时内最多记一条，不论 agent 发了多少次；
 - `tunnel`：到实例的数据面；
 - `model.read`/`model.write`、`image.read`/`image.write`：模型目录和 docker save/load 流；
 - `terminal`：host 或 container 的交互 pty。

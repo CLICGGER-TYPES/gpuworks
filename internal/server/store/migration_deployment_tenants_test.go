@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -26,12 +25,9 @@ var resourceTables = []string{"deployments", "deleted_deployments", "instances"}
 func databaseThrough(t *testing.T, last int) (string, *gorm.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
-	for _, m := range migrations {
+	for _, m := range plainMigrations {
 		if m.Version <= last {
 			through = append(through, m)
 		}
@@ -155,8 +151,8 @@ func sequenceOf(t *testing.T, db *gorm.DB, table string) int64 {
 // nothing and leaves one marker.
 func TestDeploymentTenantsMigrationPutsResourcesInTheDefaultTenant(t *testing.T) {
 	m := migrationByName(t, "deployment_tenants")
-	if m.Version != 265 || LatestMigration() < m.Version {
-		t.Fatalf("deployment_tenants is migration %d, want 265 at or before the head (%d)", m.Version, LatestMigration())
+	if m.Version != 265 || LatestMigration(false) < m.Version {
+		t.Fatalf("deployment_tenants is migration %d, want 265 at or before the head (%d)", m.Version, LatestMigration(false))
 	}
 	_, db := databaseThrough(t, m.Version-1)
 	seedResourceRows(t, db)
@@ -261,10 +257,7 @@ func TestDeploymentTenantsMigrationRollsBackItsStepAndMarker(t *testing.T) {
 func legacyV1ResourceDatabase(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	for _, stmt := range []string{
 		"CREATE TABLE `deployments` (`id` integer PRIMARY KEY AUTOINCREMENT,`name` text,`model_id` integer,`node_id` integer,`served_name` text,`engine` text,`state` text,`created_at` datetime,`updated_at` datetime)",
 		"CREATE TABLE `instances` (`id` integer PRIMARY KEY AUTOINCREMENT,`uuid` text,`deployment_id` integer,`node_id` integer,`state` text,`created_at` datetime,`updated_at` datetime)",

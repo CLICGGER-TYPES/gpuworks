@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -20,7 +21,7 @@ func (s *Service) rankImage(engine string, selection templateSelection, requeste
 	target := deploymentImageTarget(engine, "", node)
 	target.Override = requested
 	target.TrustedOverride = templateOwnsImage(selection, requested)
-	return imagecatalog.Resolve(s.d.Store, target)
+	return imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), target)
 }
 
 // admitImagePlatforms checks every concrete rank before downloads or model
@@ -70,9 +71,17 @@ func appendNewWarnings(out []messages.Warning, more ...messages.Warning) []messa
 // every node the edited request names - its node, its ranks' nodes, its PD
 // units' nodes. A deployment placed automatically names none; where it lands
 // is judged by the placement (planning.DriverFloorRefusal).
-func (s *Service) AdmitEditedImage(engine, image string, req *dto.DeployRequest) error {
+func (s *Service) AdmitEditedImage(engine, image string, req *dto.DeployRequest, dep *store.Deployment) error {
 	uuids := append([]string(nil), pinnedNodeUUIDs(req)...)
-	if pd := placementPD(req); pd != nil {
+	// Placement is locked and may be omitted from the edit.
+	pd, err := planning.PDOf(dep.Placement)
+	if err != nil {
+		return err
+	}
+	if pd != nil {
+		if err := deploy.ValidateImageMooncake(image, planning.ImageCapabilitiesOf(s.d.Store, image), &deploy.PDLaunch{Mode: pd.Mode}); err != nil {
+			return invalid(err)
+		}
 		if mode, ok := pdmode.Lookup(pd.Mode); ok {
 			uuids = append(uuids, pd.NodeUUIDs(mode)...)
 		}

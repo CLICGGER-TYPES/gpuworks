@@ -7,6 +7,12 @@ const number = (value: number) => value.toLocaleString(undefined, { maximumFract
 const ratio = (numerator: number, denominator: number, unknown: string) => denominator > 0 ? `${number(numerator / denominator * 100)}%` : unknown;
 const mean = (value: BenchmarkTokenDistribution, unknown: string) => value.count > 0 ? number(value.total / value.count) : unknown;
 
+// loadedTokenizer words the tokenizer the executor says it loaded: the
+// server's two fixed values, otherwise the reference itself. Evidence that
+// did not record it is unknown, never the configured reference.
+const loadedTokenizer = (loaded: string | undefined, t: (key: string) => string, unknown: string) =>
+  !loaded ? unknown : loaded === "engine" ? t("evidence.tokenizerEngine") : loaded === "none" ? t("evidence.tokenizerNone") : loaded;
+
 // Collapsed until the reader opens it; a report capture passes expanded so the
 // exported page keeps the section.
 export default function BenchmarkEvidencePanel({ run, point, expanded = false }: { run: BenchmarkRun; point?: BenchmarkPoint; expanded?: boolean }) {
@@ -105,6 +111,8 @@ function EvidenceBody({ point }: { point?: BenchmarkPoint }) {
         { key: "errors", label: t("evidence.errorStages"), children: Object.entries(all.error_stages || {}).map(([stage, count]) => `${stage}: ${count}`).join(" · ") || unknown },
         { key: "seed", label: t("evidence.seed"), children: String(execution.seed) },
         { key: "warmup", label: t("evidence.warmup"), children: `${execution.warmup_succeeded} / ${execution.warmup_requests}` },
+        { key: "tokenizerConfigured", label: t("evidence.tokenizerConfigured"), children: execution.tokenizer_source || t("evidence.tokenizerNone") },
+        { key: "tokenizerLoaded", label: t("evidence.tokenizerLoaded"), children: loadedTokenizer(execution.tokenizer_loaded, t, unknown) },
       ]} />
       <Collapse items={[{ key: "sessions", label: t("evidence.sessions"), children: <>
         {evidence.sessions_truncated && <Alert type="warning" message={t("evidence.sessionTruncated")} />}

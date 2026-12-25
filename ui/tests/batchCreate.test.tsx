@@ -3,6 +3,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n, dom } from "./helpers/dom.ts";
+import { keepToastsOpen } from "./helpers/stickyToasts.ts";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 import { batch, dictionary, model, page } from "./helpers/batchFixtures.ts";
 
@@ -17,6 +18,8 @@ const { i18n, locale } = await createI18n(["batches"]);
 const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { FeedbackHost, message } = await import("../src/ui-kit/feedback/index.tsx");
+// The toasts these tests read come after several other waits (helpers/stickyToasts.ts).
+const restoreToasts = keepToastsOpen(message);
 const { ConfigProvider } = await import("antd");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { api } = await import("../src/api.ts");
@@ -45,7 +48,7 @@ afterEach(() => {
   Object.assign(batchApi, original);
   api.me = original.me;
 });
-after(() => closeChannels());
+after(() => { restoreToasts(); closeChannels(); });
 
 function Probe() {
   const location = useLocation();

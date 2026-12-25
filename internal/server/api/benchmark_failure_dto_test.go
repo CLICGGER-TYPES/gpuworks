@@ -43,7 +43,11 @@ func TestBenchmarkDTOFailureWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := handlers.benchmarkDTO(persisted, false, store.BenchmarkQueueView{}).Failure; got == nil || got.Code != dataset.LoadErrorCode || got.Params["dataset"] != "multiturn" || got.Message != failed.Message {
+	persistedDTO, err := handlers.benchmarkDTOContext(t.Context(), persisted, false, store.BenchmarkQueueView{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := persistedDTO.Failure; got == nil || got.Code != dataset.LoadErrorCode || got.Params["dataset"] != "multiturn" || got.Message != failed.Message {
 		t.Fatalf("persisted failure = %+v", got)
 	}
 	for _, tc := range []struct {
@@ -68,7 +72,11 @@ func TestBenchmarkDTOFailureWire(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := tc.run
-			raw, err := json.Marshal(handlers.benchmarkDTO(&run, false, store.BenchmarkQueueView{}))
+			dtoVal, err := handlers.benchmarkDTOContext(t.Context(), &run, false, store.BenchmarkQueueView{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(dtoVal)
 			if err != nil {
 				t.Fatal(err)
 			}

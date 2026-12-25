@@ -26,6 +26,9 @@ type User struct {
 	// locked account, whose keys keep working, false for a disabled one.
 	APIKeysActive int  `json:"api_keys_active"`
 	APIKeysUsable bool `json:"api_keys_usable"`
+	// MFAMethods are the methods of the account's second factors (ADR
+	// 0143), in the order of the server's methods; empty for none.
+	MFAMethods []string `json:"mfa_methods"`
 	// Actions are the state changes the administrator can make now.
 	Actions   UserActions `json:"actions"`
 	CreatedAt time.Time   `json:"created_at"`
@@ -45,13 +48,18 @@ type DisplayNameRequest struct {
 // may set its own display name now: a login session of an account linked to
 // no external identity (ADR 0135 decision 3).
 type Me struct {
-	ID                uint           `json:"id"`
-	Username          string         `json:"username"`
-	DisplayName       string         `json:"display_name"`
-	Role              string         `json:"role"`
-	LocalAdmin        bool           `json:"local_admin"`
-	CanSetDisplayName bool           `json:"can_set_display_name"`
-	PasswordPolicy    PasswordPolicy `json:"password_policy"`
+	TemplateMarketLocal  bool           `json:"template_market_local,omitempty"`
+	TemplateMarketOnline bool           `json:"template_market_online,omitempty"`
+	ID                   uint           `json:"id"`
+	Username             string         `json:"username"`
+	DisplayName          string         `json:"display_name"`
+	Role                 string         `json:"role"`
+	LocalAdmin           bool           `json:"local_admin"`
+	CanSetDisplayName    bool           `json:"can_set_display_name"`
+	PasswordPolicy       PasswordPolicy `json:"password_policy"`
+	// MFAMethods are the methods of the caller's second factors (ADR 0143);
+	// empty for none, and for a platform token.
+	MFAMethods []string `json:"mfa_methods"`
 	// Tenant is the tenant the caller's account is in, which the session
 	// signed in to whatever page it started from (ADR 0136 decisions 3.1
 	// and 4).
@@ -100,6 +108,9 @@ type UserActions struct {
 	// and revoke for an administrator.
 	CanGrantAdmin  bool `json:"can_grant_admin"`
 	CanRevokeAdmin bool `json:"can_revoke_admin"`
+	// CanResetMFA: the account has second factors and is not a local
+	// administrator (ADR 0143 decision 6).
+	CanResetMFA bool `json:"can_reset_mfa"`
 }
 
 // CreateUserRequest is POST /api/v1/users (ADR 0136 decision 1.3):
@@ -156,20 +167,28 @@ type SignInOptions struct {
 	LocalPassword string `json:"local_password"`
 	// PasswordForm is how the sign-in page shows the password form: "shown",
 	// or "folded" behind a local administrator's link when only local
-	// administrators use a password and an identity source is offered.
+	// administrators use a password and an identity source is offered, or
+	// "hidden" on the page of a tenant besides the default when only local
+	// administrators use a password: they are the default tenant's.
 	PasswordForm string `json:"password_form"`
-	// Entries are the identity sources a user can sign in through now, in
-	// the order the extensions offered them; empty for none.
+	// Entries are the identity sources a user can sign in through now on
+	// this page, in the order the extensions offered them; empty for none.
 	Entries []SignInEntry `json:"entries"`
 	// Refusal is the refusal of this browser's last sign-in through an
 	// identity source, for the sign-in page to show, from its one-time
 	// cookie (ADR 0085 decision 6); absent when there is none.
 	Refusal *ProductMessage `json:"refusal,omitempty"`
+	// ReturnPath is the sign-in page of the tenant that refused sign-in began
+	// on, when an identity source's callback left the browser on /login: the
+	// page goes there, and that page shows the refusal. Absent otherwise
+	// (ADR 0136 decision 4).
+	ReturnPath string `json:"return_path,omitempty"`
 	// Notice says why the page offers most people no way in, when only
 	// local administrators use a password and no identity source can sign
 	// anyone in: IDENTITY_SOURCES_UNAVAILABLE when sources are
-	// offered but withdrawn for now, IDENTITY_SOURCES_NOT_CONFIGURED when
-	// none is offered at all; absent otherwise.
+	// offered on this page but withdrawn for now,
+	// IDENTITY_SOURCES_NOT_CONFIGURED when none is offered on it; absent
+	// otherwise.
 	Notice *ProductMessage `json:"notice,omitempty"`
 	// Tenant is the tenant the page signs in to, when it names one by slug
 	// (?tenant=, the page /t/<slug>/login); absent on the default tenant's
@@ -185,7 +204,8 @@ type SignInTenant struct {
 }
 
 // SignInEntry is one "sign in with ..." button: URL is the core's
-// /api/v1/auth/sign-in/start for the source.
+// /api/v1/auth/sign-in/start for the source, naming the page's tenant when it
+// is not the default one.
 type SignInEntry struct {
 	Source string `json:"source"`
 	Label  string `json:"label"`

@@ -5,9 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
@@ -46,10 +43,7 @@ type benchmarkBaselineBeforeRemoval struct {
 func (benchmarkBaselineBeforeRemoval) TableName() string { return "benchmark_baselines" }
 
 func TestBenchmarkMigrationsPreserveRunsAndRemoveBaselines(t *testing.T) {
-	database, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "benchmark-v56.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "benchmark-v56.db"), nil)
 	if err := database.AutoMigrate(&SchemaMigration{}, &benchmarkRunBeforeCurveSnapshot{}, &benchmarkPointBeforeCurve{}, &benchmarkBaselineBeforeRemoval{}); err != nil {
 		t.Fatal(err)
 	}

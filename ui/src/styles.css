@@ -18,6 +18,11 @@ html, body, #root { min-width: 320px; min-height: 100%; margin: 0; }
    body token there. Explicit text-label/title/heading utilities still win. */
 body { background: var(--surface-base); font-size: var(--font-size-body); line-height: var(--line-height-body); }
 :where([role="dialog"], [role="alertdialog"]) { font-size: var(--font-size-body); line-height: var(--line-height-body); }
+/* A centred Zeron dialog never outgrows the window, as antd's .ant-modal-content
+   (80vh, below): the dialog itself scrolls once taller than 80vh without clipping
+   child focus outlines or altering dialogs that manage their own inner scroll.
+   The dialog source is CLI-owned (docs/dev/ui.md), so the cap lives here. */
+:where([role="dialog"][data-placement="center"], [role="alertdialog"][data-placement="center"]) { max-height: 80vh; overflow-y: auto; overscroll-behavior: contain; }
 button, input, textarea, select { letter-spacing: 0; }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
@@ -155,17 +160,23 @@ button, input, textarea, select { letter-spacing: 0; }
 }
 
 /* Shared by the shell and pages that fit the viewport below the top bar. */
-:root { --app-header-height: 44px; --app-frame-gap: 12px; }
+:root {
+  /* The top bar's own height; with a thin banner above it (app/ConsoleBanners.tsx sets --app-banner-height),
+     the chrome over the page is both, and every sticky offset and fitted height reads --app-header-height. */
+  --app-topbar-height: 44px;
+  --app-header-height: calc(var(--app-topbar-height) + var(--app-banner-height, 0px));
+  --app-frame-gap: 12px;
+}
 /* The corner scale (radius in theme/tokens.ts): hand-written styles use
    these instead of literal pixels, page by page. */
 :root { --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-tray: 16px; --radius-panel: 12px; }
 .app-shell { min-height: 100vh; background: var(--surface-base); }
 .app-header {
   position: sticky;
-  top: 0;
+  top: var(--app-banner-height, 0px);
   z-index: 50;
   display: flex;
-  height: var(--app-header-height);
+  height: var(--app-topbar-height);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -185,10 +196,16 @@ button, input, textarea, select { letter-spacing: 0; }
 .app-header-name { display: inline-block; max-width: 18em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 /* The side menu (Zeron Sidebar, AppSidebar.tsx) and the page share this row. */
 .app-body { display: flex; min-width: 0; }
+/* Banners that only inform: one thin line above the top bar, staying with it (app/ConsoleBanners.tsx). */
+.console-top-banners { position: sticky; top: 0; z-index: 51; }
+.console-top-banner { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 30px; padding: 4px 40px 4px 16px; position: relative; border-bottom: 1px solid var(--border-subtle); background: var(--info-surface); color: var(--fg-default); font-size: var(--font-size-label); }
+.console-top-banner a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+.console-top-banner-close { position: absolute; right: 12px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-muted); cursor: pointer; }
+.console-top-banner-close:hover { background: var(--selection); color: var(--fg-default); }
 .app-brand {
   display: flex;
   min-width: 0;
-  height: var(--app-header-height);
+  height: var(--app-topbar-height);
   align-items: center;
   gap: 12px;
   color: var(--fg-default);
@@ -203,7 +220,7 @@ button, input, textarea, select { letter-spacing: 0; }
 .app-brand-sep { flex: none; width: 1px; height: 16px; background: var(--border); }
 .app-brand-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Shows the logo at its top bar size, inside a top-bar-high strip. */
-.branding-logo-preview { display: inline-flex; height: var(--app-header-height); align-items: center; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-floating); }
+.branding-logo-preview { display: inline-flex; height: var(--app-topbar-height); align-items: center; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-floating); }
 /* Centered so wide viewports split the leftover margin symmetrically instead
    of piling all of it to the right of the 1600px content cap. */
 /* The shell is one grey canvas (top bar, side menu, frame); the page is a
@@ -236,6 +253,9 @@ button, input, textarea, select { letter-spacing: 0; }
 }
 /* Body cells, including opaque pinned cells, keep consistent row separators. */
 .resource-table-cell { border-bottom: 1px solid var(--border); }
+/* A key column (ResourceColumn.lines) wraps within its width onto a few lines; long names break anywhere. */
+.resource-table-wrap { white-space: normal; }
+.resource-table-lines { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 tbody tr:last-child > .resource-table-cell { border-bottom: 0; }
 /* Selection and hover tokens are translucent. Layer them over the pinned
    cells' permanent opaque surface; never replace that surface on selection. */
@@ -1348,7 +1368,7 @@ tbody tr[data-state="selected"]:hover > .resource-table-pinned { background-imag
 /* Logo crop dialog: the image fits the dialog; the preview copies the mark. */
 .logo-crop-stage { display: flex; justify-content: center; padding: 12px; background: repeating-conic-gradient(var(--border-subtle) 0 25%, var(--surface-floating) 0 50%) 0 0 / 16px 16px; }
 .logo-crop-image { display: block; max-width: 100%; max-height: 360px; }
-.logo-crop-preview { display: inline-flex; height: var(--app-header-height); align-items: center; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-floating); }
+.logo-crop-preview { display: inline-flex; height: var(--app-topbar-height); align-items: center; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-floating); }
 
 .deployment-detail-tabs :is(.deployment-paired-fields, .instance-runtime-fields) { grid-template-columns: minmax(0, 1fr); }
 .deployment-detail-tabs { --detail-section-marker: ""; }
@@ -1458,6 +1478,14 @@ tbody tr[data-state="selected"]:hover > .resource-table-pinned { background-imag
 .deployment-detail-tabs .instance-startup-progress[open] > summary { margin-bottom: 8px; }
 .deployment-logs { min-width: 0; margin-block-start: 8px; }
 .deployment-logs pre { white-space: pre; overflow-x: auto; }
+/* The rows a long line folds into hang from its first one, so that they read
+   as one line. The indent is a border: a system line has padding of its own. */
+.deployment-logs pre[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.deployment-logs pre[data-wrap] > span { display: inline-block; border-inline-start: 4ch solid transparent; text-indent: -4ch; }
+/* Full screen: a popover over the whole page (InstanceLogs). */
+.deployment-logs[popover] { --log-height: auto; display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: 16px; border: 0; background: var(--surface-overlay); color: var(--fg-default); }
+.deployment-logs[popover] > .deployment-log-stream { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.deployment-logs[popover] > .deployment-log-stream > pre { flex: 1; min-height: 0; }
 .deployment-log-toolbar, .deployment-log-controls, .deployment-log-range {
   display: flex;
   flex-wrap: wrap;

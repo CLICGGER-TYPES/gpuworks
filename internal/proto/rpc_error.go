@@ -4,6 +4,9 @@ package proto
 // that the server acts on. The server decides by the code, never by the
 // error text.
 const (
+	ErrorModelFileSharedMount = "MODEL_FILE_SHARED_MOUNT"
+	ErrorModelFileChanged     = "MODEL_FILE_CHANGED"
+
 	// ErrorRPCUnknownMethod: this agent does not implement the method; it
 	// predates it.
 	ErrorRPCUnknownMethod = "RPC_UNKNOWN_METHOD"

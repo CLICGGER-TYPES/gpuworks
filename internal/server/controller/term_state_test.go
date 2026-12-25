@@ -43,6 +43,7 @@ func TestRegainedLeadershipStartsTheControllerWithFreshMemory(t *testing.T) {
 	// writes it.
 	c.pool.refuse(id, node.ID, now)
 	c.pool.wait(id, now)
+	c.pool.notePlaced(id, now)
 	c.waits.Wait(id, placewait.Cards{NodeID: node.ID, GPUIndexes: []int{0}}, []string{"holder"}, now)
 	c.placements.set(&store.Deployment{ID: id, UpdatedAt: now}, []uint{node.ID})
 	c.recordSleepPushed(id, proto.InstanceDesiredState{UUID: "inst"})

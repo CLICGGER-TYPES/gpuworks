@@ -140,7 +140,7 @@ func (o *cardOccupancy) remember(gpus []proto.GPUInfo) (changed []proto.GPUInfo)
 			}
 			if o.freeRounds[ident]++; o.freeRounds[ident] >= occupancyReleaseRounds {
 				delete(o.freeRounds, ident)
-				slog.Info("card no longer in use outside the platform", "card", card.PCIeBDF)
+				slog.Info("card no longer in use outside the platform", "card", accelerator.CardIdent(card.UUID, card.PCIeBDF))
 				continue
 			}
 			card.ForeignProcesses = append([]proto.CardProcess(nil), held...)
@@ -184,7 +184,7 @@ func (o *cardOccupancy) knownForeign(ident string) []proto.CardProcess {
 //
 // A guess is reconsidered on the next reading. When all outside processes
 // are gone, remember releases their last reported memory after the usual rounds.
-func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, slots int, procs []gpu.ComputeProcess, bdf string, verified map[int]bool) []proto.CardProcess {
+func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, slots int, procs []gpu.ComputeProcess, card proto.GPUInfo, verified map[int]bool) []proto.CardProcess {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	previous, guessed := o.own[ident], o.guessed[ident]
@@ -199,7 +199,7 @@ func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, 
 	own := map[int]string{}
 	var foreign, fresh []proto.CardProcess
 	for _, proc := range procs {
-		if !gpu.SameBDF(proc.PCIeBDF, bdf) {
+		if !proc.OnCard(card.PCIeBDF, card.Index) {
 			continue
 		}
 		entry := proto.CardProcess{PID: proc.PID, Name: proc.Name, MemoryBytes: proc.MemoryBytes}
@@ -269,7 +269,7 @@ func (o *cardOccupancy) readsShared(ident string) bool {
 // our engines' there: those of instances that all sleep (pids), or none when
 // nothing of ours runs there. When such an engine wakes, readSharedCard
 // starts from them rather than from whatever the card lists first.
-func (o *cardOccupancy) setOwn(ident string, pids map[int]bool, procs []gpu.ComputeProcess, bdf string) {
+func (o *cardOccupancy) setOwn(ident string, pids map[int]bool, procs []gpu.ComputeProcess, card proto.GPUInfo) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	delete(o.shared, ident)
@@ -280,7 +280,7 @@ func (o *cardOccupancy) setOwn(ident string, pids map[int]bool, procs []gpu.Comp
 	}
 	own := map[int]string{}
 	for _, proc := range procs {
-		if pids[proc.PID] && gpu.SameBDF(proc.PCIeBDF, bdf) {
+		if pids[proc.PID] && proc.OnCard(card.PCIeBDF, card.Index) {
 			own[proc.PID] = proc.Name
 		}
 	}
@@ -337,9 +337,9 @@ func sameProcesses(a, b []proto.CardProcess) bool {
 // applyForeignProcesses marks the cards somebody outside the platform is
 // using. It mutates the cards in place, like the other findings this agent
 // contributes to its own report.
-func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GPUInfo, probeOK bool) {
-	defer n.applyExternalHolders(ctx, gpus)
-	lister, ok := n.prober.(gpu.ComputeProcessLister)
+func (c *nodeCards) applyForeignProcesses(ctx context.Context, gpus []proto.GPUInfo, probeOK bool) {
+	defer c.applyExternalHolders(ctx, gpus)
+	lister, ok := c.deps.prober().(gpu.ComputeProcessLister)
 	if !ok || len(gpus) == 0 {
 		return
 	}
@@ -348,7 +348,7 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 		// processes hold them spends the whole vendor timeout to be told
 		// the same thing.
 		slog.Debug("card occupancy restated: the accelerator probe failed this round")
-		n.occupancy.restate(gpus)
+		c.occupancy.restate(gpus)
 		return
 	}
 	// What this agent's instances held before the list was asked for, and
@@ -358,9 +358,9 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 	// list is dated by when the run behind it started: the tool may have
 	// read the cards at any point of a run that takes tens of seconds.
 	asked := time.Now()
-	before, _, beforeKnown := n.cardsInUse()
+	before, _, beforeKnown := c.cardsInUse()
 	if beforeKnown {
-		n.occupancy.noteHeld(before, asked)
+		c.occupancy.noteHeld(before, asked)
 	}
 	listCtx, produced := gpu.WithResultTime(ctx)
 	procs, err := lister.ComputeProcesses(listCtx)
@@ -374,55 +374,56 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 	if err != nil {
 		// Not knowing is not the same as knowing a card is free.
 		slog.Debug("compute processes unavailable; card occupancy restated", "err", err)
-		n.occupancy.restate(gpus)
+		c.occupancy.restate(gpus)
 		return
 	}
-	ours, partitionsOnly, known := n.cardsInUse()
+	ours, partitionsOnly, known := c.cardsInUse()
 	if !known {
 		// This agent has just started and has not been told what it should
 		// be running. Every card serving one of our own instances would
 		// read as somebody else's, and the cards the platform is using
 		// most would be the ones it stopped scheduling.
 		slog.Debug("card occupancy restated: this agent's own instances are not known yet")
-		n.occupancy.restate(gpus)
+		c.occupancy.restate(gpus)
 		return
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, partitionOwnershipBudget)
 	defer cancel()
-	sleeping := n.sleepingCardPIDs()
+	sleeping := c.sleepingCardPIDs()
+	eng := c.deps.engine()
 	for i := range gpus {
 		card := &gpus[i]
 		ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
 		if !accelerator.CardUsable(card.Ownership) {
 			continue
 		}
-		if n.cardSmoke.Load().runnerOrNil().Touched(ident, smokeOccupancyGrace+asked.Sub(listed)) {
+		if c.smoke.Load().runnerOrNil().Touched(ident, smokeOccupancyGrace+asked.Sub(listed)) {
 			// The runtime check's own process is on the card, or was when
 			// the vendor tool listed it. The check only asks cards nobody
 			// uses, so the last answer stands for this round.
-			n.occupancy.restateCard(card)
+			c.occupancy.restateCard(card)
 			continue
 		}
 		// A sleeper's known PIDs take precedence. Awake partitions and cards
 		// previously shared with outside jobs continue tracking those jobs.
 		own, examine := sleeping[ident]
 		if slots := ours[ident]; slots > 0 && !examine {
-			if known := n.occupancy.knownForeign(ident); len(known) > 0 || n.occupancy.readsShared(ident) || partitionsOnly[ident] {
+			if known := c.occupancy.knownForeign(ident); len(known) > 0 || c.occupancy.readsShared(ident) || partitionsOnly[ident] {
 				var verified map[int]bool
 				if partitionsOnly[ident] && !listed.Before(asked) {
-					verified = verifyPartitionPIDs(lookupCtx, n.engine, *card, procs, slots, len(known) > 0)
+					verified = verifyPartitionPIDs(lookupCtx, eng, *card, procs, slots, len(known) > 0)
 				}
-				card.ForeignProcesses = n.occupancy.readSharedCard(ident, known, slots, procs, card.PCIeBDF, verified)
+				card.ForeignProcesses = c.occupancy.readSharedCard(ident, known, slots, procs, *card, verified)
 			} else {
-				n.occupancy.noteEngines(ident, procs, card.PCIeBDF)
+				c.occupancy.noteEngines(ident, procs, *card)
 			}
 			continue
 		}
-		if ours[ident] == 0 && (before[ident] > 0 || n.occupancy.listPredatesLeaving(ident, listed)) {
+		if ours[ident] == 0 && (before[ident] > 0 || c.occupancy.listPredatesLeaving(ident, listed)) {
 			// Ours when the list was produced and let go since: the list
 			// may still name the engine that left. A list produced after
 			// the card was seen without our instances examines it.
-			n.occupancy.restateCard(card)
+			c.occupancy.restateCard(card)
 			continue
 		}
 		var leaving map[int]string
@@ -430,11 +431,11 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 			// None of ours is here now. An engine of an instance that has
 			// just left may still be: it is reported while it holds the
 			// card, and the card is let go when it is gone (releaseLeft).
-			leaving = n.occupancy.leavingEngines(ident, procs, card.PCIeBDF)
+			leaving = c.occupancy.leavingEngines(ident, procs, *card)
 		}
-		n.occupancy.setOwn(ident, own, procs, card.PCIeBDF)
+		c.occupancy.setOwn(ident, own, procs, *card)
 		for _, proc := range procs {
-			if !gpu.SameBDF(proc.PCIeBDF, card.PCIeBDF) || own[proc.PID] {
+			if !proc.OnCard(card.PCIeBDF, card.Index) || own[proc.PID] {
 				continue
 			}
 			card.ForeignProcesses = append(card.ForeignProcesses, proto.CardProcess{
@@ -442,12 +443,12 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 			})
 		}
 		if len(card.ForeignProcesses) == 0 && len(leaving) > 0 {
-			n.occupancy.releaseLeft(ident, leaving, card.PCIeBDF)
+			c.occupancy.releaseLeft(ident, leaving, *card)
 		}
 	}
-	for _, card := range n.occupancy.remember(gpus) {
+	for _, card := range c.occupancy.remember(gpus) {
 		slog.Info("card is in use outside the platform",
-			"card", card.PCIeBDF, "processes", len(card.ForeignProcesses))
+			"card", accelerator.CardIdent(card.UUID, card.PCIeBDF), "processes", len(card.ForeignProcesses))
 	}
 }
 
@@ -459,7 +460,7 @@ func verifyPartitionPIDs(ctx context.Context, eng *engine.Engine, card proto.GPU
 	}
 	var pids []int
 	for _, proc := range procs {
-		if gpu.SameBDF(proc.PCIeBDF, card.PCIeBDF) {
+		if proc.OnCard(card.PCIeBDF, card.Index) {
 			pids = append(pids, proc.PID)
 		}
 	}
@@ -472,14 +473,15 @@ func verifyPartitionPIDs(ctx context.Context, eng *engine.Engine, card proto.GPU
 // sleepingCardPIDs are the cards of ours on which every instance sleeps and
 // its engine's process is known (engine.SleepingCardPIDs), with those
 // processes. sleepingCards is the seam tests use.
-func (n *NodeRuntime) sleepingCardPIDs() map[string]map[int]bool {
-	if n.sleepingCards != nil {
-		return n.sleepingCards()
+func (c *nodeCards) sleepingCardPIDs() map[string]map[int]bool {
+	if c.sleepingCards != nil {
+		return c.sleepingCards()
 	}
-	if n.engine == nil {
+	eng := c.deps.engine()
+	if eng == nil {
 		return nil
 	}
-	return n.engine.SleepingCardPIDs()
+	return eng.SleepingCardPIDs()
 }
 
 // cardsInUse are the hardware identities this agent's own instances
@@ -512,15 +514,16 @@ func (n *NodeRuntime) sleepingCardPIDs() map[string]map[int]bool {
 //
 // partitionsOnly are the cards of ours that hold only memory-limited
 // partitions (engine.HeldCards.Partitions).
-func (n *NodeRuntime) cardsInUse() (cards map[string]int, partitionsOnly map[string]bool, known bool) {
+func (c *nodeCards) cardsInUse() (cards map[string]int, partitionsOnly map[string]bool, known bool) {
 	var held engine.HeldCards
+	eng := c.deps.engine()
 	switch {
-	case n.heldCards != nil:
-		held, known = n.heldCards(), true
-	case n.engine == nil:
+	case c.heldCards != nil:
+		held, known = c.heldCards(), true
+	case eng == nil:
 		return map[string]int{}, map[string]bool{}, false
 	default:
-		held, known = n.engine.HeldCards(), n.engine.DesiredKnown()
+		held, known = eng.HeldCards(), eng.DesiredKnown()
 	}
 	count := func(idents []string, indexes []int) map[string]int {
 		out := map[string]int{}
@@ -530,7 +533,7 @@ func (n *NodeRuntime) cardsInUse() (cards map[string]int, partitionsOnly map[str
 			}
 		}
 		for _, index := range indexes {
-			ident, ok := n.occupancy.identOf(index)
+			ident, ok := c.occupancy.identOf(index)
 			if !ok {
 				known = false
 				continue
@@ -548,51 +551,4 @@ func (n *NodeRuntime) cardsInUse() (cards map[string]int, partitionsOnly map[str
 		}
 	}
 	return ours, partitionsOnly, known
-}
-
-// cardSet is cardsInUse's answer without the counts and kinds.
-func cardSet(counts map[string]int, _ map[string]bool, known bool) (map[string]bool, bool) {
-	cards := make(map[string]bool, len(counts))
-	for ident := range counts {
-		cards[ident] = true
-	}
-	return cards, known
-}
-
-// externalCardHolders is a runtime that knows of allocations outside the
-// platform no process list shows: the kube runtime, whose kubelet may have
-// given a card to another pod that has not touched it yet.
-type externalCardHolders interface {
-	ExternalCardHolders(context.Context) (map[string][]proto.CardProcess, error)
-}
-
-// applyExternalHolders adds those holders to the cards' foreign use. A round
-// that cannot ask restates the last answer, as for processes: not knowing is
-// not the same as knowing a card is free.
-func (n *NodeRuntime) applyExternalHolders(ctx context.Context, gpus []proto.GPUInfo) {
-	var runtime externalCardHolders
-	if l := n.occupancy.slurm.Load(); l != nil {
-		// Slurm hands this node's cards out; whatever the runtime is, the
-		// other jobs' allocations are the ones to report.
-		runtime = l
-	} else if r, ok := n.runtimeDriver().(externalCardHolders); ok {
-		runtime = r
-	} else {
-		return
-	}
-	holders, err := runtime.ExternalCardHolders(ctx)
-	n.occupancy.mu.Lock()
-	if err != nil {
-		slog.Debug("allocations outside the platform unavailable; restating the last", "err", err)
-		holders = n.occupancy.external
-	} else {
-		n.occupancy.external = holders
-	}
-	n.occupancy.mu.Unlock()
-	for i := range gpus {
-		card := &gpus[i]
-		if accelerator.CardUsable(card.Ownership) {
-			card.ForeignProcesses = append(card.ForeignProcesses, holders[card.UUID]...)
-		}
-	}
 }

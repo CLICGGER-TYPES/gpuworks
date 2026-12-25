@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -227,4 +228,35 @@ func TestPlatformTokenRevokePublishesOnlyOnSuccess(t *testing.T) {
 		t.Fatal("a successful revoke published nothing")
 	}
 	noEvent("one revoke")
+}
+
+func TestVerifyPlatformTokenAt(t *testing.T) {
+	s := newTestStore(t)
+	if _, _, _, err := s.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil {
+		t.Fatal(err)
+	}
+	u, ok := s.VerifyUser("admin", "gpuworks-test-password-2026")
+	if !ok {
+		t.Fatal("verify")
+	}
+	// Token expires 30 s ago on the local wall clock, representing a token
+	// still valid at a leader whose clock is 112 s behind this follower.
+	base := time.Now().UTC()
+	expiresAt := base.Add(-30 * time.Second)
+	full, _, err := s.InTenant(DefaultTenantID).CreatePlatformToken(u.ID, "skewed", PlatformTokenRead, &expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Local wall clock rejects it as expired.
+	if _, _, err := s.VerifyPlatformTokenContext(context.Background(), full); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("local now err=%v, want ErrInvalidPlatformToken", err)
+	}
+	// Leader-adjusted time (base - 112 s < base - 30 s) accepts it.
+	if tok, owner, err := s.VerifyPlatformTokenAt(context.Background(), full, base.Add(-112*time.Second)); err != nil || tok == nil || owner.ID != u.ID {
+		t.Fatalf("leader-adjusted valid time: tok=%v owner=%v err=%v", tok, owner, err)
+	}
+	// Once leader-adjusted time reaches expiry, the cached entry is still rejected.
+	if _, _, err := s.VerifyPlatformTokenAt(context.Background(), full, expiresAt); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("at leader expiry err=%v, want ErrInvalidPlatformToken", err)
+	}
 }

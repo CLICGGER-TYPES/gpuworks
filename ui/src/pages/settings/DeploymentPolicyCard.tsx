@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Form, InputNumber, Space, Typography, message } from "antd";
+import { Alert, Button, Form, InputNumber, Space, Typography, message } from "antd";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
 import { NumberInput } from "../../ui-kit/NumberInput";
+import SettingsSection from "./SettingsSection";
 
 const { Text } = Typography;
 
@@ -81,7 +82,7 @@ export default function DeploymentPolicyCard() {
   };
 
   return (
-    <Card
+    <SettingsSection
       title={t("deployment.title")}
       extra={<Button type="primary" loading={saving} disabled={!valid} onClick={save}>{t("common.save")}</Button>}
     >
@@ -134,6 +135,6 @@ export default function DeploymentPolicyCard() {
           </div>
         )}
       </Space>
-    </Card>
+    </SettingsSection>
   );
 }

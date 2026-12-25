@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"io"
 	"log/slog"
 	"net"
@@ -28,9 +29,13 @@ import (
 // hold says whether the member awaits a cluster upgrade; nil never does.
 // generation answers other members' generation questions; nil does not.
 func newClosedFactsEnrollmentServer(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch) (*enrollmentServer, error) {
-	requests := newMaterialRequestTracker()
+	return newClosedFactsEnrollmentServerWithBuild(bundle, session, local, log, hold, generation, nil, nil, nil)
+}
+
+func newClosedFactsEnrollmentServerWithBuild(bundle *enrollmentBundle, session joinedRaftSession, local Config, log *slog.Logger, hold *clusterUpgradeHold, generation *clustergeneration.Watch, headroom func() *enrollment.ClusterStorageHeadroom, build func() enrollment.ClusterBuildResponse, memberRoute func() *enrollment.ClusterMemberRoute) (*enrollmentServer, error) {
+	requests := materials.NewRequestTracker()
 	router := chi.NewRouter()
-	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation); err != nil {
+	if err := registerMemberObservation(router, bundle, session, requests, nil, local, log, generation, nil, build, memberRoute, headroom); err != nil {
 		return nil, err
 	}
 	registerClosedMaterialUnavailable(router, bundle, session, requests, hold)
@@ -46,7 +51,7 @@ func newClosedFactsEnrollmentServer(bundle *enrollmentBundle, session joinedRaft
 
 // Material listeners can register the same fixed route with their existing
 // request owner. Every authentication/read/write remains inside that owner.
-func closedQuorumFactsHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, log *slog.Logger) (http.HandlerFunc, error) {
+func closedQuorumFactsHandler(bundle *enrollmentBundle, session joinedRaftSession, requests *materials.RequestTracker, log *slog.Logger) (http.HandlerFunc, error) {
 	if requests == nil || bundle == nil || bundle.trust == nil || !bundle.hasCertificate() {
 		return nil, errors.New("quorum facts require an authenticated enrollment identity")
 	}
@@ -55,7 +60,7 @@ func closedQuorumFactsHandler(bundle *enrollmentBundle, session joinedRaftSessio
 		return nil, errors.New("native session does not support cluster quorum facts")
 	}
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	return requests.wrap(func(w http.ResponseWriter, r *http.Request) {
+	return requests.Wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return

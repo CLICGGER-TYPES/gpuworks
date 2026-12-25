@@ -4,20 +4,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
-// renderYAML writes model as a flat catalog document headed by comments that
+// renderYAML prefixes the validated catalog document with comments that
 // say where it came from, what was verified and what a reviewer has to fill
 // in. Comments are ignored by the parser, so the document imports exactly as
 // the model it describes; they are in English because the file is meant for
 // the catalog's maintainers, whose model.yaml comments are English too.
-func renderYAML(model inferencecatalog.InferenceModel, in Input, notes []Note) (string, error) {
-	data, err := inferencecatalog.MarshalYAML(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{model}})
-	if err != nil {
-		return "", err
-	}
+func renderYAML(data []byte, in Input, notes []Note) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# Saved from GPUWorks deployment %q (id %d).\n", in.DeploymentName, in.DeploymentID)
 	for _, note := range notes {
@@ -26,7 +20,7 @@ func renderYAML(model inferencecatalog.InferenceModel, in Input, notes []Note) (
 		}
 	}
 	out.Write(data)
-	return out.String(), nil
+	return out.String()
 }
 
 // renderEvidence is the test record a contributor attaches when proposing the

@@ -100,3 +100,40 @@ test("a topology of NUMA nodes alone still groups the cards by NUMA node", () =>
 	assert.ok(screen.getByText("NUMA 1"));
 	assert.ok(screen.getByText("High-speed links 0"));
 });
+
+// The 950DT report lists one eight-card UB clique across NUMA 1 and 3.
+test("a cross-NUMA clique leaves each NUMA heading clear", () => {
+	const ids = Array.from({ length: 8 }, (_, i) => i);
+	const topology = {
+		gpus: ids.map(index => ({ index, cpu_affinity: "", numa_node: index < 4 ? 3 : 1 })),
+		matrix: ids.map(a => ids.map(b => a === b ? self : link("UB", 6, "fast"))),
+		fast_cliques: [ids], nvlink_cliques: [], numa_groups: { 1: ids.slice(4), 3: ids.slice(0, 4) },
+	} as Topology;
+	const { container } = render(<I18nextProvider i18n={i18n}><TopologyGraph topology={topology} highlight={{ gpus: [2], numa: [3], links: [[0, 4]] }} /></I18nextProvider>);
+	assert.equal(container.querySelectorAll("svg path[d^='M ']").length, 28, "all links retained");
+	const bands = Array.from(container.querySelectorAll('rect[stroke-dasharray="4 4"]'));
+	assert.ok(bands.length > 0, "clique still visible");
+	for (const name of ["NUMA 1", "NUMA 3"]) {
+		const y = Number(screen.getByText(name).closest("text")?.getAttribute("y"));
+		assert.ok(y > 0 && bands.every(b => {
+			const top = Number(b.getAttribute("y"));
+			return top > y + 4 || top + Number(b.getAttribute("height")) < y - 12;
+		}), name + " stays outside clique shading");
+	}
+});
+
+test("the second clique label clears the preceding card row within one NUMA group", () => {
+	const ids = Array.from({ length: 8 }, (_, i) => i);
+	const topology = {
+		gpus: ids.map(index => ({ index, cpu_affinity: "", numa_node: 0 })),
+		matrix: ids.map(a => ids.map(b => a === b ? self : link("UB", 6, "fast"))),
+		fast_cliques: [ids.slice(0, 4), ids.slice(4)], nvlink_cliques: [], numa_groups: { 0: ids },
+	} as Topology;
+	render(<I18nextProvider i18n={i18n}><TopologyGraph topology={topology} /></I18nextProvider>);
+	const labels = screen.getAllByText("4-GPU clique");
+	assert.equal(labels.length, 2);
+	const first = screen.getByText("GPU0", { selector: "text" }).closest("g")?.querySelector("rect");
+	const bottom = Number(first?.getAttribute("y")) + Number(first?.getAttribute("height"));
+	const secondTop = Number(labels[1].getAttribute("y")) - Number(labels[1].getAttribute("font-size"));
+	assert.ok(bottom > 0 && secondTop > bottom, "reserve space above the second row");
+});

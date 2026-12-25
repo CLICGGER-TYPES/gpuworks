@@ -174,6 +174,8 @@ type Manager struct {
 	hostFacts func() hostidentity.Facts
 	// bundleDir, when set, holds the collections instead of <dir>/bundles.
 	bundleDir string
+	// fs lets tests inject filesystem errors (e.g., ENOSPC); nil uses os.
+	fs *bundleFS
 
 	mu      sync.Mutex
 	current *runningSession
@@ -181,8 +183,9 @@ type Manager struct {
 	// bundle is the collection being built, nil when none.
 	bundle *runningBundle
 	// finishing are the collections whose outcome is decided and not yet
-	// written: no longer in the slot, still owned here (finishBundle).
-	finishing map[string]bool
+	// written: no longer in the slot, still owned here (finishBundle), and
+	// waited for as the term ends (RunTerm).
+	finishing map[string]*runningBundle
 	// outcomeHook, set only by same-package tests, is told each outcome
 	// finishBundle writes, after the slot is free and before the manifest
 	// says how the collection ended.
@@ -277,11 +280,18 @@ func (m *Manager) StartDebug(ctx context.Context, req DebugRequest) (DebugSessio
 		return DebugSession{}, err
 	}
 	m.current = rs
+	term := m.term
 	m.mu.Unlock()
 	// Recorded before it collects anything on a node, so a term that is cut
 	// off leaves a record the next term ends (RunTerm).
 	if m.records != nil {
-		recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWait)
+		var recCtx context.Context
+		var cancel context.CancelFunc
+		if term != nil {
+			recCtx, cancel = context.WithTimeout(term, recordWait)
+		} else {
+			recCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), recordWait)
+		}
 		m.recordsMu.Lock()
 		err := m.records.OpenDebugSession(recCtx, SessionRecord{ID: id, StartedBy: req.StartedBy, StartedAt: now, Until: rs.session.Until})
 		m.recordsMu.Unlock()
@@ -299,23 +309,36 @@ func (m *Manager) StartDebug(ctx context.Context, req DebugRequest) (DebugSessio
 		}
 	}
 
-	rs.session.Nodes = m.startNodes(ctx, id, rs.session.Until, nodes)
-	m.log.Warn("debug session started", "session", id, "by", req.StartedBy, "until", rs.session.Until.UTC().Format(time.RFC3339),
-		"max_bytes", req.MaxBytes, "deployments", fmt.Sprint(req.DeploymentIDs), "nodes", strings.Join(nodes, ","))
-	go m.watchBudget(rs)
+	startedNodes := m.startNodes(ctx, term, id, rs.session.Until, nodes)
 	m.mu.Lock()
+	rs.session.Nodes = startedNodes
+	if rs.closed.Load() {
+		out := m.snapshotLocked(rs)
+		out.Open = false
+		m.mu.Unlock()
+		return out, nil
+	}
 	rs.timer = time.AfterFunc(req.Duration, func() { m.endWithin(rs, EndedDeadline) })
 	out := m.snapshotLocked(rs)
 	m.mu.Unlock()
+	m.log.Warn("debug session started", "session", id, "by", req.StartedBy, "until", rs.session.Until.UTC().Format(time.RFC3339),
+		"max_bytes", req.MaxBytes, "deployments", fmt.Sprint(req.DeploymentIDs), "nodes", strings.Join(nodes, ","))
+	go m.watchBudget(rs)
 	m.writeManifest(rs.dir, out)
 	return out, nil
 }
 
-// startNodes asks each node to open its side, a few at a time.
-func (m *Manager) startNodes(ctx context.Context, id string, until time.Time, uuids []string) []NodeDebug {
+// startNodes asks each node to open its side, a few at a time. When term is
+// set, ending the leadership term cancels in-flight RPCs immediately so member
+// shutdown is never stalled by an unresponsive node.
+func (m *Manager) startNodes(ctx, term context.Context, id string, until time.Time, uuids []string) []NodeDebug {
 	out := make([]NodeDebug, len(uuids))
 	sem := make(chan struct{}, 16)
 	var wg sync.WaitGroup
+	parent := ctx
+	if term != nil {
+		parent = term
+	}
 	for i, uuid := range uuids {
 		out[i] = NodeDebug{UUID: uuid}
 		if !m.nodes.Online(uuid) {
@@ -327,7 +350,7 @@ func (m *Manager) startNodes(ctx context.Context, id string, until time.Time, uu
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			callCtx, cancel := context.WithTimeout(parent, 10*time.Second)
 			defer cancel()
 			_, err := m.nodes.CallNode(callCtx, uuid, proto.RPCDebugStart, proto.DebugStartParams{SessionID: id, UntilMS: until.UnixMilli(), MaxBytes: NodeDebugBytes})
 			switch {
@@ -414,8 +437,13 @@ func (m *Manager) end(ctx context.Context, rs *runningSession, reason EndReason)
 	if !rs.closed.CompareAndSwap(false, true) {
 		return
 	}
-	if rs.timer != nil {
-		rs.timer.Stop()
+	m.mu.Lock()
+	timer := rs.timer
+	rs.timer = nil
+	nodes := slices.Clone(rs.session.Nodes)
+	m.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
 	}
 	m.tee.Stop(rs.session.ID)
 	ended := m.now()
@@ -429,7 +457,7 @@ func (m *Manager) end(ctx context.Context, rs *runningSession, reason EndReason)
 		}
 	}
 	var wg sync.WaitGroup
-	for _, node := range rs.session.Nodes {
+	for _, node := range nodes {
 		if node.State != "collecting" {
 			continue
 		}

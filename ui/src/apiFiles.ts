@@ -1,4 +1,4 @@
-import { localizedResponseError } from "./api";
+import { localizedResponseError } from "./api/http";
 
 // Files to and from the API, beside getJSON and sendJSON in api.ts: a file
 // answer saved by the browser, and a multipart form sent with the console

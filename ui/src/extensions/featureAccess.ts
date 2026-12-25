@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { consoleManifestApi, type ConsoleBanner, type ConsoleFeature, type ConsolePlatform, type FeatureAccess } from "../consoleManifest";
+import { consoleManifestApi, type ConsoleBanner, type ConsoleFeature, type ConsolePlatform, type DefaultAddresses, type FeatureAccess } from "../consoleManifest";
 import { subscribeSessionChanges } from "../session";
 
 /**
@@ -34,6 +34,10 @@ interface Snapshot {
   offers?: ReadonlySet<ConsoleOffer>;
   /** True when the server has the console name the viewer's tenant (manifest.tenant_shown). */
   tenantShown?: boolean;
+  /** True while the server has the console raise a leader change (manifest.leader_change_notice). */
+  leaderChangeNotice?: boolean;
+  /** Server-computed prefill addresses by listener function when access_address is set. */
+  defaultAddresses?: DefaultAddresses;
 }
 
 /**
@@ -89,7 +93,6 @@ function subscribe(listener: () => void) {
  * rejects.
  */
 export function loadConsoleManifest(): Promise<boolean> {
-  watchManifest();
   const mine = ++generation;
   // Only a first read is "loading": a reread keeps the last answer, or the
   // failure, until it answers, so nothing it shows flickers while it reads.
@@ -117,6 +120,8 @@ export function loadConsoleManifest(): Promise<boolean> {
         experienceAvailable: Boolean(manifest.experience_available),
         offers: offersOf(manifest),
         tenantShown: manifest.tenant_shown === true,
+        leaderChangeNotice: manifest.leader_change_notice === true,
+        defaultAddresses: manifest.default_addresses,
       });
       return true;
     },
@@ -169,7 +174,25 @@ function pageVisible(): boolean {
 }
 
 /**
- * watchManifest keeps the manifest fresh once something has read it: a read
+ * The browser root owns refresh across page changes. Wait for the first
+ * read and stop on sign-out. A reader on its own starts no background work.
+ */
+export function startConsoleManifestRefresh() {
+  const syncWatch = () => {
+    if (snapshot.status === "idle") stopWatching?.();
+    else watchManifest();
+  };
+  const unsubscribe = subscribe(syncWatch);
+  syncWatch();
+  return () => {
+    unsubscribe();
+    stopWatching?.();
+    forgetConsoleManifest();
+  };
+}
+
+/**
+ * watchManifest keeps the manifest fresh while the console is open: a read
  * when the page shows again, a read every MANIFEST_REFRESH_MS while it shows,
  * a read when another page of this browser says it changed what the server
  * makes available (refreshConsoleManifest), and a read when someone signs in,
@@ -202,7 +225,15 @@ function watchManifest() {
  */
 export function refreshConsoleManifest(): Promise<boolean> {
   return loadConsoleManifest().then((shown) => {
-    if (shown) channel?.postMessage("changed");
+    if (shown && typeof document !== "undefined" && typeof BroadcastChannel !== "undefined") {
+      // A one-off refresh outside the browser root still notifies other tabs.
+      const sender = channel ?? new BroadcastChannel(MANIFEST_CHANNEL);
+      try {
+        sender.postMessage("changed");
+      } finally {
+        if (!channel) sender.close();
+      }
+    }
     return shown;
   });
 }
@@ -370,6 +401,45 @@ export function useTenantShown(): boolean {
     if (snapshot.status === "idle") void loadConsoleManifest();
   }, []);
   return current.status === "ready" && Boolean(current.tenantShown);
+}
+
+/**
+ * useLeaderChangeRaised reports whether the server has the console raise the
+ * latest control-plane leader change now, reading the console manifest if
+ * nothing has asked yet. The manifest's refresh takes it back once the server
+ * no longer does, on a console left open too. Always false on a single server.
+ */
+export function useLeaderChangeRaised(): boolean {
+  const current = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
+  useEffect(() => {
+    if (snapshot.status === "idle") void loadConsoleManifest();
+  }, []);
+  return current.status === "ready" && Boolean(current.leaderChangeNotice);
+}
+
+/**
+ * getDefaultAddress returns the server's prefill address for a listener
+ * function ("agent", "console", or "gateway") when access_address is set and
+ * that function shares the agent listener, falling back to browser origin.
+ */
+export function getDefaultAddress(fn: keyof DefaultAddresses, fallback?: string): string {
+  const value = snapshot.defaultAddresses?.[fn]?.trim();
+  if (value) return value;
+  if (fallback !== undefined) return fallback;
+  return typeof window !== "undefined" ? window.location.origin : "";
+}
+
+/**
+ * useDefaultAddress subscribes to the server's prefill address for one
+ * listener function, falling back to window.location.origin when unset or
+ * split onto a separate listener (ADR 0153 decision 7).
+ */
+export function useDefaultAddress(fn: keyof DefaultAddresses, fallback?: string): string {
+  const current = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
+  const value = current.defaultAddresses?.[fn]?.trim();
+  if (value) return value;
+  if (fallback !== undefined) return fallback;
+  return typeof window !== "undefined" ? window.location.origin : "";
 }
 
 /**

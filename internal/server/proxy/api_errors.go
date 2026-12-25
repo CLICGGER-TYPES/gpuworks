@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
+	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
@@ -44,6 +47,7 @@ const (
 	ErrorDeploymentStartFailed       = "DEPLOYMENT_START_FAILED"
 	ErrorPDPlacementUnreadable       = "PD_PLACEMENT_UNREADABLE"
 	ErrorPDPrefillUnavailable        = "PD_PREFILL_UNAVAILABLE"
+	ErrorPDDecodeUnavailable         = "PD_DECODE_UNAVAILABLE"
 	ErrorDistributedNotReady         = "DISTRIBUTED_NOT_READY"
 	ErrorDistributedLeaderOffline    = "DISTRIBUTED_LEADER_OFFLINE"
 	ErrorWakeRequestEnded            = "WAKE_REQUEST_ENDED"
@@ -118,6 +122,7 @@ var gatewayErrors = map[string]gatewayError{
 	ErrorDeploymentStartFailed:    {http.StatusServiceUnavailable, typeServer, "", "deployment for {model} failed to start; see the deployment list"},
 	ErrorPDPlacementUnreadable:    {http.StatusServiceUnavailable, typeServer, "", "the deployment's PD placement cannot be read"},
 	ErrorPDPrefillUnavailable:     {http.StatusServiceUnavailable, typeServer, "", "no prefill instance could take the request ({reason})"},
+	ErrorPDDecodeUnavailable:      {http.StatusServiceUnavailable, typeServer, "", "PD deployment {model} has prefill instances running but its decode instances failed and are no longer retried; see the decode instances of the deployment"},
 	ErrorDistributedNotReady:      {http.StatusServiceUnavailable, typeServer, "", "distributed model {model} is not ready: no replica has every rank running on an online node"},
 	ErrorDistributedLeaderOffline: {http.StatusServiceUnavailable, typeServer, "", "distributed model leader is offline for {model}"},
 	ErrorWakeRequestEnded:         {http.StatusServiceUnavailable, typeServer, "", "the request ended while the model woke"},
@@ -140,20 +145,35 @@ var gatewayErrors = map[string]gatewayError{
 
 // refusal is a gateway error a step of the request path settled on: a code
 // of gatewayErrors and its params. A nil *refusal is no refusal; it is an
-// error so the request-reading steps can return it.
+// error so the request-reading steps can return it. When cluster is set,
+// writeRefusal answers through writeClusterRefusal so Retry-After and
+// X-Gpuworks-Refusal follow ADR 0147 decision 2.
 type refusal struct {
-	code   string
-	params map[string]any
+	code    string
+	params  map[string]any
+	cluster *messages.Refusal
 }
 
 func refuse(code string, params map[string]any) *refusal {
 	return &refusal{code: code, params: params}
 }
 
+func refuseRetryable(code string, params map[string]any, after time.Duration, reason string) *refusal {
+	msg := renderGatewayMessage(gatewayErrors[code].template, params)
+	return &refusal{
+		code:    code,
+		params:  params,
+		cluster: messages.Retryable(code, after, params, msg).Because(reason),
+	}
+}
+
 // status is the HTTP status the refusal answers with, 0 for none.
 func (e *refusal) status() int {
 	if e == nil {
 		return 0
+	}
+	if e.cluster != nil {
+		return http.StatusServiceUnavailable
 	}
 	return gatewayErrors[e.code].status
 }
@@ -162,6 +182,9 @@ func (e *refusal) status() int {
 func (e *refusal) message() string {
 	if e == nil {
 		return ""
+	}
+	if e.cluster != nil {
+		return e.cluster.Error()
 	}
 	return renderGatewayMessage(gatewayErrors[e.code].template, e.params)
 }
@@ -199,7 +222,8 @@ func apiErrorBody(code string, params map[string]any, status int) []byte {
 
 // writeAPIError answers r with the gateway error code and its params, and
 // names the request in X-Request-ID when no earlier step did. It is the only
-// writer of the gateway's own errors.
+// writer of the gateway's own errors; a cluster refusal, whose code is the
+// refusal's, goes through writeClusterRefusal.
 func writeAPIError(w http.ResponseWriter, r *http.Request, code string, params map[string]any) {
 	if w.Header().Get("X-Request-ID") == "" {
 		w.Header().Set("X-Request-ID", requestID(r))
@@ -209,8 +233,40 @@ func writeAPIError(w http.ResponseWriter, r *http.Request, code string, params m
 	_, _ = w.Write(append(apiErrorBody(code, params, 0), '\n'))
 }
 
+// writeClusterRefusal answers r with a messages.Refusal in the gateway's
+// error body: 503, its code, params and English text, Retry-After when it is
+// retryable and the refusal header when it names a reason, taken from the
+// type as the management API's messages.WriteRefusal takes them (ADR 0147
+// decision 2).
+func writeClusterRefusal(w http.ResponseWriter, r *http.Request, refusal *messages.Refusal) {
+	if w.Header().Get("X-Request-ID") == "" {
+		w.Header().Set("X-Request-ID", requestID(r))
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if seconds := refusal.RetryAfterSeconds(); seconds > 0 {
+		h.Set("Retry-After", strconv.Itoa(seconds))
+	} else {
+		h.Del("Retry-After")
+	}
+	if refusal.Reason != "" {
+		h.Set(proto.RefusalHeader, refusal.Reason)
+	} else {
+		h.Del(proto.RefusalHeader)
+	}
+	body := messages.GatewayError{Message: refusal.Error(), Type: typeServer, Code: refusal.Code(), Params: refusal.Params()}.Body()
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write(append(body, '\n'))
+}
+
 // writeRefusal answers r with e.
 func writeRefusal(w http.ResponseWriter, r *http.Request, e *refusal) {
+	if e != nil && e.cluster != nil {
+		writeClusterRefusal(w, r, e.cluster)
+		return
+	}
 	writeAPIError(w, r, e.code, e.params)
 }
 
@@ -244,4 +300,15 @@ func upstreamErrorCode(err error) string {
 		return ErrorInstanceUnavailable
 	}
 	return ErrorUpstreamUnavailable
+}
+
+func upstreamRefusalReason(code string) string {
+	switch code {
+	case ErrorDataLaneUnavailable:
+		return "data_lane_unavailable"
+	case ErrorInstanceUnavailable:
+		return "instance_unavailable"
+	default:
+		return ""
+	}
 }

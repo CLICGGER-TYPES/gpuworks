@@ -43,6 +43,7 @@ import { useTranslation } from "react-i18next";
 import { createRefreshCoalescer } from "./evaluations/evaluationRefresh";
 import { localizedText } from "../i18n/localizedText";
 import { apiErrorText } from "../apiError";
+import { eligibilityRefusal } from "../deploymentCapabilities";
 import { useCopy } from "../components/CopyButton";
 import { useCopyDeploymentExample } from "./useCopyDeploymentExample";
 import { migrateDeploymentColumnPrefs } from "./deploymentColumnPrefs";
@@ -169,6 +170,7 @@ export default function DeploymentsPage() {
     const unavailable = asleepActionHint(d, t);
     const playground = t("page.openPlayground");
     const curl = t("page.copyCurl");
+    const cloneRefusal = eligibilityRefusal(tCommon, d.clone_eligible);
     return {
       primary: [
         { key: "playground", label: playground, icon: <MessageOutlined />,
@@ -186,8 +188,8 @@ export default function DeploymentsPage() {
         disabled: !["starting", "optimizing", "running", "partial", "sleeping", "asleep"].includes(state), onClick: () => void openTerminal(d) },
       menu: [
         { key: "edit", label: t("page.edit"), icon: <EditOutlined />, disabled: d.desired_state === "deleting", onClick: () => navigate(`/deploy?edit=${d.id}`) },
-        { key: "clone", label: t("page.clone"), icon: <CopyOutlined />, onClick: () => void clone(d) },
-        { key: "cloneModify", label: t("page.cloneModify"), icon: <CopyOutlined />, onClick: () => navigate(`/deploy?from=${d.id}`) },
+        { key: "clone", label: t("page.clone"), icon: <CopyOutlined />, hint: cloneRefusal, disabled: !!cloneRefusal, onClick: () => void clone(d) },
+        { key: "cloneModify", label: t("page.cloneModify"), icon: <CopyOutlined />, hint: cloneRefusal, disabled: !!cloneRefusal, onClick: () => navigate(`/deploy?from=${d.id}`) },
         { key: "benchmark", label: t("page.benchmark"), icon: <ExperimentOutlined />, disabled: !running, onClick: () => void benchmark(d) },
         { key: "catalogTemplate", label: t("catalogTemplate.open"), icon: <FileAddOutlined />, disabled: !running, onClick: () => setTemplating(d.id) },
       ],
@@ -293,7 +295,7 @@ export default function DeploymentsPage() {
     },
     { key: "health", title: <Space size={0}>{t("page.column.health")}<HealthCheckHelp /></Space>, width: 140, render: (_: unknown, d: DeploymentListItem) => <HealthTag health={d.health} /> },
     // A list row carries the replica counts; the detail lists the instances.
-    { key: "replicas", title: t("page.column.instances"), width: 160, align: "right", serverSort: true, render: (_: unknown, d: DeploymentListItem) => replicaCount(d) },
+    { key: "replicas", title: t("page.column.instances"), width: 160, serverSort: true, render: (_: unknown, d: DeploymentListItem) => replicaCount(d) },
     { key: "created_at", title: t("page.column.createdAt"), width: 180, serverSort: true, render: (_: unknown, d: DeploymentListItem) => formatTime(d.created_at) },
     {
       key: "action",
@@ -306,7 +308,7 @@ export default function DeploymentsPage() {
           {primary.map(action => <Tooltip key={action.key} title={action.hint}>
             <Button type="text" size="small" aria-label={action.label} icon={action.icon} disabled={action.disabled} loading={action.loading} onClick={action.onClick} />
           </Tooltip>)}
-          <Dropdown trigger={["click"]} menu={{ items: [{ ...terminal }, ...menu.map(item => ({ ...item })), { type: "divider" }, remove] }}>
+          <Dropdown trigger={["click"]} menu={{ items: [{ ...terminal }, ...menu.map(({ hint, ...item }) => ({ ...item, title: hint })), { type: "divider" }, remove] }}>
             <Tooltip title={t("page.more")}><Button type="text" size="small" icon={<MoreOutlined />} aria-label={t("page.more")} /></Tooltip>
           </Dropdown>
         </Space>;

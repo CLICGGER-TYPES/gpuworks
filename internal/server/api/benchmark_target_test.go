@@ -34,7 +34,9 @@ func TestBenchmarkEntryDefaultsToGatewayAndNamesInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, inst := range []store.Instance{
-		{UUID: "pd-prefill", Role: "prefill", APIPort: 31001, GPUIndexes: `[0]`},
+		// The prefill engine was started with its own key (--api-key in the
+		// deployment's arguments); the decode engine demands none.
+		{UUID: "pd-prefill", Role: "prefill", APIPort: 31001, GPUIndexes: `[0]`, DesiredStateJSON: `{"launch":{"argv":["--port","31001","--api-key","sk-prefill"],"engine_api_key":"sk-prefill","model_mount":"/model"}}`},
 		{UUID: "pd-decode", Role: "decode", APIPort: 31002, GPUIndexes: `[1]`},
 	} {
 		inst.DeploymentID, inst.NodeID, inst.State = dep.ID, node.ID, proto.InstRunning
@@ -83,6 +85,10 @@ func TestBenchmarkEntryDefaultsToGatewayAndNamesInstances(t *testing.T) {
 	if snapshot["entry"] != "instance" || snapshot["role"] != "prefill" {
 		t.Fatalf("named snapshot = %v", snapshot)
 	}
+	// Loaded directly, the engine is sent the key it demands.
+	if key := benchmarkRunKey(t, st, box, created.ID); key != "sk-prefill" {
+		t.Fatalf("named instance benchmark key = %q, want the engine's own", key)
+	}
 	// A named instance cannot be measured from the server.
 	status, _, _ = create(`,"instance_uuid":"pd-prefill","load_origin":"server"`)
 	if status != http.StatusBadRequest {
@@ -98,6 +104,23 @@ func TestBenchmarkEntryDefaultsToGatewayAndNamesInstances(t *testing.T) {
 	if status != http.StatusAccepted || created.BaseURL != "http://127.0.0.1:31002" || snapshot["entry"] != "instance" || snapshot["role"] != "decode" {
 		t.Fatalf("node origin = %d %+v %v", status, created, snapshot)
 	}
+	if key := benchmarkRunKey(t, st, box, created.ID); key != "" {
+		t.Fatalf("keyless decode benchmark key = %q", key)
+	}
+}
+
+// benchmarkRunKey is the key a stored benchmark run sends its target.
+func benchmarkRunKey(t *testing.T, st *store.Store, box *auth.Secretbox, id uint) string {
+	t.Helper()
+	var run store.BenchmarkRun
+	if err := st.DB().First(&run, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.DecryptAIKey(box, run.APIKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
 
 func TestBenchmarkGatewayCredentialsRemainRevocable(t *testing.T) {
@@ -143,13 +166,13 @@ func TestBenchmarkGatewayCredentialsRemainRevocable(t *testing.T) {
 					}
 				}
 			}
-			target, failure := fixture.handlers.resolveManagedBenchmarkTarget(request, dep.ID, "", "server")
-			if failure != nil || target.apiKey == "" {
+			target, failure := fixture.handlers.benchmarkTarget(request, dep.ID, "", "server")
+			if failure != nil || target.APIKey == "" {
 				t.Fatalf("resolve gateway credential: target=%+v failure=%+v", target, failure)
 			}
 			call := func() int {
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/playground/v1/chat/completions", strings.NewReader(`{"model":"gateway-target-served"}`))
-				req.Header.Set("Authorization", "Bearer "+target.apiKey)
+				req.Header.Set("Authorization", "Bearer "+target.APIKey)
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, req)
 				return rec.Code

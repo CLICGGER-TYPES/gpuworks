@@ -79,11 +79,33 @@ specs:
   weight_bytes: 18349727512
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --limit-mm-per-prompt
   - '{"image":1,"video":0}'
   - --trust-remote-code
+  # vLLM 0.23.0's Ovis2_5Processor rejects the checkpoint unless the required
+  # Ovis special tokens survive the Transformers 5 tokenizer conversion. The
+  # read-only model mount is exposed through a writable /tmp view whose only
+  # modified file is tokenizer_config.json; the sh entrypoint drops the
+  # adapter-generated positional model path before serving that view.
+  assets:
+  - file: assets/ovis2.5-tokenizer-overlay.tar.gz
+    sha256: 7e7852c3122f2dcf008e48d1da534ca385b45dcd98050b03cb4b056063c82090
+    size_bytes: 1912
+    unpack_to: /opt/gpuworks/ovis2.5-tokenizer
+  pre_start_argv:
+  - python3
+  - /opt/gpuworks/ovis2.5-tokenizer/ovis2.5_tokenizer_overlay.py
+  - ${GPUWORKS_MODEL_PATH}
+  - /tmp/gpuworks-ovis2.5-model
+  entrypoint:
+  - /bin/sh
+  - -c
+  - |
+    shift
+    exec vllm serve /tmp/gpuworks-ovis2.5-model "$@"
+  - ovis2.5-9b
   api:
     health_endpoint: /health
     operations:

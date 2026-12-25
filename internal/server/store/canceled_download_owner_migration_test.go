@@ -74,7 +74,7 @@ func TestMigrationNumberForCanceledDownloadOwners(t *testing.T) {
 	if migration.Version != 247 {
 		t.Fatalf("version = %d, want 247", migration.Version)
 	}
-	if LatestMigration() < migration.Version {
-		t.Fatalf("latest migration %d is below %d", LatestMigration(), migration.Version)
+	if LatestMigration(false) < migration.Version {
+		t.Fatalf("latest migration %d is below %d", LatestMigration(false), migration.Version)
 	}
 }

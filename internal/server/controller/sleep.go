@@ -12,6 +12,7 @@ import (
 type sleepOrder struct {
 	level int
 	mode  string
+	gen   uint64
 }
 
 // sleepPushes is the sleep intent last pushed to each instance, by
@@ -79,10 +80,20 @@ func (c *Controller) syncSleep(dep *store.Deployment, insts []store.Instance) {
 			c.log.Warn("sleep intent not pushed: desired state unreadable", "instance", in.UUID, "err", err)
 			continue
 		}
-		order := sleepOrder{level: spec.DesiredSleep, mode: spec.SleepMode}
+		order := sleepOrder{level: spec.DesiredSleep, mode: spec.SleepMode, gen: spec.SleepGen}
 		last, seen := pushed[in.UUID]
-		if (seen && last == order) || (!seen && order.level == in.SleepLevel) {
+		if seen && last == order {
 			next[in.UUID] = order
+			continue
+		}
+		if !seen && order.level == in.SleepLevel && sleepGenSynced(order.gen, in.ObservedSleepGen) {
+			// Only memoize the order when the generation is actually confirmed;
+			// when matched solely via legacySleepSyncWithoutGen (ObservedSleepGen == 0),
+			// leave it unrecorded so a delayed report from an earlier generation
+			// triggers pushing the newer order immediately.
+			if order.gen == 0 || in.ObservedSleepGen == order.gen {
+				next[in.UUID] = order
+			}
 			continue
 		}
 		if seen {
@@ -101,7 +112,7 @@ func (c *Controller) syncSleep(dep *store.Deployment, insts []store.Instance) {
 			continue
 		}
 		for _, spec := range updates {
-			next[spec.UUID] = sleepOrder{level: spec.DesiredSleep, mode: spec.SleepMode}
+			next[spec.UUID] = sleepOrder{level: spec.DesiredSleep, mode: spec.SleepMode, gen: spec.SleepGen}
 			c.log.Info("pushed sleep level", "dep", dep.ID, "instance", spec.UUID, "level", spec.DesiredSleep, "node", nodeUUID)
 		}
 	}
@@ -111,5 +122,22 @@ func (c *Controller) syncSleep(dep *store.Deployment, insts []store.Instance) {
 // recordSleepPushed notes the sleep intent a launch push carried, so a sleep
 // order written between the instance's creation and its push is pushed again.
 func (c *Controller) recordSleepPushed(depID uint, spec proto.InstanceDesiredState) {
-	c.sleepPushes.record(depID, spec.UUID, sleepOrder{level: spec.DesiredSleep, mode: spec.SleepMode})
+	c.sleepPushes.record(depID, spec.UUID, sleepOrder{level: spec.DesiredSleep, mode: spec.SleepMode, gen: spec.SleepGen})
+}
+
+func sleepGenSynced(desiredGen, observedGen uint64) bool {
+	if desiredGen == 0 || observedGen == desiredGen {
+		return true
+	}
+	return legacySleepSyncWithoutGen(observedGen)
+}
+
+// legacySleepSyncWithoutGen treats an unseen instance with no reported sleep
+// generation (ObservedSleepGen == 0) as already settled when its reported
+// SleepLevel matches the order, preserving restart push behavior for agents
+// that predate proto.CapSleepOrderGen.
+//
+// compat: until v26.12
+func legacySleepSyncWithoutGen(observedGen uint64) bool {
+	return observedGen == 0
 }

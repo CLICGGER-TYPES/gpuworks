@@ -1,13 +1,12 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
@@ -15,55 +14,31 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
+	fakehandler "gpuworks.ai/gpuworks/test/fake-engine/handler"
 )
 
-// vocabularyEngine answers as a vLLM instance does: tokenize and detokenize at
-// the root, with a vocabulary of 4000 ids (a larger one is refused with 400,
-// as vLLM refuses an id past its vocabulary), id 3 a newline, and streamed
-// chat completions under /v1. It keeps the path and model of each request.
 // engineRequest is a request the engine saw: its path and the model it named.
 type engineRequest struct{ path, model string }
 
+// vocabularyEngine is the fake engine as a vLLM instance answers, with a
+// vocabulary of 4000 ids and serving under the engine's own model name:
+// tokenize and detokenize at the root only, an id past the vocabulary
+// decoding to nothing with 200 (vLLM refuses none, GWKS-1007), a model name
+// that is not the engine's refused, and streamed chat completions under /v1.
+// It keeps the path and model of each request.
 func vocabularyEngine(mu *sync.Mutex, seen *[]engineRequest) http.Handler {
+	engine := fakehandler.New(fakehandler.Options{Model: "/runtime/model", Vocabulary: 4000, ResponseText: "a b c", PromptTokens: 8, CompletionTokens: 3})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var body struct {
-			Model  string `json:"model"`
-			Tokens []int  `json:"tokens"`
+			Model string `json:"model"`
 		}
 		_ = json.Unmarshal(raw, &body)
 		mu.Lock()
 		*seen = append(*seen, engineRequest{r.URL.Path, body.Model})
 		mu.Unlock()
-		switch r.URL.Path {
-		case "/tokenize":
-			_, _ = io.WriteString(w, `{"count":1,"max_model_len":4096,"tokens":[3],"token_strs":null}`)
-		case "/detokenize":
-			var b strings.Builder
-			for _, id := range body.Tokens {
-				if id >= 4000 {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = io.WriteString(w, `{"object":"error","message":"out of vocabulary"}`)
-					return
-				}
-				if id == 3 {
-					b.WriteString("\n")
-				} else {
-					fmt.Fprintf(&b, " t%d", id)
-				}
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"prompt": b.String()})
-		case "/v1/chat/completions":
-			w.Header().Set("Content-Type", "text/event-stream")
-			for _, piece := range []string{"a", "b", "c"} {
-				_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"`+piece+`"}}]}`+"\n\n")
-				w.(http.Flusher).Flush()
-			}
-			_, _ = io.WriteString(w, `data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3}}`+"\n\ndata: [DONE]\n\n")
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(w, `{"detail":"Not Found"}`)
-		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		engine.ServeHTTP(w, r)
 	})
 }
 

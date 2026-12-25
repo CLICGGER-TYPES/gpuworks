@@ -19,10 +19,11 @@ func (e *ParamError) Unwrap() error { return e.Err }
 // command overrides are named by their form controls: the request carries
 // them inside container_overrides (cmd_display, entrypoint_display).
 const (
-	ParamFieldQuickParamsUnset    = "quick_params_unset"
-	ParamFieldExtraArgs           = "extra_args"
-	ParamFieldContainerCmd        = "container_cmd"
-	ParamFieldContainerEntrypoint = "container_entrypoint"
+	ParamFieldQuickParamsUnset     = "quick_params_unset"
+	ParamFieldQuickParamsNoInherit = "quick_params_no_inherit"
+	ParamFieldExtraArgs            = "extra_args"
+	ParamFieldContainerCmd         = "container_cmd"
+	ParamFieldContainerEntrypoint  = "container_entrypoint"
 )
 
 func paramErrorf(key, format string, args ...any) error {

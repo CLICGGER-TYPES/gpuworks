@@ -339,8 +339,13 @@ func (s *Store) GetSetting(key SettingKey) string {
 // LookupSetting distinguishes an absent setting from a storage failure. Network
 // policy readers must not interpret a failed lookup as permission to go direct.
 func (s *Store) LookupSetting(key SettingKey) (string, error) {
+	return s.LookupSettingContext(context.Background(), key)
+}
+
+// LookupSettingContext is LookupSetting on the read pool bounded by ctx.
+func (s *Store) LookupSettingContext(ctx context.Context, key SettingKey) (string, error) {
 	var st Setting
-	err := s.db.First(&st, "key = ?", string(key)).Error
+	err := s.reader().WithContext(ctx).First(&st, "key = ?", string(key)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}
@@ -362,28 +367,56 @@ func (s *Store) SetSetting(key SettingKey, value string) error {
 
 // SetBusinessSetting applies an authenticated settings change under the local
 // member write admission, so a closed or ineligible member refuses it before
-// anything commits. Startup defaults and internal writers keep SetSetting.
+// anything commits, and records it (never the value). Startup defaults and
+// internal writers keep SetSetting.
 //
 // The owed notification is saved in the same transaction and stays unpublished
 // for the leader's scanner: the bus hint after the commit is process-local and
 // is not delivery, and a failure there never changes the committed result.
-func (s *Store) SetBusinessSetting(ctx context.Context, key SettingKey, value string) error {
+func (s *Store) SetBusinessSetting(ctx context.Context, a Audit, key SettingKey, value string) error {
+	return s.setBusinessSetting(ctx, &a, key, value, nil)
+}
+
+// setBusinessSetting is SetBusinessSetting for a management write, or for one
+// that is none (a nil a). committed, when set, runs once the row has committed.
+//
+// It always reports a change, also when the value is the stored one: the
+// settings route makes the write again after an unknown commit
+// (Audit.RetriedSince).
+func (s *Store) setBusinessSetting(ctx context.Context, a *Audit, key SettingKey, value string, committed func()) error {
 	if key == "" {
 		return errors.New("setting key is required")
 	}
 	if IsInternalSchedulingSetting(key) {
 		return ErrInternalSchedulingSetting
 	}
-	started := time.Now().UTC()
-	err := s.withBusinessWriteTx(ctx, func(tx *gorm.DB) error { return saveBusinessSetting(tx, key, value) })
-	s.logSettingWriteDiagnostic(ctx, "transaction_returned", started, err)
-	if err != nil || s.Bus == nil {
+	run := func(ctx context.Context, fn func(*gorm.DB) error) error {
+		started := time.Now().UTC()
+		err := s.withBusinessWriteTx(ctx, fn)
+		s.logSettingWriteDiagnostic(ctx, "transaction_returned", started, err)
 		return err
 	}
-	started = time.Now().UTC()
-	s.Bus.PublishChange("setting", string(key), "updated")
-	s.logSettingWriteDiagnostic(ctx, "post_commit_notify_call_returned", started, nil)
-	return nil
+	var by Audit
+	if a != nil {
+		by = *a
+	}
+	return s.auditedTx(ctx, by, run, func(tx *gorm.DB, rec *auditTx) error {
+		rec.afterCommit(func() {
+			if s.Bus == nil {
+				return
+			}
+			started := time.Now().UTC()
+			s.Bus.PublishChange("setting", string(key), "updated")
+			s.logSettingWriteDiagnostic(ctx, "post_commit_notify_call_returned", started, nil)
+		})
+		if committed != nil {
+			rec.afterCommit(committed)
+		}
+		if err := saveBusinessSetting(tx, key, value); err != nil || a == nil {
+			return err
+		}
+		return rec.ok(SettingAuditObject(key))
+	})
 }
 
 // saveBusinessSetting writes the row and the notification it owes in tx.

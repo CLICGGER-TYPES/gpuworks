@@ -241,6 +241,16 @@ func groupProperties(group metrics.RequestEvidence) [][2]string {
 	return out
 }
 
+// configuredTokenizer words the run's configured tokenizer reference; the
+// empty reference is "none", the same word the loaded tokenizer uses
+// (metrics.TokenizerLoadedNone).
+func configuredTokenizer(reference string) string {
+	if reference == "" {
+		return metrics.TokenizerLoadedNone
+	}
+	return reference
+}
+
 func unknown(value string) string {
 	if value == "" {
 		return "unknown"
@@ -297,7 +307,11 @@ func executionProperties(row pointRow) [][2]string {
 		{"Effective seed / derivation", fmt.Sprintf("%d / %s", e.Execution.Seed, unknown(e.Execution.SeedDerivation))},
 		{"Cache policy / observed state", unknown(e.Execution.CachePolicy) + " / " + unknown(e.Execution.CacheState)},
 		{"Retry policy / count", fmt.Sprintf("%s / %d", unknown(e.Execution.RetryPolicy), e.Outcomes.RetryCount)},
-		{"Tokenizer source / local method", unknown(e.Execution.TokenizerSource) + " / " + unknown(e.Execution.LocalTokenCountMethod)},
+		// The configured reference is the plan: an empty one is a run
+		// configured with no tokenizer, which is known, so it reads "none".
+		// The loaded tokenizer and the counting method are observations;
+		// evidence without them says unknown, never a guess from the plan.
+		{"Tokenizer configured / loaded / local method", configuredTokenizer(e.Execution.TokenizerSource) + " / " + unknown(e.Execution.TokenizerLoaded) + " / " + unknown(e.Execution.LocalTokenCountMethod)},
 		{"Configured / successful warmup", fmt.Sprintf("%d / %d", e.Execution.WarmupRequests, e.Execution.WarmupSucceeded)},
 		{"Detail policy", unknown(e.Execution.DetailPolicy)},
 		{"Successful-request input / output token totals", successfulTokenTotals(row)},

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -11,7 +12,10 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/healthcheck"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	fakehandler "gpuworks.ai/gpuworks/test/fake-engine/handler"
 )
 
 // A probe takes a client request's path to a replica and back, but leaves
@@ -68,6 +72,57 @@ func TestAProbeIsAnsweredButNotAccounted(t *testing.T) {
 	}
 }
 
+type rerankProbe struct {
+	gateway *Proxy
+	target  healthcheck.Target
+}
+
+func (p rerankProbe) Targets(context.Context) ([]healthcheck.Target, error) {
+	return []healthcheck.Target{p.target}, nil
+}
+
+func (p rerankProbe) Probe(ctx context.Context, id uint, path string, body map[string]any) healthcheck.Reply {
+	r := p.gateway.Probe(ctx, id, path, body)
+	return healthcheck.Reply{NoReplica: r.NoReplica, DataLaneUnavailable: r.DataLaneUnavailable, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
+}
+
+func (p rerankProbe) Ready(id uint) (ready, known bool) { return p.gateway.ServesNow(id) }
+
+func TestRerankProbeReachesTheDeclaredEndpoint(t *testing.T) {
+	for _, tc := range []struct{ engine, path string }{
+		{"sglang", "/v1/rerank"},
+		{"vllm", "/v1/rerank"},
+		{"vllm", "/rerank"},
+	} {
+		t.Run(tc.engine+tc.path, func(t *testing.T) {
+			engine := fakehandler.New(fakehandler.Options{Model: "omni", Dialect: tc.engine})
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil || r.URL.Path != tc.path || string(body) != `{"documents":["1"],"model":"omni","query":"1"}` {
+					t.Errorf("engine received %s %s, read error %v", r.URL.Path, body, err)
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				engine.ServeHTTP(w, r)
+			})
+			p, acct, _, id, closeUpstream := newAccountingProxyFor(t, upstream, &store.Deployment{Engine: tc.engine})
+			defer closeUpstream()
+			probe := rerankProbe{gateway: p, target: healthcheck.Target{
+				DeploymentID: id, Kind: healthcheck.KindRerank, Path: tc.path, Active: true, Threshold: time.Minute,
+			}}
+			checker := healthcheck.New(probe, probe, nil)
+			checker.Start(t.Context())
+			checker.Wait()
+			last, ok := checker.Health(id).Last()
+			if !ok || last.Status != healthcheck.StatusOK || last.HTTPStatus != http.StatusOK || last.InstanceUUID != "omni-instance" {
+				t.Fatalf("rerank probe = %+v", last)
+			}
+			if _, samples := acct.snapshotAndClearDirty(); len(samples) != 0 {
+				t.Errorf("rerank probe was accounted: %+v", samples)
+			}
+		})
+	}
+}
+
 func TestAProbeReportsAnErrorReplyATimeoutAndNoReplica(t *testing.T) {
 	slow := make(chan struct{})
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,5 +165,47 @@ func TestAProbeReportsAnErrorReplyATimeoutAndNoReplica(t *testing.T) {
 	}
 	if reply := p.Probe(context.Background(), depID+100, chatPath, map[string]any{"input": "1"}); !reply.NoReplica {
 		t.Fatalf("unknown deployment = %+v", reply)
+	}
+}
+
+// GWKS-1108: when a new leader probes a deployment whose replica's node has no
+// live agent session on this member yet, Proxy.Probe flags DataLaneUnavailable,
+// the health checker records no failure and awaits the replica, and once the
+// node registers the recovery pass immediately rechecks and records ok.
+func TestProbeDataLaneUnavailableAwaitsSessionAndRecovers(t *testing.T) {
+	hub := &reconnectingHub{
+		budget:       15 * time.Millisecond,
+		online:       map[string]bool{},
+		reconnecting: map[string]bool{"node-a": true},
+		registered:   make(chan struct{}),
+	}
+	p, _, dep := reconnectFixtureStore(t, hub, "node-a")
+	p.routes.rebuild()
+
+	reply := p.Probe(t.Context(), dep.ID, chatPath, healthcheck.Payload(healthcheck.KindChat))
+	if !reply.DataLaneUnavailable || reply.HTTPStatus != http.StatusServiceUnavailable || reply.NoReplica {
+		t.Fatalf("probe without live session = %+v; want DataLaneUnavailable 503", reply)
+	}
+
+	probe := rerankProbe{gateway: p, target: healthcheck.Target{
+		DeploymentID: dep.ID, Kind: healthcheck.KindChat, Path: chatPath, Active: true, Threshold: time.Minute,
+	}}
+	checker := healthcheck.New(probe, probe, probe)
+	checker.Start(t.Context())
+	checker.Wait()
+
+	h := checker.Health(dep.ID)
+	if h.Status != healthcheck.StatusNoReplica || !h.AwaitingReplica || len(h.Recent) != 0 {
+		t.Fatalf("initial health without session = %+v; want no_replica awaiting with empty Recent", h)
+	}
+
+	// Agent registers on the new leader: Recover immediately rechecks and gets ok.
+	hub.register("node-a")
+	checker.Recover(t.Context())
+	checker.Wait()
+
+	h = checker.Health(dep.ID)
+	if h.Status != healthcheck.StatusOK || h.AwaitingReplica || len(h.Recent) != 1 || h.Recent[0].Status != healthcheck.StatusOK {
+		t.Fatalf("health after agent registered = %+v; want ok with 1 probe and no prior failure", h)
 	}
 }

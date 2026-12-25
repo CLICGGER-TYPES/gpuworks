@@ -165,6 +165,13 @@ func (w *world) rowLogtail() row {
 			t.Fatalf("live log stream = %d %s", resp.StatusCode, body)
 		}
 		reader := bufio.NewReader(resp.Body)
+		for _, want := range []string{"event: ping\n", "data: {}\n", "\n"} {
+			got, err := reader.ReadString('\n')
+			if err != nil || got != want {
+				resp.Body.Close()
+				t.Fatalf("live log stream's initial ping line = %q %v, want %q", got, err, want)
+			}
+		}
 		got, err := reader.ReadString('\n')
 		if err != nil || got != "data: "+line+"\n" {
 			resp.Body.Close()

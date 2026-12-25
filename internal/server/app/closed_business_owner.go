@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 
 	"gpuworks.ai/gpuworks/internal/server/hub"
@@ -60,7 +61,11 @@ func (a *App) stopClosedBusiness(ctx context.Context) error {
 // closes Store admission first and starts route withdrawal without waiting for
 // old work, which the owner drains separately.
 func (a *App) closeBusinessAdmission(cause admissionCloseCause) {
-	if a.businessHTTP != nil && slices.Contains(verdictCloseCauses, cause) {
+	a.closeBusinessAdmissionVerdict(cause, true)
+}
+
+func (a *App) closeBusinessAdmissionVerdict(cause admissionCloseCause, isVerdict bool) {
+	if isVerdict && a.businessHTTP != nil && slices.Contains(verdictCloseCauses, cause) {
 		// A verdict is not hidden behind a cluster upgrade.
 		a.businessHTTP.hold.verdict(cause)
 	}
@@ -71,7 +76,15 @@ func (a *App) closeBusinessAdmission(cause admissionCloseCause) {
 		return
 	}
 	// Any other close withdraws as before, and ends a grace window.
-	if a.store != nil {
+	if a.singleMemberTrust != nil {
+		if !singleMemberTrustClosesOn(cause) {
+			return
+		}
+		a.singleMemberTrust.close(cause, a.store)
+		if a.store != nil {
+			a.store.ForgetConfirmedClusterMembership()
+		}
+	} else if a.store != nil {
 		a.store.SuspendBusinessWrites()
 		// A member connection must not be admitted from a list confirmed
 		// before this member's own admission closed, whatever closed it.
@@ -89,6 +102,14 @@ func (a *App) closeBusinessAdmission(cause admissionCloseCause) {
 		// Every close, including those the journal leaves out.
 		a.log.Debug("closed business admission invalidated", "caller", string(cause))
 	}
+}
+
+// logger is the App's log, or the process default without one.
+func (a *App) logger() *slog.Logger {
+	if a.log != nil {
+		return a.log
+	}
+	return slog.Default()
 }
 
 // markServerStopping is Hub.MarkStopping for a closed member whose process

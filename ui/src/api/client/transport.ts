@@ -9,11 +9,11 @@ export async function getText(path: string, signal?: AbortSignal): Promise<strin
   return res.text();
 }
 
-export async function sendFile<T>(path: string, file: File): Promise<T> {
+export async function sendFile<T>(path: string, file: File, saveToken?: string): Promise<T> {
   const res = await fetch(path, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": isInferenceCatalogPackage(file) ? "application/gzip" : "application/yaml" },
+    headers: { ...(saveToken && { "X-Template-Save-Token": saveToken }), "Content-Type": isInferenceCatalogPackage(file) ? "application/gzip" : "application/yaml" },
     body: file,
   });
   if (!res.ok) {

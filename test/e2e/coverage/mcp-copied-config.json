@@ -37,19 +37,19 @@
   ],
   "fields": [
     {
-      "field_id": "settings.tab.access",
-      "component": "Tabs",
-      "request": "URL fragment #access (client navigation)",
-      "persistence": "URL fragment; refresh restores tab",
+      "field_id": "settings.category.integrations",
+      "component": "NavMenu",
+      "request": "URL fragment #integrations (client navigation)",
+      "persistence": "URL fragment; refresh restores category",
       "covered": [
-        "real Security & access tab click sets aria-selected=true and /settings#access",
-        "each toggle reload preserves #access and MCP switch state",
-        "API key link then browser back returns to #access with access tab selected and MCP off"
+        "real Integrations menu entry click sets aria-current=page and /settings#integrations",
+        "each toggle reload preserves #integrations, the current Integrations entry and MCP switch state",
+        "API key link then browser back returns to #integrations with the Integrations entry current and MCP off"
       ],
       "missing": [
-        "all other tabs",
-        "direct access deep link before login",
-        "keyboard tab navigation",
+        "all other categories",
+        "direct integrations deep link before login",
+        "keyboard menu navigation",
         "browser forward"
       ]
     },
@@ -100,7 +100,7 @@
     ],
     "partial": {
       "22.5": "target MCP controls en/zh only",
-      "22.2": "Access tab click and reload preserve URL; API key link and browser back restore #access, selected access tab and persisted MCP off. Other tabs and browser forward are MISSING.",
+      "22.2": "Integrations menu entry click and every reload preserve /settings#integrations with that entry aria-current=page; API key link and browser back restore #integrations, the current Integrations entry and persisted MCP off. Other categories and browser forward are MISSING.",
       "15.3": "Read-only generic JSON copies byte-for-byte and reopening preserves content; formatting and saving editable JSON are N/A."
     },
     "missing": [

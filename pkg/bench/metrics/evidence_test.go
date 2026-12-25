@@ -247,3 +247,30 @@ func TestEvidenceSummarizesFirstContentAndCountsReasoningOnlyRequests(t *testing
 		t.Fatalf("wire = %s", wire)
 	}
 }
+
+// The execution block's wire form keeps the configured tokenizer
+// (tokenizer_source) and the loaded one (tokenizer_loaded) under separate
+// keys; a block stored before the loaded tokenizer was recorded has no such
+// key, reads back as empty (unknown) and is written back unchanged.
+func TestEvidenceExecutionKeepsConfiguredAndLoadedTokenizerApart(t *testing.T) {
+	raw, err := json.Marshal(EvidenceExecution{Seed: 7, TokenizerSource: "engine:artifact://t.json", TokenizerLoaded: TokenizerLoadedEngine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"seed":"7","seed_derivation":"","cache_policy":"","cache_state":"","retry_policy":"","tokenizer_source":"engine:artifact://t.json","tokenizer_loaded":"engine","local_token_count_method":"","detail_policy":"","warmup_requests":0,"warmup_succeeded":0}`
+	if string(raw) != want {
+		t.Fatalf("wire form\n got %s\nwant %s", raw, want)
+	}
+	const older = `{"seed":"7","seed_derivation":"unchanged","cache_policy":"unknown","cache_state":"unknown","retry_policy":"none","tokenizer_source":"engine:artifact://t.json","local_token_count_method":"local_tokenizer_estimate","detail_policy":"origin_configured","warmup_requests":1,"warmup_succeeded":1}`
+	var execution EvidenceExecution
+	if err := json.Unmarshal([]byte(older), &execution); err != nil {
+		t.Fatal(err)
+	}
+	if execution.TokenizerLoaded != "" || execution.TokenizerSource != "engine:artifact://t.json" {
+		t.Fatalf("older evidence read as %+v; the loaded tokenizer must stay unknown", execution)
+	}
+	again, _ := json.Marshal(execution)
+	if string(again) != older {
+		t.Fatalf("older evidence rewritten\n got %s\nwant %s", again, older)
+	}
+}

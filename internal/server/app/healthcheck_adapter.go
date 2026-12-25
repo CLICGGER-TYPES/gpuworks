@@ -11,10 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/templateexport"
 )
 
-// healthSource lists the deployments with the health check on, and what
-// each is checked with: a chat request when its model serves chat, else an
-// embedding when it serves embeddings. A deployment serving neither is not
-// checked.
+// healthSource lists enabled checks using each model's current operations.
 type healthSource struct {
 	store *store.Store
 }
@@ -45,8 +42,7 @@ func (s healthSource) Targets(context.Context) ([]healthcheck.Target, error) {
 	return out, nil
 }
 
-// healthCheckOf is how a deployment of model is checked, false when it
-// serves none of chat, text completion and embeddings.
+// healthCheckOf pairs the selected endpoint with its minimal request kind.
 func healthCheckOf(model *store.Model) (healthcheck.Kind, string, bool) {
 	if model == nil {
 		return "", "", false
@@ -56,6 +52,10 @@ func healthCheckOf(model *store.Model) (healthcheck.Kind, string, bool) {
 		return "", "", false
 	}
 	switch op.Type {
+	case inferenceapi.OperationChat:
+		return healthcheck.KindChat, op.Endpoint, true
+	case inferenceapi.OperationRerank:
+		return healthcheck.KindRerank, op.Endpoint, true
 	case inferenceapi.OperationEmbeddings:
 		return healthcheck.KindEmbeddings, op.Endpoint, true
 	case inferenceapi.OperationCompletions:
@@ -63,7 +63,7 @@ func healthCheckOf(model *store.Model) (healthcheck.Kind, string, bool) {
 	case inferenceapi.OperationDecide:
 		return healthcheck.KindDecision, op.Endpoint, true
 	}
-	return healthcheck.KindChat, op.Endpoint, true
+	return "", "", false
 }
 
 // healthSender sends checks through the gateway, unaccounted, and tells the
@@ -76,14 +76,19 @@ func (s healthSender) Ready(id uint) (ready, known bool) { return s.proxy.Serves
 
 func (s healthSender) Probe(ctx context.Context, id uint, path string, payload map[string]any) healthcheck.Reply {
 	r := s.proxy.Probe(ctx, id, path, payload)
-	return healthcheck.Reply{NoReplica: r.NoReplica, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
+	return healthcheck.Reply{NoReplica: r.NoReplica, DataLaneUnavailable: r.DataLaneUnavailable, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
 }
 
 // templateProbe is how saving a deployment as a template tests the
 // operations it serves: the health check's own unaccounted gateway request.
 func templateProbe(px *proxy.Proxy) templateexport.Prober {
 	return func(ctx context.Context, id uint, instanceUUID, path string, payload map[string]any) templateexport.ProbeReply {
-		r := px.ProbeForInstance(ctx, id, instanceUUID, path, payload)
-		return templateexport.ProbeReply{NoReplica: r.NoReplica, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
+		var r proxy.ProbeReply
+		if instanceUUID == "" {
+			r = px.Probe(ctx, id, path, payload)
+		} else {
+			r = px.ProbeForInstance(ctx, id, instanceUUID, path, payload)
+		}
+		return templateexport.ProbeReply{PrefillUUID: r.PrefillUUID, NoReplica: r.NoReplica, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
 	}
 }

@@ -269,3 +269,101 @@ func TestRemoveReportsACancelledTeardownAsAPendingRemoval(t *testing.T) {
 		t.Fatalf("a pending removal deleted the container: %v", err)
 	}
 }
+
+func TestLingeringLaunchPIDsMatchesContainerRootEnvironAndExe(t *testing.T) {
+	proc := t.TempDir()
+	root := "/opt/gpuworks/udocker/containers/gpuworks-maya/ROOT"
+	mkPID := func(pid int) string {
+		t.Helper()
+		dir := filepath.Join(proc, strconv.Itoa(pid))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	// Orphaned guest engine (PRoot already died): cmdline has no ROOT path,
+	// but environ carries container_root=<root>.
+	d21 := mkPID(21)
+	if err := os.WriteFile(filepath.Join(d21, "cmdline"), []byte("maya-ds4\x00--model\x00/models/ds4\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d21, "environ"), []byte("PATH=/usr/bin\x00container_root="+root+"\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Another container with a prefix-overlapping root in environ: must NOT match.
+	d22 := mkPID(22)
+	if err := os.WriteFile(filepath.Join(d22, "environ"), []byte("container_root="+root+".old\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Guest engine that cleared its environ, identified by /proc/<pid>/exe inside ROOT/.
+	d23 := mkPID(23)
+	if err := os.Symlink(root+"/usr/local/bin/maya-ds4", filepath.Join(d23, "exe")); err != nil {
+		t.Fatal(err)
+	}
+	// Guest binary whose image was replaced (deleted suffix): must still match.
+	d24 := mkPID(24)
+	if err := os.Symlink(root+"/usr/local/bin/maya-ds4 (deleted)", filepath.Join(d24, "exe")); err != nil {
+		t.Fatal(err)
+	}
+	// Unrelated binary with prefix-overlapping path in exe: must NOT match.
+	d25 := mkPID(25)
+	if err := os.Symlink(root+".old/usr/local/bin/maya-ds4", filepath.Join(d25, "exe")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := lingeringLaunchPIDs(proc, []string{root}, 99)
+	want := []int{21, 23, 24}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("lingeringLaunchPIDs = %v, want %v", got, want)
+	}
+}
+
+// Simulate an engine process (such as maya-ds4) whose wrapper/PRoot already
+// exited and left it running in its own session with container_root in environ
+// and no ROOT path in argv. Both Status and Stop must detect and terminate it.
+func TestStopTerminatesOrphanedGuestWithContainerRootEnviron(t *testing.T) {
+	d := New(t.TempDir())
+	d.runveil = true
+	const id = "gpuworks-maya"
+	root := preparedContainer(t, d, id)
+	ready := filepath.Join(t.TempDir(), "ready")
+	// Start an orphaned guest in its own session ignoring SIGTERM, without
+	// root anywhere in argv — only container_root in environ.
+	orphan := exec.Command("/bin/sh", "-c", `trap '' TERM; : > "$READY"; while :; do sleep 0.05; done`)
+	orphan.Env = append(os.Environ(), "READY="+ready, "container_root="+root)
+	orphan.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := orphan.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := make(chan struct{})
+	go func() { _, _ = orphan.Process.Wait(); close(reaped) }()
+	t.Cleanup(func() {
+		_ = syscall.Kill(-orphan.Process.Pid, syscall.SIGKILL)
+		_ = syscall.Kill(orphan.Process.Pid, syscall.SIGKILL)
+	})
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("orphan guest never became ready")
+		}
+	}
+
+	// Without a pidfile, Status must still report the container present and
+	// running because a process is running with its container_root.
+	st, err := d.Status(context.Background(), id)
+	if err != nil || !st.Exists || !st.Running {
+		t.Fatalf("Status with orphaned guest = %+v, err=%v, want Exists=true Running=true", st, err)
+	}
+
+	if err := d.Stop(context.Background(), id); err != nil {
+		t.Fatalf("Stop with orphaned guest: %v", err)
+	}
+	select {
+	case <-reaped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("orphaned guest was never stopped")
+	}
+	assertProcessGone(t, "orphaned guest", orphan.Process.Pid)
+}

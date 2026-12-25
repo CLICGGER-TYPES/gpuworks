@@ -2,12 +2,12 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 func TestFailInterruptedLeavesAdmittedPendingAndThisTermsRuns(t *testing.T) {
@@ -39,6 +39,12 @@ func TestFailInterruptedLeavesAdmittedPendingAndThisTermsRuns(t *testing.T) {
 		run, _ := s.GetBenchmarkRun(id)
 		if run.State != want {
 			t.Errorf("%s: %q, want %q", run.Name, run.State, want)
+		}
+		if want == "failed" {
+			var p proto.BenchmarkStatus
+			if json.Unmarshal([]byte(run.Progress), &p) != nil || p.ID != id || p.State != "failed" || p.Code != BenchmarkErrorServerRestarted || p.StopReason != proto.BenchmarkStopFatal {
+				t.Errorf("inconsistent interruption %q", run.Progress)
+			}
 		}
 		if want == "failed" && (run.Error != BenchmarkErrorServerRestarted || run.EndedAt == nil) {
 			t.Errorf("%s: error %q ended %v", run.Name, run.Error, run.EndedAt)
@@ -96,7 +102,7 @@ func TestExecutionWritesStopWithTheTerm(t *testing.T) {
 	if err := w.AddWarning(running.ID, proto.BenchmarkWarningAgenticDrift); err == nil {
 		t.Fatal("warning written after the term")
 	}
-	if err := w.AppendCurveSample(running.ID, 1, time.Now(), metrics.ProcessSample{OutputTput: 1}); err == nil {
+	if err := w.AppendCurveSample(running.ID, 1, time.Now(), BenchmarkCurveSample{OutputTput: 1}); err == nil {
 		t.Fatal("sample written after the term")
 	}
 	if _, err := w.FailInterrupted(nil, true); err == nil {

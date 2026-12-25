@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -14,7 +12,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/cardhealth"
-	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -37,6 +34,69 @@ func cardFromQuery(r *http.Request) string {
 	return accelerator.CardIdent(q.Get("uuid"), q.Get("pcie_bdf"))
 }
 
+// cardHealthStore reads what the card check use cases need from the store
+// into their own types.
+type cardHealthStore struct{ st *store.Store }
+
+func (s cardHealthStore) Node(uuid string) (cardhealth.Node, error) {
+	node, err := s.st.NodeByUUID(uuid)
+	if err != nil {
+		return cardhealth.Node{}, err
+	}
+	return cardhealth.Node{ID: node.ID, UUID: node.UUID}, nil
+}
+
+func (s cardHealthStore) NodeWithCards(uuid string) (cardhealth.Node, error) {
+	node, err := s.st.NodeWithGPUs(uuid)
+	if err != nil {
+		return cardhealth.Node{}, err
+	}
+	out := cardhealth.Node{ID: node.ID, UUID: node.UUID, Cards: make([]cardhealth.NodeCard, len(node.GPUs))}
+	for i, g := range node.GPUs {
+		out.Cards[i] = cardhealth.NodeCard{Ident: g.Ident, UUID: g.UUID, PCIeBDF: g.PCIeBDF, Name: g.Name, Index: g.Index, Ownership: g.Ownership}
+	}
+	return out, nil
+}
+
+func (s cardHealthStore) Episodes(q cardhealth.EpisodeQuery) ([]cardhealth.Episode, int64, error) {
+	rows, total, err := s.st.CardHealthEpisodes(store.CardHealthEpisodeQuery{
+		NodeID: q.NodeID, CardIdent: q.CardIdent, CheckID: q.CheckID,
+		Offset: q.Offset, Limit: q.Limit, StartedAfter: q.EndedSince,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]cardhealth.Episode, len(rows))
+	for i, r := range rows {
+		out[i] = cardhealth.Episode{
+			ID: r.ID, NodeID: r.NodeID, CardIdent: r.CardIdent, CheckID: r.CheckID, Status: r.Level, Code: r.Reason,
+			StartedAt: r.StartedAt, EndedAt: r.EndedAt, LastSeenAt: r.LastSeenAt, Count: r.Count, Flapping: r.Flapping,
+			FirstEvidence: r.FirstEvidence, LatestEvidence: r.LatestEvidence,
+		}
+	}
+	return out, total, nil
+}
+
+// writeCardHealthErr answers a card check use case's refusal with the status
+// its Kind maps to.
+func writeCardHealthErr(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	switch cardhealth.KindOf(err) {
+	case cardhealth.KindInvalid:
+		status = http.StatusBadRequest
+	case cardhealth.KindConflict:
+		status = http.StatusConflict
+	case cardhealth.KindNotFound:
+		status = http.StatusNotFound
+	case cardhealth.KindBusy:
+		w.Header().Set("Retry-After", "1")
+		status = http.StatusTooManyRequests
+	case cardhealth.KindUpstream:
+		status = http.StatusBadGateway
+	}
+	writeErr(w, status, err)
+}
+
 // nodeHealthChecks answers GET /nodes/{uuid}/health-checks: each card's
 // checks as the last report gave them, laid out as a table. Read from memory.
 func (a *apiHandlers) nodeHealthChecks(w http.ResponseWriter, r *http.Request) {
@@ -44,43 +104,31 @@ func (a *apiHandlers) nodeHealthChecks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, ErrCardHealthUnavailable)
 		return
 	}
-	node, err := a.d.Store.NodeWithGPUs(chi.URLParam(r, "uuid"))
+	table, err := cardhealth.NodeTable(cardHealthStore{a.d.Store}, a.d.CardHealth.Node,
+		cardhealth.Sessions{Online: a.d.Online, Caps: a.d.NodeCaps}, chi.URLParam(r, "uuid"), cardFromQuery(r), time.Now)
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeCardHealthErr(w, err)
 		return
 	}
-	snap, ok := a.d.CardHealth.Node(node.UUID)
-	if !ok {
-		snap = cardhealth.NodeSnapshot{NodeID: node.ID}
-	}
-	if a.d.Online != nil {
-		// The session says whether the node is there; the snapshot only
-		// whether it has reported since.
-		snap.Online = a.d.Online(node.UUID)
-	}
-	if card := cardFromQuery(r); card != "" {
-		snap.Cards = slices.DeleteFunc(snap.Cards, func(c cardhealth.CardSnapshot) bool { return c.Ident != card })
-	}
-	view := cardhealth.BuildView(snap, time.Now().UTC())
-	canRecheck := snap.Online && a.nodeHasCap(node.UUID, proto.CapCardChecks) && slices.Contains(view.Checks, accelerator.CheckRuntime)
 	out := dto.CardHealthChecks{
-		NodeUUID: node.UUID, Online: snap.Online, Reports: snap.Reports, Stale: view.Stale,
+		NodeUUID: table.NodeUUID, Online: table.Online, Reports: table.Reports, Stale: table.Stale,
 		Checks: []dto.CardHealthColumn{}, Cards: []dto.CardHealthCard{},
-		Summary: map[string]int{},
-		Notice:  cardHealthNotice(node.GPUs, cardFromQuery(r), snap, view, a.nodeHasCap(node.UUID, proto.CapCardChecks)),
+		Summary:     map[string]int{},
+		Notice:      toCardHealthNotice(table.Notice),
+		MemoryScope: a.memoryScope(),
 	}
-	if !snap.ReceivedAt.IsZero() {
-		at := snap.ReceivedAt.UTC()
+	if !table.ReceivedAt.IsZero() {
+		at := table.ReceivedAt.UTC()
 		out.ReceivedAt = &at
 	}
-	for _, id := range view.Checks {
+	for _, id := range table.Checks {
 		spec, _ := accelerator.CardCheckFor(id)
 		out.Checks = append(out.Checks, dto.CardHealthColumn{ID: id, PeriodSeconds: int(spec.Period / time.Second)})
 	}
-	for _, card := range view.Cards {
+	for _, card := range table.Cards {
 		dc := dto.CardHealthCard{
 			Ident: card.Ident, UUID: card.UUID, PCIeBDF: card.PCIeBDF, Name: card.Name, Index: card.Index,
-			Worst: cardhealth.Worst(card.Cells), CanRecheck: canRecheck, Cells: make([]dto.CardHealthCell, 0, len(card.Cells)),
+			Worst: cardhealth.Worst(card.Cells), CanRecheck: table.CanRecheck, Cells: make([]dto.CardHealthCell, 0, len(card.Cells)),
 		}
 		for _, cell := range card.Cells {
 			dcell := dto.CardHealthCell{Check: cell.Check, Status: cell.Status, Code: cell.Code, DurationMS: cell.DurationMS, Stale: cell.Stale}
@@ -96,6 +144,17 @@ func (a *apiHandlers) nodeHealthChecks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func toCardHealthNotice(n *cardhealth.Notice) *dto.CardHealthNotice {
+	if n == nil {
+		return nil
+	}
+	level := dto.CardHealthNoticeInfo
+	if n.Warning {
+		level = dto.CardHealthNoticeWarning
+	}
+	return &dto.CardHealthNotice{Code: n.Code, Level: level}
+}
+
 // nodeHealthRecords answers GET /nodes/{uuid}/health-records: the stretches
 // in which a check warned or failed, open ones first, then the newest; one
 // card's with pcie_bdf or uuid, one check's with check.
@@ -104,9 +163,10 @@ func (a *apiHandlers) nodeHealthRecords(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusNotFound, ErrCardHealthUnavailable)
 		return
 	}
-	node, err := a.d.Store.NodeWithGPUs(chi.URLParam(r, "uuid"))
+	st := cardHealthStore{a.d.Store}
+	node, err := cardhealth.FindNode(st, chi.URLParam(r, "uuid"))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeCardHealthErr(w, err)
 		return
 	}
 	q, err := parseListQuery(r, nil)
@@ -114,62 +174,43 @@ func (a *apiHandlers) nodeHealthRecords(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	check := r.URL.Query().Get("check")
-	if _, ok := accelerator.CardCheckFor(check); check != "" && !ok {
-		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "check is not a card check", map[string]any{"field": "check", "detail": check})
-		return
-	}
-	query := store.CardHealthEpisodeQuery{
-		NodeID: node.ID, CardIdent: cardFromQuery(r), CheckID: check,
-		Offset: q.offset(), Limit: q.pageSize,
-		StartedAfter: time.Now().UTC().Add(-cardhealth.Retention),
-	}
-	rows, total, err := a.d.Store.CardHealthEpisodes(query)
+	episodes, total, err := cardhealth.Records(st, a.d.CardHealth.LiveEpisodes, node.ID, cardhealth.RecordFilter{
+		Card: cardFromQuery(r), Check: r.URL.Query().Get("check"), Offset: q.offset(), Limit: q.pageSize,
+	}, time.Now)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeCardHealthErr(w, err)
 		return
 	}
-	// What memory holds is newer than what was last written.
-	live := map[uint]cardhealth.Episode{}
-	for _, ep := range a.d.CardHealth.LiveEpisodes(node.ID) {
-		if ep.ID != 0 {
-			live[ep.ID] = ep
-		}
-	}
-	cards := map[string]store.GPU{}
-	for _, g := range node.GPUs {
-		cards[g.Ident] = g
+	cards := map[string]cardhealth.NodeCard{}
+	for _, card := range node.Cards {
+		cards[card.Ident] = card
 	}
 	now := time.Now().UTC()
-	out := dto.CardHealthRecords{Records: make([]dto.CardHealthRecord, 0, len(rows)), Total: total, Page: q.page, PageSize: q.pageSize,
+	out := dto.CardHealthRecords{Records: make([]dto.CardHealthRecord, 0, len(episodes)), Total: total, Page: q.page, PageSize: q.pageSize,
 		RetentionDays: int(cardhealth.Retention / (24 * time.Hour))}
-	for _, row := range rows {
-		if l, ok := live[row.ID]; ok {
-			row.Level, row.Reason, row.EndedAt, row.LastSeenAt = l.Status, l.Code, l.EndedAt, l.LastSeenAt
-			row.Count, row.Flapping, row.LatestEvidence = l.Count, l.Flapping, l.LatestEvidence
-		}
-		out.Records = append(out.Records, toCardHealthRecord(row, cards, now))
+	for _, ep := range episodes {
+		out.Records = append(out.Records, toCardHealthRecord(ep, cards, now))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func toCardHealthRecord(row store.CardHealthEpisode, cards map[string]store.GPU, now time.Time) dto.CardHealthRecord {
+func toCardHealthRecord(ep cardhealth.Episode, cards map[string]cardhealth.NodeCard, now time.Time) dto.CardHealthRecord {
 	rec := dto.CardHealthRecord{
-		ID: row.ID, CardIdent: row.CardIdent, Check: row.CheckID, Status: row.Level, Code: row.Reason,
-		StartedAt: row.StartedAt.UTC(), LastSeenAt: row.LastSeenAt.UTC(), Count: row.Count, Flapping: row.Flapping,
-		Ongoing:        row.EndedAt == nil,
-		FirstEvidence:  healthFields(row.FirstEvidence),
-		LatestEvidence: healthFields(row.LatestEvidence),
+		ID: ep.ID, CardIdent: ep.CardIdent, Check: ep.CheckID, Status: ep.Status, Code: ep.Code,
+		StartedAt: ep.StartedAt.UTC(), LastSeenAt: ep.LastSeenAt.UTC(), Count: ep.Count, Flapping: ep.Flapping,
+		Ongoing:        ep.EndedAt == nil,
+		FirstEvidence:  healthFields(ep.FirstEvidence),
+		LatestEvidence: healthFields(ep.LatestEvidence),
 	}
 	end := now
-	if row.EndedAt != nil {
-		e := row.EndedAt.UTC()
+	if ep.EndedAt != nil {
+		e := ep.EndedAt.UTC()
 		rec.EndedAt, end = &e, e
 	}
-	rec.DurationSeconds = int64(end.Sub(row.StartedAt) / time.Second)
-	if g, ok := cards[row.CardIdent]; ok {
-		index := g.Index
-		rec.CardIndex, rec.CardName, rec.PCIeBDF = &index, g.Name, g.PCIeBDF
+	rec.DurationSeconds = int64(end.Sub(ep.StartedAt) / time.Second)
+	if card, ok := cards[ep.CardIdent]; ok {
+		index := card.Index
+		rec.CardIndex, rec.CardName, rec.PCIeBDF = &index, card.Name, card.PCIeBDF
 	} else {
 		rec.Removed = true
 	}
@@ -187,107 +228,43 @@ func healthFields(text string) []dto.GPUHealthField {
 
 // nodeHealthCheckDetail answers GET /nodes/{uuid}/health-checks/detail: the
 // last run of one check on one card, asked of the agent, which answers from
-// memory and runs nothing.
+// memory and runs nothing (cardhealth.LastRun).
 func (a *apiHandlers) nodeHealthCheckDetail(w http.ResponseWriter, r *http.Request) {
 	if a.d.CardHealth == nil {
 		writeErr(w, http.StatusNotFound, ErrCardHealthUnavailable)
 		return
 	}
-	node, err := a.d.Store.NodeByUUID(chi.URLParam(r, "uuid"))
+	detail, err := cardhealth.LastRun(r.Context(), cardHealthStore{a.d.Store}, a.cardCheckSessions(), a.d.CardHealth.Detail,
+		chi.URLParam(r, "uuid"), cardFromQuery(r), r.URL.Query().Get("check"))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
-	card, check := cardFromQuery(r), r.URL.Query().Get("check")
-	if card == "" {
-		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "pcie_bdf or uuid names the card", map[string]any{"field": "pcie_bdf"})
-		return
-	}
-	if _, ok := accelerator.CardCheckFor(check); !ok {
-		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "check is not a card check", map[string]any{"field": "check", "detail": check})
-		return
-	}
-	if !a.cardChecksReachable(w, node.UUID) {
-		return
-	}
-	detail, err := a.d.CardHealth.Detail(r.Context(), node.UUID, card, check)
-	proto.NormalizeCardCheckDetail(&detail)
-	switch {
-	case errors.Is(err, cardhealth.ErrBusy):
-		w.Header().Set("Retry-After", "1")
-		writeErr(w, http.StatusTooManyRequests, err)
-		return
-	case err != nil:
-		writeErr(w, http.StatusBadGateway, err)
+		writeCardHealthErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toCardCheckDetail(detail))
 }
 
-// nodeCardRecheckTimeout is how long the card re-check RPC is waited for:
-// the agent's own bound on it (proto.CardRecheckTimeout) and a little more
-// for the answer to come back. A card that times out is checked once more
-// with three times the budget before it is judged, which in a container takes
-// minutes; the doctor's two minutes would give up on the card's answer.
-const nodeCardRecheckTimeout = proto.CardRecheckTimeout + 15*time.Second
-
 // recheckCard answers POST /nodes/{uuid}/gpus/recheck: the runtime check on
-// one card, now. The agent records the answer like the periodic check's own,
-// so the card's state follows at the next report.
+// one card, now (cardhealth.Recheck).
 func (a *apiHandlers) recheckCard(w http.ResponseWriter, r *http.Request) {
 	var req dto.CardRecheckRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	ident := accelerator.CardIdent(req.UUID, req.PCIeBDF)
-	if ident == "" {
-		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "pcie_bdf or uuid names the card", map[string]any{"field": "pcie_bdf"})
-		return
-	}
-	node, err := a.d.Store.NodeByUUID(chi.URLParam(r, "uuid"))
+	detail, err := cardhealth.Recheck(r.Context(), cardHealthStore{a.d.Store}, a.cardCheckSessions(), a.d.CallNode,
+		chi.URLParam(r, "uuid"), accelerator.CardIdent(req.UUID, req.PCIeBDF))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeCardHealthErr(w, err)
 		return
 	}
-	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
-		return
-	}
-	if !a.cardChecksReachable(w, node.UUID) {
-		return
-	}
-	ctx, cancel := rpccontext.WithTimeout(r.Context(), nodeCardRecheckTimeout)
-	defer cancel()
-	raw, err := a.d.CallNode(ctx, node.UUID, proto.RPCNodeCardRecheck, proto.CardRecheckRequest{Ident: ident})
-	if err != nil {
-		writeErr(w, http.StatusConflict, err)
-		return
-	}
-	var detail proto.CardCheckDetail
-	if err := json.Unmarshal(raw, &detail); err != nil {
-		writeErr(w, http.StatusBadGateway, err)
-		return
-	}
-	proto.NormalizeCardCheckDetail(&detail)
 	writeJSON(w, http.StatusOK, toCardCheckDetail(detail))
 }
 
-// cardChecksReachable refuses, with the reason, a node whose agent cannot be
-// asked about its checks: offline, or too old to have them.
-func (a *apiHandlers) cardChecksReachable(w http.ResponseWriter, nodeUUID string) bool {
-	if a.d.Online != nil && !a.d.Online(nodeUUID) {
-		writeProductError(w, http.StatusConflict, ErrorNodeOffline, "the node is offline", nil)
-		return false
-	}
-	if !a.nodeHasCap(nodeUUID, proto.CapCardChecks) {
-		writeProductError(w, http.StatusConflict, ErrorCardChecksUnsupported, "the node's agent predates card checks; upgrade it", nil)
-		return false
-	}
-	return true
-}
-
-func (a *apiHandlers) nodeHasCap(nodeUUID, capability string) bool {
-	return a.d.NodeCaps != nil && slices.Contains(a.d.NodeCaps(nodeUUID), capability)
+// cardCheckSessions is the agent sessions as a request that is sent to an
+// agent sees them. The table, which only shows whether a node is online,
+// takes less: asking whether a session is reconnecting counts as reaching
+// the agent (ADR 0126 decision 3).
+func (a *apiHandlers) cardCheckSessions() cardhealth.Sessions {
+	return cardhealth.Sessions{Online: a.d.Online, Reconnecting: a.nodeSessionReconnecting, Caps: a.d.NodeCaps}
 }
 
 func toCardCheckDetail(d proto.CardCheckDetail) dto.CardCheckDetail {

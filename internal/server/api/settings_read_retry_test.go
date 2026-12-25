@@ -172,14 +172,16 @@ func TestGetSettingsExhaustsRetryBudgetWithLastError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	(&apiHandlers{d: Deps{Store: st}}).getSettings(rec, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
 	elapsed := time.Since(started)
-	// A connection still lost after the whole budget is answered 503: the
-	// edge retries only 502 and 503, so another member can serve the read.
-	if rec.Code != http.StatusServiceUnavailable {
+	// A connection still lost after the whole budget is the store's to
+	// answer: on a cluster member it is CLUSTER_LEADER_CHANGING (ADR 0147
+	// decision 3, cluster_answer_dqlite.go); the bare driver error this
+	// fixture injects above the store's pools is a 500 in either build.
+	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	// The response keeps the last driver error, in the shape the incident
 	// accesslog recorded, instead of a synthetic timeout.
-	if rec.Body.String() != "{\"code\":\"SERVICE_UNAVAILABLE\",\"error\":\"EOF\"}\n" {
+	if rec.Body.String() != "{\"code\":\"INTERNAL_ERROR\",\"error\":\"EOF\"}\n" {
 		t.Fatalf("body=%q", rec.Body.String())
 	}
 	if elapsed < store.ClusterMembershipGrantTimeout || elapsed > store.ClusterMembershipGrantTimeout+2*time.Second {

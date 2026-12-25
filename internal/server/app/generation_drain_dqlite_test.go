@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -195,7 +196,7 @@ func TestAVerdictCloseDrainsAdmittedRequests(t *testing.T) {
 			t.Fatalf("a stopping member cut its admitted request %v after the stop, inside the drain: %+v", time.Since(closedAt), a)
 		case <-time.After(generationRequestDrain / 2):
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), memberBusinessStopTimeout)
+		ctx, cancel := context.WithTimeout(t.Context(), memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		defer cancel()
 		if err := m.generation.Wait(ctx); err != nil {
 			t.Fatalf("the stop of the member did not finish within its budget: %v", err)
@@ -204,8 +205,8 @@ func TestAVerdictCloseDrainsAdmittedRequests(t *testing.T) {
 		if a.err != nil || a.status != http.StatusServiceUnavailable || a.refusal != refusalGenerationChanged {
 			t.Fatalf("a request cut by a stopping member got %+v, want 503 %s", a, refusalGenerationChanged)
 		}
-		if elapsed := time.Since(closedAt); elapsed < generationRequestDrain-100*time.Millisecond || elapsed > memberBusinessStopTimeout {
-			t.Fatalf("the stop took %v, want the %v drain and no more than %v", elapsed, generationRequestDrain, memberBusinessStopTimeout)
+		if elapsed := time.Since(closedAt); elapsed < generationRequestDrain-100*time.Millisecond || elapsed > memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()) {
+			t.Fatalf("the stop took %v, want the %v drain and no more than %v", elapsed, generationRequestDrain, memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		}
 	})
 }

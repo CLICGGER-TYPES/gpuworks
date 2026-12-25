@@ -45,6 +45,7 @@ export interface DiscoveryRoute {
 }
 
 export interface InferenceAPIOperation {
+  user_turn_kwargs?: { list: string; fields: string[] };
 	request_defaults?: Record<string, unknown>;
 	inputs?: InputField[];
   primary_inputs?: string[];
@@ -87,9 +88,20 @@ export interface InputField {
   defaults_by_count?: string[][];
 }
 
+export interface InferenceAPIRoute {
+  name: string;
+  path: string;
+  upstream?: string;
+  methods: string[];
+  example?: OperationExample;
+}
+
 export interface InferenceAPIContract {
+  chat_continuous_usage_stats?: boolean;
   health_endpoint?: string;
+  health_probe?: string;
   operations: InferenceAPIOperation[];
+  routes?: InferenceAPIRoute[];
   metrics?: InferenceAPIMetrics;
   /** api.request_stats: reply field path → request stat (queue_seconds,
    * prefill_seconds, decode_seconds), or {to, scale}. */

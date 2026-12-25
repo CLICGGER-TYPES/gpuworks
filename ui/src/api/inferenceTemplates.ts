@@ -4,6 +4,7 @@ import type { ProductWarning } from "./scheduling";
 
 export type InferenceTemplatePage = ListPage<InferenceTemplate>;
 export interface InferenceTemplateIndex {
+  model_key?: string;
   hardware?: DetectedTemplateChip[];
   items: InferenceTemplateIndexItem[];
 }
@@ -20,6 +21,8 @@ export interface InferenceTemplateIndexItem {
   profiles: InferenceProfileSummary[];
 }
 export interface InferenceProfileSummary {
+  context_length?: number;
+  weight_sources?: WeightSource[];
   detected_compatible?: boolean;
   source?: "upstream" | "user" | string;
   name: string;
@@ -35,8 +38,11 @@ export interface InferenceProfileSummary {
 }
 export interface InferenceTemplateDetail extends InferenceTemplate {
   can_delete: boolean;
+  can_delete_spec?: boolean;
 }
 export interface InferenceTemplate {
+  can_export?: boolean;
+  export_single_only?: boolean;
   detected_support?: { preferred_engine: string; warnings: Array<{ reason: string; quantization?: string; alternative_available: boolean }> };
   id: number;
   model_id: string;
@@ -70,11 +76,31 @@ export interface InferencePdRoleShape {
   /** Instances of the role a deployment starts with. */
   units: number;
 }
+export interface OnlineTemplateSpec {
+  model_id: string;
+  spec_name: string;
+  display_name_zh_cn?: string;
+  display_name_en?: string;
+  engine: string;
+}
+export interface OnlineTemplates {
+  channel: string;
+  can_import: boolean;
+  version: string;
+  package_digest: string;
+  items: OnlineTemplateSpec[];
+  total: number;
+}
+
 export interface InferenceSpec {
+  catalog_channel?: string;
+  catalog_version?: string;
   id: number;
   /** Set on a spec deployed only as PD, in that mode. */
   pd_mode?: string;
   /** The layout a PD-only spec is written for, by role; only with pd_mode. */
+  pd_policy?: { fallback?: string; kv_load_failure?: string };
+  multi_node?: { nodes: number; tp: number; pp: number; replicas: number };
   pd_roles?: Partial<Record<PdRoleName, InferencePdRoleShape>>;
   /** The shell script a deployment of the spec runs as its manual command. */
   manual_command?: string;
@@ -116,7 +142,7 @@ export interface InferenceSpec {
   entrypoint?: string[];
   // Keys whose default this spec's launch leaves to the engine.
   engine_decides_param_keys?: string[];
-  placement?: { language: string; resolver: string };
+  placement?: { language: string; resolver: string; max_nodes?: number; docker_bridge?: boolean };
   api?: import("../inferenceApi").InferenceAPIContract;
   components?: Array<{
     name: string;
@@ -240,6 +266,9 @@ export interface CatalogTemplateCheck {
 }
 
 export interface CatalogTemplateExport {
+  managed?: boolean;
+  save_token?: string;
+  package_base64?: string;
   model_id: string;
   spec_name: string;
   yaml: string;
@@ -252,6 +281,7 @@ export interface CatalogTemplateExport {
 }
 
 export interface InferenceTemplateImportResult {
+  model_id?: string;
   models: number;
   package_digest?: string;
   warnings?: InferenceTemplateIssue[];

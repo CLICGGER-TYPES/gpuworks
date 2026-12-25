@@ -365,13 +365,13 @@ func TestConsoleFormModel(t *testing.T) {
 	if err != nil || len(b.Warnings) != 1 {
 		t.Fatalf("held: %+v err=%v", b, err)
 	}
-	files := len(r.repo.files)
+	files := r.repo.fileCount()
 	_, err = r.svc.CreateFromUpload(t.Context(), testOwner, form(false, "ghost"))
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "model_not_found" || e.Model != "ghost" {
 		t.Fatalf("unknown: %v", err)
 	}
-	if len(r.repo.files) != files {
-		t.Fatalf("the refused upload left a file: %d, was %d", len(r.repo.files), files)
+	if r.repo.fileCount() != files {
+		t.Fatalf("the refused upload left a file: %d, was %d", r.repo.fileCount(), files)
 	}
 }

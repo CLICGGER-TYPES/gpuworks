@@ -58,15 +58,10 @@ qwen/qwen2.5-vl-72b-instruct-awq-ppu	awq-vllm-ppu-c8b87d4b	--max-num-seqs
 qwen/qwen2.5-vl-72b-instruct	bf16-vllm-ppu-89c86200	--max-num-seqs
 qwen/qwen2.5-vl-7b-instruct-awq-ppu	awq-vllm-ppu-536a3579	--max-num-seqs
 qwen/qwen2.5-vl-7b-instruct	bf16-vllm-ppu-cc594898	--max-num-seqs
-qwen/qwen3-0.6b	bf16-vllm-kunlun-p800-xre502146	--enforce-eager
-qwen/qwen3-0.6b	bf16-vllm-kunlun-p800-xre502146	--max-num-seqs
-qwen/qwen3-0.6b	bf16-vllm-kunlun-p800-xre502146	--no-enable-prefix-caching
 qwen/qwen3-14b-gguf	fp16-sglang-ascend-a3-41226ec8	--disable-cuda-graph
 qwen/qwen3-30b-a3b	int8-vllm-ascend-19874a22	--no-enable-prefix-caching
 qwen/qwen3-30b-a3b	int8-vllm-ascend-a3-19874a22	--no-enable-prefix-caching
 qwen/qwen3.5-397b-a17b-gptq-int4-ppu	gptq-vllm-ppu-df333de3	--max-num-seqs
-qwen/qwen3.8-27b	bf16-vllm-kunlun-p800-xre502146	--max-num-seqs
-qwen/qwen3.8-27b	bf16-vllm-kunlun-p800-xre502146	--no-enable-prefix-caching
 qwen/qwen3.8-27b	int8-vllm-ascend-950pr-0a447e8a	--speculative-config.enforce_eager
 qwen/qwen3.8-flash-next	int8-vllm-ascend-a3-tp8	--speculative-config.enforce_eager
 qwen/qwen3-coder-next	bf16-vllm-ppu-a7fbcb5c	--enforce-eager

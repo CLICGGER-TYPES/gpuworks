@@ -55,6 +55,48 @@ func TestSendSSHKeepalivesReturnsTransportError(t *testing.T) {
 	}
 }
 
+// blockingSender answers no keepalive, as a connection that died behind a
+// SOCKS proxy does: SendRequest neither returns nor fails until released.
+type blockingSender struct{ release chan struct{} }
+
+func (b blockingSender) SendRequest(string, bool, []byte) (bool, []byte, error) {
+	<-b.release
+	return false, nil, errors.New("released")
+}
+
+func TestSendSSHKeepalivesGivesUpOnAConnectionThatNeverReplies(t *testing.T) {
+	sender := blockingSender{release: make(chan struct{})}
+	defer close(sender.release)
+	result := make(chan error, 1)
+	go func() { result <- sendSSHKeepalives(make(chan struct{}), sender, 10*time.Millisecond) }()
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), "no keepalive reply within 30ms") {
+			t.Fatalf("keepalive error=%v, want no reply within 30ms", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("keepalive kept waiting on a connection that never replies")
+	}
+}
+
+func TestSendSSHKeepalivesStopsWhileAReplyIsOutstanding(t *testing.T) {
+	sender := blockingSender{release: make(chan struct{})}
+	defer close(sender.release)
+	done := make(chan struct{})
+	result := make(chan error, 1)
+	go func() { result <- sendSSHKeepalives(done, sender, 10*time.Millisecond) }()
+	time.Sleep(15 * time.Millisecond) // the first keepalive is out, unanswered
+	close(done)
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("keepalive stopped with %v, want nil once done", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("keepalive did not stop when done closed")
+	}
+}
+
 func TestSendSSHKeepalivesRejectsInvalidInterval(t *testing.T) {
 	if err := sendSSHKeepalives(make(chan struct{}), &keepaliveRecorder{}, 0); err == nil {
 		t.Fatal("zero keepalive interval unexpectedly accepted")

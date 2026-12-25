@@ -54,6 +54,12 @@ function show(result: EvaluateResponse | null, loading = false, error: string | 
 
 after(() => { closeChannels(); dom.window.close(); });
 
+test("a preview whose command states the API port says the port stays", () => {
+  show({ ...launch, requested_api_port: 8000 } as EvaluateResponse);
+  assert.ok(screen.getByText(locale.runtimeCommand.dynamicBindingsFixedPort.replace("{{port}}", "8000")));
+  assert.equal(screen.queryByText(locale.runtimeCommand.dynamicBindings), null);
+});
+
 test("resolved logging environment and preparation are visible and copied together", async () => {
   const user = userEvent.setup();
   let copied = "";
@@ -103,10 +109,10 @@ test("launches without preparation retain manual command editing", async () => {
 // the evaluation.
 test("manual mode shows the server's API port warnings under the editor", async () => {
   const user = userEvent.setup();
-  const taken = { code: "MANUAL_COMMAND_PORT_TAKEN", params: { port: 30000, node: "gpu-a", flag: "--port", variable: "${GPUWORKS_API_PORT}" } };
+  const taken = { code: "REQUESTED_API_PORT_TAKEN", params: { port: 8000, node: "gpu-a" } };
   const other = { code: "IMAGE_OVERRIDE_UNVERIFIED", params: { image: "sglang:test" } };
   show({ ...launch, pre_start_script: undefined, env: {}, warnings: [taken, other] });
-  const takenText = i18n.t("warning.MANUAL_COMMAND_PORT_TAKEN", taken.params);
+  const takenText = i18n.t("warning.REQUESTED_API_PORT_TAKEN", taken.params);
   assert.ok(screen.queryByText(takenText) === null, "engine mode has no command to warn under");
   await user.click(screen.getByRole("button", { name: new RegExp(locale.runtimeCommand.edit) }));
   await user.click(screen.getByRole("button", { name: locale.runtimeCommand.enter, exact: true }));
@@ -122,6 +128,9 @@ test("each rank displays and copies only its own command, environment, preparati
   const ranks = [0, 1].map((rank) => ({
     ...launch,
     node_uuid: `n${rank}`,
+    gpu_indexes: [rank + 4],
+    network_interface: `rdma${rank}`,
+    rdma_rails: [`mlx5_${rank}:1`],
     node_rank: rank,
     role: rank ? "follower" : "leader",
     headless: Boolean(rank),
@@ -132,9 +141,11 @@ test("each rank displays and copies only its own command, environment, preparati
       ? [{ source: "/srv/looks-like-kv", target: "/runtime/r0", read_only: true, purpose: "data" }]
       : [{ volume: "worker-cache", target: "/runtime/r1", read_only: false, purpose: "kv-cache" }],
   }));
-  const { container } = show({ ...launch, rank_commands: ranks as never });
+  const { container } = show({ ...launch, parallelism: { tp: 2, pp: 1, nodes: 2, gpus_per_node: 1 }, rank_commands: ranks as never });
   const rankLaunches = Array.from(container.querySelectorAll(".deploy-rank-launch"));
   assert.equal(rankLaunches.length, 2);
+  assert.ok(rankLaunches[0].textContent?.includes("n0 · GPU [4] · rdma0 · mlx5_0:1 · TP2 / PP1"));
+  assert.ok(rankLaunches[1].textContent?.includes("n1 · GPU [5] · rdma1 · mlx5_1:1 · TP2 / PP1"));
   assert.ok(rankLaunches[0].textContent?.includes("RANK_0"));
   assert.ok(rankLaunches[0].textContent?.includes("prepare-0"));
   assert.ok(rankLaunches[0].textContent?.includes("/srv/looks-like-kv"));
@@ -187,7 +198,7 @@ test("PD runtime commands display and copy each rank of every role unit, followe
     ok: false, image: "vllm:test", argv: decodeLeader.argv, command: decodeLeader.command, env: decodeLeader.env, mounts: decodeLeader.mounts,
     warnings: [], template_deviated: false, replicas: 3, plan_scope: "per_instance",
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       roles: [
         { role: "decode", tp: 1, pp: 2, units: [decodeLeader, secondDecode] },
         { role: "prefill", tp: 1, units: [prefill] },
@@ -275,14 +286,28 @@ test("several launches without a server script keep editing off and say why", ()
   assert.equal(screen.queryByText(locale.catalog.multiRankManualUnavailable), null);
 });
 
-test("a single launch still enters manual mode with its own preparation", async () => {
+// A single launch's editor starts from the server's script: the launch with
+// its preparation, the API port written as the variable the platform fills
+// in, so the manual command does not ask for the preview's placeholder port.
+test("a single launch enters manual mode from the server's script with its own preparation", async () => {
   const user = userEvent.setup();
-  show({ ...launch, manual_command_draft: "ignored for one launch" });
+  const draft = "set -eu\necho prepare\nexec vllm serve /model --port ${GPUWORKS_API_PORT}";
+  show({ ...launch, manual_command_draft: draft });
+  await user.click(screen.getByRole("button", { name: new RegExp(locale.runtimeCommand.edit) }));
+  await user.click(screen.getByRole("button", { name: locale.runtimeCommand.enter, exact: true }));
+  assert.equal((screen.getByRole("textbox") as HTMLTextAreaElement).value, draft);
+  assert.equal(currentForm.getFieldValue("command_includes_preparation"), true);
+  assert.equal(screen.queryByText(locale.catalog.sharedManualCommand), null);
+});
+
+// An answer without a server script (an older server) keeps the launch's own
+// command as the starting point.
+test("a single launch without a server script enters manual mode from its own command", async () => {
+  const user = userEvent.setup();
+  show(launch);
   await user.click(screen.getByRole("button", { name: new RegExp(locale.runtimeCommand.edit) }));
   await user.click(screen.getByRole("button", { name: locale.runtimeCommand.enter, exact: true }));
   assert.ok((screen.getByRole("textbox") as HTMLTextAreaElement).value.includes(script));
-  assert.equal(currentForm.getFieldValue("command_includes_preparation"), true);
-  assert.equal(screen.queryByText(locale.catalog.sharedManualCommand), null);
 });
 
 test("loading, empty, and error states do not claim a launch command", () => {

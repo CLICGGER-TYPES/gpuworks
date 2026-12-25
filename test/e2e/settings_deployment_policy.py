@@ -91,17 +91,23 @@ def test_deployment_start_timeout(page, context, server, artifacts, report, loca
     expect(page.get_by_role("heading", name=ui["page"]["title"], exact=True)).to_be_visible()
     authenticated = True
     report["preflight"] = "PASS"
-    nodes_tab = page.get_by_role("tab", name=ui["page"]["tabs"]["nodes"], exact=True)
-    nodes_tab.click()
-    expect(nodes_tab).to_have_attribute("aria-selected", "true")
-    report["last_step"] = "nodes-tab-selected"
+    # The policy card lives in the Inference services category; entering through the real menu
+    # entry puts its key in the URL fragment, so every reload below reopens that category.
+    menu = page.get_by_role("navigation", name=ui["page"]["nav"], exact=True)
+    inference = menu.get_by_role("link", name=ui["page"]["tabs"]["inference"], exact=True)
+    inference.click()
+    expect(inference).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#inference$"))
+    report["last_step"] = "inference-category-current"
 
     field = page.get_by_label(label, exact=True)
     expect(field).to_be_visible()
     # The card loads the stored policy asynchronously; an empty control before
     # that response is not a saved value.
     expect(field).to_have_value(re.compile(r"^\d+$"))
-    card = page.locator(".ant-card").filter(has=field)
+    card = page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=ui["deployment"]["title"], exact=True))
+    expect(card.get_by_label(label, exact=True)).to_have_count(1)
     save = button(card, save_label)
     initial = int(field.input_value())
     check(MIN_SECONDS <= initial <= MAX_SECONDS, f"initial timeout {initial} is out of range")
@@ -281,8 +287,8 @@ def test_deployment_start_timeout(page, context, server, artifacts, report, loca
               f"save body differs: {saved.value.request.post_data_json}")
         expect(page.get_by_text(saved_text, exact=True).first).to_be_visible()
         page.reload()
-        expect(page.get_by_role("tab", name=ui["page"]["tabs"]["nodes"], exact=True)
-               ).to_have_attribute("aria-selected", "true")
+        expect(page).to_have_url(re.compile(r"/settings#inference$"))
+        expect(inference).to_have_attribute("aria-current", "page")
         field = page.get_by_label(label, exact=True)
         expect(field).to_have_value(str(value))
         independent = page.request.get(server.base + SETTINGS)
@@ -304,8 +310,8 @@ def test_deployment_start_timeout(page, context, server, artifacts, report, loca
         save.click()
     check(restored.value.status == 200, f"restore HTTP {restored.value.status}")
     page.reload()
-    expect(page.get_by_role("tab", name=ui["page"]["tabs"]["nodes"], exact=True)
-           ).to_have_attribute("aria-selected", "true")
+    expect(page).to_have_url(re.compile(r"/settings#inference$"))
+    expect(inference).to_have_attribute("aria-current", "page")
     field = page.get_by_label(label, exact=True)
     expect(field).to_have_value(str(initial))
     final_response = page.request.get(server.base + SETTINGS)
@@ -336,7 +342,7 @@ def test_deployment_start_timeout(page, context, server, artifacts, report, loca
     report["last_step"] = "browser-errors-clear"
 
     report["evidence"].extend([
-        {"layer": "ui", "page": "/settings", "tab": ui["page"]["tabs"]["nodes"],
+        {"layer": "ui", "page": "/settings#inference", "category": ui["page"]["tabs"]["inference"],
          "card": ui["deployment"]["title"],
          "field": label, "initial": initial, "cleared_save_disabled": True,
          "bounds": report.get("number_bounds"), "steps": report.get("number_steps"),

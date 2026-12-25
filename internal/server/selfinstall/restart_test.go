@@ -21,6 +21,7 @@ func TestInstallBindsTheDefaultRouteAddressWhenNoneIsGiven(t *testing.T) {
 	if err := os.Remove(h.layout.ConfigPath()); err != nil {
 		t.Fatal(err)
 	}
+	_ = os.Remove(h.layout.Dir + "/server.yaml")
 	report := h.mustInstall(req)
 	if got := h.config().Listen.Console; len(got) != 1 || got[0] != "192.0.2.10:8800" {
 		t.Fatalf("listen = %v", got)

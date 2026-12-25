@@ -1,27 +1,18 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
-	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // releaseDeletedDeploymentDirs releases the managed directories of
-// deployments deleted together with what they referenced, the way a force
-// delete's go: they ran nothing, so only those directories are left
-// (ADR 0077).
-func (a *apiHandlers) releaseDeletedDeploymentDirs(deleted []store.DeploymentReference) {
-	releaser, ok := a.d.NodeSync.(interface{ ReleaseDeploymentDirs(uint) int })
-	if !ok {
-		return
-	}
-	for _, dep := range deleted {
-		if deploy.SnapshotDeclaresManagedDirs(dep.CatalogSelectionSnapshot) {
-			releaser.ReleaseDeploymentDirs(dep.ID)
-		}
-	}
+// deployments deleted together with a model (deployment.ReleaseManagedDirs).
+func (a *apiHandlers) releaseDeletedDeploymentDirs(ctx context.Context, deleted []store.DeploymentReference) {
+	deployment.ReleaseManagedDirs(ctx, a.d.NodeSync, deleted)
 }
 
 // singleBoolQuery reads an optional boolean query parameter given at most

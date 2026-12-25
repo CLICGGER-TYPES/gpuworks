@@ -51,7 +51,7 @@ func TestMeReportsTheEffectiveLocalAdministratorFlag(t *testing.T) {
 	rig := newTokenRig(t)
 	t.Cleanup(func() { _ = rig.st.Close() })
 	want := map[string]any{}
-	if err := json.Unmarshal([]byte(`{"id":1,"username":"admin","display_name":"","role":"admin","local_admin":true,"can_set_display_name":true,"password_policy":{"min_length":8,"max_length":128},"tenant":{"id":1,"slug":"default","name":"Default","sign_in_path":"/login"}}`), &want); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":1,"username":"admin","display_name":"","role":"admin","local_admin":true,"can_set_display_name":true,"password_policy":{"min_length":8,"max_length":128},"mfa_methods":[],"tenant":{"id":1,"slug":"default","name":"Default","sign_in_path":"/login"}}`), &want); err != nil {
 		t.Fatal(err)
 	}
 	if got := meWire(t, rig, rig.session); !reflect.DeepEqual(got, want) {

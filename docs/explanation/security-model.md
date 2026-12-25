@@ -2,6 +2,43 @@
 
 ## 控制面与数据面
 
+```mermaid
+flowchart LR
+  subgraph EXT["外部流量与客户端"]
+    Browser["浏览器 / 控制台"]
+    AdminCLI["管理客户端 / MCP"]
+    App["推理调用方 (/v1)"]
+    NodeAgent["GPU 节点 Agent"]
+  end
+
+  subgraph ENTRY["入口层（可选）"]
+    L4["L4 TCP 入口（PROXY protocol，仅信 proxy_protocol_from）"]
+    L7["L7 反代（TLS 终止，X-Forwarded-For 仅信 trusted_proxies）"]
+  end
+
+  subgraph SERVER["GPUWorks Server 信任边界"]
+    CtrlAuth["控制面鉴权：持久化会话（HttpOnly Cookie / 会话 JWT）或 Platform API Token"]
+    DataAuth["数据面鉴权（/v1）：按模型限定范围的 API Key（默认强制；可选 inference_open_access）"]
+    AgentAuth["节点接入鉴权：Per-Node Token（agent_dial）或 HMAC Challenge（server_dial）"]
+    Master["Master Secret（AES-GCM 解密云凭证 / AI Key / 平台 SSH 私钥）"]
+    OneShot["短时一次性凭据（preflight / peer sync / 模型与镜像流）"]
+  end
+
+  Browser --> L7
+  AdminCLI --> L7
+  App --> L4
+  App --> L7
+  NodeAgent --> L4
+  NodeAgent --> L7
+
+  L7 -->|"管理 API / Web UI / MCP"| CtrlAuth
+  L4 -->|"透传 TCP"| DataAuth
+  L7 -->|"/v1 推理请求"| DataAuth
+  L4 -->|"WebSocket"| AgentAuth
+  L7 -->|"WebSocket"| AgentAuth
+  AgentAuth -.->|"仅协调不中转字节"| OneShot
+```
+
 服务端持久化会话保护管理 API：网页使用 HttpOnly Cookie，非浏览器客户端可使用绑定会话的 JWT。
 鉴权检查会话有效性与当前用户权限；改密原子撤销全部管理会话，退出撤销当前凭证，空闲和绝对期限
 由服务端强制执行。前端只报告真实交互并处理重新登录，不管理 refresh token；后台轮询不保活。
@@ -42,7 +79,7 @@ agent token 必须传给 agent 进程，它记在 state 目录的 `gpuworks-agen
 
 试验场里 HTML 代码块的预览运行模型输出，按不可信代码对待：iframe 是不透明源 sandbox（不加
 `allow-same-origin`），拿不到控制台的会话；默认还用 CSP 禁止它从查看者浏览器发起网络请求，
-管理员可在「设置 → 安全」放开网络，但 sandbox 不变。残留风险（自我导航、WebRTC、经图片地址
+管理员可在「设置 → 网络与安全 → 安全」放开网络，但 sandbox 不变。残留风险（自我导航、WebRTC、经图片地址
 外泄内容）见 [ADR 0037](../adr/0037-playground-html-preview-isolation.md)。
 
 ## 终端与实例

@@ -214,7 +214,7 @@ func TestAKilledLeaderKeepsFollowersReadyThroughTheElection(t *testing.T) {
 // A route whose packets are dropped times out, and a run with a timeout is
 // judged on its second failure, without the floor: at @160 as at standard,
 // about 2 probe timeouts after the first failed probe started (ADR 0106
-// decision 6; S02 requires readyz 503 within 5 s of the cut). A run that was
+// decision 6: 4–6.5 s after the cut when packets are dropped). A run that was
 // refused first and then timed out is judged the same way: the timeout says
 // the route, not an election, is at fault.
 //

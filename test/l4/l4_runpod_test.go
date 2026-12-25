@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
 	"gpuworks.ai/gpuworks/internal/testenv/apiwire"
@@ -122,7 +123,7 @@ func runpodTestModel(t *testing.T, env *cloudTestEnv) *store.Model {
 	return cloudTestModelSource(t, env, "huggingface", "Qwen/Qwen2-0.5B-Instruct", "main")
 }
 
-func deployRunpodModel(t *testing.T, env *cloudTestEnv, model *store.Model, engine, image, servedName string, sleepable bool, timeout time.Duration, extraQuick map[string]any) *runpodDeployment {
+func deployRunpodModel(t *testing.T, env *cloudTestEnv, model *store.Model, engine, image, servedName string, sleepable bool, timeout time.Duration, extraQuick map[string]any, extraArgs string) *runpodDeployment {
 	t.Helper()
 	// The controller intentionally requires an explicit public-download choice
 	// when no online peer owns the model. Make that choice part of this E2E test
@@ -135,7 +136,7 @@ func deployRunpodModel(t *testing.T, env *cloudTestEnv, model *store.Model, engi
 	body, _ := json.Marshal(map[string]any{
 		"model_id": model.ID, "node_uuid": env.NodeUUID, "served_name": servedName,
 		"engine": engine, "image": image, "sleepable": sleepable,
-		"quick_params": quick,
+		"quick_params": quick, "extra_args": extraArgs,
 	})
 	resp, err := env.Control.API(t).PostJSON("/api/v1/deployments", body)
 	if err != nil {
@@ -212,9 +213,15 @@ func TestRunpodVLLMSGLangLifecycle(t *testing.T) {
 
 	t.Run("vllm", func(t *testing.T) {
 		image := runpodEngineImage("RUNPOD_VLLM_TEST_IMAGE", runpodDefaultVLLMImage)
-		d := deployRunpodModel(t, env, model, "vllm", image, "runpod-vllm", true, 30*time.Minute, nil)
+		// The engine demands its own API key and listens on the port the
+		// deployment states, outside the engine port range: the gateway,
+		// the agent's health, identity, metrics and sleep calls, and the
+		// crash adoption below all run against that engine.
+		d := deployRunpodModel(t, env, model, "vllm", image, "runpod-vllm", true, 30*time.Minute, nil,
+			fmt.Sprintf("--api-key %s --port %d", runpodEngineAPIKey, runpodRequestedAPIPort))
 		defer d.stop(t)
 		testRunpodDeploy(t, d)
+		testRunpodEngineAPIKeyAndRequestedPort(t, d, model, image)
 		testRunpodMetrics(t, env)
 		waitRunpodMetric(t, env, "gpuworks_infer_requests_running", map[string]string{"instance": d.instanceUUID})
 		testRunpodSleepWake(t, d)
@@ -230,7 +237,11 @@ func TestRunpodVLLMSGLangLifecycle(t *testing.T) {
 		// param defaults off, unlike vLLM's always-on /metrics. Without it this
 		// deployment emits no series at all, so the wait below can never be
 		// satisfied by this instance.
-		d := deployRunpodModel(t, env, model, "sglang", image, "runpod-sglang", false, 30*time.Minute, map[string]any{"enable_metrics": true})
+		// SGLang guards nearly every path behind its key, the model list the
+		// agent's port identity check reads included; the platform assigns
+		// the port.
+		d := deployRunpodModel(t, env, model, "sglang", image, "runpod-sglang", false, 30*time.Minute, map[string]any{"enable_metrics": true},
+			"--api-key "+runpodEngineAPIKey)
 		defer d.stop(t)
 		testRunpodDeploy(t, d)
 		// Scoping to this instance rejects leftover series from the earlier
@@ -238,6 +249,51 @@ func TestRunpodVLLMSGLangLifecycle(t *testing.T) {
 		// satisfies the wait.
 		waitRunpodMetric(t, env, "gpuworks_infer_requests_running", map[string]string{"instance": d.instanceUUID})
 	})
+}
+
+const (
+	// runpodEngineAPIKey is the key the lifecycle's engines are told to
+	// demand (--api-key); the platform reads it from the command.
+	runpodEngineAPIKey = "l4-engine-key-7d3f"
+	// runpodRequestedAPIPort is the API port the vLLM deployment states,
+	// outside the engine port range so no other instance is given it.
+	runpodRequestedAPIPort = 18000
+)
+
+// testRunpodEngineAPIKeyAndRequestedPort checks on the node that the engine
+// listens on the port its deployment states and refuses its API without the
+// key, and that a second deployment pinned to the node with the same port is
+// refused.
+func testRunpodEngineAPIKeyAndRequestedPort(t *testing.T, d *runpodDeployment, model *store.Model, image string) {
+	t.Helper()
+	instance, err := d.env.Control.Store().InstanceByUUID(d.instanceUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("[%d]", runpodRequestedAPIPort); instance.Ports != want {
+		t.Fatalf("instance ports = %s, want %s", instance.Ports, want)
+	}
+	probe := fmt.Sprintf(`url=http://127.0.0.1:%d/v1/models
+printf '%%s %%s' "$(curl -s -o /dev/null -w '%%{http_code}' "$url")" "$(curl -s -o /dev/null -w '%%{http_code}' -H 'Authorization: Bearer %s' "$url")"`,
+		runpodRequestedAPIPort, runpodEngineAPIKey)
+	output, err := runCloudCommand(t.Context(), d.env.Instance, probe)
+	if err != nil || strings.TrimSpace(output) != "401 200" {
+		t.Fatalf("engine on port %d without/with its key = %q (%v), want \"401 200\"", runpodRequestedAPIPort, strings.TrimSpace(output), err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"model_id": model.ID, "node_uuid": d.env.NodeUUID, "served_name": "runpod-vllm-same-port",
+		"engine": "vllm", "image": image, "quick_params": map[string]any{"max_model_len": 1024},
+		"extra_args": fmt.Sprintf("--port %d", runpodRequestedAPIPort),
+	})
+	resp, err := d.env.Control.API(t).PostJSON("/api/v1/deployments", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "REQUESTED_API_PORT_TAKEN") {
+		t.Fatalf("second deployment on port %d: status=%d body=%s, want 400 REQUESTED_API_PORT_TAKEN", runpodRequestedAPIPort, resp.StatusCode, data)
+	}
 }
 
 func testRunpodDeploy(t *testing.T, d *runpodDeployment) {
@@ -352,7 +408,7 @@ func testRunpodHAMi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready := partitioncap.ReadyBackendIDs(node)
+	ready := partitioncap.ReadyBackendIDs(planning.PartitionNode(node))
 	if len(ready) != 1 || ready[0] != accelerator.BackendNVIDIALogical {
 		t.Fatalf("ready partition backends=%v, want %s", ready, accelerator.BackendNVIDIALogical)
 	}
@@ -395,7 +451,7 @@ func testRunpodWakeAdmissionWithCoTenant(t *testing.T, a *runpodDeployment, mode
 		return instance != nil && instance.State == proto.InstRunning && instance.SleepLevel == 1
 	})
 
-	b := deployRunpodModel(t, a.env, model, "vllm", image, "runpod-vllm-cotenant", true, 30*time.Minute, nil)
+	b := deployRunpodModel(t, a.env, model, "vllm", image, "runpod-vllm-cotenant", true, 30*time.Minute, nil, "")
 	defer b.stop(t)
 	b.chat(t, http.StatusOK)
 	aInstance, err := a.env.Control.Store().InstanceByUUID(a.instanceUUID)
@@ -616,12 +672,35 @@ func testRunpodCrash(t *testing.T, d *runpodDeployment) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeRestart, err := d.env.Control.Store().InstanceByUUID(d.instanceUUID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The restarted agent adopts the running container with a report that
+	// leaves the row as it is; the store does not write it (updated_at stays)
+	// and announces the instance's progress instead. That announcement, seen
+	// after the old agent is gone, is the proof the new agent took the
+	// container. The command returns once the new process exists, before it
+	// connects, so what is queued by then is the old agent's and is dropped.
+	events := d.env.Control.Store().Bus.Subscribe(1024, "instance")
+	defer events.Close()
 	if output, err := runCloudCommand(t.Context(), d.env.Instance, runpodAgentCrashRestartCommand); err != nil {
 		t.Fatalf("restart RunPod agent: %v: %s", err, strings.TrimSpace(output))
+	}
+	for drained := false; !drained; {
+		select {
+		case <-events.C():
+		default:
+			drained = true
+		}
+	}
+	reported := false
+	sawReport := func() bool {
+		for !reported {
+			select {
+			case event := <-events.C():
+				reported = event.Key == d.instanceUUID
+			default:
+				return false
+			}
+		}
+		return true
 	}
 	if node.ConnectMode == "server_dial" {
 		if d.env.Tunnel == nil || d.env.NodeToken == "" {
@@ -634,7 +713,7 @@ func testRunpodCrash(t *testing.T, d *runpodDeployment) {
 	d.env.Control.WaitNodeOnlineUUID(t, d.env.NodeUUID)
 	d.env.Control.Eventually(t, 3*time.Minute, func() bool {
 		instance, _ := d.env.Control.Store().InstanceByUUID(d.instanceUUID)
-		return instance != nil && instance.UpdatedAt.After(beforeRestart.UpdatedAt) && instance.State == proto.InstRunning && instance.ContainerID == d.containerID
+		return sawReport() && instance != nil && instance.State == proto.InstRunning && instance.ContainerID == d.containerID
 	})
 	d.chat(t, http.StatusOK)
 }

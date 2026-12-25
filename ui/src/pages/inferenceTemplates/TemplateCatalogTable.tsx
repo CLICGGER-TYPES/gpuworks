@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { useRef } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { InferenceSpec, InferenceTemplate } from "../../api";
 import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
@@ -7,6 +8,7 @@ import { engineDisplayName } from "../../engineLabels";
 import { Badge } from "../../components/ui/badge";
 import { Tooltip } from "../../components/ui/tooltip";
 import { compactModelMetadata } from "../inferenceTemplateFlat";
+import TemplateExportButton from "./TemplateExportButton";
 import { TemplateMasterStateIcon } from "./TemplateMasterStateIcon";
 import { inputModalitiesOf, inputModalityLabelKey } from "../../modelInference";
 import { useVendorDictionary } from "../../hooks/useVendorDictionary";
@@ -56,11 +58,21 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
 }) {
   const { t } = useTranslation("inferenceTemplates");
   useVendorDictionary();
+  // Rows arrive asynchronously. Restore the originating link once, without
+  // taking focus again on subsequent refreshes or filter changes.
+  const focusModel = useRef(useLocation().state?.focusModel);
+  const templateRows = models.map(model => ({ model: model.model_id }));
+  const restoreFocus = (link: HTMLAnchorElement | null) => {
+    if (!link || !focusModel.current) return;
+    focusModel.current = undefined;
+    link.focus({ preventScroll: true });
+    link.scrollIntoView?.({ block: "nearest" });
+  };
   const vendors = [...new Set(models.flatMap(modelVendors))].sort(compareVendors);
   const quantizations = [...new Set(models.flatMap(model => model.specs.map(specQuantization)))];
   const columns: ResourceColumn<InferenceTemplate>[] = [
     { key: "model", role: "name", title: t("columns.model"), width: 260, render: (_, model) => <>
-      <Link className="text-fg-brand font-normal" to={templateDetailPath(model.model_id, catalogQuery)} title={model.display_title || model.model_id}>{model.display_title || model.model_id.split("/").pop()}</Link>
+      <Link state={{ templateRows }} className="text-fg-brand font-normal" ref={focusModel.current === model.model_id ? restoreFocus : undefined} to={templateDetailPath(model.model_id, catalogQuery)} title={model.display_title || model.model_id}>{model.display_title || model.model_id.split("/").pop()}</Link>
       <TemplateMasterStateIcon state={model.master_state} />
       <span className="resource-table-sub" title={model.model_id}>{compactModelMetadata(model) || model.model_id}</span>
     </> },
@@ -80,6 +92,12 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
       })}</div> },
     { key: "engine", title: t("columns.engine"), width: 150, render: (_, model) => <div className="template-table-tags">{[...new Set(model.specs.map(spec => spec.engine))].map(engine => <Badge key={engine} size="sm">{engineDisplayName(engine)}</Badge>)}</div> },
   ];
+  if (models.some(model => model.can_export)) {
+    columns.push({
+      key: "actions", role: "actions", width: 100, title: t("export.actions"),
+      render: (_, model) => model.can_export && <TemplateExportButton model={model} compact />,
+    });
+  }
   return <ResourceTable tableId="inference-template-catalog" rowKey="model_id" columns={columns} data={models}
     onRefresh={onRefresh} pagination={false} emptyDescription={t("flat.empty")} filteredEmptyDescription={t("flat.empty")} />;
 }

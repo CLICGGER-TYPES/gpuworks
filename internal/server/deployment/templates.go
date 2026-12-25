@@ -20,52 +20,6 @@ import (
 // local name.
 type weightSource = inferencecatalog.WeightSource
 
-type templateSelection struct {
-	previewWeights   bool
-	NodeID           uint
-	StoragePins      []uint
-	Model            *store.InferenceModel
-	Spec             *store.InferenceSpecRow
-	Weight           weightSource
-	SuggestedWeight  weightSource
-	ExplicitProvider bool
-	ExtraArgs        []string
-	// DockerArgs are the selected spec's own docker run options, decoded from
-	// InferenceSpecRow.DockerArgs; nil when the spec states none.
-	DockerArgs []string
-	// Dirs are the selected spec's writable directories, decoded from
-	// InferenceSpecRow.Dirs; nil when the spec declares none.
-	Dirs           []deploy.ManagedDir
-	Env            map[string]string
-	PreStartArgv   []string
-	PreStartScript string
-	Assets         []proto.RuntimeAsset
-	Entrypoint     []string
-	ImageSources   []string
-	Placement      json.RawMessage
-	// ManualCommandDefault reports that the request runs the spec's own
-	// manual command because it stated none (applySpecManualCommand).
-	ManualCommandDefault bool
-	APIContract          json.RawMessage
-	Components           []deploy.ComponentBinding
-	Match                string
-	MatchedBy            string
-	Warnings             []messages.Warning
-	Deviated             bool
-	Diff                 []string
-
-	// ExplicitComponents names the non-primary components the request's
-	// explicit provider moved, so resolving their model rows keeps that
-	// provider instead of falling back to a registered mirror of the repository.
-	ExplicitComponents map[string]bool
-
-	// WeightRanks is how many ranks the request runs, which is how many
-	// artifacts rank-scoped weights resolve to; RankWeights is what they
-	// resolved to (resolveRankWeights).
-	WeightRanks int
-	RankWeights []deploy.RankWeight
-}
-
 // A recommendation uses the same artifact identity and metadata as creation,
 // without registering a missing artifact while the operator is editing.
 func (s *Service) selectionWeightModel(selection *templateSelection, source weightSource, original *store.InferenceModel, engine, quant string, bytes int64, nodeID uint, pins []uint, exactRevision, explicit bool) (*store.Model, error) {
@@ -178,7 +132,7 @@ func (s *Service) initTemplateModelInferenceConfig(selection *templateSelection,
 	operations := ""
 	var contract inferenceapi.Contract
 	if len(selection.APIContract) > 0 && json.Unmarshal(selection.APIContract, &contract) == nil && len(contract.Operations) > 0 {
-		encoded, err := json.Marshal(contract.Operations)
+		encoded, err := json.Marshal(inferenceapi.WithoutUserTurnKwargs(contract).Operations)
 		if err != nil {
 			return nil, config, err
 		}
@@ -197,46 +151,6 @@ func (s *Service) initTemplateModelInferenceConfig(selection *templateSelection,
 		candidate.InputModalities = modalities
 	}
 	return &candidate, config, nil
-}
-
-// applyCurrentModelAPIContract makes the model row's editable operations the
-// effective contract for this deployment request. Template specs still supply
-// the initial contract when the resolved model predates model-level inference
-// configuration, has empty operations ([] included), or holds a legacy bare
-// chat or inferred video placeholder while the spec declares operations of its
-// own. A spec without operations has nothing to supply, so the placeholder's
-// normalized contract stays.
-func applyCurrentModelAPIContract(selection *templateSelection, model *store.Model) {
-	if selection == nil || model == nil || store.OperationsUnset(model.Operations) {
-		return
-	}
-	if selection.Spec != nil && store.IsDefaultTemplateOperations(model.Operations) && declaresOperations(selection.APIContract) {
-		return
-	}
-	contract := inferenceapi.ModelContract(model)
-	var templateContract inferenceapi.Contract
-	if json.Unmarshal(selection.APIContract, &templateContract) == nil {
-		contract.TokenizerRef = templateContract.TokenizerRef
-		// The template's metrics port is a launch fact (the instance reserves
-		// it and the launch states it), so it stays in the snapshot. The rest
-		// of api.metrics is read from the tier's current declaration.
-		if templateContract.Metrics != nil && templateContract.Metrics.Port != "" {
-			contract.Metrics = &inferenceapi.Metrics{Port: templateContract.Metrics.Port}
-		}
-		// Routes and the health probe are the service's, which the model
-		// row does not describe: they stay as the template declares (ADR 0139).
-		contract.Routes = templateContract.Routes
-		contract.HealthProbe = templateContract.HealthProbe
-	}
-	encoded, err := json.Marshal(contract)
-	if err == nil {
-		selection.APIContract = encoded
-	}
-}
-
-func declaresOperations(raw json.RawMessage) bool {
-	var contract inferenceapi.Contract
-	return len(raw) > 0 && json.Unmarshal(raw, &contract) == nil && len(contract.Operations) > 0
 }
 
 func (s *Service) resolveTemplateComponentModels(selection *templateSelection, fallbackPrimary *store.Model) error {
@@ -265,20 +179,20 @@ func (s *Service) resolveTemplateComponentModels(selection *templateSelection, f
 }
 
 func (s *Service) applyTemplateDefaults(req *dto.DeployRequest, hardware templateHardware) (templateSelection, error) {
-	selection := templateSelection{NodeID: hardware.NodeID, StoragePins: store.StoragePins(req.NodeRequirements), WeightRanks: max(req.NNodes, 1)}
+	selection := templateSelection{previewWeights: s.target.Managed(), NodeID: hardware.NodeID, StoragePins: store.StoragePins(req.NodeRequirements), WeightRanks: max(req.NNodes, 1)}
 	if req.TemplateID == 0 {
 		return selection, nil
 	}
-	model, err := s.d.Store.InferenceModelByID(req.TemplateID)
+	model, err := s.loadTemplateModel(req.TemplateID)
 	if err != nil {
 		return selection, err
 	}
 	if hardware.GPU.Vendor == "" && strings.TrimSpace(req.TemplateSpecName) == "" {
-		return selection, fmt.Errorf("target node did not report a GPU for inference spec matching")
+		return selection, templateHardwareMismatch("target node did not report a GPU for inference spec matching")
 	}
 	requestedEngine, requestedScenario := req.Engine, req.Scenario
 	requestedSpec := req.TemplateSpecName
-	spec, match, err := selectInferenceSpec(*model, req.TemplateSpecSource, requestedSpec, hardware.GPU, requestedEngine, requestedScenario)
+	spec, match, err := selectAuthorizedSpec(*model, req.TemplateSpecSource, requestedSpec, hardware.GPU, requestedEngine, requestedScenario, s.verifiedSpecID())
 	if err != nil {
 		return selection, err
 	}
@@ -421,30 +335,6 @@ func (s *Service) selectTemplateComponents(selection *templateSelection, spec st
 	return nil
 }
 
-func EffectiveTemplateAPIContract(model store.InferenceModel, spec store.InferenceSpecRow) (json.RawMessage, error) {
-	_ = model
-	var explicit *inferenceapi.Contract
-	if raw := strings.TrimSpace(spec.APIContract); raw != "" && raw != "null" {
-		var contract inferenceapi.Contract
-		if err := json.Unmarshal([]byte(raw), &contract); err != nil {
-			return nil, err
-		}
-		explicit = &contract
-	}
-	// A spec with no declared operations intentionally
-	// has no Playground/API operation until the user edits the model config.
-	contract := inferenceapi.Contract{HealthEndpoint: "/health", Operations: []inferenceapi.Operation{}}
-	if explicit != nil {
-		var err error
-		contract, err = inferenceapi.NormalizeContract(*explicit)
-		if err != nil {
-			return nil, err
-		}
-	}
-	encoded, err := json.Marshal(contract)
-	return json.RawMessage(encoded), err
-}
-
 func (s *Service) selectWeightSource(spec store.InferenceSpecRow, nodeID uint, pinned []uint) (weightSource, error) {
 	sources, err := inferencecatalog.DecodeWeightSources(spec.WeightSources)
 	if err != nil {
@@ -456,7 +346,7 @@ func (s *Service) selectWeightSource(spec store.InferenceSpecRow, nodeID uint, p
 	if nodeID != 0 {
 		models, err := s.d.Store.ModelArtifactsBySourceIDs(WeightSourceRepoIDs(sources)...)
 		if err != nil {
-			return weightSource{}, err
+			return weightSource{}, internal(err)
 		}
 		candidates := make([]store.Model, 0, len(models))
 		for _, model := range models {
@@ -466,7 +356,7 @@ func (s *Service) selectWeightSource(spec store.InferenceSpecRow, nodeID uint, p
 		}
 		ready, err := s.readyModelArtifacts(candidates, nodeID, pinned)
 		if err != nil {
-			return weightSource{}, err
+			return weightSource{}, internal(err)
 		}
 		// A copy that the node can read is what makes a deployment start
 		// without a download, and the user's registered copy is rarely pinned to
@@ -531,42 +421,6 @@ func nodeReadyWeightModel(models []store.Model, source weightSource, ready map[u
 		}
 	}
 	return nil
-}
-
-// snapshotTemplateSelection renders the catalog selection the deployment was
-// created from. The snapshot is one typed document (deploy.CatalogSelection)
-// rather than a bag of JSON: four packages read it, and the one that decoded a
-// field the others did not was how a template field went missing.
-func snapshotTemplateSelection(selection templateSelection, image string) deploy.CatalogSelection {
-	if selection.Model == nil || selection.Spec == nil {
-		return deploy.CatalogSelection{}
-	}
-	return deploy.CatalogSelection{
-		TemplateID: selection.Model.ID, ModelID: selection.Model.ModelID, SpecSource: selection.Spec.Source, SpecName: selection.Spec.Name,
-		Scenario: selection.Spec.Scenario, Engine: selection.Spec.Engine, Image: image, TemplateImage: overriddenTemplateImage(selection, image),
-		Quantization: selection.Spec.Quantization, WeightProvider: selection.Weight.Provider,
-		WeightRepoID: selection.Weight.RepoID, WeightRevision: selection.Weight.Revision, WeightSubfolder: selection.Weight.Subfolder, WeightBytes: selection.Spec.WeightBytes, RuntimeWeightBytes: selection.Spec.RuntimeWeightBytes,
-		GPUs: json.RawMessage(selection.Spec.GPUs), Unsupported: json.RawMessage(selection.Model.Unsupported), ExtraArgs: selection.ExtraArgs, Env: selection.Env,
-		PreStartArgv: selection.PreStartArgv, PreStartScript: selection.PreStartScript,
-		RuntimeAssets: selection.Assets, Entrypoint: selection.Entrypoint,
-		Placement: selection.Placement, APIContract: selection.APIContract,
-		Components: selection.Components, RankWeights: selection.RankWeights, PDMode: selection.Spec.PDMode, ShmBytes: selection.Spec.ShmBytes, MemlockUnlimited: selection.Spec.MemlockUnlimited, StartTimeoutSec: selection.Spec.StartTimeoutSec, DockerArgs: selection.DockerArgs, Dirs: selection.Dirs, ImageSources: templateImageSources(selection, image),
-		CPULimitMillis: selection.Spec.CPULimitMillis, MemoryLimitBytes: selection.Spec.MemoryLimitBytes,
-		DeviatedFields: selection.Diff, MatchedBy: selection.MatchedBy,
-		ImageDigestWarning: strings.Contains(strings.ToLower(image), "@sha256:"),
-	}
-}
-
-// SpecCatalogSelection is the catalog selection a deployment of model stores
-// when its request takes spec of template as it stands: the snapshot of the
-// spec's own contract merged with the model's (applyCurrentModelAPIContract).
-func SpecCatalogSelection(template *store.InferenceModel, spec *store.InferenceSpecRow, model *store.Model) deploy.CatalogSelection {
-	live := templateSelection{
-		Model: template, Spec: spec, APIContract: json.RawMessage(spec.APIContract),
-		Weight: weightSource{Provider: model.Source, RepoID: model.SourceID, Revision: model.Revision, Subfolder: model.ArtifactSubfolder},
-	}
-	applyCurrentModelAPIContract(&live, model)
-	return snapshotTemplateSelection(live, spec.Image)
 }
 
 func templateTargetNodeUUID(nodeUUID string, nodeUUIDs []string) string {

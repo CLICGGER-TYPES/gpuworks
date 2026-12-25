@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -498,6 +499,39 @@ func TestTheGraceWindowHoldsTheControllerStopped(t *testing.T) {
 	for _, want := range []bool{true, false, true} {
 		if got := <-roles; got != want {
 			t.Fatalf("role records out of order: got %t, want true, false (the window), true", got)
+		}
+	}
+}
+
+// Losing the scheduling role because observation failed logs the error at Info
+// level alongside the literal loss message so operators do not need Debug logs
+// to see why the term ended (GWKS-910).
+func TestControllerRoleLossLogsObservationErrorAtInfo(t *testing.T) {
+	journal := &syncedLog{}
+	log := slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, cancel := context.WithCancel(t.Context())
+	var state atomic.Int32 // 0=leader, 1=error
+	observeErr := errors.New("leader observation timed out")
+	observe := func(context.Context) (bool, error) {
+		if state.Load() == 0 {
+			return true, nil
+		}
+		return false, observeErr
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		superviseController(ctx, observe, func(ctx context.Context) { <-ctx.Done() }, log, time.Millisecond, time.Second, nil, nil)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+
+	awaitLog(t, journal, journalStarted, 1)
+	state.Store(1)
+	awaitLog(t, journal, journalStopped, 1)
+	out := journal.String()
+	for _, want := range []string{`reason=observation_failed`, `err="leader observation timed out"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("role loss Info log lacks %q:\n%s", want, out)
 		}
 	}
 }

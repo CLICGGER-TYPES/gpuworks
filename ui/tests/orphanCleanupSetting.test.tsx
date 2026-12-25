@@ -41,7 +41,7 @@ const text = (key: string) => settingsLocale.orphanCleanup[key] as string;
 // a name, so locate the card first and query the switch within it.
 async function findOrphanToggle() {
   const title = await screen.findByText(text("title"));
-  const card = title.closest("div.ant-card") as HTMLElement;
+  const card = title.closest("section") as HTMLElement;
   return within(card).getByRole("switch");
 }
 
@@ -74,7 +74,7 @@ function stubAPI(settingsValue: Record<string, unknown> | Error) {
 function renderPage() {
   return render(
     <I18nextProvider i18n={i18n}>
-      <MemoryRouter initialEntries={["/settings#nodes"]}>
+      <MemoryRouter initialEntries={["/settings#orphan-cleanup"]}>
         <Routes>
           <Route path="*" element={<SettingsPage />} />
         </Routes>
@@ -91,7 +91,7 @@ test("shows the orphan cleanup toggle unchecked by default and saves the enabled
     assert.equal((toggle as HTMLInputElement).getAttribute("aria-checked"), "false");
 
     await userEvent.click(toggle);
-    const card = toggle.closest("div.ant-card") as HTMLElement;
+    const card = toggle.closest("section") as HTMLElement;
     await userEvent.click(within(card).getByRole("button", { name: settingsLocale.common.save as string }));
     await waitFor(() => assert.equal(stub.puts.length, 1));
     assert.equal(stub.puts[0].key, "orphan_cleanup");

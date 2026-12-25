@@ -42,7 +42,7 @@ func TestCatalogImportOwnsASystemRowsKVOffloadDeclaration(t *testing.T) {
 		return *row
 	}
 
-	if _, err := ImportManifest(st, kvCatalog(t, &manifest.KVOffload{MemoryTier: "supported", DiskTier: "unsupported", NeedsHMAOff: true, DiskMinKernel: "5.14"})); err != nil {
+	if _, err := ImportManifest(st.ImageCatalogRepo(), kvCatalog(t, &manifest.KVOffload{MemoryTier: "supported", DiskTier: "unsupported", NeedsHMAOff: true, DiskMinKernel: "5.14"})); err != nil {
 		t.Fatal(err)
 	}
 	row := read()
@@ -50,7 +50,7 @@ func TestCatalogImportOwnsASystemRowsKVOffloadDeclaration(t *testing.T) {
 		t.Fatalf("row = %+v", row)
 	}
 
-	if _, err := ImportManifest(st, kvCatalog(t, &manifest.KVOffload{MemoryTier: "unsupported"})); err != nil {
+	if _, err := ImportManifest(st.ImageCatalogRepo(), kvCatalog(t, &manifest.KVOffload{MemoryTier: "unsupported"})); err != nil {
 		t.Fatal(err)
 	}
 	row = read()
@@ -58,7 +58,7 @@ func TestCatalogImportOwnsASystemRowsKVOffloadDeclaration(t *testing.T) {
 		t.Fatalf("replaced row = %+v", row)
 	}
 
-	if _, err := ImportManifest(st, kvCatalog(t, nil)); err != nil {
+	if _, err := ImportManifest(st.ImageCatalogRepo(), kvCatalog(t, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if row = read(); row.KVMemoryTier != "" {

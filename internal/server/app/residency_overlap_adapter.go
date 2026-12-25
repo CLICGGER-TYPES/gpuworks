@@ -9,10 +9,12 @@ import (
 // Overlaps are the cards charged more than they hold with replicas of two or
 // more sleepable deployments that share cards by yield policy awake on them
 // (planning.Overcommitted), one holder per deployment. With on nil it reads
-// the sharing deployments (cached by the store) and their instances once;
-// otherwise only the deployments then on those cards, and only those cards.
-// A node's ledger is read only for a node with such a card. Sharing
-// deployments are single-node, so an instance is a whole replica.
+// the sharing deployments (cached by the store) and their instances, of
+// which only the rows written since the last such look are read again
+// (planning.OverlapLook); otherwise only the deployments then on those cards,
+// and only those cards. A node's ledger is read only for a node with such a
+// card. Sharing deployments are single-node, so an instance is a whole
+// replica.
 func (a *residencyAdapter) Overlaps(on []automation.Overlap) ([]automation.Overlap, error) {
 	sharing, err := a.store.SharingDeployments()
 	if err != nil || len(sharing) < 2 {
@@ -40,11 +42,15 @@ func (a *residencyAdapter) Overlaps(on []automation.Overlap) ([]automation.Overl
 	if len(ids) < 2 {
 		return nil, nil
 	}
-	insts, err := a.store.InstancesForDeployments(ids)
-	if err != nil {
-		return nil, err
+	var overlaps []planning.CardOverlap
+	if on == nil {
+		overlaps, err = a.look.Overcommitted(a.store, a.orders.Sightings(), deps, ids, a.ledger, a.now())
+	} else {
+		var insts []store.Instance
+		if insts, err = a.store.InstancesForDeployments(ids); err == nil {
+			overlaps, err = planning.Overcommitted(a.store, a.orders.Sightings(), deps, insts, a.ledger, only, a.now())
+		}
 	}
-	overlaps, err := planning.Overcommitted(a.store, a.orders.Sightings(), deps, insts, a.ledger, only, a.now())
 	if err != nil {
 		return nil, err
 	}

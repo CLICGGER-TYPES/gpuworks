@@ -29,6 +29,16 @@ var ErrUnavailable = errors.New("replicated database requires a Linux build with
 // again once it ends.
 var ErrMembershipChangeInProgress = errors.New("the database leader is still carrying out another membership change")
 
+// ErrMemberAddressInUse means the database helper refused Add because another
+// member in the Raft configuration already occupies this address
+// (docs/adr/0137, decision 19).
+var ErrMemberAddressInUse = errors.New("the database member address is already occupied by another member")
+
+// ErrMemberTransportRejected means cluster peers rejected this member's TLS
+// certificate or transport authorization during Raft join (for example after
+// admission revocation or expiry).
+var ErrMemberTransportRejected = errors.New("cluster peers rejected member transport authorization")
+
 // DatabaseConfig contains transport settings, not admission credentials. The
 // caller must authorize a joining member before giving it cluster TLS material.
 type DatabaseConfig struct {
@@ -74,6 +84,10 @@ type DatabaseConfig struct {
 	// A test names one so that the records of the database processes it
 	// starts stay out of the process window other tests read.
 	stalls *storageStalls
+	// disableStalls turns off the storage stall window for single-member
+	// databases (OpenSingleDatabase*): without peer voters there is no
+	// leadership to lose or rolling tier change to perform (GWKS-791).
+	disableStalls bool
 }
 
 // HelperAccount is the account a database process runs as. It is only ever
@@ -92,7 +106,11 @@ type Member struct {
 type Database struct {
 	transportPolicy *identity.RuntimeTransportPolicy
 	SQL             *sql.DB
-	Scheduling      *sql.DB
+	// Read is a dedicated pool for pure-read paths so read queries and
+	// read-only transactions never share connections or writer admission with
+	// SQL writers; nil where the database has none.
+	Read       *sql.DB
+	Scheduling *sql.DB
 	// Readiness is the pool readyz's business read runs on; nil where the
 	// database has none, and the read then uses SQL.
 	Readiness *sql.DB
@@ -147,8 +165,35 @@ func (d *Database) NodeLeader() NodeLeader {
 	}
 	return d.leadership.state()
 }
+
+// WatchNodeLeader returns the current NodeLeader snapshot and a channel that
+// closes on the next leadership Epoch advance. A database without a node of
+// its own returns (NodeLeader{Known: true}, nil).
+func (d *Database) WatchNodeLeader() (NodeLeader, <-chan struct{}) {
+	if d == nil {
+		return NodeLeader{Known: true}, nil
+	}
+	return d.leadership.stateAndWatch()
+}
+
+// LocalLeadership reports whether this member's own database node currently
+// leads and how many leadership losses it has seen, from its role records and
+// periodic local queries; it does no I/O. A database without a node of its
+// own returns the zero value (Known=false).
+func (d *Database) LocalLeadership() LocalLeadership {
+	if d == nil {
+		return LocalLeadership{}
+	}
+	return d.leadership.localState()
+}
 func (d *Database) Members(ctx context.Context) ([]Member, error) { return d.members(ctx) }
-func (d *Database) Transfer(ctx context.Context, id uint64) error { return d.transfer(ctx, id) }
+
+// Transfer asks the leader to hand the leadership to id, as an upgrade or a
+// membership change does; the new leader learns that it was asked for.
+func (d *Database) Transfer(ctx context.Context, id uint64) error {
+	d.leadership.requested(ctx, d.ID, id)
+	return d.transfer(ctx, id)
+}
 
 // Remove asks the current leader to drop a member. It does not decide whether
 // the cluster can still form a majority; callers check that first.
@@ -198,11 +243,14 @@ func (d *Database) Close() error {
 		if d.closeQuorum != nil {
 			d.closeQuorum()
 		}
-		var readiness error
+		var read, readiness error
+		if d.Read != nil {
+			read = d.Read.Close()
+		}
 		if d.Readiness != nil {
 			readiness = d.Readiness.Close()
 		}
-		d.closeErr = errors.Join(d.Scheduling.Close(), d.SQL.Close(), readiness, d.stop())
+		d.closeErr = errors.Join(d.Scheduling.Close(), d.SQL.Close(), read, readiness, d.stop())
 	})
 	return d.closeErr
 }

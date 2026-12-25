@@ -158,6 +158,12 @@ func DecodeResize(payload []byte) (rows, cols uint16, err error) {
 	return binary.BigEndian.Uint16(payload[0:2]), binary.BigEndian.Uint16(payload[2:4]), nil
 }
 
+// TermExitInputFailed is the reason of a TermExit the agent sends when the
+// session's pty took no more input while the stream to the server stood: the
+// shell's side ended the session, not the connection. It is a code, not
+// text; the server turns it into the console's cause.
+const TermExitInputFailed = "TERMINAL_INPUT_FAILED"
+
 // EncodeExit builds a TermExit payload: a 4-byte big-endian exit code followed
 // by an optional human-readable reason (idle timeout, killed, and so on).
 func EncodeExit(code int32, reason string) []byte {

@@ -40,7 +40,7 @@ func TestAForeignProcessStaysForeignAfterOurInstanceJoinsItsCard(t *testing.T) {
 
 	// A partition of ours starts on the card; the container grows.
 	ours := accelerator.CardIdent("GPU-3f", bdf)
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ours}} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ours}} }
 	grown := gpustack
 	grown.MemoryBytes = 70 << 30
 	prober.procs = []gpu.ComputeProcess{grown, {PID: 7001, Name: "python3", PCIeBDF: bdf, MemoryBytes: 51 << 30}}
@@ -117,7 +117,7 @@ func TestAForeignProcessStaysForeignAfterOurInstanceJoinsItsCard(t *testing.T) {
 
 	// Our instance leaves: the card is examined again, and let go after the
 	// release rounds, as any other card would be.
-	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+	n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	prober.procs = nil
 	for i := 1; i < occupancyReleaseRounds; i++ {
 		cards = twoOwnedCards()
@@ -145,7 +145,7 @@ func TestAForeignWorkloadRestartedUnderANewPIDKeepsOurCardHeld(t *testing.T) {
 	n.prober = prober
 	n.CardHealthFindings(context.Background(), twoOwnedCards(), true)
 
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("GPU-3f", bdf)}}
 	}
 	prober.procs = []gpu.ComputeProcess{
@@ -163,7 +163,7 @@ func TestAForeignWorkloadRestartedUnderANewPIDKeepsOurCardHeld(t *testing.T) {
 
 	// Once every instance of ours there sleeps, the card is examined, and
 	// the restarted container is found under its new PID.
-	n.sleepingCards = func() map[string]map[int]bool {
+	n.cards.sleepingCards = func() map[string]map[int]bool {
 		return map[string]map[int]bool{accelerator.CardIdent("GPU-3f", bdf): {7001: true}}
 	}
 	cards = twoOwnedCards()
@@ -186,7 +186,7 @@ func TestAReusedProcessIDOnOurCardIsNotTheForeignProcess(t *testing.T) {
 	n.prober = prober
 	n.CardHealthFindings(context.Background(), twoOwnedCards(), true)
 
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("GPU-3f", bdf)}}
 	}
 	// The tool prints no figure for the foreign process this round.
@@ -222,7 +222,7 @@ func TestARestartedAgentStillKnowsTheForeignProcessOnOurCard(t *testing.T) {
 	start := func() *NodeRuntime {
 		n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, modelsDir, "none",
 			&occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}, procs: procs}, nil)
-		n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+		n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 		return n
 	}
 	first := start()
@@ -231,7 +231,7 @@ func TestARestartedAgentStillKnowsTheForeignProcessOnOurCard(t *testing.T) {
 	// Our partition starts beside the container; then the agent restarts.
 	procs = append(procs, gpu.ComputeProcess{PID: 7001, Name: "python3", PCIeBDF: bdf, MemoryBytes: 51 << 30})
 	restarted := start()
-	restarted.heldCards = func() engine.HeldCards {
+	restarted.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("GPU-3f", bdf)}}
 	}
 	cards := twoOwnedCards()
@@ -256,15 +256,15 @@ func TestAnOccupancyFileFromAnotherBootIsNotMatchedByPID(t *testing.T) {
 	start := func() *NodeRuntime {
 		n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, modelsDir, "none",
 			&occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}, procs: procs}, nil)
-		n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+		n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 		// Read the state file again as a run in this boot would.
-		n.occupancy.bootTime = func() time.Time { return boot }
-		n.occupancy.load(n.occupancy.path)
+		n.cards.occupancy.bootTime = func() time.Time { return boot }
+		n.cards.occupancy.load(n.cards.occupancy.path)
 		return n
 	}
 	first := start()
 	first.CardHealthFindings(context.Background(), twoOwnedCards(), true)
-	written, err := os.Stat(first.occupancy.path)
+	written, err := os.Stat(first.cards.occupancy.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAnOccupancyFileFromAnotherBootIsNotMatchedByPID(t *testing.T) {
 	boot = written.ModTime().Add(time.Minute)
 	procs = []gpu.ComputeProcess{{PID: 4242, Name: "python3", PCIeBDF: bdf, MemoryBytes: 51 << 30}}
 	rebooted := start()
-	rebooted.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
+	rebooted.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
 	cards := twoOwnedCards()
 	rebooted.CardHealthFindings(context.Background(), cards, true)
 	if got := cards[0].ForeignProcesses; len(got) != 1 || got[0].PID != 0 || got[0].MemoryBytes != 8<<30 {
@@ -282,7 +282,7 @@ func TestAnOccupancyFileFromAnotherBootIsNotMatchedByPID(t *testing.T) {
 	}
 	// Nor does it become matchable at the next restart in the new boot.
 	again := start()
-	again.heldCards = rebooted.heldCards
+	again.cards.heldCards = rebooted.cards.heldCards
 	cards = twoOwnedCards()
 	again.CardHealthFindings(context.Background(), cards, true)
 	if got := cards[0].ForeignProcesses; len(got) != 1 || got[0].PID != 0 || got[0].MemoryBytes != 8<<30 {
@@ -291,12 +291,12 @@ func TestAnOccupancyFileFromAnotherBootIsNotMatchedByPID(t *testing.T) {
 
 	// Within the boot the file was written in, its PIDs still match.
 	boot = written.ModTime().Add(-time.Hour)
-	first.occupancy.mu.Lock()
-	first.occupancy.saveLocked(nil) // rewrite the file as it was before the reboot
-	first.occupancy.mu.Unlock()
+	first.cards.occupancy.mu.Lock()
+	first.cards.occupancy.saveLocked(nil) // rewrite the file as it was before the reboot
+	first.cards.occupancy.mu.Unlock()
 	procs = []gpu.ComputeProcess{{PID: 4242, Name: "python3", PCIeBDF: bdf, MemoryBytes: 9 << 30}}
 	same := start()
-	same.heldCards = rebooted.heldCards
+	same.cards.heldCards = rebooted.cards.heldCards
 	cards = twoOwnedCards()
 	same.CardHealthFindings(context.Background(), cards, true)
 	if got := cards[0].ForeignProcesses; len(got) != 1 || got[0].PID != 4242 || got[0].MemoryBytes != 9<<30 {
@@ -306,7 +306,7 @@ func TestAnOccupancyFileFromAnotherBootIsNotMatchedByPID(t *testing.T) {
 	// Where the boot's start cannot be read, the file's PIDs are not trusted.
 	boot = time.Time{}
 	unknown := start()
-	unknown.heldCards = rebooted.heldCards
+	unknown.cards.heldCards = rebooted.cards.heldCards
 	cards = twoOwnedCards()
 	unknown.CardHealthFindings(context.Background(), cards, true)
 	if got := cards[0].ForeignProcesses; len(got) != 1 || got[0].PID != 0 {
@@ -355,21 +355,21 @@ func TestAForeignProcessFromAPreviousBootThatDoesNotComeBackIsLetGo(t *testing.T
 	start := func() *NodeRuntime {
 		n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, modelsDir, "none",
 			&occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: twoOwnedCards()}, procs: procs}, nil)
-		n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
-		n.occupancy.bootTime = func() time.Time { return boot }
-		n.occupancy.load(n.occupancy.path)
+		n.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
+		n.cards.occupancy.bootTime = func() time.Time { return boot }
+		n.cards.occupancy.load(n.cards.occupancy.path)
 		return n
 	}
 	first := start()
 	first.CardHealthFindings(context.Background(), twoOwnedCards(), true)
-	written, err := os.Stat(first.occupancy.path)
+	written, err := os.Stat(first.cards.occupancy.path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	boot = written.ModTime().Add(time.Minute)
 	procs = []gpu.ComputeProcess{{PID: 900, Name: "python3", PCIeBDF: bdf, MemoryBytes: 16 << 30}} // our partition only
 	rebooted := start()
-	rebooted.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
+	rebooted.cards.heldCards = func() engine.HeldCards { return engine.HeldCards{Idents: []string{ident}} }
 	var cards []proto.GPUInfo
 	for range occupancyReleaseRounds {
 		cards = twoOwnedCards()
@@ -393,7 +393,7 @@ func TestADeadProcessReadAsForeignIsLetGoAfterOurInstanceJoinsTheCard(t *testing
 	n.prober = prober
 	n.CardHealthFindings(context.Background(), twoOwnedCards(), true)
 
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		return engine.HeldCards{Idents: []string{accelerator.CardIdent("GPU-3f", bdf)}}
 	}
 	prober.procs = []gpu.ComputeProcess{{PID: 3200, Name: "VLLM::EngineCore", PCIeBDF: bdf, MemoryBytes: 30 << 30}}

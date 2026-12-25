@@ -31,7 +31,7 @@ function labelPairs(labels: Record<string, string> | undefined): string[] {
  * label, select nodes and set several roles on all of them at once. Only the
  * roles changed are sent; each node keeps its other settings.
  */
-export default function ManagementNodesTable({ nodes, onChanged }: { nodes: NetworkNode[]; onChanged: () => void }) {
+export default function ManagementNodesTable({ nodes, stale, onChanged }: { nodes: NetworkNode[]; stale: boolean; onChanged: () => void }) {
   const { t } = useTranslation("networks");
   const { t: tCommon } = useTranslation("common");
   // Until the identity is known, or if the lookup fails, the table is read-only.
@@ -79,6 +79,7 @@ export default function ManagementNodesTable({ nodes, onChanged }: { nodes: Netw
     title: <Tooltip content={t(`management.roleTip.${role}`)}><span className="header-help" tabIndex={0}>{t(`role.${role}`)}</span></Tooltip>,
     key: role,
     render: (_: unknown, n: NetworkNode) => {
+      if (stale) return "—";
       const allowed = !(n.roles_off ?? []).includes(role);
       const key = `${n.node_uuid}/${role}`;
       return (
@@ -147,14 +148,15 @@ export default function ManagementNodesTable({ nodes, onChanged }: { nodes: Netw
                 onChange={(v) => setBulk((b) => ({ ...b, [role]: v as BulkChoice }))} disabled={busy !== null} className="w-28" />
             </div>
           ))}
-          <ConfirmPopover title={t("management.bulk.confirm", { count: selected.length })}
+          {/* Unmount the confirmation too if a background read fails while it is open. */}
+          {!stale && <ConfirmPopover title={t("management.bulk.confirm", { count: selected.length })}
             onConfirm={async () => {
               if (await apply(selected, allow, deny, "bulk")) {
                 setSelected([]);
                 setBulk({ serving: "keep", storage_sync: "keep", compute: "keep" });
               }
             }} confirmText={t("management.bulk.apply")} cancelText={t("actions.cancel")}
-            trigger={<Button size="sm" loading={busy === "bulk"} disabled={busy !== null || selected.length === 0 || (allow.length === 0 && deny.length === 0)}>{t("management.bulk.apply")}</Button>} />
+            trigger={<Button size="sm" loading={busy === "bulk"} disabled={busy !== null || selected.length === 0 || (allow.length === 0 && deny.length === 0)}>{t("management.bulk.apply")}</Button>} />}
         </div>
       )}
       <ResourceTable<NetworkNode> tableId="network-management-nodes" rowKey="node_uuid"

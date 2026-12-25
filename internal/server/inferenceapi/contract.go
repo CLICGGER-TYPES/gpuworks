@@ -14,6 +14,9 @@ type Contract struct {
 	// Routes are the engine's own HTTP interfaces outside the registered
 	// operations (routes.go). Only a callable engine declares them.
 	Routes []Route `yaml:"routes,omitempty" json:"routes,omitempty"`
+	// ChatContinuousUsageStats declares whether the served chat endpoint accepts
+	// stream_options.continuous_usage_stats. Omitted on older snapshots.
+	ChatContinuousUsageStats *bool `yaml:"chat_continuous_usage_stats,omitempty" json:"chat_continuous_usage_stats,omitempty"`
 	// TokenizerRef names a verified, commit-pinned tokenizer repository when
 	// the served weights do not include an independent tokenizer vocabulary.
 	// Benchmark auto resolution prefers an available node copy to this source.
@@ -44,6 +47,8 @@ type Operation struct {
 	// each sent as one more "image" part of the multipart request. Only
 	// openai.image.edit takes it; unset means one (ReferenceImageLimit).
 	MaxReferenceImages int `yaml:"max_reference_images,omitempty" json:"max_reference_images,omitempty"`
+	// UserTurnKwargs describes arguments accepted per user turn by this spec.
+	UserTurnKwargs *UserTurnKwargs `yaml:"user_turn_kwargs,omitempty" json:"user_turn_kwargs,omitempty"`
 }
 
 // ReferenceImageLimit is how many reference images a request of this operation
@@ -80,16 +85,28 @@ func EffectiveContract(explicit *Contract, input DefaultsInput) (Contract, error
 	return Contract{HealthEndpoint: "/health", Operations: []Operation{}}, nil
 }
 
-// CheckOperation is the operation the server's health check of a deployment
-// with this contract asks (internal/server/healthcheck): chat when it serves
-// chat, else text completion, else embeddings, else a System One decision;
-// false when it serves none.
+// CheckOperation selects the operation for a deployment's health check.
+// Prefer rerank over chat because a reranker's chat template can require
+// both a query and a document. Without chat, keep the usual priority.
 func (c Contract) CheckOperation() (Operation, bool) {
-	for _, want := range []string{OperationChat, OperationCompletions, OperationEmbeddings, OperationDecide} {
-		for _, op := range c.Operations {
-			if op.Type == want {
-				return op, true
-			}
+	if chat, ok := c.operation(OperationChat); ok {
+		if rerank, ok := c.operation(OperationRerank); ok {
+			return rerank, true
+		}
+		return chat, true
+	}
+	for _, want := range []string{OperationCompletions, OperationEmbeddings, OperationDecide, OperationRerank} {
+		if op, ok := c.operation(want); ok {
+			return op, true
+		}
+	}
+	return Operation{}, false
+}
+
+func (c Contract) operation(kind string) (Operation, bool) {
+	for _, op := range c.Operations {
+		if op.Type == kind {
+			return op, true
 		}
 	}
 	return Operation{}, false

@@ -232,3 +232,14 @@ func TestPrewarmSleepCauseWithoutSource(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonShutdownDoesNotHideStartupMemoryError(t *testing.T) {
+	const root = "ValueError: Free memory on device cuda:0 (7.51/96.0 GiB) on startup is less than desired GPU memory utilization (0.9, 86.4 GiB)"
+	const shutdown = "ImportError: sys.meta_path is None, Python is likely shutting down"
+	if got := RootCause("(EngineCore pid=3) " + root + "\nRuntimeError: Engine core initialization failed. See root cause above.\n" + shutdown); got != root {
+		t.Fatalf("root cause = %q", got)
+	}
+	if got := RootCause(shutdown); got != shutdown {
+		t.Fatalf("lone shutdown error = %q", got)
+	}
+}

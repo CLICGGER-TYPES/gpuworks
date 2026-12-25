@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { DetectedTemplateChip, GPUPredicate, InferenceSpec, InferenceTemplate, InferenceTemplateChip, TemplateChipResolution } from "../api";
 import type { OperationType } from "../inferenceApi";
 import { operationTypesOf } from "../modelInference";
@@ -8,6 +9,15 @@ export function predicateLabel(spec: { gpus: GPUPredicate }) {
   if (spec.gpus.name) parts.push(spec.gpus.name);
   if (spec.gpus.arch_id) parts.push(`arch ${spec.gpus.arch_id}`);
   return parts.join(" · ");
+}
+
+export function templateChannelLabel(channel: string) {
+  return channel.charAt(0).toUpperCase() + channel.slice(1);
+}
+
+export function specChoiceLabel(spec: InferenceSpec, t: TFunction<"inferenceTemplates">) {
+  const source = t(spec.source === "user" ? "flat.userSource" : "flat.builtInSource");
+  return [source, spec.name, spec.catalog_channel, spec.catalog_version].filter(Boolean).join(" · ");
 }
 
 /** The spec's human-written name in the page's language, falling back to the

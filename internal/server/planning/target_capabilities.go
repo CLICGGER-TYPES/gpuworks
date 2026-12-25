@@ -116,14 +116,27 @@ func TargetRefusalsByCard(node *store.Node, template func(store.GPU) bool, forCa
 	return out
 }
 
+// CardRuntimeRefusal is why the node's runtime does not carry the card, as
+// the refusal the scheduler names it with, or nil when it does. It is the
+// one place the code and its facts are chosen: planning refuses a target
+// with it, and the projections that show a card why it takes no work read
+// the same refusal.
+func CardRuntimeRefusal(node *store.Node, card store.GPU) *scheduler.Reason {
+	mismatch := node.CardRuntimeRefusal(card)
+	if mismatch == nil {
+		return nil
+	}
+	code := scheduler.ReasonRuntimeUnsupported
+	if mismatch.MissingFacts {
+		code = scheduler.ReasonRuntimeUnreported
+	}
+	return &scheduler.Reason{Code: code, Params: mismatch.Params()}
+}
+
 func targetCardRequestRefusals(node *store.Node, gpu store.GPU, request TargetRequest) []scheduler.Reason {
 	vendor := node.VendorOf(gpu)
-	if mismatch := accelerator.RuntimeMismatchFor(vendor, accelerator.HostRuntime{OS: node.OS, Arch: node.Arch, Driver: node.RuntimeDriver}); mismatch != nil {
-		code := scheduler.ReasonRuntimeUnsupported
-		if mismatch.MissingFacts {
-			code = scheduler.ReasonRuntimeUnreported
-		}
-		return []scheduler.Reason{{Code: code, Params: mismatch.Params()}}
+	if refusal := CardRuntimeRefusal(node, gpu); refusal != nil {
+		return []scheduler.Reason{*refusal}
 	}
 
 	var refusals []scheduler.Reason
@@ -391,11 +404,16 @@ func targetRefusalFor(dep *store.Deployment, reqs map[string][]string, model *st
 	// hardware shape, so a fleet of identical nodes is judged once per scan
 	// instead of validating every card of every node.
 	byShape := map[string]*scheduler.Reason{}
-	pinned := len(req.Placement.GPUIndexes) > 0
+	pinnedUUID, _ := PinnedNode(reqs)
+	originalNodes := dep.NodeIDList()
 	return func(node *store.Node) *scheduler.Reason {
 		if !targetNodeParticipates(node, online) {
 			return nil
 		}
+		candidate := req
+		candidate.Node = node
+		candidate.Placement = req.Placement.onLaunchNode(node, pinnedUUID, dep.NNodes, originalNodes)
+		pinned := len(candidate.Placement.GPUIndexes) > 0
 		shape := ""
 		if !pinned {
 			shape = HardwareShape(node, true)
@@ -403,10 +421,8 @@ func targetRefusalFor(dep *store.Deployment, reqs map[string][]string, model *st
 				return verdict
 			}
 		}
-		candidate := req
-		candidate.Node = node
 		requests, _ := targetRequestsFor(candidate, validator, cache, resolve)
-		refusal, e := targetCandidateRefusal(node, req.Placement.GPUIndexes, validator, requests)
+		refusal, e := targetCandidateRefusal(node, candidate.Placement.GPUIndexes, validator, requests)
 		if e != nil {
 			refusal = &scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": e.Error()}}
 		}

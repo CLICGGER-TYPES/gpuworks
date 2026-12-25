@@ -40,9 +40,22 @@ func TestVendorDefinitionsAreConsistent(t *testing.T) {
 		if firstNotIn(spec.runtimes, Runtimes()) != "" || duplicate(spec.runtimes) != "" {
 			t.Errorf("%s lists a runtime that is not one of the platform's (%q) or lists one twice (%q)", spec.id, firstNotIn(spec.runtimes, Runtimes()), duplicate(spec.runtimes))
 		}
+		for feature, targets := range spec.runtimeFeatures {
+			if feature == "" || len(targets) == 0 || firstNotIn(targets, spec.runtimes) != "" || duplicate(targets) != "" {
+				t.Errorf("%s declares invalid targets %v for feature %q", spec.id, targets, feature)
+			}
+		}
 		for driver := range spec.gpuPlugins {
 			if !spec.runsOn(driver) {
 				t.Errorf("%s names a plugin for runtime %q, which it does not list", spec.id, driver)
+			}
+		}
+		for driver := range spec.optionalGPUPlugins {
+			if !spec.runsOn(driver) {
+				t.Errorf("%s names an optional plugin for runtime %q, which it does not list", spec.id, driver)
+			}
+			if _, required := spec.gpuPlugins[driver]; required {
+				t.Errorf("%s lists runtime %q in both gpuPlugins and optionalGPUPlugins", spec.id, driver)
 			}
 		}
 		seen := map[Feature]bool{}
@@ -241,6 +254,14 @@ func TestSuggestVendorByModelNameAndDisplaySubBrand(t *testing.T) {
 	for input, want := range cases {
 		if got := SuggestVendorByModelName(input); got != want {
 			t.Errorf("SuggestVendorByModelName(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestMooncakeRDMARequiresANativeRuntime(t *testing.T) {
+	for driver, want := range map[string]bool{" Docker ": true, RuntimeNerdctl: true, RuntimeKube: false, RuntimeUdocker: false} {
+		if SupportsRuntimeFeature(VendorNVIDIA, driver, RuntimeFeatureMooncakeRDMA) != want {
+			t.Errorf("unexpected RDMA support for %q", driver)
 		}
 	}
 }

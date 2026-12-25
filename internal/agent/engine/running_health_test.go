@@ -18,8 +18,10 @@ func waitHealthProbes(t *testing.T, e *Engine) {
 	t.Helper()
 	e.mu.Lock()
 	var done []<-chan struct{}
-	for _, task := range e.healthProbes {
-		done = append(done, task.done)
+	for _, r := range e.instances {
+		if r.healthProbe != nil {
+			done = append(done, r.healthProbe.done)
+		}
 	}
 	e.mu.Unlock()
 	for _, task := range done {

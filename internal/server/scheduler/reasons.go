@@ -6,6 +6,13 @@ type Reason struct {
 	Params  map[string]any `json:"params,omitempty"`
 	Message string         `json:"message,omitempty"` // legacy persisted fallback
 	Score   int            `json:"score,omitempty"`
+	// ManualGPUSelection means choosing this group of whole cards explicitly
+	// would turn the estimated shortfall into a warning.
+	ManualGPUSelection bool `json:"-"`
+
+	// cardsTaken preserves the live capacity refusal when its explanation
+	// names a different way to make room, for controller retry decisions.
+	cardsTaken bool
 }
 
 // Stable reason codes are part of the server/frontend wire contract. Product
@@ -20,6 +27,8 @@ const (
 	ReasonLaunchFeaturesUnknown              = "launch_features_unknown"
 	ReasonRuntimeUnreported                  = "runtime_unreported"
 	ReasonAcceleratorFeatureUnsupported      = "accelerator_feature_unsupported"
+	ReasonPDImageUnsupported                 = "pd_image_unsupported"
+	ReasonPDMooncakeImageUnsupported         = "pd_mooncake_image_unsupported"
 	ReasonDGPUQuotaImageUnsupported          = "dgpu_quota_image_unsupported"
 	ReasonAcceleratorDeviceSelectionRequired = "accelerator_device_selection_required"
 	ReasonServingUnavailable                 = "serving_unavailable"
@@ -78,6 +87,7 @@ const (
 	ReasonNoHealthyGPU              = "no_healthy_gpu"
 	ReasonNoFreeGPU                 = "no_free_gpu"
 	ReasonFiltersPassed             = "filters_passed"
+	ReasonGPUUtilizationTooLow      = "gpu_memory_utilization_too_low"
 	ReasonNoFit                     = "no_fit"
 	ReasonSleepResidueBlocksStartup = "sleep_residue_blocks_startup"
 	ReasonTPHeadCountNotDivisible   = "tp_head_count_not_divisible"
@@ -108,13 +118,14 @@ const (
 	// ReasonTenantDisabled: the deployment's tenant is disabled (ADR 0100
 	// decision 5); nothing was started or reserved, and the replica waits
 	// until the tenant is enabled. What runs is never stopped.
-	ReasonTenantDisabled = "tenant_disabled"
-	ReasonTopologyNVLink = "topology_nvlink"
-	ReasonTopologyNUMA   = "topology_numa"
-	ReasonTopologyCross  = "topology_cross"
-	ReasonTopologySingle = "topology_single"
-	ReasonPacking        = "packing"
-	ReasonTightFit       = "tight_fit"
+	ReasonTenantDisabled  = "tenant_disabled"
+	ReasonTopologyNVLink  = "topology_nvlink"
+	ReasonTopologyNUMA    = "topology_numa"
+	ReasonTopologySameCPU = "topology_same_cpu"
+	ReasonTopologyCross   = "topology_cross"
+	ReasonTopologySingle  = "topology_single"
+	ReasonPacking         = "packing"
+	ReasonTightFit        = "tight_fit"
 	// ReasonPlacementPreference: the catalog's placement contract ranked this
 	// candidate above the others it accepted ({preference}, {count}). Emitted
 	// only when the contract stated a non-zero preference.
@@ -125,6 +136,10 @@ const (
 	ReasonDegradedGPUsUsed     = "degraded_gpus_used"
 	ReasonPlacementRejected    = "placement_rejected"
 	ReasonEnginePortsExhausted = "engine_ports_exhausted"
+	// ReasonEnginePortTaken: the API port the deployment's own command
+	// states ({port}) is held on the node ({node}) by another instance or a
+	// listener its agent reports.
+	ReasonEnginePortTaken = "engine_port_taken"
 	// ReasonImageDriverTooOld: the node's NVIDIA driver ({driver}) is below
 	// the floor ({minimum_driver}) of the platform's own CUDA image the
 	// deployment runs ({image}, {framework} {framework_version}); the image
@@ -161,10 +176,12 @@ const (
 	// {idle_sec} or, taking turns, at the end of {max_serve_sec}); the
 	// residency arbiter puts them to sleep by those terms.
 	ReasonWaitingForYield = "waiting_for_yield"
-	// ReasonDGPUStartupMemory remains a wire code for persisted scheduling history.
+	// ReasonDGPUStartupMemory: legacy wire code retained for persisted
+	// scheduling history.
 	ReasonDGPUStartupMemory = "dgpu_startup_memory"
-	// ReasonDGPUStartupBudgetExceeded means {required_gib} cannot fit the
-	// engine's {budget_gib} share of a {quota_gib} GiB dGPU slice.
+	// ReasonDGPUStartupBudgetExceeded: estimated per-GPU startup memory
+	// ({required_gib} GiB) exceeds the engine's effective startup budget
+	// ({budget_gib} GiB) inside a {quota_gib} GiB dGPU slice.
 	ReasonDGPUStartupBudgetExceeded = "dgpu_startup_budget_exceeded"
 	// ReasonReservedForSleepers: the replica would fit on {node}'s cards
 	// {gpus} but deployments asleep there ({sleepers}: each one's {deployment}
@@ -209,8 +226,11 @@ const (
 // memory left, or the card a whole-card grant took. Cards given back by an
 // instance that leaves the node can lift it; nothing else about the node
 // changes.
-func CardsTaken(code string) bool {
-	switch code {
+func CardsTaken(reason Reason) bool {
+	if reason.cardsTaken {
+		return true
+	}
+	switch reason.Code {
 	case ReasonNoFreeGPU, ReasonNoFit, ReasonInsufficientEmptyGPUs, ReasonInsufficientSharedGPUs, ReasonGPUWholeAllocated:
 		return true
 	}

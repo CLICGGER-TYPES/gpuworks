@@ -1,6 +1,7 @@
 package templateexport
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -235,6 +236,15 @@ func TestBuildRefusesWhatASpecCannotExpress(t *testing.T) {
 			spec := inferencecatalog.InferenceSpec{Assets: []inferencecatalog.Asset{{File: "a.py"}}}
 			in.Template, in.TemplateSpec = &model, &spec
 		}, ReasonTemplateAssets},
+		{"asset from a different model", func(in *Input) {
+			in.RuntimeAssets = []proto.RuntimeAsset{{ModelID: "other/model", PackageDigest: "digest", SHA256: "sha"}}
+		}, ReasonTemplateAssets},
+		{"asset with no package", func(in *Input) {
+			in.RuntimeAssets = []proto.RuntimeAsset{{ModelID: in.Model.RepoID, SHA256: "sha"}}
+		}, ReasonTemplateAssets},
+		{"asset with no checksum", func(in *Input) {
+			in.RuntimeAssets = []proto.RuntimeAsset{{ModelID: in.Model.RepoID, PackageDigest: "digest"}}
+		}, ReasonTemplateAssets},
 		{"template components", func(in *Input) {
 			model := inferencecatalog.InferenceModel{ModelID: "x/y"}
 			spec := inferencecatalog.InferenceSpec{Components: []inferencecatalog.Component{{Name: "draft"}}}
@@ -323,5 +333,104 @@ func TestBuildNamesTheDefaultEngineForARowThatStatesNone(t *testing.T) {
 	}
 	if _, err := inferencecatalog.ParseYAML([]byte(out.YAML)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The load callback mirrors Service.TemplateSource: each read returns a
+// fresh snapshot. A gateway reply only covers the generation it was sent to.
+func TestExportDeploymentRejectsChangesDuringProbe(t *testing.T) {
+	for _, change := range []string{"instance", "members", "operations"} {
+		t.Run(change, func(t *testing.T) {
+			probed := false
+			e := Exporter{
+				Load: func(_ uint, _ []string) (Source, error) {
+					s := Source{Input: customInput(), InstanceUUID: "leader", Members: map[string]string{"leader": "", "peer": "follower"}}
+					if probed {
+						switch change {
+						case "instance":
+							s.InstanceUUID = "new"
+						case "members":
+							delete(s.Members, "peer")
+						case "operations":
+							s.Input.Model.Operations[0].Endpoint = "/new/chat"
+						}
+					}
+					return s, nil
+				},
+				Probe: func(_ context.Context, _ uint, uuid, path string, _ map[string]any) ProbeReply {
+					if probed || uuid != "leader" || path != "/v1/chat/completions" {
+						t.Fatalf("unexpected probe %q %q", uuid, path)
+					}
+					probed = true
+					return ProbeReply{HTTPStatus: 200, InstanceUUID: uuid}
+				},
+			}
+			out, err := e.FromDeployment(t.Context(), 12, nil)
+			var failure *messages.ProductError
+			if !probed || !errors.As(err, &failure) || failure.Params()["reason"] != ReasonLaunchChanged || out.Saveable || len(out.YAML) != 0 {
+				t.Fatalf("change %q returned saveable=%v, err=%v", change, out.Saveable, err)
+			}
+		})
+	}
+}
+
+func TestExportDeploymentRefusesInvalidDraftBeforeProbing(t *testing.T) {
+	e := Exporter{
+		Load: func(id uint, _ []string) (Source, error) {
+			in := customInput()
+			in.GPUs = append(in.GPUs, GPUFact{Vendor: "nvidia", Name: "NVIDIA A100", MemoryMiB: 81920})
+			in.GPUCount = len(in.GPUs)
+			return Source{Input: in, InstanceUUID: "leader"}, nil
+		},
+		Probe: func(context.Context, uint, string, string, map[string]any) ProbeReply {
+			t.Fatal("sent a probe for an invalid draft")
+			return ProbeReply{}
+		},
+	}
+	out, err := e.FromDeployment(t.Context(), 12, nil)
+	var product *messages.ProductError
+	if !errors.As(err, &product) || product.Params()["reason"] != ReasonMixedGPUs || out.Saveable || len(out.YAML) != 0 {
+		t.Fatalf("invalid draft returned saveable=%v, err=%v", out.Saveable, err)
+	}
+}
+
+// A successful response on an operation with no handoff cannot establish
+// that both stages of the selected PD mode are serving.
+func TestExportDeploymentRequiresATwoStageOperation(t *testing.T) {
+	s := Source{Input: Input{PDMode: "vllm-nixl"}, Members: map[string]string{"d": "decode"}}
+	probe := func(_ context.Context, _ uint, uuid, path string, _ map[string]any) ProbeReply {
+		if uuid != "" || path != "/v1/embeddings" {
+			t.Fatalf("unexpected PD probe %q %q", uuid, path)
+		}
+		return ProbeReply{HTTPStatus: 200, InstanceUUID: "d"}
+	}
+	api := inferenceapi.Contract{Operations: []inferenceapi.Operation{{Type: inferenceapi.OperationEmbeddings, Endpoint: "/v1/embeddings"}}}
+	checks := s.checks(t.Context(), probe, &api)
+	if len(checks) != 2 || checks[0].Status != proto.CheckPass || checks[1].Status != proto.CheckFail || checks[1].Code != messages.CheckTemplateOperationNotProbed {
+		t.Fatalf("missing PD handoff failure: %+v", checks)
+	}
+}
+
+func TestExportDraftNormalizesOnlyItsOwnCopy(t *testing.T) {
+	in := customInput()
+	in.Template = &inferencecatalog.InferenceModel{
+		ModelID: "org/legacy", Source: "upstream",
+		Unsupported: []inferencecatalog.UnsupportedGPU{{GPUs: inferencecatalog.GPUSelector{Vendor: "NVIDIA", Name: "^V100$"}, Reason: "older GPU"}},
+	}
+	in.TemplateSpec = &inferencecatalog.InferenceSpec{
+		Weights:   inferencecatalog.Weights{Quantization: "bf16", Sources: []inferencecatalog.WeightSource{{Provider: "HuggingFace", RepoID: "org/legacy", Revision: commit}}},
+		Placement: &inferencecatalog.Placement{Language: "Starlark", Resolver: "def resolve(gpu):\n    return accept(gpu_memory_mib_per_device=8192)\n"},
+		API:       &inferenceapi.Contract{Operations: []inferenceapi.Operation{{Type: inferenceapi.OperationChat}}},
+	}
+	out, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := out.Model.Specs[0]
+	if spec.Weights.Sources[0].Provider != "huggingface" || spec.Placement.Language != "starlark" || out.Model.Unsupported[0].GPUs.Vendor != "nvidia" || spec.API.Operations[0].Endpoint != "/v1/chat/completions" {
+		t.Fatal("draft did not use the catalog defaults")
+	}
+	if in.TemplateSpec.Weights.Sources[0].Provider != "HuggingFace" || in.TemplateSpec.Placement.Language != "Starlark" || in.Template.Unsupported[0].GPUs.Vendor != "NVIDIA" || in.TemplateSpec.API.Operations[0].Endpoint != "" {
+		t.Fatal("normalization changed the snapshot used to detect edits during verification")
 	}
 }

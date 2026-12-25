@@ -32,9 +32,10 @@ func LoadPackageTolerant(fsys fs.FS) (Package, []Skipped, error) {
 	return loadPackage(fsys, true)
 }
 
-// ReadPackageArchiveTolerant is ReadPackageArchive with LoadPackageTolerant.
+// ReadPackageArchiveTolerant loads a distribution catalog. Market envelopes
+// must never enter upstream reconciliation, even through a manual upload.
 func ReadPackageArchiveTolerant(reader io.Reader) (Archive, []Skipped, error) {
-	return readPackageArchive(reader, true)
+	return readPackageArchive(reader, true, true)
 }
 
 // skipReason keeps the first line of a decode or validation error: a YAML

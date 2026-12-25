@@ -3,15 +3,14 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -123,7 +122,7 @@ func (a *apiHandlers) storageDTO(row *store.Storage, nodes []store.Node, all boo
 		}
 	}
 	out.ModelCount, _ = a.d.Store.CountModelsInStorage(row.ID)
-	if inUse, err := a.d.Store.StorageUsers(row.ID, storageRemovalExcludedStates); err == nil {
+	if inUse, err := a.d.Store.StorageUsers(row.ID, deployment.StorageStatesWithoutCopy); err == nil {
 		out.DeploymentIDs = append(out.DeploymentIDs, inUse.DeploymentIDs...)
 	}
 	a.fillStorageCaches(&out, row, nodes)
@@ -167,8 +166,6 @@ func writeStoreErr(w http.ResponseWriter, r *http.Request, err error) {
 		})
 	case errors.Is(err, store.ErrNoNodeCache):
 		writeProductError(w, http.StatusConflict, ErrorStorageTypeInvalid, err.Error(), nil)
-	case errors.Is(err, store.ErrStorageIsDefault):
-		writeProductError(w, http.StatusConflict, ErrorStorageIsDefault, "the default storage cannot be deleted until another storage is set as the default", nil)
 	case errors.Is(err, store.ErrStorageExportTaken):
 		writeProductError(w, http.StatusConflict, ErrorStorageExportTaken, err.Error(), nil)
 	case errors.Is(err, store.ErrStorageNameTaken):
@@ -186,101 +183,17 @@ func writeStoreErr(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// storageFromRequest validates a create request into a storage row and its
-// node targets.
-func (a *apiHandlers) storageFromRequest(req dto.StorageRequest) (*store.Storage, []store.StorageNode, error) {
-	row := &store.Storage{Enabled: true, AllNodes: true}
-	if req.Name != nil {
-		row.Name = strings.TrimSpace(*req.Name)
-	}
-	if req.Type != nil {
-		row.Type = strings.TrimSpace(*req.Type)
-	}
-	if req.Enabled != nil {
-		row.Enabled = *req.Enabled
-	}
-	if req.IsDefault != nil {
-		row.IsDefault = *req.IsDefault
-	}
-	if req.AllNodes != nil {
-		row.AllNodes = *req.AllNodes
-	}
-	if req.Path != nil {
-		row.Path = strings.TrimSpace(*req.Path)
-	}
-	if req.Export != nil {
-		row.Export = strings.TrimSpace(*req.Export)
-	}
-	if req.MountOptions != nil {
-		row.MountOptions = strings.TrimSpace(*req.MountOptions)
-	}
-	if req.CachePath != nil {
-		row.CachePath = strings.TrimSpace(*req.CachePath)
-	}
-	if req.CacheMaxBytes != nil {
-		row.CacheMaxBytes = *req.CacheMaxBytes
-	}
-	if row.Path == "" && row.Type != proto.StorageLocal && row.Name != "" {
-		row.Path = store.DefaultMountPoint(row.Name)
-	}
-	if err := validateStorage(row); err != nil {
-		return nil, nil, err
-	}
-	if err := validateSubmittedMountOptions(row); err != nil {
-		return nil, nil, err
-	}
-	var targets []store.StorageNode
-	if req.Targets != nil {
-		var err error
-		if targets, err = a.storageTargets(*req.Targets); err != nil {
-			return nil, nil, err
-		}
-	}
-	if !row.AllNodes && !store.StorageHasSelectors(targets) {
-		return nil, nil, productError(ErrorStorageTargetsRequired, "choose the nodes or labels this storage applies to", nil)
-	}
-	return row, targets, nil
-}
-
-// createStorage adds a storage. A shared storage is probed on one of its
-// nodes first, so a storage that cannot mount is never saved, and one no node
-// can write to is saved disabled (read-only), as the plan requires.
+// createStorage answers POST /storages (deployment.StorageCreator).
 func (a *apiHandlers) createStorage(w http.ResponseWriter, r *http.Request) {
 	var req dto.StorageRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	row, targets, err := a.storageFromRequest(req)
+	created, err := deployment.NewStorageCreator(a.d.Store, a.storageProber(), a.d.NodeSync).Create(r.Context(), req)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	if err := a.validateStoragePaths(row, targets); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if row.Type != proto.StorageLocal {
-		probe, err := a.probeOnNode(r.Context(), req.ProbeNode, row, targets)
-		if err != nil {
-			writeErr(w, http.StatusConflict, err)
-			return
-		}
-		if !probe.OK {
-			writeProductError(w, http.StatusConflict, ErrorStorageProbeFailed, probe.Message, map[string]any{"probe": probe})
-			return
-		}
-		if !probe.Writable {
-			row.Enabled = false
-			row.IsDefault = false
-		}
-		row.TotalBytes, row.AvailableBytes = probe.TotalBytes, probe.AvailableBytes
-	}
-	created, err := a.d.Store.CreateStorage(row, targets)
-	if err != nil {
-		writeStoreErr(w, r, err)
-		return
-	}
-	a.syncStorageNodes(created)
 	nodes, _ := a.d.Store.NodesForStorageStatus()
 	writeJSON(w, http.StatusCreated, a.storageDTO(created, nodes, false))
 }
@@ -328,12 +241,12 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	if req.CacheMaxBytes != nil {
 		next.CacheMaxBytes = *req.CacheMaxBytes
 	}
-	if err := validateStorage(&next); err != nil {
+	if err := deployment.ValidateStorage(&next); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if next.MountOptions != current.MountOptions {
-		if err := validateSubmittedMountOptions(&next); err != nil {
+		if err := deployment.ValidateSubmittedMountOptions(&next); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
@@ -345,7 +258,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Targets != nil {
-		targets, err := a.storageTargets(*req.Targets)
+		targets, err := deployment.StorageTargets(a.d.Store, *req.Targets)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
@@ -363,7 +276,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	if req.CachePath != nil {
 		pathsToValidate.CachePath = next.CachePath
 	}
-	if err := a.validateStoragePaths(pathsToValidate, nextTargets); err != nil {
+	if err := deployment.ValidateStoragePaths(pathsToValidate, nextTargets, a.serverSettings().StorageDeniedPaths()); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -402,97 +315,14 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.storageDTO(updated, nodes, false))
 }
 
+// deleteStorage answers DELETE /storages/{id} (deployment.StorageDeleter).
 func (a *apiHandlers) deleteStorage(w http.ResponseWriter, r *http.Request) {
-	id := parseUint(chi.URLParam(r, "id"))
-	row, err := a.d.Store.StorageByID(id)
-	if err != nil {
-		writeStoreErr(w, r, err)
+	deleter := deployment.NewStorageDeleter(a.d.Store, a.storagePeers(), a.d.NodeSync, a.d.Log)
+	if err := deleter.Delete(r.Context(), requestTenant(r), parseUint(chi.URLParam(r, "id"))); err != nil {
+		writeUseCaseErr(w, err)
 		return
-	}
-	models, inUse, err := a.storageRemovalScope(id)
-	if err != nil {
-		writeStoreErr(w, r, err)
-		return
-	}
-	if inUse.Any() {
-		// What the deletion's own transaction would refuse it for, read on
-		// the read pool before anything else is done; the transaction
-		// checks again.
-		writeStoreErr(w, r, a.d.Store.StorageInUse(inUse))
-		return
-	}
-	nodes, err := a.d.Store.NodesForStorage(row)
-	if err != nil {
-		writeStoreErr(w, r, err)
-		return
-	}
-	var writers []*store.Node
-	if proto.StorageShared(row.Type) {
-		ids, err := a.d.Store.ReadyStorageNodes(id, true)
-		if err != nil {
-			writeStoreErr(w, r, err)
-			return
-		}
-		byID := make(map[uint]*store.Node, len(nodes))
-		for i := range nodes {
-			byID[nodes[i].ID] = &nodes[i]
-		}
-		for _, nodeID := range ids {
-			if node := byID[nodeID]; node != nil && (a.d.Online == nil || a.d.Online(node.UUID)) {
-				writers = append(writers, node)
-			}
-		}
-	}
-	if err := a.d.Store.DeleteStorage(id, models...); err != nil {
-		writeStoreErr(w, r, err)
-		return
-	}
-	var cleanupErr error
-	if len(writers) > 0 {
-		_, err := a.storagePeersOn(r.Context(), row, true, writers)
-		cleanupErr = errors.Join(cleanupErr, err)
-	}
-	if a.d.NodeSync != nil {
-		for _, node := range nodes {
-			if a.d.Online == nil || a.d.Online(node.UUID) {
-				if err := a.d.NodeSync.SyncNode(node.UUID); err != nil {
-					cleanupErr = errors.Join(cleanupErr, fmt.Errorf("sync storage state to node %s: %w", node.UUID, err))
-				}
-			}
-		}
-	}
-	if cleanupErr != nil && a.d.Log != nil {
-		a.d.Log.Warn("storage node cleanup failed", "storage_id", id, "error", cleanupErr)
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// These states provide neither a readable copy nor an unfinished operation to
-// preserve. Display and deletion pass the same source policy to their queries.
-var storageRemovalExcludedStates = []string{
-	proto.MFMissing, proto.MFAbsent, proto.MFFailed,
-	proto.MFDownloadRequired, proto.MFInsufficientDisk,
-}
-
-func (a *apiHandlers) storageRemovalScope(id uint) ([]uint, store.StorageUserIDs, error) {
-	refs, err := a.d.Store.StorageModelReferences(id, storageRemovalExcludedStates)
-	if err != nil {
-		return nil, store.StorageUserIDs{}, err
-	}
-	keep := make(map[uint]bool)
-	for _, modelID := range refs.OtherModelIDs {
-		keep[modelID] = true
-	}
-	models := slices.DeleteFunc(refs.ModelIDs, func(id uint) bool { return keep[id] })
-	inUse := refs.DirectUsers
-	for _, user := range refs.ModelUsers {
-		if !keep[user.ModelID] {
-			inUse.DeploymentIDs = append(inUse.DeploymentIDs, user.ID)
-		}
-	}
-	slices.Sort(inUse.DeploymentIDs)
-	inUse.DeploymentIDs = slices.Compact(inUse.DeploymentIDs)
-	return models, inUse, nil
 }
 
 // syncStorageNodes resends the desired state to every node a storage applies

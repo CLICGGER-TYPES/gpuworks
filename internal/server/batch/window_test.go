@@ -112,14 +112,14 @@ func TestConsoleFormWindow(t *testing.T) {
 	if err != nil || b.CompletionWindow != "12h" || b.ExpiresAt.Sub(b.CreatedAt) != 12*time.Hour {
 		t.Fatalf("12h: %+v err=%v", b, err)
 	}
-	files := len(r.repo.files)
+	files := r.repo.fileCount()
 	for _, bad := range []string{"0h", "73h", "1d"} {
 		if _, err := form(bad); err == nil || err.(*Error).Code != "invalid_completion_window" {
 			t.Fatalf("%s: err = %v", bad, err)
 		}
 	}
-	if len(r.repo.files) != files {
-		t.Fatalf("refused windows left files behind: %d, was %d", len(r.repo.files), files)
+	if r.repo.fileCount() != files {
+		t.Fatalf("refused windows left files behind: %d, was %d", r.repo.fileCount(), files)
 	}
 }
 
@@ -138,7 +138,7 @@ func TestConsoleFormInfersTheEndpoint(t *testing.T) {
 	if err != nil || b.Endpoint != EndpointChat {
 		t.Fatalf("given: %+v err=%v", b, err)
 	}
-	files := len(r.repo.files)
+	files := r.repo.fileCount()
 	mixed := inputLines(2) + `{"custom_id":"e1","method":"POST","url":"/v1/embeddings","body":{"model":"m","input":"x"}}` + "\n" +
 		`{"custom_id":"p1","method":"POST","url":"/v1/completions","body":{"model":"m","prompt":"x"}}` + "\n"
 	_, err = r.svc.CreateFromUpload(t.Context(), testOwner, multipartForm(t, nil, mixed))
@@ -146,8 +146,8 @@ func TestConsoleFormInfersTheEndpoint(t *testing.T) {
 	if !ok || be.Code != "mixed_endpoints" || be.Line != 3 || be.Param != "url" || be.Status != 400 {
 		t.Fatalf("mixed: %+v", err)
 	}
-	if len(r.repo.files) != files {
-		t.Fatalf("the refused file was kept: %d, was %d", len(r.repo.files), files)
+	if r.repo.fileCount() != files {
+		t.Fatalf("the refused file was kept: %d, was %d", r.repo.fileCount(), files)
 	}
 	// A given endpoint is still checked against the file.
 	_, err = r.svc.CreateFromUpload(t.Context(), testOwner, multipartForm(t, map[string]string{"endpoint": EndpointEmbedding}, inputLines(1)))
@@ -178,7 +178,7 @@ func TestConsoleFormPriorityClass(t *testing.T) {
 		return r.svc.CreateFromUpload(t.Context(), owner, multipartForm(t, map[string]string{"endpoint": EndpointChat, "priority_class": class}, inputLines(2)))
 	}
 	form := func(class string) (Batch, error) { return formAs(chooser, class) }
-	before := len(r.repo.files)
+	before := r.repo.fileCount()
 	for _, class := range []string{"high", "platinum"} {
 		_, err := formAs(testOwner, class)
 		be, ok := err.(*Error)
@@ -186,8 +186,8 @@ func TestConsoleFormPriorityClass(t *testing.T) {
 			t.Fatalf("%s by an owner that may not choose: err = %#v", class, err)
 		}
 	}
-	if len(r.repo.files) != before {
-		t.Fatalf("a refused choice left a file behind: %d, was %d", len(r.repo.files), before)
+	if got := r.repo.fileCount(); got != before {
+		t.Fatalf("a refused choice left a file behind: %d, was %d", got, before)
 	}
 	b, err := form(" High ")
 	if err != nil || b.PriorityClass != "high" {
@@ -204,15 +204,20 @@ func TestConsoleFormPriorityClass(t *testing.T) {
 	}
 	// None named: the batch class, which the gateway applies, for an owner
 	// that may not choose one too.
-	if b, err := formAs(testOwner, ""); err != nil || b.PriorityClass != "" {
-		t.Fatalf("none: %+v err=%v", b, err)
+	unnamed, err := formAs(testOwner, "")
+	if err != nil || unnamed.PriorityClass != "" {
+		t.Fatalf("none: %+v err=%v", unnamed, err)
 	}
-	files := len(r.repo.files)
+	// That batch is running: it writes its output file when it ends. Let it
+	// end, so that the only files that can appear from here on are ones a
+	// refused form left behind.
+	r.await(unnamed.ID, StatusCompleted)
+	files := r.repo.fileCount()
 	if _, err := form("platinum"); err == nil || err.(*Error).Code != CodePriorityClass || err.(*Error).Param != "priority_class" {
 		t.Fatalf("unknown: err = %v", err)
 	}
-	if len(r.repo.files) != files {
-		t.Fatalf("a refused class left a file behind: %d, was %d", len(r.repo.files), files)
+	if got := r.repo.fileCount(); got != files {
+		t.Fatalf("a refused class left a file behind: %d, was %d", got, files)
 	}
 	// A class deleted between the check and the write is refused the same way.
 	r.repo.mu.Lock()

@@ -18,7 +18,7 @@ import (
 
 func (a *apiHandlers) installAgentOnInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {
@@ -44,16 +44,16 @@ func (a *apiHandlers) installAgentOnInstance(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if req.ConnectMode == "server_dial" && strings.TrimSpace(req.ServerDialListen) != "" {
-		if err := validServerDialListen(req.ServerDialListen); err != nil {
+		if err := provision.CheckServerDialListen(req.ServerDialListen); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 	}
-	if err := validCloudInstallDir(req.InstallDir); err != nil {
+	if err := provision.CheckCloudInstallDir(req.InstallDir); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	serverURL, serverURLErr := installServerURL(req.ServerURL, req.ConnectMode)
+	serverURL, serverURLErr := provision.InstallServerURL(req.ServerURL, req.ConnectMode)
 	if serverURLErr != nil {
 		writeErr(w, http.StatusBadRequest, serverURLErr)
 		return
@@ -93,7 +93,7 @@ func (a *apiHandlers) installAgentOnInstance(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusConflict, wrapProductError(ErrorInstanceRestartRequired, err.Error(), params, err))
 		return
 	}
-	if blocked, ok := untraversableInstallDirError(err); ok {
+	if blocked, ok := provision.InstallDirRefusal(err); ok {
 		// Not the vendor's failure: the operator can fix the path.
 		writeErr(w, http.StatusBadRequest, blocked)
 		return

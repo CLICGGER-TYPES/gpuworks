@@ -3,8 +3,9 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import AppSidebar from "./app/AppSidebar";
-import ConsoleBanners from "./app/ConsoleBanners";
+import ConsoleBanners, { ConsoleTopBanners } from "./app/ConsoleBanners";
 import ChangeStreamNotice from "./app/ChangeStreamNotice";
+import LeaderChangeNotice from "./app/LeaderChangeNotice";
 import ConsoleManifestWait from "./app/ConsoleManifestWait";
 import CoreRouteGuard from "./app/CoreRouteGuard";
 import FirstPage, { LandingCorrection } from "./app/FirstPage";
@@ -43,6 +44,7 @@ import "./pages/dashboard.css";
 import "./pages/deploy/deployNodeCard.css";
 import "./pages/scheduling/scheduling.css";
 import "./pages/batches/batches.css";
+import "./pages/settings/settingsLayout.css";
 import "./pages/scheduling/heatmap.css";
 import "./pages/playground/playground.css";
 
@@ -55,6 +57,7 @@ const ServiceMonitorPage = lazyPage(() => import("./pages/monitor/ServiceMonitor
 const AnalyticsPage = lazyPage(() => import("./pages/analytics/AnalyticsPage"));
 const ModelsPage = lazyPage(() => import("./pages/ModelsPage"));
 const InferenceTemplatesPage = lazyPage(() => import("./pages/InferenceTemplatesPage"));
+const CommunityImportPage = lazyPage(() => import("./pages/inferenceTemplates/CommunityImportPage"));
 const InferenceTemplateDetailPage = lazyPage(() => import("./pages/InferenceTemplateDetailPage"));
 const DeployPage = lazyPage(() => import("./pages/DeployPage"));
 const DeploymentsPage = lazyPage(() => import("./pages/DeploymentsPage"));
@@ -126,6 +129,7 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
   return (
     <AssistantProvider>
     <div className="app-shell">
+      <ConsoleTopBanners />
       <header className="app-header">
         <div className="app-header-start">
           <Brand title={branding.consoleTitle} />
@@ -144,6 +148,7 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
         <AppSidebar />
         <main className="app-content"><div className="app-page">
           <ChangeStreamNotice />
+          <LeaderChangeNotice />
           <ConsoleBanners />
           <LandingCorrection />
           <ConsoleManifestWait>
@@ -156,6 +161,7 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
             <Route path="/zstack" element={<Navigate to="/providers?category=private_cloud" replace />} />
             {/* The Kubernetes page became part of the external platforms list, opened on what connects Kubernetes. */}
             <Route path="/kubernetes" element={<Navigate to="/providers?resource=kubernetes" replace />} />
+            <Route path="/community/import" element={<CommunityImportPage />} />
             {/* The old models address: same page, so the menu and its breadcrumb follow /models. */}
             <Route path="/ai-store/ai-model" element={<ModelsAlias />} />
             <Route element={<CoreRouteGuard />}>

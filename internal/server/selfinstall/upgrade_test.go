@@ -37,8 +37,14 @@ func TestUpgradeReplacesTheBinaryAndKeepsABackup(t *testing.T) {
 	if !h.run.ranInOrder("sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
 		t.Fatalf("the service was not stopped before it was restarted: %v", h.run.executed())
 	}
-	if !h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.Dir) {
-		t.Fatalf("the tree was not handed to the service account: %v", h.run.executed())
+	if !h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.DataDir) {
+		t.Fatalf("the data directory was not handed to the service account: %v", h.run.executed())
+	}
+	if h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultServiceUser + " " + h.layout.Dir) {
+		t.Fatalf("the install root was handed to the service account: %v", h.run.executed())
+	}
+	if !h.run.ranInOrder("sudo chown -h 0:0 "+h.layout.Binary(), "sudo chmod 0755 "+h.layout.Binary()) {
+		t.Fatalf("the binary was not secured as root-owned 0755: %v", h.run.executed())
 	}
 
 	// The snapshot holds the pre-upgrade state, which is what a rollback
@@ -315,9 +321,11 @@ func TestUpgradeRollsBackWhenTheNewVersionNeverAnswers(t *testing.T) {
 	// to be handed back to the service account before it is started again;
 	// otherwise the restored version crashes on its own database.
 	if !h.run.ranInOrder("sudo systemctl stop gpuworks",
-		"sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.Dir,
+		"sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.DataDir,
+		"sudo chown -h 0:0 "+h.layout.Binary(),
+		"sudo chmod 0755 "+h.layout.Binary(),
 		"sudo systemctl restart gpuworks") {
-		t.Fatalf("the rollback did not hand the tree back before the restart: %v", h.run.executed())
+		t.Fatalf("the rollback did not hand the data back and secure the binary before the restart: %v", h.run.executed())
 	}
 
 	entries, err := ReadHistory(h.layout.HistoryPath())

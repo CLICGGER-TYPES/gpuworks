@@ -176,13 +176,8 @@ export default function ModelsPage() {
 			await api.deleteModel(model.id, { withStoppedDeployments });
 			setInUse(null);
 			message.success(t("message.deleted"));
-			// Deleting the page's last row empties it; step back one page instead
-			// of refetching an empty page above a non-empty list.
-			if (rows.length === 1 && pagination.current > 1) {
-				pagination.onChange(pagination.current - 1, pagination.pageSize);
-			} else {
-				refetch();
-			}
+			// A page this empties steps back in the list's own read (usePagedList).
+			refetch();
 		} catch (e) {
 			// The deployments that keep it are named, with the deletion of both
 			// offered when the server says they are all stopped (GWKS-530).
@@ -248,7 +243,7 @@ export default function ModelsPage() {
       serverSort: true,
       render: (_: unknown, m: ModelListItem) => <ModelPresenceSummary presence={m.presence} onOpen={() => openFiles(m)} />,
     },
-    { key: "weight", title: t("column.weight"), width: 110, align: "right", serverSort: true, render: (_: unknown, m: ModelListItem) => (m.weight_gib ? `${m.weight_gib.toFixed(1)} GiB` : "—") },
+    { key: "weight", title: t("column.weight"), width: 110, serverSort: true, render: (_: unknown, m: ModelListItem) => (m.weight_gib ? `${m.weight_gib.toFixed(1)} GiB` : "—") },
     { key: "source_id", title: t("column.sourceID"), width: 240, serverSort: true, render: (_: unknown, model: ModelListItem) => model.source_id },
     {
       key: "published_at",
@@ -456,12 +451,10 @@ export default function ModelsPage() {
               {isAdmin && <ModelBatchDelete selectedIDs={selectedIDs} pageRows={rows.length} total={data?.total ?? 0} limit={data?.batch_delete_limit ?? 0} filterSelectable={data?.batch_delete_filter_selectable ?? false}
                 filter={{ q: search, source: source === "all" ? [] : [source], operation: modelOperation === "all" ? [] : [modelOperation] }}
                 allFiltered={allFiltered} onSelectAllFiltered={() => setAllFiltered(true)} onClear={() => { setSelectedIDs([]); setAllFiltered(false); }}
-                onDone={(result) => {
+                onDone={() => {
                   setSelectedIDs([]); setAllFiltered(false);
-                  // A page the deletion emptied steps back, as one delete's does;
-                  // the whole filter results gone, the list starts again.
-                  if (pagination.current > 1 && (allFiltered || result.deleted >= rows.length)) pagination.onChange(allFiltered ? 1 : pagination.current - 1, pagination.pageSize);
-                  else refetch();
+                  // A page the deletion emptied steps back in the list's own read.
+                  refetch();
                 }} />}
               {refreshButton}
             </>}

@@ -44,22 +44,33 @@ func TestDeviceNodeGrantsPinThePlainRuntime(t *testing.T) {
 	if got := (&AscendProber{}).RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("nerdctl")); got.Grant.RuntimeClass != "" {
 		t.Fatalf("Ascend on nerdctl: runtime class %q", got.Grant.RuntimeClass)
 	}
-	if got := (&AscendProber{}).RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("docker")); got.Grant.RuntimeClass != "ascend" {
-		t.Fatalf("Ascend on docker: runtime class %q", got.Grant.RuntimeClass)
+	// Ascend on Docker keeps the vendor runtime when Docker registers it, and
+	// pins the plain runtime when falling back to direct device passthrough.
+	withAscend := &AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return true, nil }}
+	if got := withAscend.RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("docker")); got.Grant.RuntimeClass != "ascend" {
+		t.Fatalf("Ascend on docker with ascend runtime: runtime class %q", got.Grant.RuntimeClass)
+	}
+	withoutAscend := &AscendProber{dockerRuntimeFn: func(context.Context) (bool, error) { return false, nil }}
+	if got := withoutAscend.RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("docker")); got.Grant.RuntimeClass != runtime.PlainRuntimeClass {
+		t.Fatalf("Ascend on docker without ascend runtime: runtime class %q, want %q", got.Grant.RuntimeClass, runtime.PlainRuntimeClass)
 	}
 }
 
 // A granted launch's grant carries the off value of every device switch and
-// platform-owned key the vendor's runtime reads, for the driver to write
-// where the workload does not state its own (ADR 0129 decision 8). Card selection keys
-// and runtime options are not among them, nor another vendor's keys.
+// platform-owned key the vendor's runtime reads and that has one, for the
+// driver to write where the workload does not state its own (ADR 0129
+// decision 8). Card selection keys and runtime options are not among them,
+// nor another vendor's keys.
 func TestResolveInjectionCarriesTheVendorsOffValues(t *testing.T) {
 	for _, tc := range []struct {
 		vendor string
 		want   map[string]string
 	}{
 		{"nvidia", map[string]string{"NVIDIA_GDS": "disabled", "NVIDIA_MOFED": "disabled", "NVIDIA_NVSWITCH": "disabled", "NVIDIA_GDRCOPY": "disabled", "NVIDIA_IMEX_CHANNELS": "void"}},
-		{"ascend", map[string]string{"ASCEND_VNPU_SPECS": "", "ASCEND_RUNTIME_OPTIONS": ""}},
+		// Ascend has no safe off value: its runtime fails the task when
+		// ASCEND_VNPU_SPECS is set beside ASCEND_VISIBLE_DEVICES, an empty
+		// value included (GWKS-965).
+		{"ascend", nil},
 		{"ppu", nil},
 	} {
 		p := &FixedProber{VendorName: tc.vendor}
@@ -72,6 +83,27 @@ func TestResolveInjectionCarriesTheVendorsOffValues(t *testing.T) {
 		}
 		if none := ResolveInjection(t.Context(), p, InjectionRequest{Runtime: runtime.TargetNamed("docker")}); none.Grant.OffEnv != nil {
 			t.Fatalf("%s without cards: off values %v", tc.vendor, none.Grant.OffEnv)
+		}
+	}
+}
+
+// A granted Ascend launch writes neither platform-owned key over the
+// image's own: ascend-docker-runtime fails the task when ASCEND_VNPU_SPECS
+// is present beside ASCEND_VISIBLE_DEVICES, an empty value included, and
+// only that runtime reads either key (GWKS-965).
+func TestAscendGrantWritesNoPlatformOwnedOffValues(t *testing.T) {
+	got := ResolveInjection(context.Background(), &FixedProber{VendorName: "ascend"}, InjectionRequest{Indexes: []int{0}, Runtime: runtime.TargetNamed("docker")})
+	if got.UnsupportedReason != "" || got.Failure != nil {
+		t.Fatalf("ascend injection: %s %v", got.UnsupportedReason, got.Failure)
+	}
+	ws := runtime.WorkloadSpec{
+		Env:   map[string]string{"ASCEND_VISIBLE_DEVICES": "0", "ASCEND_RT_VISIBLE_DEVICES": "0"},
+		Grant: got.Grant,
+	}
+	rendered := ws.DockerRunEnv()
+	for _, key := range []string{"ASCEND_VNPU_SPECS", "ASCEND_RUNTIME_OPTIONS"} {
+		if value, ok := rendered[key]; ok {
+			t.Fatalf("rendered %s=%q, want the key absent", key, value)
 		}
 	}
 }

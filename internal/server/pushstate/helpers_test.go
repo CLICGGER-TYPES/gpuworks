@@ -28,6 +28,9 @@ var errInjected = errors.New("injected failure")
 type faultyStore struct {
 	*store.Store
 	failWrites atomic.Int32
+	// failWith is the error of the writes failWrites fails; errInjected
+	// when unset.
+	failWith atomic.Pointer[error]
 	// failTable fails the next write whose batch writes this table, and
 	// only that one: a tick's own records (the term's first version
 	// markers, down records) do not take it.
@@ -48,6 +51,9 @@ func (f *faultyStore) WritePushedState(ctx context.Context, b *pstate.Batch) (ps
 	}
 	if f.failWrites.Load() > 0 {
 		f.failWrites.Add(-1)
+		if err := f.failWith.Load(); err != nil {
+			return pstate.Result{}, *err
+		}
 		return pstate.Result{}, errInjected
 	}
 	return f.Store.WritePushedState(ctx, b)

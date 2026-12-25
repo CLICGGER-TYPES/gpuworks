@@ -47,6 +47,15 @@ type LeaderObservations interface {
 	Latest() (seq uint64, self bool)
 }
 
+// LocalLeadership is the pure in-memory view of this member's own database
+// node's leadership, as the hub's pending offline writes read it (ADR 0110
+// decision 12.6, GWKS-1012):
+//   - known: whether the local node has reported its leadership state yet.
+//   - leading: whether the local node currently believes it leads.
+//   - lossSeq: monotonically incremented whenever the local node stops
+//     leading (even if leadership later returns before the next scan).
+type LocalLeadership func() (known, leading bool, lossSeq uint64)
+
 // ReconnectGraceConfig turns the grace on, for the hub of a cluster member
 // that serves the member route (whose server runs the leader observation).
 type ReconnectGraceConfig struct {
@@ -56,6 +65,12 @@ type ReconnectGraceConfig struct {
 	// for one started after its deadline as long as none answers: no answer
 	// says nothing about who leads (ADR 0110 decision 12.6, GWKS-981).
 	Observations LeaderObservations
+	// LocalLeadership, when set, reads this member's own database node's
+	// leadership purely from memory (no I/O). A pending offline record is
+	// dropped once the local database node loses leadership, even if
+	// leadership later returns to this member while Observations are still
+	// failing (ADR 0110 decision 12.6, GWKS-1012).
+	LocalLeadership LocalLeadership
 }
 
 // SetReconnectGrace turns the reconnect grace on. Call before the first
@@ -77,11 +92,29 @@ func (h *Hub) DefersOfflineWrites() bool {
 	return h.offline.cfg.Observations != nil || h.offline.cfg.Grace > 0
 }
 
+func (g *offlineGrace) graceWindow() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg.Grace
+}
+
+func (g *offlineGrace) isPending(uuid string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.pending[uuid]
+	return p != nil && !p.writing
+}
+
 // pendingOffline is one node's offline write that has not landed yet.
 type pendingOffline struct {
 	owner    *Session
 	endedAt  time.Time
 	deadline time.Time
+	grace    time.Duration
+	// lossSeq is the local database node's leadership-loss counter read when
+	// the record was placed. If it advances, this member lost leadership in
+	// between and the node belongs to the new leader (GWKS-1012).
+	lossSeq uint64
 	// observing: the deadline passed and observedBefore holds the attempt
 	// number seen then; only a later successful observation counts.
 	observing      bool
@@ -102,13 +135,13 @@ type offlineGrace struct {
 	pending map[string]*pendingOffline
 	// write, set only by tests, stands in for the store's offline write
 	// (writeOffline).
-	write func(lastSeen map[string]time.Time) error
+	write func(lastSeen map[string]time.Time) ([]string, error)
 }
 
 // writeOffline writes nodes offline with their sessions' ends as last-seen
 // times, one transaction: the expiry scan's batches and a single server's
 // owner write alike.
-func (h *Hub) writeOffline(lastSeen map[string]time.Time) error {
+func (h *Hub) writeOffline(lastSeen map[string]time.Time) ([]string, error) {
 	if h.offline.write != nil {
 		return h.offline.write(lastSeen)
 	}
@@ -136,12 +169,20 @@ func (g *offlineGrace) graceFor(s *Session, reason string) time.Duration {
 // expiry scan writes it. Called under Hub.mu, while s leaves the table, so a
 // registration cannot fall between the two.
 func (g *offlineGrace) placeLocked(s *Session, endedAt time.Time, grace time.Duration) *pendingOffline {
+	return g.placeWithDeadlineLocked(s, endedAt, endedAt.Add(grace), grace)
+}
+
+func (g *offlineGrace) placeWithDeadlineLocked(s *Session, endedAt, deadline time.Time, grace time.Duration) *pendingOffline {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.pending == nil {
 		g.pending = map[string]*pendingOffline{}
 	}
-	rec := &pendingOffline{owner: s, endedAt: endedAt, deadline: endedAt.Add(grace), writing: grace <= 0 && g.cfg.Observations == nil, done: make(chan struct{})}
+	var lossSeq uint64
+	if g.cfg.LocalLeadership != nil {
+		_, _, lossSeq = g.cfg.LocalLeadership()
+	}
+	rec := &pendingOffline{owner: s, endedAt: endedAt, deadline: deadline, grace: grace, lossSeq: lossSeq, writing: grace <= 0 && g.cfg.Observations == nil, done: make(chan struct{})}
 	// A record already there is an earlier end of the node: a newer end
 	// replaces it (one whose write is in flight finishes on its own).
 	g.pending[s.NodeUUID] = rec
@@ -205,21 +246,43 @@ func (g *offlineGrace) ForgetAll() {
 }
 
 // claimDue claims up to limit records that are due and may be written now,
-// and drops those an observation shows another member to lead. held reports
-// whether the table has a session for a node. Called under Hub.mu (read).
+// and drops those whose local database node lost leadership or where an
+// observation shows another member to lead. held reports whether the table
+// has a session for a node. Called under Hub.mu (read).
 func (g *offlineGrace) claimDue(now time.Time, limit int, held func(uuid string) bool) (claimed map[string]*pendingOffline, dropped []string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	obs := g.cfg.Observations
+	var localKnown, localLeading bool
+	var localLossSeq uint64
+	if g.cfg.LocalLeadership != nil {
+		localKnown, localLeading, localLossSeq = g.cfg.LocalLeadership()
+	}
 	for uuid, rec := range g.pending {
-		if len(claimed) >= limit {
-			break
+		if rec.writing {
+			continue
 		}
-		if rec.writing || !rec.fenced || now.Before(rec.deadline) {
+		if g.cfg.LocalLeadership != nil && localLossSeq != rec.lossSeq {
+			delete(g.pending, uuid)
+			dropped = append(dropped, uuid)
+			continue
+		}
+		if len(claimed) >= limit {
+			if g.cfg.LocalLeadership == nil {
+				break
+			}
+			continue
+		}
+		if !rec.fenced || now.Before(rec.deadline) {
 			continue
 		}
 		if held(uuid) {
 			delete(g.pending, uuid)
+			continue
+		}
+		if g.cfg.LocalLeadership != nil && localKnown && !localLeading {
+			delete(g.pending, uuid)
+			dropped = append(dropped, uuid)
 			continue
 		}
 		if obs != nil {
@@ -228,8 +291,9 @@ func (g *offlineGrace) claimDue(now time.Time, limit int, held func(uuid string)
 				continue
 			}
 			// No answer since the deadline: keep waiting. The record ends
-			// with an answer, a registration, or ForgetAll when the
-			// generation stops; the stale sweep stays the backstop.
+			// with an answer, a registration, a local database leadership
+			// loss, or ForgetAll when the generation stops; the stale sweep
+			// stays the backstop.
 			seq, self := obs.Latest()
 			if seq <= rec.observedBefore {
 				continue
@@ -288,10 +352,18 @@ func (h *Hub) writeDueOfflineBatch() int {
 	for uuid, rec := range claimed {
 		at[uuid] = rec.endedAt
 	}
-	err := h.writeOffline(at)
+	written, err := h.writeOffline(at)
+	writtenSet := make(map[string]struct{}, len(written))
+	for _, uuid := range written {
+		writtenSet[uuid] = struct{}{}
+	}
 	for uuid, rec := range claimed {
 		if err == nil {
-			h.log.Info("node written offline after the reconnect grace", "node", uuid, "ended_at", rec.endedAt, "grace", rec.deadline.Sub(rec.endedAt))
+			if _, ok := writtenSet[uuid]; ok {
+				h.log.Info("node written offline after the reconnect grace", "node", uuid, "ended_at", rec.endedAt, "grace", rec.grace)
+			} else {
+				h.log.Info("offline write skipped: node has newer last_seen_at", "node", uuid, "ended_at", rec.endedAt)
+			}
 		}
 		h.offline.finish(uuid, rec)
 	}
@@ -311,7 +383,7 @@ func (h *Hub) settleOffline(s *Session, rec *pendingOffline) {
 		return
 	}
 	if rec.writing {
-		_ = h.writeOffline(map[string]time.Time{s.NodeUUID: rec.endedAt})
+		_, _ = h.writeOffline(map[string]time.Time{s.NodeUUID: rec.endedAt})
 		h.offline.finish(s.NodeUUID, rec)
 		return
 	}

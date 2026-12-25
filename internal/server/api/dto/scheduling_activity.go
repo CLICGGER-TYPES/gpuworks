@@ -23,6 +23,14 @@ type SchedulingActivity struct {
 	// BeyondRetention says the range begins before the statistics are kept:
 	// its oldest part has no figures.
 	BeyondRetention bool `json:"beyond_retention"`
+	// RecomputingBeforeMS, when non-zero, says historical scheduling hours
+	// before this timestamp (Unix ms) are still being recomputed from the
+	// replicated event log after an upgrade (ADR 0120).
+	RecomputingBeforeMS int64 `json:"recomputing_before_ms,omitempty"`
+	// LocalMergedBeforeMS, when non-zero, says scheduling hours before this
+	// timestamp (Unix ms) were stitched from member-local stats.db files
+	// because their raw events had aged out and may be incomplete (ADR 0120).
+	LocalMergedBeforeMS int64 `json:"local_merged_before_ms,omitempty"`
 }
 
 // ActivityReason is one reason and its count over the range.

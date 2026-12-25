@@ -12,7 +12,7 @@ specs:
   scenario: balanced
   engine: vllm
   image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.30.0-r4
-  weights:
+  weights: &wan_bf16_weights
     quantization: bf16
     sources:
     - huggingface:
@@ -67,7 +67,7 @@ specs:
   weight_bytes: 126177598620
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --omni
   - --tensor-parallel-size
@@ -98,4 +98,62 @@ specs:
       - name: input_reference
         kind: image
         encoding: data_url
+- name: bf16-vllm-ascend-910b-32gb-4npu-tp
+  display_name_zh_cn: '910B (A2) 32 GB · BF16 · 4 卡 · CPU 卸载'
+  display_name_en: '910B (A2) 32 GB · BF16 · 4 NPUs · CPU offload'
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cann9.0-910b-vllm-omni0.23.0rc1-r1
+  weights: *wan_bf16_weights
+  weight_bytes: 126200628126
+  gpus:
+    vendor: ascend
+    name: '(^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)'
+  start_timeout_sec: 1800
+  shm_bytes: 8589934592
+  args:
+  - --omni
+  - --tensor-parallel-size
+  - ${TP_SIZE}
+  - --enable-cpu-offload
+  - --vae-use-tiling
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("requires four Ascend 910B NPUs on one node")
+          if gpu.min_memory_gib < 30:
+              return reject("requires 32 GB class NPUs")
+          return accept(gpu_memory_mib_per_device=28672, variables={"TP_SIZE": 4})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.video.generate
+      endpoint: /v1/videos/sync
+      mode: sync
+      request_encoding: multipart
+      inputs:
+      - name: size
+        kind: select
+        options: [576x320, 720x480, 832x480]
+        default: 720x480
+      - name: num_frames
+        kind: number
+        default: 17
+      - name: fps
+        kind: number
+        default: 16
+      - name: num_inference_steps
+        kind: number
+        default: 40
+      - name: guidance_scale
+        kind: number
+        default: 3.0
+      - name: guidance_scale_2
+        kind: number
+        default: 4.0
+      - name: seed
+        kind: number
+        default: 42
 input_modalities: [text, image]

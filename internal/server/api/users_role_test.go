@@ -30,8 +30,8 @@ func pinTimes(t *testing.T, st *store.Store, id uint) {
 func workerJSON(id uint, role string) string {
 	admin := role == auth.RoleAdmin
 	return fmt.Sprintf(`{"id":%d,"username":"worker","display_name":"","role":"%s","local_admin":false,"disabled":false,"disabled_at":null,"state":"enabled",`+
-		`"lock":null,"api_keys_active":0,"api_keys_usable":true,`+
-		`"actions":{"can_lock":true,"can_unlock":false,"can_disable":true,"can_enable":false,"can_revoke_api_keys":false,"can_grant_admin":%t,"can_revoke_admin":%t},`+
+		`"lock":null,"api_keys_active":0,"api_keys_usable":true,"mfa_methods":[],`+
+		`"actions":{"can_lock":true,"can_unlock":false,"can_disable":true,"can_enable":false,"can_revoke_api_keys":false,"can_grant_admin":%t,"can_revoke_admin":%t,"can_reset_mfa":false},`+
 		`"created_at":"2026-12-01T08:00:00Z","updated_at":"2026-12-02T09:00:00Z"}`, id, role, !admin, admin)
 }
 

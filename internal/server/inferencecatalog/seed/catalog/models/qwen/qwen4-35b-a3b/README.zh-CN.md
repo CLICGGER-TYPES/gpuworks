@@ -24,6 +24,8 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `fp8-vllm-nvidia-24g-tp2` | 2 × 24 GB（RTX 4090 等），单机 | 同一份 FP8 权重，张量并行 2，不开 MTP；每卡权重 18.15 GiB，按部署默认的显存使用率 0.9 只剩 0.13 GiB KV、引擎起不来，所以模板把使用率提到 0.95、关掉视觉编码器（纯文本）、上下文限 32K，最多 16 个并发序列：KV cache 207,842 token，32K 请求可并发 6.3 个 |
 | `nvfp4-sglang-nvidia-rtx5090` | 单张 RTX 5090 32 GB（消费级 / 工作站 Blackwell，sm120） | SGLang cookbook 的 RTX 5090 配置：RadixArk 的 NVFP4 权重，N-gram 表卸载到主机内存（`--ple-offload-embedding`），32K token 池与上下文，不开 MTP；Mamba 状态缓存把并发上限压到 6。首次启动要编译 FlashInfer / TileLang 内核，udocker 节点上约 19 分钟，启动超时设为 1 小时 |
 | `nvfp4-sglang-nvidia-rtx5090-tp2` | 2 × RTX 5090，单机 | 同上，张量并行 2：每卡约 11.7 GB 权重，原生 1M 上下文，KV 池 1M token（按单卡实测推算） |
+| `fp8-sglang-ppu-m890p` | PPU M890P 128 GiB 及以上 × 1–2 | 按 [SGLang 上游配方](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B#24-zhenwu-ppu-m890--810e)收录，TP1、128K，默认单卡，手动最多两卡，与两个 KV 头对应，本平台未实测。启动预算估算为 65 GiB，含 8 GiB 额外开销。 |
+| `fp8-vllm-ppu-m890p` | PPU M890P 128 GiB 及以上 × 1–2 | 按 [vLLM 上游配方](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B?hardware=m890&variant=default)收录，TP1、MTP 3，默认单卡，手动最多两卡，与两个 KV 头对应，本平台未实测。启动预算采用同一估算。单机 TP1 和 TP2 均将 NCCL 与 Gloo 的套接字接口设为 `lo`，让同一容器内的进程通过回环接口建连。 |
 | `bf16-sglang-ppu-810e` | 平头哥 PPU 810E 96 GB × 1 或 2（单机） | SGLang cookbook 的 PPU 配置与 PPU 专用镜像（SGLang 0.5.23+qwen4、PPU SDK 2.2.1）：BF16 权重、FA3 注意力、128K 上下文，张量并行度等于卡数；N-gram 表默认放在主机 pinned 内存；该镜像没有 `qwen4` 工具解析器，用 `auto`；首次启动约 9 分钟，启动超时设为 1 小时 |
 | `bf16-sglang-ppu-810e-mtp` | 同上 | 同上，加 MTP（NEXTN，3 步、4 个草稿 token）；单卡并发上限降到 9，首次启动约 12 分钟 |
 | `bf16-sglang-ppu-810e-tp2-1m` | 平头哥 PPU 810E 96 GB × 2（单机） | 同第一个 PPU 档位，固定两卡张量并行，原生 1M 上下文：实测 KV 池 243 万 token，两个 1M 请求可以同时跑 |
@@ -39,6 +41,8 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `w4a8-vllm-ascend-910b-tp2-dflash2-32g` | 昇腾 910B4（A2）32 GiB × 2，单机 | 聊天编码与双 64 GiB DFlash2 档位相同。上下文上限 128K，并发上限 16，DFlash2 每步 7 个草稿 token。自动选卡可能跨互联组，多互联组节点请手动选同组两张卡。 |
 | `w4a8-vllm-ascend-910c-tp2` | 昇腾 910C（A3）1 颗（2 个 64 GB die） | 官方 A3 配方与 A3 镜像（vLLM-Ascend，`qwen4-35b-a3b-a3`）：W4A8 权重、N-gram 表卸载到主机内存、两个 die 张量并行 2 + 专家并行、MTP 3 个草稿 token、最多 8 路并发、上下文 1M；去掉了多机网卡与 IP 绑定。A3 镜像对这份权重无需额外 chat template |
 | `w4a8-vllm-ascend-910c-tp2-nospec` | 同上 | 同上，不开投机解码、最多 32 路并发，偏吞吐 |
+| `fp8-sglang-ascend-950pr` | 昇腾 950PR 128 GB × 1（单卡） | 基于公网可匿名拉取的 `quay.io/gpuworks/gpuworks-runner:cann9.2-950-sglang0.5.21-r1`（华为 SWR 同摘要加速），加载官方 FP8 权重 `Qwen/Qwen4-35B-A3B-FP8` 并在启动时在线重排为 950PR 原生 MXFP8（`SGLANG_NPU_ARCH35_REQUANT_BLOCK_FP8=1`）。20B N-gram 表与视觉编码器均常驻显存（加载占 56.82 GB，零 PCIe 卸载），原生 1M 上下文（BF16 KV 池约 174–177 万 token），MTP（NEXTN 3 步、4 个草稿 token）、最多 64 路并发、全图 NPU Graph、`qwen4` 推理与工具调用解析器；设 `SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL=0` 避免第 25 层 GDN 预填 FP16 数值溢出。默认关闭 Radix 前缀缓存以换取最高单流与 64 路吞吐（多轮共享长前缀可在部署时去掉 `--disable-radix-cache`） |
+| `fp8-sglang-ascend-950pr-dflash2` | 同上 | 同上镜像与 FP8 在线 MXFP8 主模型，改用 `RadixArk/Qwen4-35B-A3B-Dflash2` 块扩散草稿（790 MB BF16，挂在 `/models/draft`，块大小 8），目标与草稿均全图 NPU Graph、原生 1M 上下文（KV 池约 167 万 token）。偏单用户极速低延迟（数学开思考解码 450.6 tok/s、代码/JSON 336–351 tok/s）；因 NPU 无 FlashInfer 回退 `torch.topk`，并发上限设为 16 |
 | `bf16-sglang-hygon-bw-tp2` | 海光 BW 64 GB × 2（单机） | 海光自家的 SGLang 0.5.23（DTK 26.04.1）镜像：BF16、张量并行 2、32K 上下文、FA3、关掉自定义 all-reduce（两卡只有 PCIe，自定义实现比 RCCL 慢 4 倍）。**N-gram 表必须留在卡上**：这张卡上放主机内存会让单流慢 10 倍，与 NVIDIA / PPU 的结论相反，代价是每卡约 20 GB。该镜像认的是 Qwen4 预发布的名字，还漏了几处 HCU 适配，所以模板的 `pre_start_script` 在引擎启动前打 5 处精确匹配、幂等的补丁；镜像修好后自动失效。该镜像没有 `qwen4` 推理与工具解析器，思考文本留在正文里 |
 | `fp8-sglang-hygon-bw-tp2-128k` | 同上 | 同一镜像换 FP8 权重，上下文到 128K、并发上限 74。这张卡**没有 FP8 张量指令**，FP8 只省显存不省算力，单流反而比 BF16 低；要速度用下面两个 int8 档 |
 | `w8a8-sglang-hygon-bw-tp2` | 同上 | int8 权重（INT8 硬件加速是 BF16 的 2.4 倍），加三个必须一起调的并发参数（状态缓存与 KV 的配比、CUDA graph 的最大批、静态显存比例）和一处把 QSA 打分交给厂商 boltops kernel 的补丁。偏吞吐：并发上限 174 |
@@ -51,8 +55,14 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `iq4xs-qwen4fast-nvidia-24g` | 单张 24 GB 的 Ampere / Ada 卡（RTX 3090、RTX 4090、A10、L4 等，sm86 / sm89） | 同一个 qwen4_fast 发行包里的 `qwen4_fast_iq` 引擎，读作者预打包的 4 bit GGUF I-quant `ud_iq4_xs/`（19.2 GiB，全部专家常驻显存），N-gram 表用 `iq3_xxs/` 里的 IQ4_NL 版放锁页主机内存（11.5 GB），DFlash2 草稿量化为 Q4，INT8 KV，上下文 128K（RTX 4090 上占 21.5 / 23.5 GiB）。四份文件在仓库的不同目录，各作为一个组件挂载，引擎命令经 `--engine-cmd` 整体给出。同样一次只服务一个请求 |
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 单台 NVIDIA DGX Spark / RTX Spark（GB10，128 GB 统一内存，arm64） | [Atlas](https://github.com/Atlas-Inf/atlas)（`sha-9952656`，AGPL-3.0-only）：约 75 MB 纯 Rust + CUDA 引擎，零 Python 依赖（`ghcr.io/atlas-inf/atlas-gb10:sha-9952656@sha256:339657e5eda715b54eea7ae8067ba2579b66b0cc48453da4124a97ae291440ea`）。运行 `RadixArk/Qwen4-35B-A3B-NVFP4` 与挂在 `/models/draft` 的 `RadixArk/Qwen4-35B-A3B-Dflash2`，纯 BF16 KV cache、128K 上下文、最多 32 路并发，零环境变量自动启用 GB10 优化配置（分片预填让渡、CUDA graph、PLE 常驻）；冷启动约 20 秒 |
 | `nvfp4-atlas-nvidia-gb10` | 同上 | 同上 GB10 零环境变量配置，改用 Qwen4 原生 MTP 头（`--speculative --num-drafts 2`）：无需下载额外草稿权重，最多 32 路并发 |
+| `nvfp4-aldrise-nvidia-gb10` | 单台 NVIDIA DGX Spark / RTX Spark（GB10，128 GB 统一内存，arm64） | **有损加速**，单台 Spark 上最快的公开方案：[ALDRISE Engine V8.1](https://github.com/Aldrise/aldrise-qwen4-spark)（`c8e2537f`，Apache-2.0）C++/CUDA 引擎加上游的 Python HTTP 前端（OpenAI 与 Anthropic 接口、图像、工具调用），同一容器、经 Unix socket 通信（镜像 `gpuworks/aldrise-qwen4-spark:c8e2537f-r1`，Docker Hub / 华为 SWR）。预填用 `RadixArk/Qwen4-35B-A3B-NVFP4`；解码改用 ALDRISE 的侧车权重（挂在 `/cal`，ModelScope 镜像 `gpuworks/Qwen4-35B-A3B-ALDRISE-SM121` 只含本配方用到的 36 个文件、34.3 GiB）：OSAQ-295 QTIP 专家、K7 dense、4-bit PLE、PCA-32 lm-head 证书，思考阶段 Top-12 路由（预填与回答仍是 Top-8），FP8 KV，4 个 DSpark-24 草稿模型加 SAM/Spancast 投机。1M 上下文、8 路并发；启动约 100–220 秒，启动后常驻约 68 GB |
 | `nvfp4-atlas-amd-ryzen-ai-max-dflash2` | 单台 AMD Ryzen AI Max（Strix Halo，`gfx1151`，64 GB 或 128 GB 统一内存，x86-64） | Atlas 自己发布的原生 HIP 镜像（`ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940`，压缩约 497 MB，零 Python 依赖）。按需分页读取 20B N-gram 表（`ATLAS_PLE_CACHE_GB=2`）并启用内存中性 MoE 布局，使 NVFP4 主干 + DFlash2 草稿（`/models/draft`）+ 40K BF16 KV cache 在 64 GB 与 128 GB 主机上均可运行；冷启动到 `/health` 约 19 秒 |
 | `nvfp4-atlas-amd-ryzen-ai-max` | 同上 | 同上原生 HIP 镜像，改用 Qwen4 原生 MTP 头（K=2，`--num-drafts 1`）、BF16 `lm_head`、FP8 GDN 解码并开启前缀缓存：最高精度档（BFCL ST-995 85.53），无需下载草稿模型；冷启动到 `/health` 约 18 秒 |
+| `int4-vllm-amd-gfx1100-w7900` | 单卡 AMD Radeon PRO W7900 / W7900D（RDNA3 `gfx1100`，48 GB，x86-64）；主机约需 25 GiB 可用内存 | vLLM 0.33.0（`gpuworks/gpuworks-runner:rocm10.0-vllm0.33.0-r2`）：`Brian6145/Qwen4-35B-A3B-AWQ-INT4`（W4A16；RDNA3 没有 FP8/FP4 矩阵运算），20.5 GB 的 n-gram 表放在主机内存（`--engram-config cpu_offload`，透明大页），卡上约 23.5 GiB 权重，MTP 投机 1 个 token，使用检查点自带的 fast tokenizer（`tokenizer-compat`），32K 上下文，最多 16 路并发。vLLM 0.33 没有 `qwen4` 解析器，档位用 `qwen3_coder` 与 `qwen3` |
+| `int4-vllm-amd-gfx1201-r9700` | 单卡 AMD Radeon AI PRO R9700（RDNA4 `gfx1201`，32 GB，x86-64）；主机约需 25 GiB 可用内存 | 引擎、权重与 n-gram 表放法同 W7900 档；32 GB 显存余量小，每批 4096 token、最多 8 路并发、单张图片最多 4096 token（约 400 万像素）、显存利用率 0.97 |
+| `nvfp4-onecat-v100-dflash2` | Tesla V100 32 GB × 4（单机，NVLink） | [1CatRT](https://github.com/1CatAI/1CatRT) 2.0.0（原 1Cat-vLLM，纯 Rust + 预编译 SM70 内核，镜像 `cuda12.8-v100-onecat2.0.0-r1`）：RadixArk NVFP4 权重在 V100 上软件解码，`incoai/Qwen4-35B-A3B-DFlash2` 草稿挂在 `/models/draft`，INT8 KV，1M 上下文；首次启动把权重打包成 `.1cw` 放进托管缓存目录（约 50 秒），之后重启约 15 秒就绪。见文末「V100（1CatRT 2.0）」实测 |
+| `nvfp4-onecat-v100` | Tesla V100 32 GB × 2 | 同上引擎与权重，用模型自带的 MTP-4，不需要草稿权重 |
+| `fp8-onecat-v100-dflash2` | Tesla V100 32 GB × 4 | 同上引擎，官方 FP8 权重（V100 没有 FP8 张量核，软件解码）+ DFlash2 草稿 |
 
 ## 实测（RTX PRO 6000 Blackwell Server 96 GB，FP8，vLLM）
 
@@ -258,6 +268,24 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 - 每 die 权重：MTP 14.16 GiB，不开投机 13.18 GiB。udocker 节点上从部署到就绪约 14 分钟（模型加载 170 s，其余为编译与图捕获）。
 - 这个 A3 镜像对 Qwen4 拒绝 DFlash（只放行自带 MTP 与 n-gram），未收录 DFlash2 档。
 
+## 实测（昇腾 950PR 单卡 128 GB，FP8 在线 MXFP8，SGLang）
+
+2026-12-18，单张昇腾 950PR（128 GiB HBM，驱动 `25.7.rc1.10`，CANN 9.2.0，PyTorch 2.13.0 + torch-npu 2.13.0 + triton-ascend 3.6.0.post3 + TileLang 0.1.4），官方 `Qwen/Qwen4-35B-A3B-FP8` 在线 MXFP8，含完整多模态与原生 1M 上下文。客户端本机直连引擎端口，贪心（`temperature=0`）：
+
+| 档位 | 负载与口径 | 单用户解码 | 聚合吞吐 | TTFT P50 | TPOT P50 | GSM8K（前 100 题） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `fp8-sglang-ascend-950pr`（MTP `3/1/4`） | 真实语料 2048 / 512（`ignore_eos`），并发 1 | **195.1 tok/s** | 176.5 tok/s | 348 ms | **5.13 ms** | **99.00%**（关思考） |
+| | 真实语料 2048 / 512，并发 8 / 32 / 64 | 63.4 / 22.5 / 16.3 tok/s | 392.1 / 589.9 / 704.2 tok/s（稳态解码 1,413–1,510） | — | — | |
+| | 真实对话 512 输出，并发 1 / 16 / 64 | 188.5 / 59.8 / 45.9 tok/s | 142.7 / 837.7 / **2,454.2 tok/s**（稳态 **3,208**） | — | 5.31 ms（c=1） | |
+| | 单路代码 / JSON（关思考，热启） | 217.4 / 229.9 tok/s | — | 95 / 91 ms | — | |
+| `fp8-sglang-ascend-950pr-dflash2`（DFlash2 块 8） | 数学开思考 / 代码 / JSON（单路热启） | **450.6 / 335.9 / 350.8 tok/s** | 端到端 **399.3 / 310.3 / 323.1 tok/s** | 142 / 129 / 128 ms | — | **99.00%**（关）/ **98.00%**（开） |
+| | 真实对话 512 输出，并发 1 / 8 / 32 | 187.5 / 70.8 / 39.5 tok/s | 137.4 / 469.3 / 990.2 tok/s | — | 5.33 ms（c=1） | |
+| | 真实语料 2048 / 512，并发 1 / 8 / 32 | 150.9 / 54.7 / 20.4 tok/s | 144.0 / 307.7 / 496.1 tok/s | 333 ms（c=1） | 6.63 ms（c=1） | |
+
+- **显存与冷启动**：单卡加载主权重（含 20B PLE 与视觉编码器）占 56.82 GB，MTP 档额外占 3.22 GB、KV 池约 174–177 万 token；DFlash2 档草稿占 0.85 GB、KV 池约 167 万 token。冷启动到 `/health` 约 3.5–4 分钟（权重加载 140 s，目标与草稿全图 NPU Graph 捕获 70–85 s）。
+- **功能验证**：流式思考分离（`--reasoning-parser qwen4`）、并行工具调用（`--tool-call-parser qwen4`）与图像理解均实测通过。去掉 `--disable-radix-cache` 后实测 27.4K 大海捞针 100% 精确召回，二轮前缀缓存命中率 **99.87%**（27,392/27,427 token），代价是每个请求占用 3 倍 Mamba 状态槽、单流与 64 路吞吐分别降约 11–14% 与 26%。
+- **精度与算子选型**：保持 Target `lm_head` 为 BF16（默认 `SGLANG_NPU_ARCH35_MXFP8_LM_HEAD=draft`）；若强制切为 `all`，GSM8K 前 100 题从 99% 降至 97%。`SGLANG_NPU_ENABLE_FUSED_GDN_PREFILL=0` 避免第 25 层 GDN 预填在 `seq_len > 32` 时的 FP16 Euler 迭代溢出，解码与验证路径仍保持 TileLang 融合算子。
+
 ## 海光 BW：W4A8 档位未验证，需要新一代驱动
 
 `w4a8-vllm-hygon-bw-tp2` 是厂商自己验证过的配方，我们按原样收录，但**没能在手上的机器上跑通**，原因与权重和参数都无关：
@@ -310,6 +338,25 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 - 不要给这套栈换 int8 权重：同一镜像、同一两卡，W8A8（`Apsara-Stack/Qwen4-35B-A3B-INT8`）每卡权重从 34.2 GiB 降到 18.7 GiB、KV 池从 150 万涨到 274 万，但单流只有 27.1 tok/s、并发 256 只有 1,209 tok/s —— 比 BF16 慢一倍。这张卡是算力受限，量化省下的显存换不来速度，而且这条路还要补四处精确匹配的补丁（Dynamo 与 FlagGems 的 Triton 启动器冲突两处、int8 kernel 候选列表与平台守卫各一处）才跑得起来。海光的 SGLang 档位里 int8 快于 BF16，是因为那套栈的 BF16 底子差，不是这张卡偏爱 int8。
 - 预填吞吐偏低有已定位的原因：插件每次 QSA 预填的计时显示 `pack` 与 `post+scatter` 各约 1 s，真正的 flash-attention 调用只有 2 ms —— 开销在稀疏索引的打包与散回，不在注意力计算。
 
+## 实测（DGX Spark GB10，ALDRISE V8.1 与 Atlas 同机对比）
+
+2026-12-16，同一台 DGX Spark（GB10，128 GB 统一内存，驱动 580.173.02），同一份 `RadixArk/Qwen4-35B-A3B-NVFP4` 权重，先后各自独占整机运行：`nvfp4-aldrise-nvidia-gb10`（本模板镜像 `c8e2537f-r1`，参数与档位一致）和 `nvfp4-atlas-nvidia-gb10-dflash2`（`atlas-gb10:sha-9952656`，参数与档位一致）。客户端在节点本机直连引擎端口，流式请求、`temperature=0`、关思考，`completion_tokens` 取自服务端 usage；解码 tok/s =（输出 token − 1）/（最后一个 chunk − 第一个正文 chunk）。
+
+| 负载 | ALDRISE V8.1 | Atlas DFlash2 | 倍数 |
+| --- | ---: | ---: | ---: |
+| 代码，单路解码（3 条提示词，各 1,024 token） | 277.2 / 315.0 / 246.8 tok/s | 141.5 / 139.5 / 111.0 tok/s | 约 2.1× |
+| 散文，单路解码 | 157.6 tok/s | 81.4 tok/s | 1.9× |
+| 冷预填 10.5K / 42K / 84K token（随机词，开头带随机串，0 命中缓存） | 14,126 / 15,146 / 15,499 tok/s | 4,181 / 4,413 / 4,108 tok/s | 3.4–3.8× |
+| 并发 1 / 2 / 4 / 8，各 256 token，聚合 | 269 / 308 / 375 / 492 tok/s | 128 / 155 / 210 / 283 tok/s | 1.7–2.1× |
+| GSM8K 前 200 题（4 并发） | 96.0% | 95.0% | |
+| HumanEval 164 题（4 并发） | 93.3% | 92.7% | |
+
+- 有损的位置：解码时专家权重是 OSAQ-295 QTIP（低于 NVFP4 的比特数），dense 投影 K7，lm-head 先过 PCA-32 证书，KV 是 FP8，思考阶段改为 Top-12 专家。SparkModelBench 记录同一配置的提示词 NLL 为 0.9267（未改动权重的配置约 0.915–0.916）。上表关思考的题目里，GSM8K 与 HumanEval 没有低于 Atlas。
+- 这是 SparkModelBench 截至 2026-12-14 单台 Spark 最快的条目（RigMark 代码 276 tok/s、32K 冷预填 15,663 tok/s），本机复测与之一致。
+- 内存：启动后主机已用内存增加约 68 GB；KV 按需映射，单条 1M token 约再加 10 GB，模板按 80 GiB 准入。供应商把 `vm.min_free_kbytes` 设为 1 GiB、`watermark_scale_factor` 设为 200 时也能正常启动。
+- 启动：页缓存里已有权重时约 100 秒，冷读约 220 秒（加载 42.4 GiB 目标权重 120 秒）；就绪后启动器对权重文件做 `POSIX_FADV_DONTNEED`，把页缓存还给统一内存。
+- 平台的分词接口探测用不上 ALDRISE 的 `/tokenize`，评测会自动退回到节点上的 tokenizer 计数。
+
 ## 实测（DGX Spark GB10 与 AMD Ryzen AI Max，Atlas）
 
 两平台运行同一份 `Atlas-Inf/atlas` 提交（`sha-9952656`），权重均为 `RadixArk/Qwen4-35B-A3B-NVFP4`（`7d83fac3`）与 `RadixArk/Qwen4-35B-A3B-Dflash2`（`cb9d9b21`），纯 BF16 KV cache，零未解析内核（`atlas_kernel_lookups_unresolved == 0`）。复现脚本见 `build/atlas-runner/verify_atlas_qwen4.py`。本节所有数字都由 Atlas 贡献者在自己的硬件上测得并提供，GPUWorks 没有复测。
@@ -349,3 +396,45 @@ N-gram 嵌入表只做查表，不参与矩阵运算。vLLM 默认把它放在�
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 并发阶梯（ISL ~140，OSL 512，代码） | **117.0**（C1）/ **311.4**（C8）/ **475.1**（C32）tok/s | AA-AgentPerf-Local **89.09 tok/s** 解码（168/168 有效）；MLPerf BFCL ST-995 **84.72 / 84.42** |
 | `nvfp4-atlas-nvidia-gb10-dflash2` | 冷预填（16K / 32K / 64K / 116K） | 5.6K / 5.8K / 5.4K / 4.8K tok/s | 交错 C4 混跑（3 解码 + 冷 34K 预填）：最大可见解码停顿 0.264 s |
 | `nvfp4-atlas-nvidia-gb10`（MTP K=2） | 并发阶梯（ISL ~140，OSL 512，代码） | **77.1**（C1）/ **260.2**（C8）/ **478.1**（C32）tok/s | AA-AgentPerf-Local **61.0 tok/s** 解码（168/168 有效），无需外部草稿 |
+
+## Radeon PRO W7900 / W7900D（gfx1100，48 GB）
+
+2026-12-21 经 GPUWorks 在单卡 Radeon PRO W7900D 48 GB（RDNA3，`gfx1100`）上实测，镜像 `rocm10.0-vllm0.33.0-r2`（ROCm 10，vLLM 0.33.0），档位 `int4-vllm-amd-gfx1100-w7900`。42.6 GiB 的检查点里有 20.5 GB 的 FP8 n-gram 表，vLLM 把它放在主机内存（约 19 GiB），卡上只有 23.46 GiB；平台按磁盘大小估算会判「永远放不下」，所以档位用 `gpu_memory_mib_per_device=40960` 声明实测的每卡峰值。MoE 层走 Triton WNA16 后端，稠密层走 `RDNAHybridW4A16LinearKernel`。随机定长文本，输入 2048 / 输出 512 token，每个并发 3 轮，发压点为目标节点。每一行在上一行的基础上多加一项改动，最后一行是随档位发布的配置。
+
+| 配置 | C=1 输出（tok/s）/ TPOT P50 | C=4 输出 | C=8 输出 | C=16 输出 / 总吞吐 | C=16 TTFT P50 / P99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 基线 | 57.0 / 16.0 ms | 88.7 | 128.0 | 169.1 / 869.1 | 2.28 / 15.07 s |
+| + MTP 投机 1 个 token、fast tokenizer、透明大页 | 56.0 / 15.9 ms | 95.5 | 137.0 | 195.1 / 1002.7 | 1.73 / 14.18 s |
+| + OMP 线程 12、`--max-num-batched-tokens 8192`（发布配置） | 60.5 / 15.0 ms | 93.3 | 138.3 | 196.1 / 1006.6 | 1.56 / 11.32 s |
+
+随机文本上 MTP 接受率约 55%（平均接受长度 1.55）。同一道真实代码题：基线 TTFT 2.33 s、TPOT 16 ms、61.6 tok/s，发布配置 TTFT 0.68 s、TPOT 13 ms、75.2 tok/s。把 n-gram 表留在卡上（关闭 `cpu_offload`、显存利用率 0.97、8K 上下文）无法启动：KV cache 没有剩余空间。
+
+## Radeon AI PRO R9700（gfx1201，32 GB）
+
+2026-12-22 经 GPUWorks 在单卡 Radeon AI PRO R9700 32 GB（RDNA4，`gfx1201`，开启 ECC 后可用 29.9 GiB）上实测，镜像 `rocm10.0-vllm0.33.0-r2`，档位 `int4-vllm-amd-gfx1201-r9700`，权重与 W7900 档相同，n-gram 表同样放主机内存。卡上权重 24.5 GiB，沿用 W7900 档的参数时 KV 缓存差 0.5 GiB、无法启动；档位减小每批 token 数、并发数和图片上限后，KV 缓存有 1.4 GiB（约 4.4 万 token），够一个 32K 满长请求，或 8 个约 5K token 的请求。单请求对话约 96 tok/s。随机定长文本，输入 2048 / 输出 512 token，每个并发 3 轮，发压点为目标节点：
+
+| 并发 | 输出吞吐（tok/s） | 总吞吐（tok/s） | TTFT P50 / P99 | TPOT P50 / P99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 59.3 | 303.8 | 0.97 / 5.20 s | 12.4 / 13.3 ms |
+| 4 | 88.9 | 456.9 | 0.79 / 5.08 s | 36.9 / 44.0 ms |
+| 8 | 94.2 | 483.8 | 21.51 / 26.34 s | 39.1 / 51.1 ms |
+
+这个负载下 4 路以内不排队，8 路时请求要等 KV 缓存腾出来，首 token 延迟明显变长。
+
+## V100（1CatRT 2.0）
+
+2026-12-21 在 4 × Tesla V100-SXM2-32GB（NVLink 全互联，驱动 580.178.04）上经 GPUWorks 部署与网关实测，镜像 `cuda12.8-v100-onecat2.0.0-r1`（1CatRT 2.0.0，原 1Cat-vLLM）。单路 decode 为闲聊 / 代码 / 数学三类提示词、512 token 输出、temperature 0 的范围；32 路为每请求 256 token 的合计输出；冷预填为约 6.6K / 26K token 提示词的输入 tok/s（提示词 token ÷ 首 token 时间）；GSM8K 为测试集前 100 题（关闭思考）。
+
+| 卡数 | 单路 decode（tok/s） | 32 路合计（tok/s） | 冷预填 8K / 32K（tok/s） | GSM8K | 说明 |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 302–831 | 1,771 | 16,636 / 15,854 | 99/100 | `nvfp4-onecat-v100-dflash2`；1M 上下文，INT8 KV 池约 299 万 token |
+| 4 | 305–645 | 1,722 | 17,138 / 17,700 | 96/100 | `fp8-onecat-v100-dflash2`；FP8 在 V100 上软件解码 |
+| 2 | 245–416 | 1,341 | 6,596 / 6,280 | 99/100 | `nvfp4-onecat-v100`；原生 MTP-4，不需要草稿权重 |
+
+## 摩尔线程 MTT S4000（`mp_22`，48 GB）
+
+2026-12-23 在 8 × MTT S4000 48 GiB（4+4 PCIe Switch 拓扑，驱动 `5.2.0-server`，MUSA 5.2.0）上完成两条真实权重路线实测，提供三档内置模板：
+
+- **`q4k-maya-mthreads-s4000-1x`**（`musa5.2.0-s4000-maya1.2.35-r2`，单卡）：运行 `unsloth/Qwen4-35B-A3B-GGUF` `UD-Q4_K_M`（35.2 GB，10,240 专家全常驻单卡 22.7 GiB VRAM），集成 `mp_22` 硬件 `DOT8` 流水线、全混量化 `uint4` 反量化 + Split-K `mublasGemmEx` Tensor Core 与单卡连续批处理（`B=1..64`）。单卡内置 `MTP+lookup` 实测 **45.9–50.4 tok/s**（底座 `28.7 tok/s`，Prefill `N=2048` 达 **361.9 tok/s**）；单卡 `B=64` 达 **157.2–162.1 tok/s**，8 卡部署 8 副本（DP8）实测 `c=8` **397.5 tok/s**、`c=256` **1,031.3 tok/s**、`c=512` **1,255.1–1,297.1 tok/s**（99.6% 线性扩展）。
+- **`bf16-vllm-mthreads-s4000-tp8-mtp`**（`musa5.2.0-s4000-vllm-omni0.31.0-r1`，8 卡低延迟）：运行官方完整 BF16 权重 `Qwen/Qwen4-35B-A3B`（113.68 GB），集成原生 PyTorch `TORCH_LIBRARY` `mp_22` 融合扩展（`uint4` BF16 MoE、`hc_down`/`hc_up`、1-Kernel `GemmaRMSNorm`、融合 `shared_expert`）与零 MCCL 三级通信栈（`SHM-v3` + `A1` 双岛混合 P2P/SHM）。`TP8+EP8 + MTP K=3` 实测单路代码 **55.3 tok/s**（`QSA-2K` 模式 **59.0 tok/s**）、数学 **48.1–52.3 tok/s**，较原厂基线单路提速 **3.06×**。
+- **`bf16-vllm-mthreads-s4000-tp4`**（`musa5.2.0-s4000-vllm-omni0.31.0-r1`，4 卡高吞吐）：同 PCIe Switch 下 4 卡 `TP4+EP4` 启用纯 4 卡 1-Shot PUSH P2P AllReduce（`34.1 µs`）；8 卡整机部署 2 副本（`DP2 × TP4+EP4`），`ISL=128 / OSL=128` 实测 `c=64` 端到端 **440.3 tok/s**（纯 Decode **506 tok/s**）、`c=128` 纯 Decode 峰值 **606 tok/s**（TTFT `3.47 s`）、`c=256` 端到端 **474.6 tok/s**。

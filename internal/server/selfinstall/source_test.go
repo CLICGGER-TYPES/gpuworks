@@ -38,9 +38,11 @@ func (h *harness) writeArchive(releaseID string, binary []byte) string {
 func (h *harness) stagedReports(out string) {
 	h.run.mu.Lock()
 	defer h.run.mu.Unlock()
-	h.run.output[h.installer.stagedBinary()+" version"] = out
-	h.run.output[h.installer.stagedBinary()+" "+ConsoleUpgradeProtocolCommand] = strconv.Itoa(ConsoleUpgradeProtocol) + "\n"
-	h.run.output[h.preflightKey()] = "starting\n" + StartPreflightOK + "\n"
+	for _, bin := range h.stagedBinaryPaths() {
+		h.run.output[bin+" version"] = out
+		h.run.output[bin+" "+ConsoleUpgradeProtocolCommand] = strconv.Itoa(ConsoleUpgradeProtocol) + "\n"
+		h.run.output[Command{Path: bin, Args: h.deps.ServeArgs}.String()] = "starting\n" + StartPreflightOK + "\n"
+	}
 }
 
 // preflightKey is the start preflight of the staged binary as the fake runner
@@ -55,8 +57,10 @@ func (h *harness) preflightKey() string {
 func (h *harness) stagedPredatesConsoleUpgrades() {
 	h.run.mu.Lock()
 	defer h.run.mu.Unlock()
-	delete(h.run.output, h.installer.stagedBinary()+" "+ConsoleUpgradeProtocolCommand)
-	h.run.fail[h.installer.stagedBinary()+" "+ConsoleUpgradeProtocolCommand] = errors.New("exit status 2")
+	for _, bin := range h.stagedBinaryPaths() {
+		delete(h.run.output, bin+" "+ConsoleUpgradeProtocolCommand)
+		h.run.fail[bin+" "+ConsoleUpgradeProtocolCommand] = errors.New("exit status 2")
+	}
 }
 
 // offline makes every HTTP request fail the test: an archive upgrade is for a
@@ -106,7 +110,7 @@ func TestUpgradeFromAnArchiveReplacesTheBinaryAndKeepsABackup(t *testing.T) {
 	if report.Commit != "cafe1234" || report.BuiltAt != "2026-10-08T00:00:00Z" || report.Source != "" {
 		t.Fatalf("report = %+v", report)
 	}
-	if !h.run.ranInOrder(h.installer.stagedBinary()+" version", "sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
+	if !h.run.ranInOrder("<archive-probe>/"+binaryName+".new version", "sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
 		t.Fatalf("the archive's binary was not checked before the service was stopped: %v", h.run.executed())
 	}
 	if got := readArchive(t, report.Backup)["bin/gpuworks"]; got != "old binary" {
@@ -237,7 +241,9 @@ func TestUpgradeFromAnArchiveRefusesWhatItCannotUse(t *testing.T) {
 		}, "does not contain a gpuworks binary"},
 		{"binary for another platform", func(h *harness) string {
 			path := h.writeArchive("v2.0.0", []byte("new binary"))
-			h.run.fail[h.installer.stagedBinary()+" version"] = errors.New("exec format error")
+			for _, bin := range h.stagedBinaryPaths() {
+				h.run.fail[bin+" version"] = errors.New("exec format error")
+			}
 			return path
 		}, "does not run on this"},
 		{"local build", func(h *harness) string {

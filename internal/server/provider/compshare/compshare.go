@@ -14,13 +14,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // defaultBaseURL is the compshare / UCloud POST form API gateway.
@@ -39,30 +39,26 @@ func init() { provider.Register(New()) }
 type Driver struct {
 	baseURL       string
 	hc            *http.Client
-	hostKeys      HostKeyStore
+	hostKeys      provider.InstanceHostKeyStore
+	legacyKeys    *legacyHostKeysFile
 	zoneDiscovery bool
 }
 
-// New returns a compshare driver. Host keys live in memory until the server
-// hands the driver its data dir (UseDataDir).
+var (
+	_ provider.InstanceHostKeyUser     = (*Driver)(nil)
+	_ provider.InstanceHostKeyProvider = (*Driver)(nil)
+	_ provider.LegacyHostKeyImporter   = (*Driver)(nil)
+)
+
+// New returns a compshare driver. Host keys live in memory until the provider
+// service attaches the replicated database store via WithHostKeyStore.
 func New() *Driver {
 	return &Driver{
 		baseURL:       defaultBaseURL,
 		hc:            &http.Client{Timeout: 30 * time.Second},
-		hostKeys:      newMemoryHostKeys(),
+		hostKeys:      newMemoryInstanceHostKeys(),
 		zoneDiscovery: true,
 	}
-}
-
-// UseDataDir persists trusted SSH host keys in the server's data dir. The
-// server calls it once at startup, before any instance is installed.
-func (d *Driver) UseDataDir(dir string) error {
-	file, err := newFileHostKeys(filepath.Join(dir, "compshare-hostkeys.json"))
-	if err != nil {
-		return err
-	}
-	d.hostKeys = file
-	return nil
 }
 
 // setBaseURL overrides the API endpoint (used by tests). A fake endpoint has
@@ -83,6 +79,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		CanCreate:        true,
 		CanDelete:        true,
 		HasPricing:       true,
+		BillingCurrency:  "CNY",
 	}
 }
 
@@ -224,6 +221,9 @@ func (d *Driver) call(ctx context.Context, creds provider.Credentials, params ma
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := d.hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("compshare: request failed: %w", err)

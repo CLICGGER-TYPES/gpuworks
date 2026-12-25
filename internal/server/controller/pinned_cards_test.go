@@ -322,3 +322,60 @@ func TestReplicasPastThePinnedCardsSayTheyNeverFit(t *testing.T) {
 		t.Fatalf("events = %s", got)
 	}
 }
+
+// TestTwoWaitingPDUnitsDoNotAlternateRefusals verifies that when two PD units
+// wait across repeated reconcile passes (either both waiting on pinned cards
+// on the same node, or an earlier waiting unit followed by a pinned unit),
+// the controller does not alternate schedule events every refusalChangeFloor.
+func TestTwoWaitingPDUnitsDoNotAlternateRefusals(t *testing.T) {
+	t.Run("two pinned units on same node", func(t *testing.T) {
+		bothPinned := func(n1, n2 string) string {
+			return `{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"tp":1,"units":[{"node_uuid":"` + n1 + `","gpus":[0]},{"node_uuid":"` + n1 + `","gpus":[1]}]},"decode":{"tp":1,"units":[{"node_uuid":"` + n2 + `"}]}}}}`
+		}
+		f := newPDFixture(t, "pinned-two-same-node", bothPinned)
+		n1 := f.nodes["n1"]
+		other, err := createTestDeployment(t, f.st, &store.Deployment{Name: "holder-all", ModelID: f.dep.ModelID, NodeID: n1.ID, ServedName: "holder-all", Engine: "vllm", State: "active", Replicas: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.CreateInstance(&store.Instance{UUID: "holder-0", DeploymentID: other.ID, NodeID: n1.ID, State: proto.InstRunning, GPUIndexes: "[0]"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.CreateInstance(&store.Instance{UUID: "holder-1", DeploymentID: other.ID, NodeID: n1.ID, State: proto.InstRunning, GPUIndexes: "[1]"}); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		f.ctrl.now = func() time.Time { return now }
+		for range 4 {
+			f.reconcile(t)
+			now = now.Add(refusalChangeFloor + 5*time.Second)
+		}
+		events := eventCodes(t, f.st, f.dep.ID, store.EventDeploymentUnschedulable)
+		if len(events) != 1 {
+			t.Fatalf("events = %d (%v), want 1 within the window", len(events), events)
+		}
+	})
+
+	t.Run("earlier waiting unit and later pinned unit", func(t *testing.T) {
+		f := newPDFixture(t, "waiting-and-pinned", twoPrefillOneDecode)
+		n1, n2 := f.nodes["n1"], f.nodes["n2"]
+		other, err := createTestDeployment(t, f.st, &store.Deployment{Name: "holder-p0", ModelID: f.dep.ModelID, NodeID: n1.ID, ServedName: "holder-p0", Engine: "vllm", State: "active", Replicas: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.CreateInstance(&store.Instance{UUID: "holder-p0-1", DeploymentID: other.ID, NodeID: n1.ID, State: proto.InstRunning, GPUIndexes: "[0]"}); err != nil {
+			t.Fatal(err)
+		}
+		f.hub.online[n2.UUID] = false
+		now := time.Now()
+		f.ctrl.now = func() time.Time { return now }
+		for range 4 {
+			f.reconcile(t)
+			now = now.Add(refusalChangeFloor + 5*time.Second)
+		}
+		events := eventCodes(t, f.st, f.dep.ID, store.EventDeploymentUnschedulable)
+		if len(events) != 1 {
+			t.Fatalf("events = %d (%v), want 1 without 10s alternation", len(events), events)
+		}
+	})
+}

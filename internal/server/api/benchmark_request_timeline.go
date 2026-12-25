@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 )
@@ -51,11 +52,11 @@ func (a *apiHandlers) getBenchmarkRequestTimeline(w http.ResponseWriter, r *http
 	id, idErr := strconv.ParseUint(chi.URLParam(r, "id"), 10, strconv.IntSize)
 	seq, seqErr := strconv.Atoi(chi.URLParam(r, "seq"))
 	if idErr != nil || id == 0 {
-		writeErr(w, http.StatusBadRequest, benchmarkParameterError("id", "benchmark id must be a positive integer"))
+		writeBenchmarkErr(w, benchexec.InvalidParameter("id", "benchmark id must be a positive integer"))
 		return
 	}
 	if seqErr != nil || seq <= 0 {
-		writeErr(w, http.StatusBadRequest, benchmarkParameterError("seq", "point sequence must be a positive integer"))
+		writeBenchmarkErr(w, benchexec.InvalidParameter("seq", "point sequence must be a positive integer"))
 		return
 	}
 	tenant := a.inTenant(r)
@@ -77,7 +78,11 @@ func (a *apiHandlers) getBenchmarkRequestTimeline(w http.ResponseWriter, r *http
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	rows, status, _ := a.readBenchmarkReportDetails(r.Context(), run, *point)
+	rows, status, _, fetchErr := a.readBenchmarkReportDetailsFetch(r.Context(), run, *point, newBenchmarkReportDetailBudget())
+	if fetchErr != nil {
+		writeErr(w, http.StatusServiceUnavailable, fetchErr)
+		return
+	}
 	records := make([]benchmarkTimelineRecordDTO, 0, len(rows))
 	for _, row := range rows {
 		m := row.Metrics

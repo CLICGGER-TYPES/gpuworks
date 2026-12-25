@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -149,6 +151,8 @@ func NewClient(data []byte) (*Client, error) {
 	if !found {
 		return nil, fmt.Errorf("kubeconfig: no user %q", userName)
 	}
-	c.http = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig, Proxy: http.ProxyFromEnvironment}}
+	// A call that changes the cluster is marked on the request's write
+	// ledger before it is sent (ADR 0147 decision 3 B).
+	c.http = &http.Client{Timeout: 30 * time.Second, Transport: rpccontext.MarkingTransport{Next: &http.Transport{TLSClientConfig: tlsConfig, Proxy: http.ProxyFromEnvironment}}}
 	return c, nil
 }

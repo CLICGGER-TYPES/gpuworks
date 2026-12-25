@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -79,11 +80,14 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	offlineSHA := materialTestDigest([]byte("offline image bytes"))
 	tokenizer := write("benchmark-artifacts/tokenizer-inventory.json", `{"model":{}}`)
 	unreferencedTokenizer := write("benchmark-artifacts/tokenizer-123.json", `{"model":{}}`)
-	detail := write("benchmark-artifacts/detail.jsonl.gz", "detail bytes")
+	detail := write("benchmark-artifacts/run-1-point-1.jsonl.gz", "detail bytes")
 	write("model-logos/logo.png", "logo bytes")
 	write("ssh-hostkeys.json", "trusted host bytes")
 	write("dl/gpuworks-agent-linux-amd64", "operator override bytes")
 	write("batch-files/file-inventory", "batch bytes")
+	original := materialTestDigest([]byte("signed original"))
+	write("catalog-packages/received/"+original, "signed original")
+	installMarketRelease(t, st, "P1", "sha256:"+original)
 	cache, err := packages.New(filepath.Join(root, "catalog-packages"))
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +153,14 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	}
 	for _, file := range inventory.Files {
 		path := local[file.SHA256]
+		if memberdata.Secret(file.Class) {
+			// The master key and the member identity never enter the
+			// canonical copies (ADR 0148 decision 1).
+			if _, err := os.Lstat(filepath.Join(root, "material-replicas", file.SHA256[:2], file.SHA256)); path != "" || !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s has a canonical copy: %q %v", file.Class, path, err)
+			}
+			continue
+		}
 		if path != filepath.Join(root, "material-replicas", file.SHA256[:2], file.SHA256) {
 			t.Fatalf("%s lacked a canonical local path", file.Class)
 		}
@@ -156,43 +168,59 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 			t.Fatalf("%s canonical local bytes differ: %v", file.Class, err)
 		}
 	}
+	// A manifest lists the trust roots only (ADR 0148 decision 2): the full
+	// scan, which backups and restores take, is no manifest.
 	identity := store.ClusterIdentity{ClusterID: strings.Repeat("a", 32)}
 	key := strings.Repeat("b", 64)
-	rawManifest, err := buildMaterialManifest(root, inventory, local, identity, 7, key)
+	if _, err := buildMaterialManifest(root, inventory, local, identity, 7, key); err == nil || !strings.Contains(err.Error(), "not a trust root") {
+		t.Fatalf("a manifest of every class = %v, want it refused", err)
+	}
+	trust, err := inspectTrustRootMaterials(t.Context(), root, st)
 	if err != nil {
-		t.Fatalf("ten-class consumer-path manifest failed: %v", err)
+		t.Fatal(err)
+	}
+	if !slices.Equal(trust.Classes, requiredMaterialClasses) {
+		t.Fatalf("trust-root scan classes %v, want every class listed", trust.Classes)
+	}
+	listed := map[MaterialClass]bool{}
+	for _, file := range trust.Files {
+		if tier, _ := memberdata.TierOf(file.Class); tier != memberdata.TierTrustRoot {
+			t.Fatalf("trust-root scan took %s material %s", file.Class, file.Path)
+		}
+		listed[file.Class] = true
+	}
+	for _, class := range []MaterialClass{MaterialMasterSecret, MaterialMemberIdentity, MaterialSSHHostKeys, MaterialAgentOverride} {
+		if !listed[class] {
+			t.Fatalf("trust-root scan missed %s", class)
+		}
+	}
+	rawManifest, err := buildMaterialManifest(root, trust, local, identity, 7, key)
+	if err != nil {
+		t.Fatalf("trust-root manifest failed: %v", err)
 	}
 	manifest, err := parseMaterialManifest(rawManifest, identity, 7, key)
-	if err != nil || len(manifest.Files) != len(inventory.Files) {
-		t.Fatalf("ten-class manifest omitted paths: %d/%d %v", len(manifest.Files), len(inventory.Files), err)
+	if err != nil || len(manifest.Files) != len(trust.Files) {
+		t.Fatalf("trust-root manifest omitted paths: %d/%d %v", len(manifest.Files), len(trust.Files), err)
 	}
-	if err := st.DB().Model(&store.Image{}).Where("image_ref = ?", "inventory:offline-alias").Update("offline_blob_sha256", strings.Repeat("0", 64)).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := checkMaterialConsumerReferences(t.Context(), st, &materialReceiver{root: filepath.Join(root, "material-replicas"), memberID: 8}, manifest); err == nil {
-		t.Fatal("receiver accepted a manifest that disagrees with a current offline image row")
-	}
-	if err := st.DB().Model(&store.Image{}).Where("image_ref = ?", "inventory:offline-alias").Update("offline_blob_sha256", offlineSHA).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := checkMaterialConsumerReferences(t.Context(), st, &materialReceiver{root: filepath.Join(root, "material-replicas"), memberID: 8}, manifest); err != nil {
-		t.Fatalf("local benchmark references present in the manifest were rejected: %v", err)
-	}
-	if err := checkMaterialConsumerReferences(t.Context(), st, &materialReceiver{root: filepath.Join(t.TempDir(), "material-replicas"), memberID: 8}, manifest); err == nil {
-		t.Fatal("target member accepted benchmark references bound to the source data directory")
-	}
-	if err := st.DB().Model(&store.BenchmarkRun{}).Where("tokenizer_ref = ?", tokenizer).Update("tokenizer_ref", "artifact://"+filepath.Base(tokenizer)).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DB().Model(&store.BenchmarkPoint{}).Where("detail_path = ?", detail).Update("detail_path", filepath.Base(detail)).Error; err != nil {
-		t.Fatal(err)
-	}
-	for i, file := range inventory.Files {
+	for i, file := range trust.Files {
 		rel, err := filepath.Rel(root, file.Path)
 		if err != nil || manifest.Files[i].Class != file.Class || manifest.Files[i].Path != filepath.ToSlash(rel) || manifest.Files[i].SHA256 != file.SHA256 {
 			t.Fatalf("%s consumer mapping differs: %+v %v", file.Class, manifest.Files[i], err)
 		}
 	}
+	// The trust-root scan reads no data-class row and no data-class file: an
+	// offline image whose bytes no longer match its row stops the full scan,
+	// not this one.
+	if err := os.WriteFile(offline, []byte("offline image bytex"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := inspectTrustRootMaterials(t.Context(), root, st); err != nil || len(again.Files) != len(trust.Files) {
+		t.Fatalf("trust-root scan with a changed data-class file = %d files, %v; want it unaffected", len(again.Files), err)
+	}
+	if err := os.WriteFile(offline, []byte("offline image bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	target := t.TempDir()
 	if err := os.Mkdir(filepath.Join(target, "material-replicas"), 0700); err != nil {
 		t.Fatal(err)
@@ -211,15 +239,12 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkMaterialConsumerReferences(t.Context(), st, receiver, manifest); err != nil {
-		t.Fatalf("target member rejected portable benchmark references: %v", err)
-	}
 	for digest, source := range local {
 		file, err := os.Open(source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, receivedErr := receiver.receive(t.Context(), digest, file)
+		_, receivedErr := receiver.Receive(t.Context(), digest, file)
 		closeErr := file.Close()
 		if err := errors.Join(receivedErr, closeErr); err != nil {
 			t.Fatal(err)
@@ -228,113 +253,40 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	if err := checkInstalledMaterialManifest(t.Context(), receiver, manifest); err == nil {
 		t.Fatal("uninstalled consumer paths were reported as installed")
 	}
-	logoDir := filepath.Join(target, "model-logos")
-	if err := os.Mkdir(logoDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	orphan := filepath.Join(logoDir, ".material-"+strings.Repeat("a", 32))
-	if err := os.WriteFile(orphan, []byte("interrupted logo installation"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	unrelated := filepath.Join(logoDir, ".material-keep")
-	if err := os.WriteFile(unrelated, []byte("keep"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	packageDir := filepath.Join(target, "catalog-packages")
-	packageStage := filepath.Join(packageDir, ".material-package-123456789")
-	if err := os.MkdirAll(packageStage, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(packageStage, "partial"), []byte("interrupted package installation"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	unrelatedPackageDir := filepath.Join(packageDir, ".material-package-keep")
-	if err := os.Mkdir(unrelatedPackageDir, 0700); err != nil {
-		t.Fatal(err)
-	}
 	if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
-		t.Fatalf("receiver could not install ten-class manifest: %v", err)
+		t.Fatalf("receiver could not install the trust-root manifest: %v", err)
 	}
 	if err := checkInstalledMaterialManifest(t.Context(), receiver, manifest); err != nil {
 		t.Fatalf("installed consumer paths were not readable: %v", err)
-	}
-	wrongCatalog := manifest
-	wrongCatalog.Files = append([]materialManifestFile(nil), manifest.Files...)
-	for i := range wrongCatalog.Files {
-		if wrongCatalog.Files[i].Class == MaterialCatalogPackage {
-			wrongCatalog.Files[i].SHA256 = materialTestDigest([]byte("different package file"))
-			break
-		}
-	}
-	if err := checkInstalledMaterialManifest(t.Context(), receiver, wrongCatalog); err == nil {
-		t.Fatal("installed package digest hid a mismatched manifest file")
-	}
-	if _, err := os.Lstat(orphan); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("material retry retained interrupted consumer staging: %v", err)
-	}
-	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
-		t.Fatalf("material retry changed unrelated consumer file: %q %v", got, err)
-	}
-	if _, err := os.Lstat(packageStage); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("material retry retained interrupted package staging: %v", err)
-	}
-	if info, err := os.Lstat(unrelatedPackageDir); err != nil || !info.IsDir() {
-		t.Fatalf("material retry changed unrelated package directory: %v %v", info, err)
 	}
 	if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
 		t.Fatalf("identical material retry was not idempotent: %v", err)
 	}
 	for _, file := range manifest.Files {
-		if file.Class == MaterialMemberIdentity {
+		installed := filepath.Join(target, filepath.FromSlash(file.Path))
+		switch file.Class {
+		case MaterialMemberIdentity:
 			if file.Path == "cluster-enrollment/ca.key" {
 				if retained, err := os.ReadFile(targetIdentity); err != nil || string(retained) != "target's own authority" {
 					t.Fatalf("target enrollment identity was replaced: %q %v", retained, err)
 				}
 				continue
 			}
-			if _, err := os.Lstat(filepath.Join(target, filepath.FromSlash(file.Path))); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Lstat(installed); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("source member identity was installed at %s: %v", file.Path, err)
 			}
-			continue
-		}
-		installed := filepath.Join(target, filepath.FromSlash(file.Path))
-		actual, err := os.ReadFile(installed)
-		if err != nil || len(actual) == 0 {
-			t.Fatalf("%s material was not readable at %s: %v", file.Class, file.Path, err)
-		}
-		if got, err := hashFile(installed); err != nil || got != file.SHA256 {
-			t.Fatalf("%s installed bytes differ at %s: %v", file.Class, file.Path, err)
+		case MaterialMasterSecret:
+			if got, err := os.ReadFile(installed); err != nil || string(got) != "private master" {
+				t.Fatalf("the master secret is only compared: %q %v", got, err)
+			}
+		default:
+			if got, err := hashFile(installed); err != nil || got != file.SHA256 {
+				t.Fatalf("%s installed bytes differ at %s: %v", file.Class, file.Path, err)
+			}
 		}
 	}
-	targetCatalog, err := packages.New(filepath.Join(target, "catalog-packages"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := targetCatalog.Load(digest); err != nil {
-		t.Fatalf("installed catalog package cannot be consumed: %v", err)
-	}
-	assetRead := false
-	for _, file := range manifest.Files {
-		if file.Class != MaterialRuntimeAsset {
-			continue
-		}
-		modelPath := strings.TrimPrefix(file.Path, "catalog-packages/"+digest+"/models/")
-		separator := strings.Index(modelPath, "/assets/")
-		if separator < 1 {
-			t.Fatalf("runtime asset path is not inside a model: %s", file.Path)
-		}
-		body, err := targetCatalog.ReadAsset(digest, modelPath[:separator], modelPath[separator+1:])
-		if err != nil || len(body) == 0 {
-			t.Fatalf("installed runtime asset cannot be read by its consumer: %v", err)
-		}
-		assetRead = true
-		break
-	}
-	if !assetRead {
-		t.Fatal("fixture did not exercise a runtime asset consumer")
-	}
-	conflict := filepath.Join(target, "model-logos", "logo.png")
-	if err := os.WriteFile(conflict, []byte("different logo"), 0600); err != nil {
+	conflict := filepath.Join(target, "ssh-hostkeys.json")
+	if err := os.WriteFile(conflict, []byte("different pins"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkInstalledMaterialManifest(t.Context(), receiver, manifest); err == nil {
@@ -343,7 +295,7 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	if err := materializeReceivedManifest(t.Context(), receiver, manifest); err == nil {
 		t.Fatal("conflicting consumer file was overwritten or accepted")
 	}
-	if actual, err := os.ReadFile(conflict); err != nil || string(actual) != "different logo" {
+	if actual, err := os.ReadFile(conflict); err != nil || string(actual) != "different pins" {
 		t.Fatalf("conflicting consumer file was replaced: %q %v", actual, err)
 	}
 	if err := os.Remove(detail); err != nil {
@@ -351,7 +303,7 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	}
 	// A committed detail with nothing at its path has not been replicated
 	// here yet: it is pending, not missing (ADR 0095 decision 13).
-	if partial, err := InspectRequiredMaterials(t.Context(), root, st); err != nil || !slices.Equal(partial.Pending, []string{"benchmark-artifacts/detail.jsonl.gz"}) || slices.ContainsFunc(partial.Files, func(file MaterialFile) bool { return file.Class == MaterialBenchmarkDetail }) {
+	if partial, err := InspectRequiredMaterials(t.Context(), root, st); err != nil || !slices.Equal(partial.Pending, []string{"benchmark-artifacts/run-1-point-1.jsonl.gz"}) || slices.ContainsFunc(partial.Files, func(file MaterialFile) bool { return file.Class == MaterialBenchmarkDetail }) {
 		t.Fatalf("absent committed detail = %+v %v, want it pending", partial, err)
 	}
 	// Every absent file is named, not only the first: whoever repairs the
@@ -368,7 +320,7 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 		t.Fatalf("absent referenced files = %v, want them named as missing", err)
 	}
 	want := []string{"benchmark-artifacts/tokenizer-inventory.json", "images/offline.tar"}
-	if got := missing.paths(); !slices.Equal(got, want) {
+	if got := missing.Paths(); !slices.Equal(got, want) {
 		t.Fatalf("missing material paths = %v, want %v", got, want)
 	}
 	// A dangling link where a referenced file was is not an absence.

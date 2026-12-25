@@ -85,8 +85,8 @@ export default function StoragePage() {
         ? (s.total_bytes ? <StorageCapacity compact total={s.total_bytes} available={s.available_bytes} label={t("list.capacityAria", { name: s.name })} /> : <Typography.Text type="secondary">{t("capacity.unknown")}</Typography.Text>)
         : <Typography.Text type="secondary">{t("capacity.perNode")}</Typography.Text>),
     },
-    { key: "model_count", title: t("list.column.models"), width: 100, align: "right", sortValue: (s) => s.model_count, render: (_, s) => s.model_count },
-    { key: "deployments", title: t("list.column.deployments"), width: 100, align: "right", sortValue: (s) => s.deployment_ids.length, render: (_, s) => s.deployment_ids.length },
+    { key: "model_count", title: t("list.column.models"), width: 100, sortValue: (s) => s.model_count, render: (_, s) => s.model_count },
+    { key: "deployments", title: t("list.column.deployments"), width: 100, sortValue: (s) => s.deployment_ids.length, render: (_, s) => s.deployment_ids.length },
     {
       key: "actions",
       role: "actions",

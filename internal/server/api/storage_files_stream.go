@@ -14,7 +14,8 @@ import (
 
 // Storage-files transfers: one PUT streams a body to the agent, one GET
 // streams a file or a packed directory back (ADR 0053). Neither is buffered
-// here; both need the node's data lane attached now.
+// here; both ride the node's data lane and wait for it to attach when needed
+// (ADR 0024).
 
 // uploadStorageFile streams the request body onto the storage. Every check
 // that can fail without the agent runs before the body is read, so a browser
@@ -42,6 +43,9 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 	}
 	target, err := a.storageFilesTargetFor(r, q.Get("node_uuid"), storageFilesNeed{write: true, stream: true})
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		writeStorageFilesErr(w, r, err)
 		return
 	}
@@ -51,7 +55,7 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 	}
 	identity, err := a.d.Store.EnsureControlPlaneIdentity()
 	if err != nil {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	hdr := proto.StreamHeader{
@@ -81,7 +85,9 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 // retryable condition the precheck reports; anything else broke mid-way.
 func (a *apiHandlers) storageFilesTransferErr(target *storageFilesTarget, err error) error {
 	if !a.d.NodeStreams.DataLaneAttached(target.node.UUID) {
-		return storageFilesRefusal(http.StatusServiceUnavailable, ErrorStorageFileDataLaneUnavailable,
+		// Part of the transfer may have been written: not a 503 (ADR 0147
+		// decision 2).
+		return storageFilesRefusal(http.StatusInternalServerError, ErrorStorageFileDataLaneUnavailable,
 			"the data connection to "+nodeDisplayName(target.node)+" dropped during the transfer: "+err.Error(), map[string]any{"node": nodeDisplayName(target.node)})
 	}
 	return storageFilesRefusal(http.StatusBadGateway, ErrorStorageFileOperationFailed, "transfer with "+nodeDisplayName(target.node)+" failed: "+err.Error(),
@@ -110,12 +116,19 @@ func (a *apiHandlers) downloadStorageFile(w http.ResponseWriter, r *http.Request
 	}
 	target, err := a.storageFilesTargetFor(r, q.Get("node_uuid"), storageFilesNeed{stream: true})
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		writeStorageFilesErr(w, r, err)
 		return
 	}
 	head, body, err := a.d.NodeStreams.OpenStorageDownload(r.Context(), target.node.UUID, proto.StreamHeader{StorageID: target.storage.ID, Rel: rel, Format: format})
 	if err != nil {
 		if r.Context().Err() != nil {
+			return
+		}
+		if isDataLaneUnavailable(err) {
+			writeStorageFilesErr(w, r, storageFilesDataLaneUnavailable(target.node))
 			return
 		}
 		writeStorageFilesErr(w, r, a.storageFilesTransferErr(target, err))

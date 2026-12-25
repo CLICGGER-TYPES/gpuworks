@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
@@ -25,8 +24,14 @@ func containerName(uuid string) string {
 // longer present are torn down.
 func (e *Engine) SetDesiredFull(ctx context.Context, specs []proto.InstanceDesiredState) {
 	e.mu.Lock()
-	old := e.desired
-	e.desired = map[string]proto.InstanceDesiredState{}
+	old := make(map[string]proto.InstanceDesiredState, len(e.instances))
+	for uuid, r := range e.instances {
+		if r.hasDesired {
+			old[uuid] = r.desired
+			r.hasDesired = false
+			r.desired = proto.InstanceDesiredState{}
+		}
+	}
 	e.desiredKnown = true
 	for _, s := range specs {
 		if s.DesiredState == "stopped" {
@@ -37,30 +42,32 @@ func (e *Engine) SetDesiredFull(ctx context.Context, specs []proto.InstanceDesir
 			e.requireCleanupLocked(previous)
 			e.cancelEnsureLocked(s.UUID)
 		}
-		e.desired[s.UUID] = s
+		e.setDesiredLocked(s)
 	}
 	// Find removed.
 	var removed []proto.InstanceDesiredState
 	for uuid, spec := range old {
-		if _, ok := e.desired[uuid]; !ok {
+		if _, ok := e.desiredLocked(uuid); !ok {
 			e.requireCleanupLocked(spec)
-			if !e.inFlight[uuid] {
-				e.inFlight[uuid] = true // serialize teardown with a same-UUID re-add
+			r := e.instanceLocked(uuid)
+			if !r.inFlight {
+				r.inFlight = true // serialize teardown with a same-UUID re-add
 				removed = append(removed, spec)
 			} else {
 				e.cancelEnsureLocked(uuid)
 			}
 			e.invalidateRuntimeEpochLocked(uuid)
-			delete(e.pending, uuid)
+			r.hasPending = false
+			r.pending = pendingEnsure{}
 		}
 	}
 	// A previous teardown may have failed after its desired entry was removed.
 	// A later full sync retries that cleanup even though the UUID is absent
 	// from both the old and new desired maps.
-	for uuid, spec := range e.cleanupRequired {
-		if _, desired := e.desired[uuid]; !desired && !e.inFlight[uuid] {
-			e.inFlight[uuid] = true
-			removed = append(removed, spec)
+	for _, r := range e.instances {
+		if r.hasCleanup && !r.hasDesired && !r.inFlight {
+			r.inFlight = true
+			removed = append(removed, r.cleanup)
 		}
 	}
 	e.mu.Unlock()
@@ -76,34 +83,37 @@ func (e *Engine) ApplyUpdate(ctx context.Context, specs []proto.InstanceDesiredS
 	e.mu.Lock()
 	for _, s := range specs {
 		if s.DesiredState == "stopped" {
-			previous, known := e.desired[s.UUID]
+			previous, known := e.desiredLocked(s.UUID)
 			if !known {
 				previous = s
 			}
 			e.requireCleanupLocked(previous)
 			e.cancelEnsureLocked(s.UUID)
 		}
-		e.desired[s.UUID] = s
+		e.setDesiredLocked(s)
 	}
 	// The specs are kept, not just the uuids: releasing a deployment's managed
 	// directories needs to know what the instance was. An uuid this agent never
 	// knew is still torn down, in case a container outlived the desired state.
 	removedSpecs := make([]proto.InstanceDesiredState, 0, len(removed))
 	for _, uuid := range removed {
-		spec, known := e.desired[uuid]
+		spec, known := e.desiredLocked(uuid)
 		if !known {
 			spec = proto.InstanceDesiredState{UUID: uuid}
 		}
 		e.requireCleanupLocked(spec)
-		if !e.inFlight[uuid] {
-			e.inFlight[uuid] = true // serialize teardown with a same-UUID re-add
+		r := e.instanceLocked(uuid)
+		if !r.inFlight {
+			r.inFlight = true // serialize teardown with a same-UUID re-add
 			removedSpecs = append(removedSpecs, spec)
 		} else {
 			e.cancelEnsureLocked(uuid)
 		}
-		delete(e.desired, uuid)
+		r.hasDesired = false
+		r.desired = proto.InstanceDesiredState{}
 		e.invalidateRuntimeEpochLocked(uuid)
-		delete(e.pending, uuid)
+		r.hasPending = false
+		r.pending = pendingEnsure{}
 	}
 	e.mu.Unlock()
 
@@ -118,9 +128,11 @@ func (e *Engine) ApplyUpdate(ctx context.Context, specs []proto.InstanceDesiredS
 // reconcileAll ensures every desired instance.
 func (e *Engine) reconcileAll(ctx context.Context) {
 	e.mu.Lock()
-	specs := make([]proto.InstanceDesiredState, 0, len(e.desired))
-	for _, s := range e.desired {
-		specs = append(specs, s)
+	specs := make([]proto.InstanceDesiredState, 0, len(e.instances))
+	for _, r := range e.instances {
+		if r.hasDesired {
+			specs = append(specs, r.desired)
+		}
 	}
 	e.mu.Unlock()
 	for _, s := range specs {
@@ -135,20 +147,22 @@ type pendingEnsure struct {
 }
 
 func (e *Engine) requireCleanupLocked(spec proto.InstanceDesiredState) {
-	if _, exists := e.cleanupRequired[spec.UUID]; !exists {
-		e.cleanupRequired[spec.UUID] = spec
+	r := e.instanceLocked(spec.UUID)
+	if !r.hasCleanup {
+		r.hasCleanup = true
+		r.cleanup = spec
 	}
 }
 
 func (e *Engine) cancelEnsureLocked(uuid string) {
-	if cancel := e.inFlightCancel[uuid]; cancel != nil {
-		cancel()
+	if r := e.instances[uuid]; r != nil && r.inFlightCancel != nil {
+		r.inFlightCancel()
 	}
 }
 
 func (e *Engine) ensure(ctx context.Context, spec proto.InstanceDesiredState) {
 	e.mu.Lock()
-	current, desired := e.desired[spec.UUID]
+	current, desired := e.desiredLocked(spec.UUID)
 	if !desired {
 		e.mu.Unlock()
 		return
@@ -156,21 +170,23 @@ func (e *Engine) ensure(ctx context.Context, spec proto.InstanceDesiredState) {
 	// The desired map is authoritative. A queued call may have waited behind a
 	// prior reconcile while a later sync replaced its spec.
 	spec = current
-	if e.inFlight[spec.UUID] {
+	r := e.instanceLocked(spec.UUID)
+	if r.inFlight {
 		// A state sync on a replacement connection must not disappear behind an
 		// inspect started for the old connection. Keep only the newest desired
 		// request and run it as soon as the serialized attempt finishes.
-		e.pending[spec.UUID] = pendingEnsure{ctx: ctx, spec: spec}
+		r.hasPending = true
+		r.pending = pendingEnsure{ctx: ctx, spec: spec}
 		e.mu.Unlock()
 		return
 	}
-	e.inFlight[spec.UUID] = true
+	r.inFlight = true
 	e.cancelHealthProbeLocked(spec.UUID)
 	e.nextRuntimeEpoch++
 	epoch := e.nextRuntimeEpoch
 	e.runtimeEpoch[spec.UUID] = epoch
 	attemptCtx, cancel := context.WithCancel(ctx)
-	e.inFlightCancel[spec.UUID] = cancel
+	r.inFlightCancel = cancel
 	e.mu.Unlock()
 	e.runEnsure(attemptCtx, spec, epoch)
 }
@@ -179,9 +195,10 @@ func (e *Engine) runEnsure(ctx context.Context, spec proto.InstanceDesiredState,
 	go func() {
 		defer e.finishEnsure(spec)
 		e.mu.Lock()
-		_, desired := e.desired[spec.UUID]
+		r := e.instances[spec.UUID]
+		desired := r != nil && r.hasDesired
 		currentEpoch := e.runtimeEpoch[spec.UUID] == epoch
-		_, cleanupRequired := e.cleanupRequired[spec.UUID]
+		cleanupRequired := r != nil && r.hasCleanup
 		e.mu.Unlock()
 		if !desired || !currentEpoch || ctx.Err() != nil {
 			return
@@ -198,20 +215,32 @@ func (e *Engine) runEnsure(ctx context.Context, spec proto.InstanceDesiredState,
 		e.startOrAdoptEpoch(ctx, spec, epoch)
 		e.reconcilePartitionLimit(spec)
 		// Headless distributed workers have no HTTP sleep endpoint and must
-		// remain awake for the lifetime of their leader.
-		if !spec.Headless {
+		// remain awake for the lifetime of their leader. Only reconcile sleep
+		// when this attempt reached serving (servingEpoch == epoch) and has not
+		// been cancelled, so a failed or interrupted start never emits an ack.
+		if !spec.Headless && ctx.Err() == nil && e.isServingEpoch(spec.UUID, epoch) {
 			e.reconcileSleep(ctx, spec)
 		}
 	}()
+}
+
+func (e *Engine) isServingEpoch(uuid string, epoch uint64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.servingEpochLocked(uuid) == epoch
 }
 
 func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 	uuid := spec.UUID
 	e.mu.Lock()
 	e.cancelEnsureLocked(uuid)
-	delete(e.inFlightCancel, uuid)
-	cleanupSpec, cleanup := e.cleanupRequired[uuid]
-	if _, desired := e.desired[uuid]; !desired && !cleanup {
+	var cleanupSpec proto.InstanceDesiredState
+	var cleanup bool
+	if r := e.instances[uuid]; r != nil {
+		r.inFlightCancel = nil
+		cleanupSpec, cleanup = r.cleanup, r.hasCleanup
+	}
+	if _, desired := e.desiredLocked(uuid); !desired && !cleanup {
 		cleanupSpec, cleanup = spec, true
 		e.requireCleanupLocked(spec)
 	}
@@ -230,8 +259,12 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 			// Release the attempt before reporting: a sync sent in reaction to
 			// the report must find the teardown retryable, not still in flight.
 			e.mu.Lock()
-			delete(e.inFlight, uuid)
-			delete(e.pending, uuid)
+			if r := e.instances[uuid]; r != nil {
+				r.inFlight = false
+				r.hasPending = false
+				r.pending = pendingEnsure{}
+				e.pruneInstanceLocked(uuid)
+			}
 			e.mu.Unlock()
 			e.log.Error("instance teardown pending; resources may still be held", "uuid", uuid, "err", cleanupErr)
 			e.reportCleanupPending(uuid, proto.RuntimeFailure{
@@ -243,8 +276,11 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 		}
 		e.releaseKVDiskDir(cleanupSpec)
 		e.mu.Lock()
-		delete(e.cleanupRequired, uuid)
-		current, desired := e.desired[uuid]
+		if r := e.instances[uuid]; r != nil {
+			r.hasCleanup = false
+			r.cleanup = proto.InstanceDesiredState{}
+		}
+		current, desired := e.desiredLocked(uuid)
 		if !desired || current.DesiredState == "stopped" {
 			e.mu.Unlock()
 			e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped, ContainerID: ended})
@@ -254,11 +290,19 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 	} else {
 		e.mu.Lock()
 	}
-	pending, queued := e.pending[uuid]
-	delete(e.pending, uuid)
-	current, desired := e.desired[uuid]
+	var pending pendingEnsure
+	var queued bool
+	if r := e.instances[uuid]; r != nil {
+		pending, queued = r.pending, r.hasPending
+		r.hasPending = false
+		r.pending = pendingEnsure{}
+	}
+	current, desired := e.desiredLocked(uuid)
 	if !desired || (cleanup && current.DesiredState == "stopped") || (!cleanup && !queued) {
-		delete(e.inFlight, uuid)
+		if r := e.instances[uuid]; r != nil {
+			r.inFlight = false
+			e.pruneInstanceLocked(uuid)
+		}
 		e.mu.Unlock()
 		return
 	}
@@ -271,7 +315,7 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 	epoch := e.nextRuntimeEpoch
 	e.runtimeEpoch[uuid] = epoch
 	attemptCtx, cancel := context.WithCancel(pending.ctx)
-	e.inFlightCancel[uuid] = cancel
+	e.instanceLocked(uuid).inFlightCancel = cancel
 	e.mu.Unlock()
 	e.runEnsure(attemptCtx, current, epoch)
 }
@@ -284,8 +328,8 @@ func (e *Engine) startOrAdopt(ctx context.Context, spec proto.InstanceDesiredSta
 	e.nextRuntimeEpoch++
 	epoch := e.nextRuntimeEpoch
 	e.runtimeEpoch[spec.UUID] = epoch
-	if _, ok := e.desired[spec.UUID]; !ok {
-		e.desired[spec.UUID] = spec
+	if _, ok := e.desiredLocked(spec.UUID); !ok {
+		e.setDesiredLocked(spec)
 	}
 	e.mu.Unlock()
 	e.startOrAdoptEpoch(ctx, spec, epoch)
@@ -459,8 +503,8 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 		return
 	}
 	e.mu.Lock()
-	current, desired := e.desired[spec.UUID]
-	tracked := e.inFlight[spec.UUID]
+	current, desired := e.desiredLocked(spec.UUID)
+	tracked := e.inFlightLocked(spec.UUID)
 	currentEpoch := e.runtimeEpoch[spec.UUID] == epoch
 	e.mu.Unlock()
 	if tracked && (!desired || current.DesiredState == "stopped" || !currentEpoch) {
@@ -474,57 +518,11 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 	// about an earlier process under this UUID holds for it, however that one
 	// went (ADR 0066).
 	e.forgetProcess(spec.UUID)
+	e.renewLogMask(spec)
 	e.reportStateProgress(spec, proto.InstStarting, name, "", "preparing container", proto.PhaseContainerPrepare, 0, 0, 0, 0)
-	runDone := make(chan struct {
-		id  string
-		err error
-	}, 1)
-	var runProgressMu sync.Mutex
-	runPhase, runMessage := "container_start", "starting container"
-	go func() {
-		var id string
-		var err error
-		if progressDriver, ok := driver.(runtime.RunProgressDriver); ok {
-			id, err = progressDriver.RunWithProgress(ctx, ws, func(phase, message string) {
-				runProgressMu.Lock()
-				runPhase, runMessage = phase, message
-				runProgressMu.Unlock()
-				e.reportStateProgress(spec, proto.InstStarting, name, "", message, phase, 0, 0, 0, 0)
-			})
-		} else {
-			id, err = driver.Run(ctx, ws)
-		}
-		runDone <- struct {
-			id  string
-			err error
-		}{id: id, err: err}
-	}()
-	ticker := time.NewTicker(5 * time.Second)
-	var runResult struct {
-		id  string
-		err error
-	}
-	for {
-		select {
-		case runResult = <-runDone:
-			ticker.Stop()
-			goto runFinished
-		case <-ticker.C:
-			runProgressMu.Lock()
-			phase, message := runPhase, runMessage
-			runProgressMu.Unlock()
-			// The heartbeat repeats the current phase verbatim. Stamping the
-			// elapsed time into it would make every tick a different message,
-			// which is what turned a quiet container start into an event row
-			// per tick; how long a phase has lasted is derivable from the
-			// timestamps the control plane already stores.
-			e.reportStateProgress(spec, proto.InstStarting, name, "", message, phase, 0, 0, 0, 0)
-		}
-	}
-runFinished:
-	id, err := runResult.id, runResult.err
+	id, err := e.runContainerWithFallback(ctx, driver, spec, name, &ws)
 	if err != nil {
-		e.failAfterContainer(ctx, spec, proto.RuntimeFailure{Code: proto.ErrorContainerRunFailed, Phase: proto.PhaseContainerLaunch, Detail: err.Error()}, "run failed: "+err.Error())
+		e.failRun(ctx, spec, err)
 		return
 	}
 	e.collectAndPublishRuntimeObservation(ctx, spec, id, id, epoch)
@@ -535,7 +533,7 @@ func (e *Engine) invalidateRuntimeEpochLocked(uuid string) {
 	e.cancelHealthProbeLocked(uuid)
 	e.nextRuntimeEpoch++
 	e.runtimeEpoch[uuid] = e.nextRuntimeEpoch
-	delete(e.servingEpoch, uuid)
+	e.clearServingEpochLocked(uuid)
 }
 
 func runtimeAssetDigests(assets []proto.RuntimeAsset) []string {

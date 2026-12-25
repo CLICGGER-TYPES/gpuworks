@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/accounts"
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/holdpass"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
@@ -110,8 +111,12 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 			a.proxy.Close()
 		}
 	}()
+	acctReg := accounts.NewRegistry(newAccountStore(a.store), cfg.AuthExternalProvision, a.log.With("component", "accounts"))
+	if a.settings != nil {
+		acctReg.SetProvisionReader(a.settings.AuthExternalProvision)
+	}
 	set := &extensionSet{holds: holdpass.NewScoped(applySchedulingHolds(a.termStore), a.log.With("component", "scheduling_holds"), holdPassFloor),
-		accounts: accounts.NewRegistry(accountStore{a.store}, cfg.AuthExternalProvision, a.log.With("component", "accounts"))}
+		accounts: acctReg}
 	set.recovery = store.NewRecoveryCounts(store.RecoveryRule{Count: planning.RecoverableByNode, Attempts: a.ctrl.Retries().MaxAttempts, Returned: a.ctrl.Retries().ReturnedRanks}, store.NodeWorkMaxAge)
 	set.work = store.NewNodeWorkWatch(a.store, a.log.With("component", "node_work"), store.NodeWorkFloor, store.NodeWorkMaxAge, set.recovery)
 	set.services = append(set.services, leaderterm.Every("extension_node_work",
@@ -175,6 +180,9 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 	if deps.Extensions, err = set.apiDeps(); err != nil {
 		return err
 	}
+	if b := a.storageHeadroomBannerSource(); b != nil {
+		deps.Extensions.Banners = append(deps.Extensions.Banners, b)
+	}
 	if set.state.Load() != nil {
 		deps.Extensions.CountLimits = countLimitsView{a.countLimits()}
 	}
@@ -189,6 +197,7 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 			deps.Extensions.SignIns = append(deps.Extensions.SignIns,
 				api.SignInOption{Source: o.Source, Label: o.Label, Icon: o.Icon, Start: o.Start, Module: o.Module})
 		}
+		deps.Extensions.SignInOnPage = set.accounts.OnPage
 		deps.Extensions.Accounts = red
 		deps.Extensions.Finish = &set.finish
 	}
@@ -285,4 +294,19 @@ func tenantLimit(c *pushstate.TenantCapacity) *store.TenantLimit {
 		return nil
 	}
 	return &store.TenantLimit{Max: c.Max, Refuse: c.Refuse, NotRead: c.NotRead}
+}
+
+// ActionRestrictions are the action restrictions pushed state holds now
+// (ADR 0101 decision 5), which every management request and every /v1
+// batch request reads once: one atomic load. Nil before the extensions
+// started or while no row is in force. Contract tests measure the check
+// against it.
+func (a *App) ActionRestrictions() *auth.ActionRestrictions {
+	if a.ext == nil {
+		return nil
+	}
+	if state := a.ext.state.Load(); state != nil {
+		return state.ActionRestrictions()
+	}
+	return nil
 }

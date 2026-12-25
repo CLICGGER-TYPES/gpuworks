@@ -547,8 +547,10 @@ def test_inactivity_and_draft(play, args, artifacts, report, locale, idle="2s"):
             # 2) An unsaved form survives inactivity expiry and re-authentication. The open
             #    tab keeps SessionBoundary's children mounted, so the draft is still in the
             #    DOM underneath the dialog. The dialog itself is raised when the product
-            #    observes a 401 (apiError.notifySessionExpired); switching a settings tab is
-            #    a real product request that produces one, so this needs no synthetic fetch.
+            #    observes a 401 (apiError.notifySessionExpired); saving the branding card the
+            #    draft is typed into is a real product request that produces one, so this needs
+            #    no synthetic fetch. (Opening another settings category would unmount the card,
+            #    so it cannot be the trigger.)
             # The poll above expired the login on purpose, so sign in again through the
             # product's own dialog first: the draft has to survive an expiry that happens
             # while the form is open, not one that predates it.
@@ -564,20 +566,28 @@ def test_inactivity_and_draft(play, args, artifacts, report, locale, idle="2s"):
             page.goto(other.base + "/settings")
             expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
             marker = "e2e-draft-" + uuid.uuid4().hex[:10]
-            field = page.locator("input[type='text'], input:not([type])").first
+            # /settings opens General; the draft goes into the branding card's product name.
+            branding_card = page.locator("#branding")
+            field = branding_card.locator(".ant-form-item").filter(
+                has_text=settings["branding"]["productName"]).first.locator("input").first
             expect(field).to_be_visible()
             field.fill(marker)
             check(field.input_value() == marker, "the settings form did not accept the draft marker")
-            report["inactivity"]["draft"] = {"marker": marker, "field": "settings text input"}
+            report["inactivity"]["draft"] = {"marker": marker, "field": "branding product name"}
             time.sleep(deadline * 2)
             # The login is now dead but the tab has not noticed yet: the draft is still
             # editable, which is exactly the "recoverable draft" 22.4 asks about.
             check(field.input_value() == marker,
                   "the draft disappeared as soon as the login expired, before any request was made")
             report["inactivity"]["draft"]["survives_undetected_expiry"] = True
-            tabs = page.get_by_role("tab")
-            check(tabs.count() >= 2, "the settings page rendered no tabs to navigate by")
-            tabs.nth(tabs.count() - 1).click()
+            save = branding_card.locator("button.ant-btn-primary")
+            expect(save).to_be_enabled()
+            with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/branding"
+                                      and r.request.method == "PATCH") as refused:
+                save.click()
+            check(refused.value.status == 401,
+                  f"saving the draft after the login expired answered {refused.value.status}, not 401")
+            report["inactivity"]["draft"]["expired_save_status"] = 401
             dialog = page.get_by_role("dialog", name=auth["sessionExpiredTitle"], exact=True)
             expect(dialog).to_be_visible()
             report["inactivity"]["dialog_after_expiry"] = True

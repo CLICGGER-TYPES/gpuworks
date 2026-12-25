@@ -1,18 +1,41 @@
 package hub
 
 import (
+	"net/url"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func canonicalServerURL(raw string) string {
+	v := proto.NormalizeServerURL(raw)
+	if v == "" {
+		return ""
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return v
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	return strings.TrimRight(u.String(), "/")
+}
+
 // recordHandshakeFacts persists what an agent's hello says about its node.
 // It runs before the node reads as online, exactly as in the single-lane path
 // where register ran after the whole handshake, so its agent version, remote
 // address and models directory are already on record by then.
 func (s *Session) recordHandshakeFacts(n *store.Node, hello proto.Hello) {
-	if err := s.hub.store.SetNodeAgentInfo(n.UUID, hello.Version, s.remote, hello.ConnectMode); err != nil {
+	matchedServerURL := ""
+	if hello.ConnectMode != "server_dial" && s.hub.accessAddress != nil && s.hub.accessAddress.ActiveURL != nil {
+		if active := canonicalServerURL(s.hub.accessAddress.ActiveURL()); active != "" {
+			if dialed := canonicalServerURL(hello.ServerURL); dialed == active && canonicalServerURL(n.ServerURL) != active {
+				matchedServerURL = active
+			}
+		}
+	}
+	if err := s.hub.store.SetNodeHandshakeInfo(n.UUID, hello.Version, s.remote, hello.ConnectMode, matchedServerURL); err != nil {
 		s.hub.log.Warn("persist agent handshake info failed", "node", n.UUID, "err", err)
 	}
 	if dir := strings.TrimSpace(hello.OwnModelsDir); dir != "" {

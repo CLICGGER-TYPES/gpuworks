@@ -23,7 +23,14 @@ func main() {
 		log.Fatal("--catalog and --output are required")
 	}
 	fsys := os.DirFS(*catalog)
-	if _, err := inferencecatalog.LoadPackageDirectory(*catalog); err != nil {
+	pkg, err := inferencecatalog.LoadPackageDirectory(*catalog)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := inferencecatalog.ValidateWrittenDockerArgs(pkg.Catalog); err != nil {
+		log.Fatal(err)
+	}
+	if err := inferencecatalog.CheckUnmanagedPackage(fsys); err != nil {
 		log.Fatal(err)
 	}
 	file, err := os.Create(*output)

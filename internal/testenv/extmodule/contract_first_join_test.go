@@ -54,7 +54,17 @@ func TestAFirstConnectionIsRefusedWhileGrowthIsRefused(t *testing.T) {
 		ConnectMode: "server_dial", ListenAddr: listen,
 		Driver: testenv.NewFakeDriver(runtime.DriverDocker), ForceDriver: runtime.DriverDocker, Prober: testenv.NewFakeProber(nil),
 	}, slog.New(slog.DiscardHandler))
-	go func() { _ = dialedAgent.Run(t.Context()) }()
+	// The agent writes its state directory until Run returns; wait for it
+	// before TempDir's cleanup (registered earlier, so run later) removes it.
+	agentDone := make(chan struct{})
+	go func() { defer close(agentDone); _ = dialedAgent.Run(t.Context()) }()
+	t.Cleanup(func() {
+		select {
+		case <-agentDone:
+		case <-time.After(30 * time.Second):
+			t.Error("server_dial agent did not stop within 30s of the test ending")
+		}
+	})
 	dial := func() error {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()

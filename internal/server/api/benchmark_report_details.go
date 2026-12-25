@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
@@ -27,50 +28,80 @@ func newBenchmarkReportDetailBudget() *benchmarkReportDetailBudget {
 	return &benchmarkReportDetailBudget{bytes: int64(benchmeta.MaxDetailCapMB) * 1024 * 1024, records: 10000}
 }
 
-func (a *apiHandlers) readBenchmarkReportDetails(ctx context.Context, run *store.BenchmarkRun, point store.BenchmarkPoint) ([]loadgen.DetailRecord, string, string) {
-	return a.readBenchmarkReportDetailsWithin(ctx, run, point, newBenchmarkReportDetailBudget())
+func (a *apiHandlers) ensureBenchmarkDetail(ctx context.Context, name, target string) error {
+	if _, err := os.Lstat(target); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return nil
+	}
+	if a.d.Benchmarks.FetchDetail == nil {
+		return nil
+	}
+	digest, ok := benchexec.PublishedDetailDigest(name)
+	if !ok {
+		return nil
+	}
+	return a.d.Benchmarks.FetchDetail(ctx, name, digest, target)
 }
 
-func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run *store.BenchmarkRun, point store.BenchmarkPoint, budget *benchmarkReportDetailBudget) (rows []loadgen.DetailRecord, status string, note string) {
+func (a *apiHandlers) readBenchmarkReportDetails(ctx context.Context, run *store.BenchmarkRun, point store.BenchmarkPoint) ([]loadgen.DetailRecord, string, string) {
+	rows, status, note, _ := a.readBenchmarkReportDetailsFetch(ctx, run, point, newBenchmarkReportDetailBudget())
+	return rows, status, note
+}
+
+func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run *store.BenchmarkRun, point store.BenchmarkPoint, budget *benchmarkReportDetailBudget) ([]loadgen.DetailRecord, string, string) {
+	rows, status, note, _ := a.readBenchmarkReportDetailsFetch(ctx, run, point, budget)
+	return rows, status, note
+}
+
+func (a *apiHandlers) readBenchmarkReportDetailsFetch(ctx context.Context, run *store.BenchmarkRun, point store.BenchmarkPoint, budget *benchmarkReportDetailBudget) (rows []loadgen.DetailRecord, status string, note string, fetchErr error) {
 	if !run.KeepDetail {
-		return nil, "disabled", "Request detail retention was disabled."
+		return nil, "disabled", "Request detail retention was disabled.", nil
 	}
-	if point.DetailPath == "" && benchmarkDetailSettled(run, point) {
-		return nil, "incomplete", benchmarkDetailIncompleteNote(run)
+	// A reference resolves to a name in this member's artifact directory
+	// whichever member wrote it; one that does not resolve answers as no
+	// reference does (ADR 0118 decisions 13 and 14).
+	name, resolves := benchexec.DetailReferenceName(point.DetailPath, run.ID, point.Seq)
+	if !resolves && benchmarkDetailSettled(run, point) {
+		return nil, "incomplete", benchmarkDetailIncompleteNote(run), nil
 	}
 	if budget.bytes <= 0 || budget.records <= 0 {
-		return nil, "truncated", "The shared report detail limit was reached; point aggregates remain complete."
+		return nil, "truncated", "The shared report detail limit was reached; point aggregates remain complete.", nil
 	}
-	if point.DetailPath == "" || a.d.Benchmarks.ArtifactDir == "" {
-		return nil, "unavailable", "No retained request detail is available."
+	if !resolves || a.d.Benchmarks.ArtifactDir == "" {
+		return nil, "unavailable", "No retained request detail is available.", nil
 	}
 	root, err := filepath.EvalSymlinks(a.d.Benchmarks.ArtifactDir)
 	if err != nil {
-		return nil, "unavailable", "The request detail directory is unavailable."
+		return nil, "unavailable", "The request detail directory is unavailable.", nil
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
-		return nil, "unavailable", "The request detail directory is unavailable."
+		return nil, "unavailable", "The request detail directory is unavailable.", nil
 	}
-	path, err := filepath.EvalSymlinks(point.DetailPath)
+	target := filepath.Join(root, name)
+	if err := a.ensureBenchmarkDetail(ctx, name, target); err != nil {
+		return nil, "unavailable", "The request detail file is not on this member.", err
+	}
+	path, err := filepath.EvalSymlinks(target)
 	if err != nil {
-		return nil, "unavailable", "The request detail file is unavailable."
+		return nil, "unavailable", "The request detail file is unavailable.", nil
 	}
 	path, err = filepath.Abs(path)
 	if err != nil || !strings.HasPrefix(path, root+string(os.PathSeparator)) {
-		return nil, "unavailable", "The request detail path is outside the artifact directory."
+		return nil, "unavailable", "The request detail path is outside the artifact directory.", nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, "unavailable", "The request detail file is unavailable."
+		return nil, "unavailable", "The request detail file is unavailable.", nil
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		if benchmarkDetailSettled(run, point) {
-			return nil, "incomplete", benchmarkDetailIncompleteNote(run)
+			return nil, "incomplete", benchmarkDetailIncompleteNote(run), nil
 		}
-		return nil, "unavailable", "The compressed request detail is invalid."
+		return nil, "unavailable", "The compressed request detail is invalid.", nil
 	}
 	defer gz.Close()
 	capMB := run.DetailCapMB
@@ -90,33 +121,33 @@ func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run 
 	scan.Buffer(make([]byte, 4096), 4<<20)
 	for scan.Scan() {
 		if ctx.Err() != nil {
-			return rows, "truncated", "Reading request detail was canceled."
+			return rows, "truncated", "Reading request detail was canceled.", nil
 		}
 		var marker struct {
 			Truncated bool `json:"truncated"`
 		}
 		if json.Unmarshal(scan.Bytes(), &marker) != nil {
-			return rows, "truncated", "Request detail contains an invalid record."
+			return rows, "truncated", "Request detail contains an invalid record.", nil
 		}
 		if marker.Truncated || len(rows) >= budget.records || limited.N <= 0 {
-			return rows, "truncated", "Only a bounded subset of request detail was retained."
+			return rows, "truncated", "Only a bounded subset of request detail was retained.", nil
 		}
 		var row loadgen.DetailRecord
 		if json.Unmarshal(scan.Bytes(), &row) != nil {
-			return rows, "truncated", "Request detail contains an invalid record."
+			return rows, "truncated", "Request detail contains an invalid record.", nil
 		}
 		if row.Version != 1 || row.RunID != run.ID || row.PointSeq != point.Seq || row.SessionID == "" || row.Turn < 1 {
-			return rows, "unavailable", "Request detail has a legacy, unsupported, or mismatched identity."
+			return rows, "unavailable", "Request detail has a legacy, unsupported, or mismatched identity.", nil
 		}
 		rows = append(rows, row)
 	}
 	if scan.Err() != nil || limited.N <= 0 {
-		return rows, "truncated", "Request detail is incomplete or exceeds the read limit."
+		return rows, "truncated", "Request detail is incomplete or exceeds the read limit.", nil
 	}
 	if tail := benchmarkLongTailDTO(point.LongTail); tail != nil && tail.Evidence != nil && tail.Evidence.Version == 1 && len(rows) != tail.Evidence.All.Attempted {
-		return rows, "truncated", "The retained request count differs from the measured request count."
+		return rows, "truncated", "The retained request count differs from the measured request count.", nil
 	}
-	return rows, "complete", ""
+	return rows, "complete", "", nil
 }
 
 // benchmarkDetailSettled reports a point whose detail can no longer arrive:

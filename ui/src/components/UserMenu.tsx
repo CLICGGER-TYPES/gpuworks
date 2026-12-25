@@ -8,6 +8,7 @@ import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { message } from "../ui-kit/feedback";
 import { api } from "../api";
 import ChangePasswordModal from "./ChangePasswordModal";
+import MFAModal from "./mfa/MFAModal";
 import DisplayNameModal from "./DisplayNameModal";
 import { useSessionUser, useSessionUserUpdate } from "./sessionUser";
 import { useAccountMenuItems } from "../extensions/shell";
@@ -33,13 +34,14 @@ export default function UserMenu({ onLogout }: { onLogout: () => void }) {
   const updateUser = useSessionUserUpdate();
   const [changing, setChanging] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [securing, setSecuring] = useState(false);
   const extensionEntries = useAccountMenuItems();
   const tenantShown = useTenantShown();
 
   const displayName = user?.display_name ?? "";
   const name = displayName || (user?.username ?? t("header.administrator"));
   // The server decides whether this session may name itself.
-  const ownEntries = user?.can_set_display_name ? 2 : 1;
+  const ownEntries = user?.can_set_display_name ? 3 : 2;
   return (
     <>
       <DropdownMenu>
@@ -54,7 +56,8 @@ export default function UserMenu({ onLogout }: { onLogout: () => void }) {
           {user?.tenant && tenantShown && <DropdownLabel>{tAuth("currentTenant", { name: user.tenant.name })}</DropdownLabel>}
           {displayName && user && <DropdownLabel>{tAuth("displayName.username", { username: user.username })}</DropdownLabel>}
           {user?.can_set_display_name && <MenuItem index={0} label={tAuth("displayName.menuItem")} onSelect={() => setNaming(true)} />}
-          <MenuItem index={ownEntries - 1} label={t("header.changePassword")} onSelect={() => setChanging(true)} />
+          <MenuItem index={ownEntries - 2} label={t("header.changePassword")} onSelect={() => setChanging(true)} />
+          <MenuItem index={ownEntries - 1} label={tAuth("mfa.menuItem")} onSelect={() => setSecuring(true)} />
           {extensionEntries.length > 0 && <ExtensionEntries entries={extensionEntries} firstIndex={ownEntries} />}
           <DropdownSeparator />
           <MenuItem index={ownEntries + extensionEntries.length} label={t("header.logout")} onSelect={onLogout} />
@@ -71,6 +74,15 @@ export default function UserMenu({ onLogout }: { onLogout: () => void }) {
           message.success(tAuth("displayName.done"));
         }}
         onStale={() => {
+          const id = user?.id;
+          api.me().then((fresh) => { if (fresh.id === id) updateUser(fresh); }).catch(() => {});
+        }}
+      />
+      <MFAModal
+        open={securing}
+        onClose={() => setSecuring(false)}
+        onChanged={() => {
+          // The account's second factors changed; read it again where the session caches it.
           const id = user?.id;
           api.me().then((fresh) => { if (fresh.id === id) updateUser(fresh); }).catch(() => {});
         }}

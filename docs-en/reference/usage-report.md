@@ -4,7 +4,7 @@ Participating installations send the publisher one anonymous report each day des
 
 ## Toggle
 
-- The “User experience improvement program” toggle under Settings → General → “Version and updates” writes `usage_report` to `server.yaml` and takes effect immediately ([Configuration](configuration.md#server-配置文件-serveryaml)).
+- The “User experience improvement program” toggle under Settings → “Version & updates” writes `usage_report` to `server.yaml` and takes effect immediately ([Configuration](configuration.md#server-配置文件-serveryaml)).
 - For **private deployments**, manually set `usage_report: false` before the server starts for the first time.
 - After opting out: no daily reports are sent. Automatic update checks no longer include node counts or GPU models, but still include the installation identifier and server and agent versions to count installations (see [Configuration](configuration.md#镜像目录与镜像拉取)). To stop sending this information as well, disable automatic version checks. In-process counters for the opt-out period are discarded immediately. Opting back in sends a report immediately. Update checks and [publisher notices](#发布方通知) are unaffected.
 - Hover over the exclamation mark beside the toggle for a brief explanation. You can retrieve the raw content of the next report with `GET /api/v1/usage-report/preview`; it is byte-for-byte identical to what is actually sent.
@@ -95,7 +95,7 @@ For design tradeoffs, see [ADR 0054](../adr/0054-usage-report-and-notices.md).
 
 <!-- translation-source-sha256: fc02ebb78004c0694083706623926b5dfa7c606ef7087ba7a50dfa73f2628ad9 # User Experience Improvement Program -->
 
-<!-- translation-source-sha256: e47963636aa460a474d175766bf9766c61ccc45f4967883d2b2b82929132a5ec ## Toggle -->
+<!-- translation-source-sha256: 61f9bcfeeefe54fcd5cf22e6b4d487d84e6789830db6cafe0a69fcda3069f2fb ## Toggle -->
 
 <!-- translation-source-sha256: f53d2859e18820e0e94b66551cfef8e932e37246b82d351f71a38e6abcc2ac92 ## Delivery -->
 

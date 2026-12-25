@@ -19,6 +19,20 @@ A batch is a set of requests from one JSONL file. The flow is always three steps
 2. Create a batch from that file (`POST /v1/batches`) and get a batch ID.
 3. When the batch ends, fetch the results from the output file and the error file.
 
+```mermaid
+stateDiagram-v2
+    [*] --> validating: POST /v1/batches
+    validating --> in_progress: Validation passed, dispatching requests
+    validating --> failed: Validation or initialization error
+    validating --> cancelling: Cancel requested
+    in_progress --> finalizing: All requests finished, writing result files
+    in_progress --> cancelling: Cancel requested (stops new dispatches)
+    in_progress --> expired: Completion window exceeded (default 24h)
+    finalizing --> completed: Output/error files ready (not cancellable)
+    finalizing --> failed: Result write failed
+    cancelling --> cancelled: Cancelled (finished items still written to output)
+```
+
 Three endpoints are supported: `/v1/chat/completions`, `/v1/completions`, and `/v1/embeddings`; all requests in one batch must use the same endpoint. Streaming (`"stream": true`) is not supported. The completion window is `24h` by default and can be set to a whole number of hours from `1h` to `72h` when creating the batch (see [Completion Window](#完成时限)): requests without a result once that time has passed since the batch was created are treated as expired.
 
 A batch's requests take the same gateway path as a client's request: a replica is chosen by `model`, a sleeping deployment is woken when necessary, and usage and request records are counted. They therefore appear in the request views and reset the deployment's idle timer.
@@ -40,6 +54,9 @@ Example `requests.jsonl` (in the real file each request takes one line):
 {"custom_id":"q-001","method":"POST","url":"/v1/chat/completions","body":{"model":"qwen3-offline","messages":[{"role":"user","content":"Explain what a KV cache is in one sentence."}],"max_tokens":128}}
 {"custom_id":"q-002","method":"POST","url":"/v1/chat/completions","body":{"model":"qwen3-offline","messages":[{"role":"user","content":"Translate hello into French."}],"max_tokens":32}}
 ```
+
+> [!TIP]
+> **Input file quick reference**: Only `.jsonl` filenames are accepted; limits are **200 MB / 50,000 lines** per file and **16 MiB** per line. Every line must share the same `url` and omit `"stream": true`. Files are validated line by line on upload and rejected cleanly on the first error.
 
 File limits: 200 MB, 50000 requests (non-blank lines), and up to 16 MiB per line. The file is validated line by line while it uploads, and the first error rejects it with the line number, for example `Line 2: custom_id must be a non-empty string`. A rejected upload leaves no file behind.
 
@@ -150,6 +167,8 @@ Cancel with `client.batches.cancel(batch.id)` and list with `client.batches.list
 ## 4. Run from the Console
 
 The **Batches** page in the **Inference Services** group of the left menu runs a batch without code. **Call it through the API** at the top of the page expands to the curl and SDK calls above, for the address you opened the console from; the usage note on the **API Keys** page points to these endpoints too.
+
+![Batches page](../assets/screenshots/en/batches.png)
 
 1. Click **Create batch**, choose the `.jsonl` file, and submit. The batch calls the endpoint the lines' `url` names, with nothing else to choose; when the lines' `url`s differ, the error names the first line that differs. The file is validated line by line on upload here too, and an error names the line and the reason. The **Model** drop-down sets the model every request uses (see [Choosing the Model](#指定模型)), and **Completion window** changes the batch's time limit (see [Completion Window](#完成时限)). The choices in the dialog all come from the server (`GET /api/v1/batches/dictionary`): the endpoints a sample can call, the range and default of the completion window, the file size and request limits, the order of the status filter, the output retention in days, and the models that can be chosen with the state of each; the console works none of them out itself, so what the dialog offers agrees with the server's check at creation. Without a file at hand, pick the sample type (chat, completions, or embeddings) and a deployment under **Sample file** in the dialog: only models that support this endpoint can be chosen (each model in the dictionary carries the endpoints it supports), and the default is the first of them (the best state); when a **Model** is chosen and it supports this endpoint, the sample uses it directly. Click **Download sample** for a 1000-request `.jsonl` sample (10000 requests for embeddings, each input two prompts joined) (a mix of tasks such as math reasoning, translation, summarization, writing and code, in English and Chinese, with `max_tokens` 4096 for chat and completions, enough to keep a GPU busy for a while; the deployment's context length must hold it plus the prompt, or the inference engine refuses the requests; the same model gives the same content every time), or **Use sample** to create a batch with it as is.
 2. The list shows each batch's ID, status, endpoint, model (shown only when one was chosen, otherwise "Per file line"), progress (completed out of total, with the failure count), creation time, and expiry time; use **Filter by status** to narrow it.
@@ -294,7 +313,7 @@ How a batch interacts with a yield-anytime deployment:
 - A historical token without a recorded user (`user_id=0`) sees only the files and batches created by that original token; other historical tokens and anonymous callers cannot see them. Reissuing a personal token does not transfer old data. Administrators can still manage the old batches in the console and explicitly revoke the old token after switching.
 - Concurrency: 8 concurrent requests per batch and 64 in-flight requests across all batches.
 - Files are stored under `batch-files/` in the server data directory and use server disk; `GET /v1/files` lists your own files, so delete input files you no longer need.
-- On a control-plane cluster an uploaded file is copied to a majority of the members (the member that took the upload included) before the upload succeeds, within a second per MiB of the file and at least 60 seconds; when no majority takes it in time the upload answers 503 `BATCH_FILE_NOT_REPLICATED`, saves nothing and can be sent again. A member whose free disk space would fall below the storage reserve refuses its copy and does not count toward the majority. The output and error files of a finished batch are likewise recorded only once a majority holds them. An executor or a download on any member that lacks a file fetches it from a member that holds it and checks it against its content digest; when no member that holds it answers, the executor leaves the batch as it is (error field `input_file_not_on_member`) and a download answers 503 `BATCH_FILE_MEMBER_UNAVAILABLE`. Files written before the cluster upgrade, without a recorded content digest, are taken over by the member that holds them once the upgrade is finished; when no member has such a file a download answers 404 `BATCH_FILE_LOST`. Every file therefore takes disk space on at least two members. The rationale is in [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) decision 1.
+- On a control-plane cluster an uploaded file is copied to a majority of the members (the member that took the upload included) before the upload succeeds, within a second per MiB of the file and at least 60 seconds; when no majority takes it in time the file is not recorded (copies already sent to other members are unreferenced and cleaned up later): `POST /v1/files` answers 503 `BATCH_FILE_NOT_REPLICATED` and can be sent again; creating a task on the console answers 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN` (`params.refused_code` is `BATCH_FILE_NOT_REPLICATED`), so refresh to check and upload again. A member whose free disk space would fall below the storage reserve refuses its copy and does not count toward the majority. The output and error files of a finished batch are likewise recorded only once a majority holds them. An executor or a download on any member that lacks a file fetches it from a member that holds it and checks it against its content digest; when no member that holds it answers, the executor leaves the batch as it is (error field `input_file_not_on_member`) and a download answers 503 `BATCH_FILE_MEMBER_UNAVAILABLE`. Files written before the cluster upgrade, without a recorded content digest, are taken over by the member that holds them once the upgrade is finished; when no member has such a file a download answers 404 `BATCH_FILE_LOST`. Every file therefore takes disk space on at least two members. The rationale is in [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md) decision 1.
 - The completion window is a whole number of hours from `1h` to `72h`, `24h` by default.
 
 ## Troubleshooting
@@ -312,27 +331,49 @@ How a batch interacts with a yield-anytime deployment:
 | The batch stays in `in_progress` and the counts do not move | Open the batch detail and read "Requests are waiting to be retried": which model, in what state, and the gateway's latest answer. Fix and restart a failed deployment, start a stopped one, and wake a manually slept one or let requests wake it; for a deployment that is asleep or has yielded its cards, check the deployment timeline and the scheduling analysis. Requests are being retried and do not count as failures |
 | All requests land in the error file with status 404 | `model` does not match the deployment's served model name |
 | Reading the output file returns 404 | The batch ended more than 30 days ago and the file was deleted, or no request succeeded so the output file never existed |
-| An upload on a cluster answers 503 `BATCH_FILE_NOT_REPLICATED` | The file was not copied to a majority of the members in time: check that the members are up and keep free disk space above the storage reserve (server log `a control-plane member did not take a copy of a file`), then upload again |
+| `POST /v1/files` on a cluster answers 503 `BATCH_FILE_NOT_REPLICATED` | The file was not copied to a majority of the members in time: check that the members are up and keep free disk space above the storage reserve (server log `a control-plane member did not take a copy of a file`), then upload again |
+| Creating a task on the console on a cluster answers 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN` with `refused_code` `BATCH_FILE_NOT_REPLICATED` | As above, the file was not copied to a majority of the members in time and was not recorded: rule out the causes above, refresh the task list to check that the task is not there, then upload again |
 | Reading a file on a cluster answers 503 `BATCH_FILE_MEMBER_UNAVAILABLE`, or a batch stays at `input_file_not_on_member` | No member that holds the file answers (server log `batch file is held by no reachable member` lists the members tried); it continues once they are back |
 | 401 `invalid_api_key` | Check `Authorization: Bearer <key>` |
 
 <!-- translation-source-sha256: 248f051c840f74f3ebda3b4ee3b7b64b7c5ccb60147d5e3e9816fc22afbd3e30 # Run Batches: the Batch API and the Console -->
-<!-- translation-source-sha256: 72bbc65c03182507f36b2797c1fc31ed7f0cbddd10507cb1dfb05883153f7531 ## What a Batch Does -->
-<!-- translation-source-sha256: a19e0e784d0c4c9155b124216c97b88a5f9feb5f160568fc1d7fe1e2f59d4f0c ## 1. Prepare the Input File -->
+
+<!-- translation-source-sha256: ae60ee657c399a3a92091dbc9642fc8a81a4ad27ed52fdefb2b35c86ba9e6da3 ## What a Batch Does -->
+
+<!-- translation-source-sha256: 7a352bbf0f4f2ca8798310aaa7162683a5fc1179fde505066f3b1ae914292cea ## 1. Prepare the Input File -->
+
 <!-- translation-source-sha256: cb092e5f5937ac935c187252b5cfba50c91a571d63bcca768b7b67e70173954c ## 2. Run a Batch with curl -->
+
 <!-- translation-source-sha256: 82ac64122db7f065ec53ca262022fdb3a2995a84c8cd23151e0f12e682082fa3 ### Upload the File -->
+
 <!-- translation-source-sha256: 312d2f206b7b947f90130f9d32466b44d6d6a33e6a51c7ac23fb731a58a39023 ### Create the Batch -->
+
 <!-- translation-source-sha256: 85221ebfda681edf1641316196a4228a655e9c9bde5e955a03d6e792194fd5cf ### Poll the Progress -->
+
 <!-- translation-source-sha256: 37225abad5cadc34791cbfae4f58956e1417be9be43cf1e1fea555b98c59f0eb ### Download the Results -->
+
 <!-- translation-source-sha256: 01f42c65f8d26edf0f3882bc2be9ac4f5e599c5c2578ce68d45becca3e9c4e78 ## 3. Use the OpenAI Python SDK -->
-<!-- translation-source-sha256: 6342a7a1ae27b56a3c560c3451dc7a607005c26c915040e31bf58e38b5e2747e ## 4. Run from the Console -->
+
+<!-- translation-source-sha256: ca6f99b9f6ddb0f71f5d653b333d9e3d3271babdb2a0130e506eebb1c20e7489 ## 4. Run from the Console -->
+
 <!-- translation-source-sha256: 4845d85c1fdf4a5e19c0d72cffd2294a79e53ce235d718639508e22baadd8eed ## Choosing the Model -->
+
 <!-- translation-source-sha256: de617272d166bfd7c64405bc107a055b5fd8843a8084035a88da111b0c605c2f ## Completion Window -->
+
 <!-- translation-source-sha256: 283ee46869c1d0b8642c7414bb097a01fc4b7429207a973bca317dded7392fa8 ## Statuses, Cancellation, and Expiry -->
+
 <!-- translation-source-sha256: 68392af579d763b1420484403f95fe6d66cb2080acc6e03c29cf3136852385a3 ## Reading the Result Files -->
+
 <!-- translation-source-sha256: 6b21d334cff894934b0f861a19f9eaa25907ef4398e5586071fee11ad1ade514 ## Which Failures Are Retried Automatically -->
+
 <!-- translation-source-sha256: b848d15f33fa66c1846867840e54c51cca9b79575e96f4b04d30fb35afd00661 ## Batches in Usage and Request Records -->
+
 <!-- translation-source-sha256: 84fa482e5d4ef3a47a49399d7935beb573ac97e9177f50e9968e093ec298f397 ## Pairing with Yield Anytime -->
-<!-- translation-source-sha256: ebf1d5a879a240a1b90f611c3243c09cf325f995652659441980222441ae77f2 ## Scope and Limits -->
-<!-- translation-source-sha256: 50203e00762e2dbaa4e66d17895fcb64c2e94685de3677ae8dbdd6027344f08c ## Troubleshooting -->
+
+<!-- translation-source-sha256: ed400a63e21d42bd267e195605fa47feaa285cd71690e842b71e3eae8359f48f ## Scope and Limits -->
+
+<!-- translation-source-sha256: 8b39883b7876a576899ee6fbd508d236dcf8eb8c286ab2eba931164cc9000bef ## Troubleshooting -->
+
+<!-- translation-localized-code-block: 005a34e13685ddbc85eaf4762be850126c589dd56558ccf3ac06b51e5d9141dd a14f3248cda11eb5a44de046112111108ace665aab6346d060f2f39d54ed276d -->
+
 <!-- translation-localized-code-block: 99c27d4c7c0f7c7f316e94615dd19c248a756fda2cd3f87c48828bbb4ffa1f84 f0fd6c6bfd121918a8813d6f5c64fdaa9479e8d6b3991fbccfc9c66c4a2110d5 Shell prompt text is translated; the commands are unchanged. -->

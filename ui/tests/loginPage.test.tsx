@@ -40,7 +40,7 @@ const originalPrefetch = apiModule.api.prefetchUpdates;
 const originalBranding = apiModule.api.branding;
 const originalSignInOptions = apiModule.api.signInOptions;
 type Refusal = { code: string; params?: Record<string, unknown>; message: string };
-const options = (local_password: "all" | "local_admin", password_form: "shown" | "folded", entries: { source: string; label: string; url: string }[], refusal?: Refusal, notice?: Refusal) =>
+const options = (local_password: "all" | "local_admin", password_form: "shown" | "folded" | "hidden", entries: { source: string; label: string; url: string }[], refusal?: Refusal, notice?: Refusal) =>
   ({ local_password, password_form, entries, ...(refusal ? { refusal } : {}), ...(notice ? { notice } : {}) });
 const passwordOnly = async () => options("all", "shown", []);
 apiModule.api.signInOptions = passwordOnly;
@@ -411,6 +411,61 @@ test("a tenant's sign-in page asks for its options by the slug, names the tenant
   await user.type(screen.getByLabelText("Password"), "acme-chief-password{Enter}");
   await waitFor(() => assert.equal(signedIn, 1));
   assert.deepEqual(bodies, [{ username: "chief", password: "acme-chief-password", tenant: "acme" }]);
+});
+
+test("/login goes back to the tenant's page a refused sign-in began on, which shows the refusal", async () => {
+  window.history.replaceState(null, "", "/login");
+  const refusal = { code: "IDENTITY_SIGN_IN_FAILED", params: { source: "acme_id", label: "Acme ID" }, message: "refused" };
+  const entries = [{ source: "acme_id", label: "Acme ID", url: "/api/v1/auth/sign-in/start?source=acme_id&tenant=acme" }];
+  const asked: (string | undefined)[] = [];
+  apiModule.api.signInOptions = async (tenant?: string) => {
+    asked.push(tenant);
+    return tenant === undefined
+      ? { ...options("all", "shown", [], refusal), return_path: "/t/acme/login" }
+      : { ...options("all", "shown", entries, refusal), tenant: { slug: "acme", name: "Acme Labs" } };
+  };
+  render(page());
+  await screen.findByText("Tenant: Acme Labs");
+  assert.equal(window.location.pathname, "/t/acme/login");
+  assert.deepEqual(asked, [undefined, "acme"]);
+  assert.ok((await screen.findByRole("alert")).textContent?.includes("Acme ID"));
+  assert.equal(screen.getByRole("link", { name: "Acme ID" }).getAttribute("href"), entries[0].url);
+});
+
+test("/login stays put when a return path is no tenant's sign-in page of this console", async () => {
+  window.history.replaceState(null, "", "/login");
+  apiModule.api.signInOptions = async () => ({ ...options("all", "shown", []), return_path: "//evil.example.com/login" });
+  render(page());
+  await screen.findByRole("button", { name: "Sign in" });
+  assert.equal(window.location.pathname, "/login");
+});
+
+test("a tenant's page with no use for a password offers its identity sources alone", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  const tenant = { slug: "acme", name: "Acme Labs" };
+  apiModule.api.signInOptions = async () => ({ ...options("local_admin", "hidden",
+    [{ source: "acme_id", label: "Acme ID", url: "/api/v1/auth/sign-in/start?source=acme_id&tenant=acme" }]), tenant });
+  render(page());
+  await screen.findByRole("link", { name: "Acme ID" });
+  assert.equal(screen.queryByLabelText("Password"), null);
+  assert.equal(screen.queryByRole("button", { name: locale("auth").localAdminSignIn }), null);
+  assert.equal(screen.queryByText(locale("auth").signInWithOthers), null);
+  assert.equal(screen.queryByRole("link", { name: locale("auth").defaultTenantSignIn }), null);
+});
+
+test("a tenant's page with neither a password form nor an identity source leads to the default tenant's page", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  apiModule.api.signInOptions = async () => ({ ...options("local_admin", "hidden", [], undefined,
+    { code: "IDENTITY_SOURCES_NOT_CONFIGURED", message: "only local administrators can sign in with a password, and this sign-in page offers no identity source" }),
+    tenant: { slug: "acme", name: "Acme Labs" } });
+  render(page());
+  const link = await screen.findByRole("link", { name: "Sign in to the default tenant" });
+  assert.equal(link.getAttribute("href"), "/login");
+  assert.ok(screen.getByRole("status"), "the notice stays");
+  assert.ok(screen.queryByLabelText("Password") === null, "no password field");
+  const user = userEvent.setup();
+  for (let i = 0; i < 10 && document.activeElement !== link; i++) await user.tab();
+  assert.ok(document.activeElement === link, "the way out is reachable from the keyboard");
 });
 
 test("the default tenant's /login names no tenant and sends none", async () => {

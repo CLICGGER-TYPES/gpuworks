@@ -3,9 +3,9 @@
 #   max = measured must stay <= limit (ratchet down only)
 #   min = measured must stay >= limit (ratchet up only)
 #   warn = soft budget: over the limit only warns, never fails
-#   A loosened limit (max or warn grew, min shrank) vs the origin/master
-#   baseline fails unless scripts/arch-constraints.md records it in a
-#   "- 放宽" line (format in that file's rules).
+#   A loosened limit (max or warn grew, min shrank) vs the baseline commit
+#   fails unless scripts/arch-constraints.md records it in a "- 放宽" line
+#   (format in that file's rules). A changed direction always fails.
 # Rationale, exact measurement command, exclusion list and the history of
 # every limit per key: scripts/arch-constraints.md
 pending_removal_literal	0	max
@@ -13,7 +13,8 @@ deployment_state_literal	0	max
 engine_literal_server	2	max
 engine_literal_ui	4	max
 ui_antd_import_files	267	max
-ui_antd_icon_import_files	86	warn
+ui_antd_icon_import_files	85	warn
+ui_test_ant_selectors	439	max
 ui_bundle_gzip_kb	2450	warn
 ui_untested_shared_files	0	max
 ui_copy_long_strings	0	max
@@ -30,61 +31,62 @@ ee_ui_internal_imports	0	max
 setting_key_literal	0	max
 vendor_normalize_funcs	1	max
 infer_vendor_callers	0	max
-agent_runtime_name_comparisons	7	max
-agent_container_option_literals	1	max
+agent_runtime_name_comparisons	0	max
+agent_container_option_literals	0	max
 vendor_name_files_outside_definitions	39	max
-udocker_vendor_inference_funcs	6	max
+udocker_vendor_inference_funcs	0	max
 store_list_nodes_callers	9	max
 store_list_deployments_callers	6	max
 store_list_instances_callers	1	max
-store_concrete_importers	27	max
+store_concrete_importers	15	max
 store_db_accessor_callers	0	max
 store_global_unique_account_keys	0	max
 store_entities_without_ownership	0	max
 store_tenant_tables_outside_handles	0	max
 store_deployment_inserts_outside_use_cases	0	max
-store_default_tenant_uses	22	max
+store_default_tenant_uses	16	max
 store_credential_owner_reads	0	max
 tenant_scopes_built_outside_store	0	max
 account_state_reads_outside_refusal	0	max
 controller_struct_fields	34	max
 controller_struct_mutexes	0	max
 controller_struct_maps	0	max
-agent_node_runtime_fields	69	max
-agent_node_runtime_mutexes	9	max
-agent_node_runtime_methods	203	max
-agent_onrpc_cases	35	max
+agent_node_runtime_fields	23	max
+agent_node_runtime_mutexes	0	max
+agent_node_runtime_methods	56	max
+agent_onrpc_cases	0	max
 agent_image_deps_fields	9	max
-agent_engine_struct_maps	9	max
-controller_exported_methods	15	max
-planning_concrete_store_refs	73	max
+agent_engine_struct_maps	2	max
+controller_exported_methods	8	max
+planning_concrete_store_refs	0	max
 planning_sync_files	0	max
 proxy_store_handle_refs	0	max
 proxy_bus_hub_imports	0	max
 proxy_adapter_refs	0	max
-proxy_store_type_files	15	max
-app_new_lines	301	max
-app_run_lines	191	max
-app_run_goroutines	20	max
-app_prod_lines	8973	warn
-api_fanout	52	max
+proxy_store_type_files	0	max
+app_new_lines	33	max
+app_run_lines	94	max
+app_run_goroutines	0	max
+app_prod_lines	48387	max
+api_fanout	53	max
 api_opaque_response_fields	46	max
-api_deps_fields	64	max
+api_deps_fields	63	max
+api_deployment_store_calls	38	max
 api_goroutines	5	max
-api_handwritten_json_decoders	4	max
+api_handwritten_json_decoders	3	max
 api_raw_request_body_reads	18	max
 api_route_session_violations	0	max
 api_routes_unclassified	0	max
 api_deps_members_unclassified	0	max
 api_routes_session	137	max
-store_domain_imports	7	max
-agent_direct_exec	3	max
-bare_time_now_ctrl_hub	13	max
+store_domain_imports	0	max
+agent_direct_exec	0	max
+bare_time_now_ctrl_hub	9	max
 files_over_600	7	max
 milestone_named_files	0	max
 process_name_refs	0	max
 dto_test_lines_min	81	min
-store_text_columns	84	max
+store_text_columns	86	max
 store_text_columns_undocumented	0	max
 store_sql_json_lines	2	max
 error_text_classification	0	max
@@ -105,15 +107,20 @@ peer_transfer_codeless_failure_writes	0	max
 download_status_classifiers_outside_download	0	max
 material_row_reads_outside_rows	0	max
 server_datadir_paths_undeclared	0	max
-api_os_file_writes	1	max
+api_os_file_writes	0	max
 material_holds_outside_materials	0	max
-member_data_paths_without_handover_cell	18	max
+member_data_paths_without_handover_cell	17	max
 member_local_reads_outside_fanout	2	max
 cluster_membership_mutations_outside_change	0	max
-api_detached_contexts	3	max
-leader_workers_without_handover_cell	15	max
+api_detached_contexts	1	max
+leader_workers_without_handover_cell	16	max
 leader_workers_on_member_store	0	max
 server_unbounded_detached_contexts	13	max
 sleep_order_writes_outside_planning	0	max
+decision_event_writes_outside_tx	0	max
 delete_routes_pending	33	max
 delete_tables_pending	69	max
+read_routes_excluded_for_a_missing_fixture	73	max
+cluster_refusal_writers	24	max
+audit_routes_pending	275	max
+audit_exempt_routes	59	max

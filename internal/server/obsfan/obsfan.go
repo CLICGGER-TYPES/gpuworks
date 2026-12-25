@@ -13,18 +13,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/logstore"
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 	"gpuworks.ai/gpuworks/internal/server/uxstore"
 )
 
-// The modules the member route asks another member's logs and metrics by
-// (/_member/ask/<module>).
+// The modules the member route asks another member's logs, metrics and
+// shadow-replica inventory by (/_member/ask/<module>).
 const (
-	LogsModule    = "member_logs"
-	MetricsModule = "member_metrics"
+	LogsModule             = "member_logs"
+	MetricsModule          = "member_metrics"
+	ReplicaInventoryModule = "member_obs_replicas"
 )
 
 // Ask asks member's module question over the member route and returns its
@@ -43,13 +47,38 @@ type Reader struct {
 	// member alone (a single server).
 	Members memberdata.MemberList
 	Ask     Ask
+	// Replicas, when non-nil, reads local <dataDir>/obs-replicas/<originID>/
+	// shadow databases and discovers peer-held shadow replicas only for
+	// origins not answering as live members (ADR 0155).
+	Replicas *obsreplica.Pool
+
+	invMu              sync.Mutex
+	invPeers           map[uint64][]obsreplica.OriginInventory
+	invSeenMembers     map[uint64]bool
+	invFetchedAt       time.Time
+	invHasPeerDeparted bool
+	invSkippedPeer     uint64
+	invFlight          *peerInvFlight
+	invTTLOverride     time.Duration
+}
+
+type peerInvFlight struct {
+	done       chan struct{}
+	skipPeerID uint64
+	res        map[uint64][]obsreplica.OriginInventory
 }
 
 // Answer answers another member's question to module (LogsModule,
-// MetricsModule or RequestsModule) from this member's stores, within limit
+// MetricsModule, RequestsModule or ReplicaInventoryModule) from this member's
+// stores (or its shadow replica pool when ReplicaOrigin is set), within limit
 // bytes.
 func (r *Reader) Answer(ctx context.Context, module string, question []byte, limit int) ([]byte, error) {
 	switch module {
+	case ReplicaInventoryModule:
+		if r.Replicas == nil {
+			return json.Marshal([]obsreplica.OriginInventory{})
+		}
+		return json.Marshal(r.Replicas.Inventory())
 	case LogsModule:
 		var q logsQuestion
 		if err := json.Unmarshal(question, &q); err != nil {

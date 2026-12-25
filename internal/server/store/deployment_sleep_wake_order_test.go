@@ -34,9 +34,9 @@ func TestLatestWakeOrderAtReadsTheNewestWakeNamingTheInstances(t *testing.T) {
 	}
 
 	putEvent(t, s, "", alpha, EventKindLifecycle, EventWakeOrdered, ago(10), `{"instances":["a"],"actor":"ops"}`)
-	putEvent(t, s, "", alpha, EventKindAutomation, codeAutoWake, ago(5), `{"trigger":"wait","instances":["b"]}`)
+	putEvent(t, s, "", alpha, EventKindAutomation, EventAutoWake, ago(5), `{"trigger":"wait","instances":["b"]}`)
 	putEvent(t, s, "", alpha, EventKindLifecycle, EventSleepOrdered, ago(4), `{"instances":["a"]}`)
-	putEvent(t, s, "", beta, EventKindAutomation, codeAutoWake, ago(3), `{"instances":["a"]}`)
+	putEvent(t, s, "", beta, EventKindAutomation, EventAutoWake, ago(3), `{"instances":["a"]}`)
 	if got, ok := at("a"); !ok || !got.Equal(ago(10)) {
 		t.Fatalf("a: %v %v, want the operator's wake 10 minutes ago", got, ok)
 	}
@@ -51,7 +51,7 @@ func TestLatestWakeOrderAtReadsTheNewestWakeNamingTheInstances(t *testing.T) {
 	}
 
 	// A schedule's wake of the whole deployment names every instance.
-	putEvent(t, s, "", alpha, EventKindAutomation, codeAutoWake, ago(2), `{"trigger":"schedule","schedule_id":7}`)
+	putEvent(t, s, "", alpha, EventKindAutomation, EventAutoWake, ago(2), `{"trigger":"schedule","schedule_id":7}`)
 	if got, ok := at("c"); !ok || !got.Equal(ago(2)) {
 		t.Fatalf("c: %v %v, want the whole deployment's wake 2 minutes ago", got, ok)
 	}

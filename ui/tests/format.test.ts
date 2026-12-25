@@ -23,6 +23,13 @@ test("compact formatBytes drops the decimal from 10 up, as progress lines do", (
   assert.equal(formatBytes(12 * GiB, { compact: true }), "12 GiB");
 });
 
+test("exact sizes distinguish adjacent allocations across unit boundaries", () => {
+  assert.equal(formatBytes(0, { exact: true }), "0 B");
+  assert.equal(formatBytes(GiB, { exact: true }), "1 GiB");
+  assert.equal(formatBytes(GiB + MiB, { exact: true }), "1025 MiB");
+  assert.equal(formatBytes(MiB + 1, { exact: true }), "1048577 B");
+});
+
 test("formatBytes can pin the smallest and largest unit, as an audio file size does", () => {
   const audio = { minUnit: "KiB", maxUnit: "MiB" } as const;
   assert.equal(formatBytes(512, audio), "0.5 KiB");

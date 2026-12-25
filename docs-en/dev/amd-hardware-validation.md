@@ -15,9 +15,9 @@ Automatic probing preserves the existing vendor priority. Select `amd` explicitl
 
 AMD uses the shared Prober, DriverAwareInjector, and target-constraint interfaces without depending on another vendor's driver, prober, topology injector, or model templates. The shared layer contains host facts, capability declarations, and refusal contracts; AMD's own prober handles KFD/render mapping and ROCm device injection. Missing OS, architecture, or runtime facts produce runtime_unreported; known mismatches produce runtime_unsupported. Neither authorizes a launch. Template candidates are checked against the actual matching cards: a NVIDIA card cannot stand in for an AMD-only match on a mixed node, while a template allowing NVIDIA can still select that card. All vendors consume the resolved launch feature snapshot; explicitly constrained targets cannot bypass admission through an unknown command.
 
-The implementation admission scope is Linux amd64, Docker/nerdctl/runveil, and full-GPU deployment (single host or vLLM multi-node). Validate each image, model, and target device separately; passing one combination does not establish compatibility across AMD GPUs. Data parallelism takes the same path as on NVIDIA, and GPU-memory partitioning is the `amd-dgpu` backend; validate sleep and PD (`vllm-nixl`) per image and network; validate multi-node and pipeline parallelism per network and RCCL version. System RAM is not automatically schedulable GPU memory.
+The implementation admission scope is Linux amd64, Docker/nerdctl/runveil, and full-GPU deployment (single host or vLLM multi-node). Validate each image, model, and target device separately; passing one combination does not establish compatibility across AMD GPUs. Data parallelism takes the same path as on NVIDIA, and GPU-memory partitioning is the `amd-dgpu` backend; validate sleep and PD (`vllm-nixl-ucx`) per image and network; validate multi-node and pipeline parallelism per network and RCCL version. System RAM is not automatically schedulable GPU memory.
 
-UMA capacity probing is enabled only through the narrow AMD395 path constrained by explicit device facts: PCI device `0x1586`, KFD `gfx1151`, and a unique KFD node matching the DRM render minor and PCI domain/location. The single KFD public bank must be a system-memory heap whose capacity exactly matches the GTT total for the same DRM device. When these facts agree, GPUWorks reports that KFD/GTT pool capacity and uses GTT used for utilization; this is the pool the driver exposes to the GPU, not onboard VRAM, total host RAM, or current HIP free memory. Missing or conflicting AMD395 UMA facts report unknown capacity and degrade the card; a small dedicated carve-out is not treated as verified healthy capacity. Other AMD/APU devices are not classified as UMA from `local_mem_size=0` alone.
+For AMD395, GPUWorks reads UMA capacity from a unique KFD node matching the PCI location and DRM render minor. It requires PCI device `0x1586`, `gfx1151`, `local_mem_size=0`, and a single public memory bank. When the bank size equals the GTT total and exceeds the VRAM total, the agent reports GTT capacity and usage. With the tested 64 GiB carveout, HIP sees 64 GiB, the KFD bank matches the VRAM total and exceeds the positive GTT total, and the driver reports a nonzero `uma/carveout` level. The agent then reports VRAM capacity and usage. Missing or conflicting pool counters produce unknown capacity and degrade the card.
 
 The ROCm image recipes are in [build/runner-images/rocm](../../build/runner-images/rocm/README.md). The vLLM entry of the official runner matrix is published and listed in the built-in image catalog; the SGLang entry remains an unpublished `catalog: false` candidate. Component checks and a successful image pull do not prove GPU inference, model quality, or isolation; verify the image's gfx target, digest, and model revision first.
 
@@ -43,6 +43,15 @@ Start only one engine at a time, retain logs, and set resource limits on the tes
 
 The built-in AMD specs declare an exact `gpus.arch_id` (`gfx942` or `gfx1151`). Missing or mismatched architecture facts must fail template matching even if the name contains `gfx1151`. This narrows candidate selection; it does not prove GPU kernel execution or the exact product SKU. Real-hardware acceptance is still required.
 
+## W7900 single-card candidate
+
+Upload the [gfx1100 candidate YAML](../../build/inference-templates/amd-gfx1100/qwen3.yaml) through **Inference Templates → Import Template**. It adds a vLLM profile awaiting hardware validation to each of Qwen3-0.6B and Qwen3-8B, with one node and one GPU per engine launch. The first validation target is the 48 GB Radeon PRO W7900. Other AMD cards reporting gfx1100 can also match.
+
+1. Use Linux amd64 and an existing Docker runtime. Compare the node details with rocminfo for gfx1100, the PCI address and dedicated memory. Record the kernel, amdgpu version, runner image digest and actual weights revision.
+2. From the Qwen3-0.6B model page, select the RDNA 3 gfx1100 candidate and allocate one whole W7900. Keep the throughput mode and automatic context settings. vLLM selects batching, prefix caching, and graph execution for the model and hardware. Wait for one ready replica. Using the authorized Docker endpoint, inspect the instance for /dev/kfd and the selected render node. Confirm HIP sees only the selected card inside the container; if a second card is present, check that its PCI address is absent.
+3. Use the gateway URL and served model name from the deployment page. Send a short text question to /v1/chat/completions with stream=false and stream=true. Check for a nonempty, sensible answer and a completed stream. Record time to first readiness, GPU memory and engine errors. After short text requests pass, record aggregate generation throughput, time to first token, and peak GPU memory under concurrent requests.
+4. Stop the deployment and check for zero replicas, an exited container and released memory. Redeploy and repeat the chat. Repeat these steps with Qwen3-8B. On failure, retain the resolved arguments, dtype, attention backend and first engine error. Each result applies to the tested model, image and device.
+
 ## Evidence to retain
 
 For each engine, retain image ID/archive digest, host and driver facts, model revision, actual command and device mapping, GPU/host-memory observations, health and request results, and every skipped or failed item. A check that cannot run in a CPU-only environment because no HIP device is available remains unverified.
@@ -51,10 +60,12 @@ Software fixtures cover damaged fields, partial inventories, duplicate identitie
 
 <!-- translation-source-sha256: da6d180f2f6b57758a611b4e34b93c2a2f437129fbd32255bce5e3d014fc2116 # AMD Integration Structure and Hardware Validation -->
 
-<!-- translation-source-sha256: 45d7a9d5088ce858e4b9bf57559e7d88e0872873b315aedb9b24120f6c9af3d8 ## Responsibilities and support boundary -->
+<!-- translation-source-sha256: b9b47c8caff01b1187ff1f4aa766c54612371a184dd4df2e220f11f1862030f2 ## Responsibilities and support boundary -->
 
 <!-- translation-source-sha256: 52a0ae86c1c65e7a73af1e1623bea73c6f1466c271376c713afd5c625311d123 ## Host preparation and import -->
 
 <!-- translation-source-sha256: 12713fd0db987e1eefb4f0b7e1050423e57c89d0f316a09d1491bb6c9e722adc ## Runtime and model validation -->
+
+<!-- translation-source-sha256: ce248d77d09cf86459f829b6bbe5e308f634934b665f3d0d4b71b432598b9cbe ## W7900 single-card candidate -->
 
 <!-- translation-source-sha256: 4aae3eab05c741aae8abb7c70f3673b641ef639326232e67fdf3e065c7497504 ## Evidence to retain -->

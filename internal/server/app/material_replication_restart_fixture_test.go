@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -43,11 +45,23 @@ type restartMaterialFixture struct {
 // Offline observations derive admissions from real confirmed SQLite grants;
 // only the unavailable native configuration accessor is represented by the
 // fixture's literal topology. Actual native tests separately own quorum proof.
-func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, []store.ClusterTransportMember, error) {
+func testGrantFromMembers(members []store.ClusterTransportMember) store.ClusterMembershipGrant {
+	counted := make([]cluster.Member, 0, len(members))
+	for _, m := range members {
+		role := m.Role
+		if role == "" {
+			role = "voter"
+		}
+		counted = append(counted, cluster.Member{ID: m.ID, Address: m.Address, Role: role})
+	}
+	return store.NewClusterMembershipGrant(members, counted)
+}
+
+func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, store.ClusterMembershipGrant, error) {
 	f.grantCalls++
 	revision, admissions, err := f.st.GrantClusterTransportAdmissions(ctx, f.expected, f.members[0].KeyFingerprint)
 	if err != nil {
-		return 0, nil, err
+		return 0, store.ClusterMembershipGrant{}, err
 	}
 	var result []store.ClusterTransportMember
 	for _, member := range f.members {
@@ -58,11 +72,11 @@ func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, []store.Clu
 			}
 		}
 	}
-	return revision, result, nil
+	return revision, testGrantFromMembers(result), nil
 }
 
 func (f *restartMaterialFixture) check(ctx context.Context) (store.MaterialManifestRecord, error) {
-	return checkMaterialReplicationRestartWithGrant(ctx, f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, slices.Clone(f.members), f.grant)
+	return checkMaterialReplicationRestartWithGrant(ctx, f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(slices.Clone(f.members)), nil, f.grant)
 }
 
 func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixture {
@@ -178,8 +192,8 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 		}
 	}
 	if fault == "published-logo" {
-		// A model logo the source already published, as after a completed
-		// pass that followed the model's registration.
+		// A model logo this member holds, referenced before its publication;
+		// no manifest lists it (ADR 0148 decision 2).
 		body := []byte("restart published model logo")
 		name := materialTestDigest(body) + ".png"
 		bodies["model-logos/"+name] = body
@@ -190,7 +204,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 	for name, body := range bodies {
 		write(filepath.Join(f.root, name), body)
 	}
-	inventory, err := InspectRequiredMaterials(t.Context(), f.root, f.st)
+	inventory, err := inspectTrustRootMaterials(t.Context(), f.root, f.st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,21 +242,25 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 		f.receivers = append(f.receivers, receiver)
 		replicas := map[string]string{}
 		for _, file := range manifest.Files {
-			body, err := os.ReadFile(paths[file.SHA256])
+			body, err := os.ReadFile(filepath.Join(f.root, file.Path))
 			if err != nil {
 				t.Fatal(err)
 			}
-			canonical := filepath.Join(receiver.root, file.SHA256[:2], file.SHA256)
-			write(canonical, body)
-			replicas[file.SHA256] = canonical
+			// No member holds a canonical copy of the master key or the
+			// member identity (ADR 0148 decision 1).
+			if !memberdata.Secret(file.Class) {
+				canonical := filepath.Join(receiver.Root(), file.SHA256[:2], file.SHA256)
+				write(canonical, body)
+				replicas[file.SHA256] = canonical
+			}
 			if file.Class != MaterialMemberIdentity {
 				write(filepath.Join(root, file.Path), body)
 			}
 		}
-		canonical := filepath.Join(receiver.root, digest[:2], digest)
+		canonical := filepath.Join(receiver.Root(), digest[:2], digest)
 		write(canonical, raw)
 		replicas[digest] = canonical
-		if err := f.st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.memberID, replicas); err != nil {
+		if err := f.st.RecordLocalMaterialReplicaReferences(t.Context(), receiver.MemberID(), replicas); err != nil {
 			t.Fatal(err)
 		}
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +287,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				http.Error(w, "grant denied", 503)
 				return
 			}
-			if f.fault == "first-interrupted" && receiver.memberID == f.members[1].ID {
+			if f.fault == "first-interrupted" && receiver.MemberID() == f.members[1].ID {
 				// Its check lost the database before a verdict.
 				refuseMaterialManifest(w, manifestInterrupted, nil)
 				return
@@ -288,9 +306,6 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 			}
 			checked, err := verifyReceivedMaterialManifestBytes(r.Context(), f.st, receiver, f.expected, current)
 			if err == nil {
-				err = checkMaterialConsumerReferences(r.Context(), f.st, receiver, checked)
-			}
-			if err == nil {
 				err = checkInstalledMaterialManifest(r.Context(), receiver, checked)
 			}
 			if err != nil {
@@ -302,7 +317,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				f.afterHTTP()
 			}
 			w.Header().Set("X-Gpuworks-Material-Source", "11")
-			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(receiver.memberID))
+			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(receiver.MemberID()))
 			w.Header().Set("X-Gpuworks-Material-Digest", digest)
 			if f.fault == "peer-receipt" {
 				w.Header().Set("X-Gpuworks-Material-Member", "99")
@@ -352,7 +367,7 @@ func assertRestartFixtureCoverage(t *testing.T, f *restartMaterialFixture) {
 		t.Fatal(err)
 	}
 	var manifest materialManifest
-	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Classes) != len(requiredMaterialClasses) {
+	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Classes) != len(manifestMaterialClasses) {
 		t.Fatalf("incomplete fixture manifest: %v", err)
 	}
 }

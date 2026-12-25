@@ -7,7 +7,6 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -48,6 +47,11 @@ func (s *Store) publishModelFile(id uint, reason string) {
 func (s *Store) UpsertModelFile(mf *ModelFile) (*ModelFile, error) {
 	ref := s.resolveRef(FileRef{ModelID: mf.ModelID, StorageID: mf.StorageID, NodeID: mf.NodeID})
 	mf.StorageID = ref.StorageID
+	release, guardErr := s.modelFiles.acquire(ref, false)
+	if guardErr != nil {
+		return nil, guardErr
+	}
+	defer release()
 	result, reason := mf, "created"
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var existing ModelFile
@@ -247,6 +251,14 @@ func (s *Store) UpdateModelFileStatus(nodeID uint, st proto.ModelFileStatus) err
 	if err != nil {
 		return err
 	}
+	release, err := s.modelFiles.acquire(modelFileRef(current), false)
+	if errors.Is(err, ErrCacheDeletionPending) {
+		return nil // Cleanup owns the row; ignore a concurrent agent report.
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
 	if current.NodeID != nodeID && !(current.NodeID == 0 && current.WriterNodeID == nodeID) {
 		return errors.New("model file is not on the reporting node")
 	}
@@ -265,6 +277,9 @@ func (s *Store) UpdateModelFileStatus(nodeID uint, st proto.ModelFileStatus) err
 	// An owned wait/cancel must not be undone by the retired receiver's stop
 	// report. A verified target completion remains authoritative.
 	if (current.TransferErrorCode == "PEER_RELAY_BUSY" || current.TransferErrorCode == "PEER_TRANSFER_CANCELED") && !proto.ModelFileStateReady(st.State) {
+		return nil
+	}
+	if modelSourceAccountStands(current, st) {
 		return nil
 	}
 	// A node that looked for a ready copy on its own disk and did not find
@@ -304,6 +319,8 @@ func (s *Store) UpdateModelFileStatus(nodeID uint, st proto.ModelFileStatus) err
 	if st.State == proto.MFFailed && current.Acquisition == proto.ModelAcquirePeer &&
 		st.TransferID != "" && st.TransferID == current.TransferID && peerTargetReportReplaces(current.TransferErrorCode) {
 		updates["transfer_error_code"] = peerTargetFailureCode(st.TransferErrorCode)
+	} else if modelSourceAccountEnded(current, st) {
+		delete(updates, "message") // the source's reason stays with its code
 	}
 	if st.State == proto.MFFailed && current.Acquisition == proto.ModelAcquireDownload &&
 		st.TransferID != "" && st.TransferID == current.TransferID && proto.IsModelDownloadErrorCode(st.TransferErrorCode) {
@@ -392,94 +409,6 @@ func transferReset(path, state, acquisition string, extra map[string]any) map[st
 		updates[column] = value
 	}
 	return updates
-}
-
-// PrepareModelDownload resets a row to a pending public download. Every
-// preparation is a new transfer: its TransferID travels in the task and comes
-// back on each status the agent reports, so UpdateModelFileStatus can drop the
-// reports of a download an earlier preparation left running. An agent that
-// predates download IDs reports none; those reports are still accepted.
-func (s *Store) PrepareModelDownload(ref FileRef, path string) (*ModelFile, error) {
-	return s.prepareModelFile(ref, path, transferReset(path, proto.MFPending, proto.ModelAcquireDownload, map[string]any{
-		"revision": "", "transfer_id": auth.NewUUID(), "download_deployment_id": 0,
-	}))
-}
-
-// PrepareModelPeerSync resets a row to a pending peer transfer.
-func (s *Store) PrepareModelPeerSync(ref FileRef, path string) (*ModelFile, error) {
-	return s.prepareModelFile(ref, path, transferReset(path, proto.MFPending, proto.ModelAcquireAuto, map[string]any{
-		"rate_limit": 0,
-	}))
-}
-
-// PrepareModelCopy resets a row to a pending same-node copy. A rate limit
-// belongs to the copy that asked for it, so a new copy starts unlimited and
-// the caller sets its own (SetModelCopyRate); a retry keeps the copy's limit.
-func (s *Store) PrepareModelCopy(ref FileRef, path string) (*ModelFile, error) {
-	return s.prepareModelFile(ref, path, transferReset(path, proto.MFPending, proto.ModelAcquireCopy, map[string]any{"transfer_id": auth.NewUUID(), "rate_limit": 0}))
-}
-
-// RegisterModelFile records files that are already on disk.
-func (s *Store) RegisterModelFile(ref FileRef, path string, sizeBytes int64) (*ModelFile, error) {
-	mf, err := s.prepareModelFile(ref, path, transferReset(path, proto.MFRegistered, proto.ModelAcquireRegistered, map[string]any{
-		"size_bytes": sizeBytes, "downloaded": sizeBytes,
-	}))
-	return mf, err
-}
-
-func (s *Store) prepareModelFile(ref FileRef, path string, updates map[string]any) (*ModelFile, error) {
-	ref = s.resolveRef(ref)
-	var mf *ModelFile
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if updates["acquisition"] != proto.ModelAcquireRegistered {
-			var err error
-			path, err = localModelTransferPath(tx, ref, path)
-			if err != nil {
-				return err
-			}
-			updates["path"] = path
-		}
-		if err := sharedModelPathConflict(tx, ref, path); err != nil {
-			return err
-		}
-		if err := checkNodeRowAllowed(tx, ref); err != nil {
-			return err
-		}
-		var err error
-		mf, err = ensureModelFile(tx, ref, path)
-		if err != nil {
-			return modelFilePathWriteError(tx, ref, path, err)
-		}
-		res := tx.Model(&ModelFile{}).Where("id = ? AND state <> ?", mf.ID, proto.MFDeleting).Updates(updates)
-		if res.Error != nil {
-			return modelFilePathWriteError(tx, ref, path, res.Error)
-		}
-		if res.RowsAffected == 0 {
-			return ErrCacheDeletionPending
-		}
-		return tx.First(mf, mf.ID).Error
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.publishModelFile(mf.ID, mf.State)
-	return mf, nil
-}
-
-func ensureModelFile(db *gorm.DB, ref FileRef, path string) (*ModelFile, error) {
-	var mf ModelFile
-	err := refQuery(db, ref).First(&mf).Error
-	if err == nil {
-		return &mf, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	mf = ModelFile{ModelID: ref.ModelID, StorageID: ref.StorageID, NodeID: ref.NodeID, Path: path}
-	if err := db.Create(&mf).Error; err != nil {
-		return nil, err
-	}
-	return &mf, nil
 }
 
 func (s *Store) updateRef(ref FileRef, updates map[string]any, reason string) error {

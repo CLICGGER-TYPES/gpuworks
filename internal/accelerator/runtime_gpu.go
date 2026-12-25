@@ -1,6 +1,9 @@
 package accelerator
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Whether a container runtime needs a vendor plugin to give a container
 // accelerators, which is vendor knowledge and so belongs here.
@@ -49,9 +52,11 @@ const (
 // needs to expose accelerators, or "" when it needs none.
 //
 //   - NVIDIA: docker and nerdctl both go through the Container Toolkit.
-//   - Ascend: docker needs the Ascend Docker Runtime; nerdctl is given the
-//     device nodes and the driver mounts directly (see the agent's
-//     DriverAwareInjector), so it needs no plugin.
+//   - Ascend: docker uses the Ascend Docker Runtime when configured
+//     (OptionalRuntimeGPUPlugin) and otherwise receives the device nodes and
+//     driver mounts directly under runc; nerdctl and kube always receive them
+//     directly (see the agent's DriverAwareInjector), so none of them needs a
+//     plugin.
 //   - udocker binds the device nodes itself, whatever the vendor.
 //   - Hygon and PPU expose their cards by device passthrough, which the
 //     agent arranges itself.
@@ -59,6 +64,15 @@ const (
 func RuntimeGPUPlugin(vendor, runtimeDriver string) string {
 	spec, _ := vendorSpecOf(vendor)
 	return spec.gpuPlugins[strings.ToLower(strings.TrimSpace(runtimeDriver))]
+}
+
+// OptionalRuntimeGPUPlugin names the vendor container plugin this runtime
+// driver uses when configured on the host, or "" when there is none. Unlike
+// RuntimeGPUPlugin, its absence does not block the node because the agent
+// falls back to direct device passthrough.
+func OptionalRuntimeGPUPlugin(vendor, runtimeDriver string) string {
+	spec, _ := vendorSpecOf(vendor)
+	return spec.optionalGPUPlugins[strings.ToLower(strings.TrimSpace(runtimeDriver))]
 }
 
 // RuntimeNeedsGPUPlugin reports whether this runtime driver needs the
@@ -86,4 +100,25 @@ const RuntimeGPUReady = "gpu_ready"
 func RuntimeGPUFallback(vendor string) bool {
 	spec, _ := vendorSpecOf(vendor)
 	return spec.gpuFallback
+}
+
+// RuntimeFeature is a vendor capability implemented by particular runtime targets.
+type RuntimeFeature string
+
+// RuntimeFeatureMooncakeRDMA exposes the devices needed for native Mooncake PD.
+const RuntimeFeatureMooncakeRDMA RuntimeFeature = "mooncake_rdma"
+
+// SupportsRuntimeFeature reports the vendor's support on the named target.
+func SupportsRuntimeFeature(vendor, target string, feature RuntimeFeature) bool {
+	v, ok := vendorSpecOf(vendor)
+	return ok && slices.Contains(v.runtimeFeatures[feature], strings.ToLower(strings.TrimSpace(target)))
+}
+
+// FeatureRuntimes lists the runtime targets for a capability rejection.
+func FeatureRuntimes(vendor string, feature RuntimeFeature) []string {
+	v, ok := vendorSpecOf(vendor)
+	if !ok {
+		return nil
+	}
+	return slices.Clone(v.runtimeFeatures[feature])
 }

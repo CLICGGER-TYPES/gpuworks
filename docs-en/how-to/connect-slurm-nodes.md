@@ -8,9 +8,32 @@ Alibaba Cloud E-HPC clusters are connected from the cloud account; see [Alibaba 
 
 One cluster is one entry on the External platforms page, with one enrollment token. You run the connect command once, as root on the cluster's Slurm manager node (the one that runs slurmctld, called the manager node in E-HPC; not gpuworks' own management node). It writes a health check program (`HealthCheckProgram`) into `slurm.conf`. From then on slurmd on every GPU compute node runs it on the health check interval; it installs the agent on that node, the agent trades the entry's token for a node token of its own, and the node appears on the Compute nodes page like any other. GPU nodes added to the cluster later join by themselves; nothing is repeated.
 
+```mermaid
+sequenceDiagram
+    participant C as Slurm Manager (slurmctld)
+    participant N as GPU Compute Node (slurmd)
+    participant A as GPUWorks Agent
+    participant S as GPUWorks Server
+    Note over C: 1. One-time connect: setup.sh installs check.sh & HealthCheckProgram
+    C->>N: Health check interval triggers check.sh (chains existing check)
+    N->>A: Detects NVIDIA GPU & no running agent -> installs agent in background
+    A->>S: Exchanges cluster token for node token and comes online
+    Note over S,A: 2. On-demand GPU borrow & return
+    S->>A: Send deployment request (needs N GPUs)
+    A->>C: Submit sbatch placeholder job to borrow GPUs (avoids external jobs)
+    C-->>A: GPUs allocated -> launch inference container & serve traffic
+    Note over A,C: Last instance stops and exceeds "Idle return" window
+    A->>C: scancel releases placeholder job, returning GPUs to Slurm
+```
+
 Slurm still allocates the cards. Cards other jobs hold are shown as held outside the platform and are not scheduled. When a deployment needs cards, the agent submits a placeholder job to borrow them and gives them back to Slurm after the deployment stops. See [ADR 0075](../adr/0075-slurm-allocates-node-cards.md) for the design.
 
 ## Requirements
+
+> [!WARNING]
+> **Two common directory & address pitfalls**
+> - **Shared storage for scripts, local disk for agent state**: Place the script directory (`/opt/gpuworks-slurm`) on shared storage so scaled-out nodes pick up `check.sh` automatically, but keep the install directory (`/var/lib/gpuworks`) on **local disk** so nodes do not overwrite one another's agent state.
+> - **Never use a temporary `gpuworks expose` URL (`*.trycloudflare.com`)**: It changes whenever the tunnel restarts, stranding enrolled Slurm nodes.
 
 - Slurm allocates GPUs with GRES (the `Gres` of `scontrol show node <node>` contains `gpu`), and the cards are NVIDIA. A node without an NVIDIA GPU (a CPU queue) gets no agent and does not appear on the platform.
 - The node has Docker (or another runtime the agent supports) and the NVIDIA Container Toolkit, as an ordinary node does.
@@ -56,6 +79,9 @@ On the Slurm manager node the command does these things in order and prints the 
 6. **`scontrol reconfigure` and verification**: in a configless cluster (`SlurmctldParameters` contains `enable_configless`) the nodes fetch the new configuration themselves. In a cluster where every node has its own `slurm.conf`, the command tells you to distribute the updated `slurm.conf` to the compute nodes the way you usually do, or the health check does not take effect there; the command then ends as "something is left to do by hand". After the reconfigure the command asks slurmctld once more which `HealthCheckProgram` it runs; if that is not our `check.sh` (for example because an included file overrides it) the command ends as "something is left to do by hand" and says what slurmctld actually runs.
 
 ### Check First, Then Apply
+
+> [!TIP]
+> **Always run the read-only check first**: `--check` (on-premises) or the dry-run plan in Check and apply (E-HPC) runs the exact same logic to preview `slurm.conf` edits, chained health checks, and `/healthz` reachability from every GPU node **without modifying any file**.
 
 The connect command edits `slurm.conf`, writes scripts and copies them to the nodes, so look at what it would do before it does. As for a Kubernetes entry, creating the entry and applying it are two things, and a check that changes nothing comes before applying:
 
@@ -208,15 +234,15 @@ Register a directory on a shared file system as a **Mounted shared directory**, 
 
 <!-- translation-source-sha256: e9ffe23d252a2686ef70df79e8cbd9182b46d9e1cefb8098b6c662f4e9d539a3 # Connect a Slurm Cluster -->
 
-<!-- translation-source-sha256: ecc2c5932bddc910b63c06765a5f849f73e0fbfb50b1b7dabb654d507ac459c1 ## What You Get -->
+<!-- translation-source-sha256: 2cd725d0b85db3388768bc154bf6e8bbae8e0d71c8b2302d2b5fc40f52a85b01 ## What You Get -->
 
-<!-- translation-source-sha256: 9e950ea9ddd039aa3aa916f21610f5bd45a9922d38a3729393110860a255e9c5 ## Requirements -->
+<!-- translation-source-sha256: ca659e82894d105d94cd894e55ab4f9d4e023777c2b343a5393b65990f394398 ## Requirements -->
 
 <!-- translation-source-sha256: 0a39862f4217af4a1f7db0b4ea48a86733a3cca1f90319fc7ebb5a3cd46e5a94 ## Connect an On-Premises Slurm Cluster -->
 
 <!-- translation-source-sha256: ea85db7318b45ca963260e4596354505a7015b395219f7b7fc377b59feb70ede ### What the Connect Command Does -->
 
-<!-- translation-source-sha256: 785e1e4cacee247785a26a89d5f4766e254d4b1db2d028a4dd7701539cd54f1f ### Check First, Then Apply -->
+<!-- translation-source-sha256: bd7567d305b9a627e7d87cc096d444bb6394f13cfd193c42bf63a0a57d2335ed ### Check First, Then Apply -->
 
 <!-- translation-source-sha256: e9d49bbec54973b5eb3b385e8e34d824b5f25d034b96f4d3cea3157f232322e3 ### How Nodes Join -->
 
@@ -239,3 +265,5 @@ Register a directory on a shared file system as a **Mounted shared directory**, 
 <!-- translation-source-sha256: 7a2ad96cc9fd2d8d81534477ff621ef41df57b05214966b9a60422182a79ef96 ## What You See While It Runs -->
 
 <!-- translation-source-sha256: 33b1ca28140651f86c3f399fa7e18a8b93f234b93786dd32d02eba3775680519 ## Limits -->
+
+<!-- translation-localized-code-block: d248273f6412411f6505ac704b35f1aea785c762fc5fb964a6c6da3f68d864d4 a481f7b40b99ffe38b43717c5c6abde5104111af8597e07220504fe6bebeefbf -->

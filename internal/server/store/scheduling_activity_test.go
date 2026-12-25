@@ -19,17 +19,17 @@ func TestSchedulingActivityReasons(t *testing.T) {
 		code, data string
 		want       ActivityReason
 	}{
-		{codeAutoSleep, `{"trigger":"preempt","reason":"idle"}`, ActivityIdleYield},
-		{codeAutoSleep, `{"trigger":"preempt","reason":"rank"}`, ActivityRankPreemption},
-		{codeAutoSleep, `{"trigger":"preempt"}`, ActivityRankPreemption},
-		{codeAutoSleep, `{"trigger":"preempt","reason":"turn"}`, ActivityTimesliceTurn},
-		{codeAutoSleep, `{"trigger":"schedule","schedule_id":3}`, ActivityScheduled},
-		{codeAutoSleep, `not json`, ""},
-		{codeAutoWake, `{"trigger":"schedule"}`, ActivityScheduled},
-		{codeAutoWake, `{"trigger":"request"}`, ""},
-		{codeAutoWake, `{"trigger":"wake_waiting"}`, ""},
+		{EventAutoSleep, `{"trigger":"preempt","reason":"idle"}`, ActivityIdleYield},
+		{EventAutoSleep, `{"trigger":"preempt","reason":"rank"}`, ActivityRankPreemption},
+		{EventAutoSleep, `{"trigger":"preempt"}`, ActivityRankPreemption},
+		{EventAutoSleep, `{"trigger":"preempt","reason":"turn"}`, ActivityTimesliceTurn},
+		{EventAutoSleep, `{"trigger":"schedule","schedule_id":3}`, ActivityScheduled},
+		{EventAutoSleep, `not json`, ""},
+		{EventAutoWake, `{"trigger":"schedule"}`, ActivityScheduled},
+		{EventAutoWake, `{"trigger":"request"}`, ""},
+		{EventAutoWake, `{"trigger":"wake_waiting"}`, ""},
 		{"AUTO_SCALE", `{}`, ActivityScheduled},
-		{codeYieldedForWake, `{"deployment":"a"}`, ActivityOperatorYield},
+		{EventYieldedForWake, `{"deployment":"a"}`, ActivityOperatorYield},
 		{"WAKE_WAITING", `{}`, ActivityQueued},
 		{EventDeploymentUnschedulable, `{}`, ActivityQueued},
 		{"WAKE_WAIT_TIMEOUT", `{}`, ActivityFailure},
@@ -68,7 +68,7 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, codeAutoSleep, map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": ids["beta"], "instances": []string{"obs-1"}})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, EventAutoSleep, map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": ids["beta"], "instances": []string{"obs-1"}})
 	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindLifecycle, EventSleepOrdered, map[string]any{"instances": []string{"obs-1"}})
 	if err := s.UpdateInstanceStatus(proto.InstanceStatus{UUID: "obs-1", State: proto.InstRunning}); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 		t.Fatalf("handed over %v", codes)
 	}
 	s.SetEventObserver(nil)
-	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, codeAutoWake, map[string]any{"trigger": "request"})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, EventAutoWake, map[string]any{"trigger": "request"})
 	if len(seen) != 4 {
 		t.Fatal("a removed observer was still called")
 	}
@@ -147,32 +147,5 @@ func TestReplayHandsOverResidencyInOrder(t *testing.T) {
 	}
 	if state, ok := m.Label(); !ok || state != ResidencyAsleep {
 		t.Fatalf("seeded machine = %v %v", state, ok)
-	}
-}
-
-// Presence runs from creation (or the first card held, if earlier) to now,
-// or to the deletion; a deleted deployment's runs from its first card held.
-func TestPresence(t *testing.T) {
-	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-	from := now.Add(-6 * time.Hour)
-	at := func(h int) time.Time { return now.Add(time.Duration(h) * time.Hour) }
-	for _, c := range []struct {
-		info               ResidencyDeployment
-		seenFrom, seenTo   time.Time
-		wantFrom, wantTill time.Time
-	}{
-		{ResidencyDeployment{Since: at(-24)}, at(-5), at(0), from, now},
-		{ResidencyDeployment{Since: at(-3)}, at(-2), at(0), at(-3), now},
-		{ResidencyDeployment{Deleted: true, Until: at(-1)}, at(-4), at(-2), at(-4), at(-1)},
-		{ResidencyDeployment{Deleted: true}, at(-4), at(-2), at(-4), at(-2)},
-	} {
-		start, end := Presence(c.info, c.seenFrom, c.seenTo, from, now)
-		if !start.Equal(c.wantFrom) || !end.Equal(c.wantTill) {
-			t.Errorf("%+v: %v..%v, want %v..%v", c.info, start, end, c.wantFrom, c.wantTill)
-		}
-	}
-	if !ListedInSharing(ResidencyDeployment{Yield: yieldpolicy.Idle}, ResidencySwitches{}) || ListedInSharing(ResidencyDeployment{Yield: yieldpolicy.Never}, ResidencySwitches{Yielded: 1}) ||
-		ListedInSharing(ResidencyDeployment{Deleted: true}, ResidencySwitches{Wakes: 2}) || !ListedInSharing(ResidencyDeployment{Deleted: true}, ResidencySwitches{YieldedTo: 1}) {
-		t.Fatal("listed in sharing")
 	}
 }

@@ -38,7 +38,7 @@ func (e *execution) pointEvidence(dc dataset.Config, reqs []loadgen.Request, req
 			seed = expanded.Seed
 		}
 	}
-	execution := metrics.EvidenceExecution{Seed: seed, SeedDerivation: "unchanged", CachePolicy: "unknown", CacheState: "unknown", RetryPolicy: "none", TokenizerSource: e.run.TokenizerRef, LocalTokenCountMethod: "character_estimate", DetailPolicy: "origin_configured", WarmupRequests: e.doc.WarmupRequests, WarmupSucceeded: e.warmupSucceeded}
+	execution := metrics.EvidenceExecution{Seed: seed, SeedDerivation: "unchanged", CachePolicy: "unknown", CacheState: "unknown", RetryPolicy: "none", TokenizerSource: e.run.TokenizerRef, TokenizerLoaded: e.tokLoaded, LocalTokenCountMethod: "character_estimate", DetailPolicy: "origin_configured", WarmupRequests: e.doc.WarmupRequests, WarmupSucceeded: e.warmupSucceeded}
 	if dc.Kind == "agentic" {
 		execution.SeedDerivation = "cumulative_stride_v1"
 	}

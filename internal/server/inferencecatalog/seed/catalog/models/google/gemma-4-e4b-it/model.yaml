@@ -360,4 +360,80 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# 1CatRT 2.0 (V100 / SM70, build/onecat-runner): onecat serve through the callable
+# engine; the .1cw weight pack is built on the first start into the managed
+# onecat-cache directory and reused after.
+# BF16 checkpoint (run in FP16 on Volta).
+- name: bf16-onecat-v100
+  display_name_zh_cn: V100 (Volta) · BF16 · 1CatRT
+  display_name_en: V100 (Volta) · BF16 · 1CatRT
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-v100-onecat2.0.0-r1@sha256:52c0048899e626c9bff480b053b7dec56f7af215a6bc4ad1cb07a5bb1a978383
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: google/gemma-4-E4B-it
+        revision: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+    - modelscope:
+        repo_id: google/gemma-4-E4B-it
+        revision: 7be97628b8d5b94ab7bf249ef6ede14d17defd5c
+  weight_bytes: 16024810531
+  gpus:
+    vendor: nvidia
+    cc: '7.0'
+  entrypoint:
+  - /opt/1catrt/bin/onecat
+  args:
+  - serve
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --tp
+  - ${GPUWORKS_GPU_COUNT}
+  - --cache-dir
+  - /var/cache/onecat
+  dirs:
+  - name: onecat-cache
+    mount_path: /var/cache/onecat
+    limit_bytes: 38654705664
+    retain: deployment
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1:
+              return reject("1CatRT serves this model on one node")
+          if gpu.min_memory_gib >= 30:
+              if gpu.count not in [1]:
+                  return reject("on 32 GB V100s this profile runs on 1 cards")
+              return accept(gpu_memory_mib_per_device=29184, prefer=gpu.count)
+          return reject("needs 1 x V100 32 GB")
+  api:
+    health_endpoint: /ready
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        onecat_requests_running: requests_running
+        onecat_requests_waiting: requests_waiting
+        onecat_prompt_tokens_total: prompt_tokens_total
+        onecat_generation_tokens_total: generation_tokens_total
+        onecat_kv_cache_utilization: gpu_cache_usage_percent
+        onecat_prefix_cache_cached_tokens_total: prompt_tokens_cache_hit_total
+        onecat_spec_decode_draft_tokens_total: spec_draft_tokens_total
+        onecat_spec_decode_draft_accepted_total: spec_accepted_tokens_total
 input_modalities: [text, image, audio]

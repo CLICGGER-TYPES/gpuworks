@@ -129,6 +129,9 @@ func newWorld(t *testing.T) *world {
 		// which an ephemeral ":0" would leave without a port.
 		cfg.Addr = testport.Address(t)
 		cfg.PluginRoots = []extapi.PublicKey{pluginRoot.Public}
+		// M6 installs these two signed fixtures disabled. Keep the approval
+		// and rotation checks runnable on hosts without Landlock.
+		cfg.Plugins.AllowUnsandboxed = []string{pluginBeforeID, pluginAfterID}
 		// A served server has a debug tee (the CLI makes one); without it
 		// diagnostics are off.
 		cfg.DebugLog = debuglog.New(slog.DiscardHandler)

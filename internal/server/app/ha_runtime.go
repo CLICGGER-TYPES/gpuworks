@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/controller"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
+	"gpuworks.ai/gpuworks/internal/server/provider"
 )
 
 // haRuntime is what membership of a replicated control plane adds to one
@@ -97,10 +100,55 @@ func (a *App) startMember(ctx context.Context, failed chan<- error) (func(), err
 // ends is cancelled and waited for before the next one starts; each term
 // starts its workers again, on fresh state.
 func (a *App) runLeaderTerm(ctx context.Context, workers []leaderterm.Worker) {
-	run := func(ctx context.Context) { a.terms.RunTerm(ctx, workers, a.termTrace) }
+	run := func(ctx context.Context) {
+		if a.hub != nil {
+			a.hub.NoteObservationStart()
+		}
+		a.terms.RunTerm(ctx, workers, a.termTrace)
+	}
 	if a.ha == nil {
 		run(ctx)
 		return
 	}
 	a.ha.runLeaderTerm(ctx, a, run)
+}
+
+// clusterDrainProbe wraps probe with the term idle window on a control-plane
+// cluster member so a new leader does not treat zero gateway in-flight work
+// as idle while streams from the previous leader may still run on its retired
+// data lane (ADR 0096, ADR 0109 decision 2). A single server leaves probe as
+// it is.
+func clusterDrainProbe(probe controller.DrainProbe, ha haRuntime) controller.DrainProbe {
+	if ha == nil || !ha.clusterMember() {
+		return probe
+	}
+	return controller.WithTermDrainIdleWindow(probe, controller.DefaultTermDrainIdleWindow)
+}
+
+// leaderTermSince reports when this control-plane cluster member's current
+// leadership term began for memory-only reads (ADR 0120 decision 8). On a
+// single server it returns nil so responses omit the term-start fields.
+func (a *App) leaderTermSince() func() time.Time {
+	if a.ha == nil || !a.ha.clusterMember() {
+		return nil
+	}
+	return a.terms.StartedAt
+}
+
+// setupLegacyProviderHostKeys validates any legacy member-local provider
+// host-key file on this App's own provider service (without mutating global
+// driver prototypes) and wires one-time import into the replicated database on
+// single-server startup and inside the leader-term start-steps worker
+// (ADR 0120 decision 9, GWKS-832).
+func (a *App) setupLegacyProviderHostKeys(provSvc, termProvSvc *provider.Service, generation bool) {
+	a.importLegacyProviderHostKeys = termProvSvc.ImportLegacyHostKeys
+	if generation {
+		if err := provSvc.ValidateLegacyHostKeys(); err != nil && a.log != nil {
+			a.log.Warn("cloud provider legacy host-key file could not be loaded", "err", err)
+		}
+		return
+	}
+	if err := provSvc.ImportLegacyHostKeys(); err != nil && a.log != nil {
+		a.log.Warn("import legacy cloud provider host keys", "err", err)
+	}
 }

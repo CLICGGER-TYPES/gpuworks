@@ -1,9 +1,12 @@
 package dto
 
+import "time"
+
 // ClusterMembersResponse is GET /api/v1/cluster/members on a member's
 // enrollment listener: the database membership as the leader reports it,
 // each member with whether its database node answers now and the admission
-// its address holds (docs/adr/0137 decision 6).
+// its identity holds, plus active admissions that are not yet in Raft
+// (docs/adr/0137 decisions 6, 19 and 22).
 type ClusterMembersResponse struct {
 	ClusterID string `json:"cluster_id"`
 	// Leader is the id of the member that leads the database, "" when the
@@ -14,6 +17,19 @@ type ClusterMembersResponse struct {
 	Voters          int             `json:"voters"`
 	AnsweringVoters int             `json:"answering_voters"`
 	Members         []ClusterMember `json:"members"`
+	// AdmissionsOutsideMembership lists claimed, unrevoked admissions that
+	// are not currently bound to any Raft member (joining members importing
+	// baseline, members removed with revocation pending, or abandoned joins).
+	AdmissionsOutsideMembership []ClusterAdmissionOutsideMembership `json:"admissions_outside_membership"`
+}
+
+// ClusterAdmissionOutsideMembership is one unrevoked admission not bound to a
+// live Raft member.
+type ClusterAdmissionOutsideMembership struct {
+	KeyFingerprint         string     `json:"key_fingerprint"`
+	Address                string     `json:"address"`
+	ReplacesKeyFingerprint string     `json:"replaces_key_fingerprint,omitempty"`
+	ReadWindowEndsAt       *time.Time `json:"read_window_ends_at,omitempty"`
 }
 
 // ClusterMember is one member of the database membership.
@@ -27,16 +43,20 @@ type ClusterMember struct {
 	// voters by it.
 	Answers bool `json:"answers"`
 	// KeyFingerprint names the member in a removal or a replacement; ""
-	// when its address holds no admission.
+	// when no admission binds to this member.
 	KeyFingerprint string `json:"key_fingerprint"`
-	// Admission is active, revoked (only revoked admissions at its
-	// address: a removal that revoked before it left) or none.
+	// Admission is active, revoked or none.
 	Admission string `json:"admission"`
+	// ReplacesKeyFingerprint is non-empty when this member holds an active
+	// one-shot replacement binding (ADR 0137 decision 22).
+	ReplacesKeyFingerprint string `json:"replaces_key_fingerprint,omitempty"`
 }
 
 // ClusterMemberRemoveRequest is POST /api/v1/cluster/members/remove.
+// Exactly one of KeyFingerprint or MemberID (decimal string) must be set.
 type ClusterMemberRemoveRequest struct {
-	KeyFingerprint string `json:"key_fingerprint"`
+	KeyFingerprint string `json:"key_fingerprint,omitempty"`
+	MemberID       string `json:"member_id,omitempty"`
 	// Force allows a removal that leaves fewer than three members or one
 	// voter that answers; never one that leaves voters without a majority
 	// that answers.
@@ -66,4 +86,37 @@ type ClusterMembershipChangeResponse struct {
 	// every member confirmed.
 	RevocationUndelivered []string               `json:"revocation_undelivered"`
 	Members               ClusterMembersResponse `json:"members"`
+}
+
+// ClusterAdmissionMemberIDRequest is POST /_cluster/admission/member-id.
+type ClusterAdmissionMemberIDRequest struct {
+	MemberID string `json:"member_id"`
+}
+
+// ClusterAdmissionMemberIDResponse is the response of POST /_cluster/admission/member-id.
+type ClusterAdmissionMemberIDResponse struct {
+	KeyFingerprint string `json:"key_fingerprint"`
+	MemberID       string `json:"member_id"`
+}
+
+// ClusterClearAddressRequest is POST /_cluster/members/clear-address.
+type ClusterClearAddressRequest struct {
+	MemberID string `json:"member_id"`
+}
+
+// ClusterClearAddressResponse is the response of POST /_cluster/members/clear-address.
+type ClusterClearAddressResponse struct {
+	MemberID string `json:"member_id"`
+	Removed  bool   `json:"removed"`
+}
+
+// ClusterMemberLeaveRequest is POST /_cluster/members/leave.
+type ClusterMemberLeaveRequest struct {
+	OwnID string `json:"own_id"`
+}
+
+// ClusterMemberLeaveResponse is the response of POST /_cluster/members/leave.
+type ClusterMemberLeaveResponse struct {
+	MemberID string `json:"member_id"`
+	Left     bool   `json:"left"`
 }

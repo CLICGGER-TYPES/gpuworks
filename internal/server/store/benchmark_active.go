@@ -2,6 +2,7 @@ package store
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"time"
 
@@ -61,7 +62,12 @@ func (r ActiveBenchmarkRun) QueueRun() benchqueue.Run {
 // reads, so its cost follows the number of open runs, never the history of
 // finished ones.
 func (s *Store) ActiveBenchmarkRuns() ([]ActiveBenchmarkRun, error) {
-	return openBenchmarkRuns(s.reader())
+	return s.ActiveBenchmarkRunsContext(context.Background())
+}
+
+// ActiveBenchmarkRunsContext is ActiveBenchmarkRuns bounded by ctx.
+func (s *Store) ActiveBenchmarkRunsContext(ctx context.Context) ([]ActiveBenchmarkRun, error) {
+	return openBenchmarkRuns(s.reader().WithContext(ctx))
 }
 
 // BenchmarkQueueView is where every queued run stands now and how long a run
@@ -77,14 +83,18 @@ type BenchmarkQueueView struct {
 	viewer   TenantID
 }
 
-// benchmarkQueueView reads the queue of every tenant's runs as it stands
+// benchmarkQueueViewContext reads the queue of every tenant's runs as it stands
 // now, for a tenant's handle to name its own.
-func (s *Store) benchmarkQueueView() (BenchmarkQueueView, error) {
-	runs, err := s.ActiveBenchmarkRuns()
+func (s *Store) benchmarkQueueViewContext(ctx context.Context) (BenchmarkQueueView, error) {
+	runs, err := s.ActiveBenchmarkRunsContext(ctx)
 	if err != nil {
 		return BenchmarkQueueView{}, err
 	}
-	return BenchmarkQueueView{queue: benchqueue.Evaluate(queueRuns(runs)), MaxWait: s.BenchmarkQueuePolicy().MaxWait(), tenantOf: tenantsOf(runs)}, nil
+	policy, err := s.BenchmarkQueuePolicyContext(ctx)
+	if err != nil {
+		return BenchmarkQueueView{}, err
+	}
+	return BenchmarkQueueView{queue: benchqueue.Evaluate(queueRuns(runs)), MaxWait: policy.MaxWait(), tenantOf: tenantsOf(runs)}, nil
 }
 
 // Standing is where run id stands in the queue; false when it is not queued,

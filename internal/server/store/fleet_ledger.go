@@ -93,7 +93,7 @@ func (s *Store) LedgerModels(ids []uint) ([]Model, error) {
 func yieldEventsQuery(db *gorm.DB, firstID uint) *gorm.DB {
 	db = acrossTenants(db).db
 	return db.Model(&InstanceEvent{}).
-		Where("kind = ? AND id >= ? AND code IN ?", EventKindAutomation, firstID, []string{codeAutoSleep, codeYieldedForWake})
+		Where("kind = ? AND id >= ? AND code IN ?", EventKindAutomation, firstID, []string{EventAutoSleep, EventYieldedForWake})
 }
 
 // YieldEvents are the sleeps ordered for another deployment since the time,

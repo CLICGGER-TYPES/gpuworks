@@ -5,7 +5,7 @@ import { Alert, Button, Empty, Input, InputNumber, Select, Space, Typography } f
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { invokeJSON, streamCompletion } from "./api";
+import { invokeJSON, STREAM_INTERRUPTED_ERROR, streamCompletion } from "./api";
 import { modelsForOperation, operationOf } from "./operations";
 import type { PlaygroundCatalog, PlaygroundOperation, Usage } from "./types";
 
@@ -69,7 +69,10 @@ export default function CompletionPage({ catalog }: { catalog: PlaygroundCatalog
         setUsage(result.usage);
       }
     } catch (next) {
-      if (!controller.signal.aborted) setError((next as Error).message);
+      if (!controller.signal.aborted) {
+        const message = (next as Error).message;
+        setError(message === STREAM_INTERRUPTED_ERROR ? t("pane.streamInterrupted") : message);
+      }
     } finally {
       if (abort.current === controller) setRunning(false);
     }

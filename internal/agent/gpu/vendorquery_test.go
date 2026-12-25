@@ -285,6 +285,66 @@ func TestQueryVendorCLIServesASlowCLIsAnswerWithoutWaiting(t *testing.T) {
 	}
 }
 
+// A caller whose wait ran out leaves the CLI marked slow when it returns,
+// whatever the query's own clock says: the query takes its start time only
+// once it holds the binary's slot, which on a loaded machine is later than
+// the caller began to wait, so "running past the wait" by that clock can
+// still be false at the moment the caller gives up (GWKS-852). The query
+// here has been asked for and has not taken its start time at all.
+func TestQueryVendorCLIMarksTheCLISlowWhenACallersWaitRunsOut(t *testing.T) {
+	queryTimings(t, 200*time.Millisecond, 10*time.Second, time.Minute)
+	const name = "gw-outwaited-smi"
+	countingCLI(t, name)
+	key := name + "\x00q"
+	notStarted := make(chan struct{})
+	vendorQueries.Lock()
+	vendorQueries.byKey[key] = &vendorQuery{running: notStarted}
+	vendorQueries.binaries[name] = &vendorBinary{slot: make(chan struct{}, 1)}
+	vendorQueries.Unlock()
+	// forget drops the run that never started, so the next caller starts one.
+	forget := func() {
+		vendorQueries.Lock()
+		vendorQueries.byKey[key].running = nil
+		vendorQueries.Unlock()
+	}
+	t.Cleanup(forget)
+
+	// A caller that stops waiting for its own reason says nothing about the CLI.
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := QueryVendorCLI(cancelled, name, "q"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled caller: err = %v", err)
+	}
+	if VendorCLISlow(name) {
+		t.Fatal("a caller that was cancelled marked the CLI slow")
+	}
+
+	if _, err := QueryVendorCLI(t.Context(), name, "q"); !errors.Is(err, ErrCLIUnresponsive) {
+		t.Fatalf("a caller with no earlier answer whose wait ran out: err = %v, want ErrCLIUnresponsive", err)
+	}
+	if !VendorCLISlow(name) {
+		t.Fatal("the caller's wait ran out and the CLI is not slow when it returns")
+	}
+
+	// The next query of the binary to finish decides again, by how long it
+	// ran. Callers now wait a minute, so the fake CLI, which answers at
+	// once, is quick however loaded the machine is: the mark is cleared.
+	vendorQueries.Lock()
+	vendorCLITimeout = time.Minute
+	stillSlow := vendorCLISlowLocked(name)
+	vendorQueries.Unlock()
+	if !stillSlow {
+		t.Fatal("the mark of an outwaited caller went before any query finished")
+	}
+	forget()
+	if out, err := QueryVendorCLI(t.Context(), name, "q"); err != nil || out != "answer 1\n" {
+		t.Fatalf("the quick query: out=%q err=%v", out, err)
+	}
+	if VendorCLISlow(name) {
+		t.Fatal("a query that finished within the wait must clear the slow mark")
+	}
+}
+
 // A CLI run by its full path (hy-smi under /opt/dtk/bin when it is not on
 // PATH) is tracked as the same binary the runtime check asks about by name.
 func TestVendorCLISlowNamesABinaryByItsBaseName(t *testing.T) {

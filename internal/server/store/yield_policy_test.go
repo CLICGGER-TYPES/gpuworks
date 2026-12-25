@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"gorm.io/gorm"
@@ -464,5 +466,117 @@ func TestSharingDeploymentsAreKeptUntilADeploymentChanges(t *testing.T) {
 	got[0].Name = "changed"
 	if again, _ := s.SharingDeployments(); again[0].Name != "a" {
 		t.Fatal("a caller's edit reached the kept rows")
+	}
+}
+
+// Looking at the sharing deployments again is not reading them again: after
+// a deployment change is announced (or the rows are older than sharingTTL)
+// the look reads their versions and decodes rows only when a version moved,
+// a deployment joined or left the set, or the rows are older than
+// sharingMaxAge. A write behind the bus is still seen by the next look that
+// is due.
+func TestSharingDeploymentsReadRowsOnlyWhenAVersionMoved(t *testing.T) {
+	s := newTestStore(t)
+	anytime, _ := yieldpolicy.Parse(yieldpolicy.Anytime, yieldpolicy.Overrides{})
+	var deps []*Deployment
+	for _, name := range []string{"a", "b", "c"} {
+		dep, err := s.CreateDeployment(&Deployment{Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: DeployActive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetDeploymentYieldPolicy(dep.ID, anytime); err != nil {
+			t.Fatal(err)
+		}
+		deps = append(deps, dep)
+	}
+	var decoded atomic.Int64
+	if err := s.DB().Callback().Query().After("gorm:query").Register("sharing:rows", func(tx *gorm.DB) {
+		if tx.Statement.Table == "deployments" {
+			decoded.Add(tx.RowsAffected)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// look is a look that is due: a change of some deployment was announced.
+	look := func(wantRows int64, what string) []Deployment {
+		t.Helper()
+		s.Bus.PublishChange("deployment", "0", "test")
+		decoded.Store(0)
+		got, err := s.SharingDeployments()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Load() != wantRows {
+			t.Fatalf("%s: decoded %d deployment rows, want %d", what, decoded.Load(), wantRows)
+		}
+		return got
+	}
+	names := func(rows []Deployment) string {
+		var out []string
+		for _, d := range rows {
+			out = append(out, d.Name+":"+d.YieldPolicy)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := look(3, "the first look"); names(got) != "a:anytime b:anytime c:anytime" {
+		t.Fatalf("sharing = %s", names(got))
+	}
+	if got := look(0, "nothing written"); names(got) != "a:anytime b:anytime c:anytime" {
+		t.Fatalf("sharing = %s", names(got))
+	}
+	// The rows handed out are still the caller's.
+	got := look(0, "nothing written")
+	got[0].Name = "edited"
+	if again := look(0, "after a caller's edit"); again[0].Name != "a" {
+		t.Fatal("a caller's edit reached the kept rows")
+	}
+
+	// A write behind the bus that sets updated_at, as every store write does.
+	if err := s.DB().Model(&Deployment{}).Where("id = ?", deps[1].ID).Update("yield_policy", yieldpolicy.TimeSlice).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := look(3, "a version moved"); names(got) != "a:anytime b:timeslice c:anytime" {
+		t.Fatalf("sharing = %s", names(got))
+	}
+	// One leaves the set, then comes back: the set of ids differs each time.
+	if err := s.DB().Model(&Deployment{}).Where("id = ?", deps[2].ID).Update("desired_state", DeployStopped).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := look(2, "a deployment left"); names(got) != "a:anytime b:timeslice" {
+		t.Fatalf("sharing = %s", names(got))
+	}
+	look(0, "nothing written")
+
+	// A write that leaves updated_at alone (a migration's) is not seen by
+	// the versions, and is seen once the rows are older than sharingMaxAge.
+	if err := s.DB().Model(&Deployment{}).Where("id = ?", deps[0].ID).UpdateColumn("served_name", "renamed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := look(0, "a write that set no updated_at"); got[0].ServedName != "a" {
+		t.Fatalf("served name = %q inside the maximum age", got[0].ServedName)
+	}
+	s.sharing.mu.Lock()
+	s.sharing.read = s.sharing.read.Add(-sharingMaxAge)
+	s.sharing.mu.Unlock()
+	if got := look(2, "rows older than the maximum age"); got[0].ServedName != "renamed" {
+		t.Fatalf("served name = %q past the maximum age", got[0].ServedName)
+	}
+
+	// Not due (no change announced, inside sharingTTL): nothing is read at
+	// all, not even the versions.
+	statements := 0
+	if err := s.DB().Callback().Row().After("gorm:row").Register("sharing:statements", func(*gorm.DB) { statements++ }); err != nil {
+		t.Fatal(err)
+	}
+	decoded.Store(0)
+	if _, err := s.SharingDeployments(); err != nil || statements != 0 || decoded.Load() != 0 {
+		t.Fatalf("a look that is not due ran %d statements and decoded %d rows (%v)", statements, decoded.Load(), err)
+	}
+	// Due by age alone.
+	s.sharing.mu.Lock()
+	s.sharing.at = s.sharing.at.Add(-sharingTTL)
+	s.sharing.mu.Unlock()
+	if _, err := s.SharingDeployments(); err != nil || statements != 1 || decoded.Load() != 0 {
+		t.Fatalf("a look due by age ran %d statements and decoded %d rows (%v), want the version query alone", statements, decoded.Load(), err)
 	}
 }

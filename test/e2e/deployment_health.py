@@ -82,7 +82,7 @@ def assert_health(document, entry, mode, status, after, expected_identity):
     return {"health": health, "probe": probe}
 
 
-UNCHECKABLE_DETAIL = "the health check sends a chat or an embedding request; this model serves neither"
+UNCHECKABLE_DETAIL = "health checks require chat, text completion, embeddings, reranking or System One decisions"
 
 
 def health_save_button(drawer, save_label):
@@ -102,11 +102,11 @@ def prove_inflight_health_save(page, drawer, server, token, report, text, common
     patched_away = False
     try:
         code, patched = http(server.base, "PATCH", model_path + "/inference-config", token,
-                             {"operations": [{"type": "openai.rerank"}], "input_modalities": original["input_modalities"]})
+                             {"operations": [{"type": "openai.image.generate"}], "input_modalities": original["input_modalities"]})
         check(code == 200, f"uncheckable model patch HTTP {code}")
         patched_away = True
-        check({item.get("type") for item in patched.get("operations", [])} == {"openai.rerank"},
-              "model did not become rerank-only")
+        check({item.get("type") for item in patched.get("operations", [])} == {"openai.image.generate"},
+              "model did not become image-generation-only")
         threshold = drawer.get_by_role("spinbutton", name=text["threshold"], exact=True)
         threshold.fill("6")
         expect(threshold).to_have_value("6")

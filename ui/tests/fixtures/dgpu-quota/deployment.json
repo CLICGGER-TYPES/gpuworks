@@ -1,4 +1,8 @@
 {
+  "gpu_selection": {
+    "editable": true,
+    "cloneable": false
+  },
   "operations": [],
   "id": 1,
   "template_deviated": false,
@@ -108,6 +112,9 @@
         "ok": true
       }
     ]
+  },
+  "clone_eligible": {
+    "ok": true
   },
   "health_checkable": false,
   "nnodes": 1,

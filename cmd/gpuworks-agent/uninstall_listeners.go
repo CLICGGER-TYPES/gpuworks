@@ -1,22 +1,35 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"gpuworks.ai/gpuworks/internal/uninstallcheck"
 )
 
-func agentTCPListenerChecklist(procDir string, pids []int) uninstallcheck.Item {
+func agentTCPListenerChecklist(procDir string, pids []int, readDir func(string) ([]os.DirEntry, error)) uninstallcheck.Item {
+	if readDir == nil {
+		readDir = os.ReadDir
+	}
 	item := uninstallcheck.Item{ID: "agent.listeners.observation", Status: uninstallcheck.Pass, Summary: "No TCP listeners observed on matching agent processes", Action: "Only agent-held TCP sockets are observed; workload and unrelated ports are retained. Verify release again after shutdown."}
 	ports := map[string]bool{}
+	var restricted []string
 	for _, pid := range pids {
 		dir := filepath.Join(procDir, strconv.Itoa(pid))
-		fds, err := os.ReadDir(filepath.Join(dir, "fd"))
+		fds, err := readDir(filepath.Join(dir, "fd"))
 		if err != nil {
+			if os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			if errors.Is(err, os.ErrPermission) {
+				restricted = append(restricted, "PID "+strconv.Itoa(pid)+": /proc/<pid>/fd permission denied")
+				continue
+			}
 			item.Status, item.Summary = uninstallcheck.Unknown, "Matching agent TCP listener inventory is incomplete"
 			continue
 		}
@@ -24,7 +37,11 @@ func agentTCPListenerChecklist(procDir string, pids []int) uninstallcheck.Item {
 		for _, fd := range fds {
 			link, err := os.Readlink(filepath.Join(dir, "fd", fd.Name()))
 			if err != nil {
-				if !os.IsNotExist(err) {
+				if !os.IsNotExist(err) && !errors.Is(err, syscall.ESRCH) {
+					if errors.Is(err, os.ErrPermission) {
+						restricted = append(restricted, "PID "+strconv.Itoa(pid)+": /proc/<pid>/fd permission denied")
+						continue
+					}
 					item.Status, item.Summary = uninstallcheck.Unknown, "Matching agent TCP listener inventory is incomplete"
 				}
 				continue
@@ -59,8 +76,18 @@ func agentTCPListenerChecklist(procDir string, pids []int) uninstallcheck.Item {
 		item.Details = append(item.Details, port)
 	}
 	sort.Strings(item.Details)
-	if len(item.Details) > 0 && item.Status != uninstallcheck.Unknown {
+	if len(restricted) > 0 {
+		sort.Strings(restricted)
+		for _, r := range restricted {
+			if len(item.Details) == 0 || item.Details[len(item.Details)-1] != r {
+				item.Details = append(item.Details, r)
+			}
+		}
+	}
+	if len(ports) > 0 && item.Status != uninstallcheck.Unknown {
 		item.Status, item.Summary = uninstallcheck.Warn, "TCP listeners observed on matching agent processes"
+	} else if len(restricted) > 0 && item.Status == uninstallcheck.Pass {
+		item.Status, item.Summary = uninstallcheck.Warn, "Matching agent TCP listener observation unavailable under container procfs restrictions"
 	}
 	return item
 }

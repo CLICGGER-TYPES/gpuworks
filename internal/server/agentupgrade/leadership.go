@@ -47,10 +47,14 @@ func (s *Service) beginLeadership(context.Context) error {
 // goroutine has ended, so nothing else touches oldVersion then. The next Run, here or on another
 // member, starts from the persisted stages alone.
 func (s *Service) endLeadership() {
+	s.termStarted.Store(nil)
 	s.holds.releaseAll()
 	s.holds.forgetRequeues(nil)
 	s.sharing.discard()
 	s.oldVersion = nil
+	s.errMu.Lock()
+	clear(s.latestErrors)
+	s.errMu.Unlock()
 }
 
 // beginLeadershipUntil retries beginLeadership until it succeeds or ctx

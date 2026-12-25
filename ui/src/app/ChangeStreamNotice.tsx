@@ -11,7 +11,8 @@ const SHOW_AFTER_MS = 1_000;
  * ChangeStreamNotice says, above every page, when the console's change
  * stream has been down for a moment: the page then shows data that no longer
  * updates by itself. The stream reconnects on its own (after the server's
- * Retry-After when it gives one); the action reconnects at once.
+ * Retry-After when it gives one); the action reconnects at once. A leader
+ * change is LeaderChangeNotice's.
  */
 export default function ChangeStreamNotice() {
   const { t } = useTranslation("consoleBanners");

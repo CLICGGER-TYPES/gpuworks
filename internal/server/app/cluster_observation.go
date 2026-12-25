@@ -70,14 +70,16 @@ const (
 )
 
 // ClusterShortfall is the reason behind a degraded verdict. Voters and
-// Members are set for every kind but none; Unreachable and Silent count the
-// voters that refused a connection (or whose host is unreachable) and the ones
+// Members are set for every kind but none; Unreachable, RouteDown, and Silent
+// count the voters that refused a connection (or whose host is unreachable),
+// the voters whose member route to the leader is judged down, and the ones
 // that gave no answer within the probe timeout.
 type ClusterShortfall struct {
 	Kind        ClusterShortfallKind
 	Voters      int
 	Members     int
 	Unreachable int
+	RouteDown   int
 	Silent      int
 }
 
@@ -104,6 +106,13 @@ type ClusterObservedMember struct {
 	// Stalls is its warning when the answer is ClusterStallsWarning.
 	StorageStalls ClusterStallsState
 	Stalls        *ClusterMemberStalls
+	// StorageHeadroom is this member's data directory headroom and
+	// member_storage_headroom diagnostics check (ADR 0109 decision 7).
+	StorageHeadroom *ClusterMemberStorageHeadroom `json:"storage_headroom,omitempty"`
+	// Materials is this member's visible data-tier material gaps and
+	// unstable trust-root files (ADR 0148 decisions 3 and 6); nil while
+	// none exist or unknown. It does not affect readiness or fault tolerance.
+	Materials *ClusterMemberMaterials `json:"materials,omitempty"`
 	// RaftProgress is the member's own Raft progress as its database node
 	// answered it (docs/adr/0109-member-serving-state.md decision 16); nil
 	// when the member was not asked or gave no answer, and
@@ -189,6 +198,34 @@ type ClusterMemberStalls struct {
 	Code   string
 	Params messages.ClusterStalls
 	Since  time.Time
+}
+
+// ClusterMemberStorageHeadroom is one member's data directory storage
+// headroom and member_storage_headroom check outcome (ADR 0109 decision 7).
+type ClusterMemberStorageHeadroom struct {
+	Level          string    `json:"level"`
+	AvailableBytes int64     `json:"available_bytes"`
+	TotalBytes     int64     `json:"total_bytes"`
+	RequiredBytes  int64     `json:"required_bytes"`
+	CriticalBytes  int64     `json:"critical_bytes"`
+	SampledAt      time.Time `json:"sampled_at"`
+	CheckID        string    `json:"check_id"`
+	CheckStatus    string    `json:"check_status"`
+	CheckCode      string    `json:"check_code"`
+}
+
+// ClusterMemberMaterials is one member's visible data-tier material gaps and
+// unstable trust-root files (ADR 0148 decisions 3 and 6).
+type ClusterMemberMaterials struct {
+	Missing  map[string]ClusterMaterialMissing `json:"missing,omitempty"`
+	Unstable map[string]int                    `json:"material_unstable,omitempty"`
+}
+
+// ClusterMaterialMissing summarizes one material class's missing wanted files
+// on a cluster member.
+type ClusterMaterialMissing struct {
+	Count         int   `json:"count"`
+	OldestSeconds int64 `json:"oldest_seconds"`
 }
 
 // ClusterStallsAdvice is the cluster's suggestion. Code is

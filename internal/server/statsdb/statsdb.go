@@ -112,6 +112,12 @@ func (s *Store) initSchema() error {
 			return fmt.Errorf("create the id indexes: %w", err)
 		}
 	}
+	if _, err := s.writer.Exec(replicatedImportDDL); err != nil {
+		return fmt.Errorf("create the replicated import record: %w", err)
+	}
+	if _, err := s.writer.Exec(replicatedImportMetaDDL); err != nil {
+		return fmt.Errorf("create the replicated import meta record: %w", err)
+	}
 	return nil
 }
 

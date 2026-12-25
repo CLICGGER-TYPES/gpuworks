@@ -143,7 +143,7 @@ func TestLegacyCatalogFromSchema5(t *testing.T) {
 	}
 }
 
-func TestSchema4ProjectionMarkers(t *testing.T) {
+func TestProjectionMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		schema  int
 		version string
@@ -155,6 +155,15 @@ func TestSchema4ProjectionMarkers(t *testing.T) {
 		{4, "local-schema4", false},
 		{5, "2026-12-02.0123abcd-schema4", false},
 		{3, "2026-12-02.0123abcd-schema4", false},
+		{4, "schema4.0123abcd", false},
+		{7, "schema7.0123abcd", false},
+		{8, "schema8.0123abcd", true},
+		{9, "schema9.0123abcd", true},
+		{8, "schema8." + strings.Repeat("b", 64), true},
+		{8, "schema8.0123abcg", false},
+		{8, "schema8.0123abc", false},
+		{8, "schema9.0123abcd", false},
+		{10, "schema10.0123abcd", false},
 	} {
 		m := Manifest{SchemaVersion: tc.schema, CatalogVersion: tc.version}
 		if got := m.IsLegacyProjection(); got != tc.want {
@@ -173,5 +182,48 @@ func TestOmniDeclarationRequiresSchema6(t *testing.T) {
 				t.Fatalf("schema %d accepted Omni declaration: %v", schema, err)
 			}
 		}
+	}
+}
+
+func TestSchemaSevenDropsOnlyMooncake(t *testing.T) {
+	raw := []byte(`{"schema_version":8,"catalog_version":"2026-12-14.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:declared","auto_select":"manual","capabilities":{"dgpu":false,"mooncake":false}}]}]}`)
+	projected, err := CapabilitiesCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(projected)
+	if err != nil || m.SchemaVersion != CapabilitiesSchema || !m.IsLegacyProjection() {
+		t.Fatalf("schema 7 projection: %v", err)
+	}
+	caps := &m.Series[0].Versions[0].Capabilities
+	if caps.Mooncake != nil || caps.DGPU == nil || *caps.DGPU {
+		t.Fatalf("projected capabilities: %+v", caps)
+	}
+	caps.Mooncake = new(false)
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "requires schema 8") {
+		t.Fatalf("schema 7 accepted mooncake: %v", err)
+	}
+}
+
+func TestPPUIPCProjectionPreservesOlderCapabilities(t *testing.T) {
+	raw := []byte(`{"schema_version":9,"catalog_version":"2026-12-16.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:declared","capabilities":{"dgpu":false,"mooncake":true,"pd_ipc":false}}]}]}`)
+	for _, version := range []int{MooncakeSchema, CapabilitiesSchema} {
+		body, err := projectCatalog(raw, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := Parse(body)
+		if err != nil || !m.IsLegacyProjection() || m.SchemaVersion != version {
+			t.Fatalf("schema %d projection: %v", version, err)
+		}
+		caps := m.Series[0].Versions[0].Capabilities
+		if caps.PDIPC != nil || caps.DGPU == nil || *caps.DGPU ||
+			(version == MooncakeSchema && (caps.Mooncake == nil || !*caps.Mooncake)) ||
+			(version == CapabilitiesSchema && caps.Mooncake != nil) {
+			t.Fatalf("schema %d capabilities: %+v", version, caps)
+		}
+	}
+	if _, err := Parse([]byte(strings.Replace(string(raw), `"schema_version":9`, `"schema_version":8`, 1))); err == nil {
+		t.Fatal("schema 8 accepted PPU IPC")
 	}
 }

@@ -2,6 +2,16 @@
 
 In this tutorial, you deploy `Qwen/Qwen3-14B` on two NVIDIA GPU nodes: Prefill (P) processes prompts, and Decode (D) generates tokens one at a time. You then send a request to summarize a long document and use role status, request details, and KV handoff logs to determine whether prefill/decode (PD) disaggregation works.
 
+**Why PD disaggregation**: In a standard colocated deployment, compute-heavy prompt processing (Prefill) can stall token-by-token generation (Decode) under concurrent load and cause output jitter. PD disaggregation separates Prefill and Decode onto dedicated instances, transferring the KV cache via KV handoff so prompt processing and answer generation stay isolated and can scale independently.
+
+```mermaid
+flowchart LR
+  C["Client / Playground"] --> GW["GPUWorks Gateway"]
+  GW -->|"1. Prompt processing"| P["Prefill Node (P · host2 GPU 0)"]
+  P <-->|"2. KV Handoff (vllm-nixl-ucx)"| D["Decode Node (D · host3 GPU 0)"]
+  GW -->|"3. Token generation & stream"| D
+```
+
 The screenshots in this tutorial show the English UI. The request IDs and measurements below come from this run; your results may differ.
 
 ## Before You Begin
@@ -15,9 +25,10 @@ The screenshots in this tutorial show the English UI. The request IDs and measur
 | Image | `gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4`, already available on both nodes |
 | Network and disk | The nodes can reach each other; this tutorial uses the `eth0` management network. Both the filesystem containing the model directory and the filesystem containing the runtime have enough space for weights, unpacked images, and runtime logs |
 
-The `48 GiB` capacity is the actual GPU memory on these nodes. Use the capacity shown in **GPU Devices** for your hardware. P and D each load the complete model, so check GPU memory capacity separately for each role.
-
-Select your own corresponding nodes and replace the model directory with the actual absolute path on each node. If the model is not ready, follow [Download, Cache, and Sync Models Between Nodes](../how-to/download-and-sync-models.md). For node connections and network configuration, see [Connect Compute Nodes](../how-to/connect-nodes.md) and the [Node Network Guide](../how-to/configure-networks.md#管理网), respectively.
+> [!NOTE] GPU Memory Capacity and Prerequisites to Prepare in Advance
+> The `48 GiB` capacity is the actual GPU memory on these nodes. Use the capacity shown in **GPU Devices** for your hardware. P and D each load the complete model, so confirm GPU memory capacity separately for each role and prepare the model files on both nodes along with the example inference template beforehand (Section 1 registers the paths and imports the template).
+>
+> Select your own corresponding nodes and replace the model directory with the actual absolute path on each node. If the model is not ready, follow [Download, Cache, and Sync Models Between Nodes](../how-to/download-and-sync-models.md). For node connections and network configuration, see [Connect Compute Nodes](../how-to/connect-nodes.md) and the [Node Network Guide](../how-to/configure-networks.md#管理网), respectively.
 
 ## 1. Register the Model and Import the Example Template
 
@@ -41,7 +52,7 @@ The example template uses BF16 and vLLM 0.30.0, with reasoning output disabled b
 
 ## 3. Configure P and D Roles and Resources
 
-1. In the **Nodes** section below, select **PD disaggregation** and set **PD Mode** to `vllm-nixl`.
+1. In the **Nodes** section below, select **PD disaggregation** and set **PD Mode** to `vllm-nixl-ucx`.
 2. Configure the two roles as follows. The page shows **Decode** first, then **Prefill**. Keep one instance per role and select only one node per instance.
 
 | Role | Node | GPU | TP | PP | Instances |
@@ -132,7 +143,85 @@ The request in this example is `r9367`, with Trace ID `01a168c396a9c00fcd69d5473
 | Answer | `14 s` | From the first answer token to the last text chunk |
 | End-to-end | `21 s` | From the gateway receiving the request to the request ending |
 
-This record shows that P processes the prompt, D continues generating the answer, and the request ends with `200 / stop` and no fallback. P's actual computation time is included in the PD prefill stage; do not add it again. KV transfer and queueing also do not represent network transfer time alone. Use these values to understand this request path, not to conclude that PD is faster than a standard deployment.
+```echarts {height="260px"}
+title:
+  text: "Request r9367 Phase Breakdown (ms, page-rounded values; ~21 s end-to-end)"
+  subtext: "Actual P computation (702 ms) is included in the PD prefill stage (3000 ms) and is not stacked again"
+  left: center
+  textStyle:
+    fontSize: 14
+  subtextStyle:
+    fontSize: 12
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+  type: scroll
+grid:
+  top: 64
+  left: 84
+  right: 28
+  bottom: 56
+xAxis:
+  type: value
+  name: "ms"
+  max: 21136
+yAxis:
+  type: category
+  data:
+    - "r9367"
+series:
+  - name: "Gateway (2 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [2]
+  - name: "PD prefill stage (3000 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [3000]
+  - name: "D engine preprocessing (1600 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [1600]
+  - name: "KV transfer & queue (2500 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [2500]
+  - name: "First-token recompute (34 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [34]
+  - name: "Answer (14000 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [14000]
+```
+
+This record shows that P processes the prompt, D continues generating the answer, and the request ends with `200 / stop` and no fallback. P's actual computation time (`702 ms`) is already included in the `PD prefill stage` (`3 s`), so it is not stacked as a separate bar and must not be added again. KV transfer and queueing also do not represent network transfer time alone. Use these values to understand this request path, not to conclude that PD is faster than a standard deployment.
 
 If a **Fallback reason** or request error appears, or you cannot confirm P's participation, retain the request ID and investigate with the instance logs in the next section. Resolve the issue and send another request.
 
@@ -153,22 +242,26 @@ The self-test displays `113 MiB over TCP`. This transfer belongs to the deployme
 
 For more modes, scaling operations, and monitoring information, see the [PD Disaggregation Deployment Guide](../how-to/pd-disaggregation.md).
 
-<!-- translation-source-sha256: f9e5880c7f8274fbe713858c8637ae8a2a6931a3ac7ad34112ff1a656beb3ab9 # Deploy a PD Service and Observe the Request Path -->
+<!-- translation-source-sha256: 11478e316df0a241ba5bbc22dadd0a51e593b8199599ad3d177deb4811609498 # Deploy a PD Service and Observe the Request Path -->
 
-<!-- translation-source-sha256: 63b8f695f287cd087be1438675c5cb350d8efa6636c0306f339304cdd313f5c8 ## Before You Begin -->
+<!-- translation-source-sha256: 4fc53d2275fb1f11ebad9a542bea4a7b35a176c966f03f7f18fa7dad0f874296 ## Before You Begin -->
 
 <!-- translation-source-sha256: 99494debcd418c545920d2adeab5b640a627d107f2e420844c1d52b5b5d9d850 ## 1. Register the Model and Import the Example Template -->
 
 <!-- translation-source-sha256: 3384d2b35cc115c27e296da56fa47cd2701582daddad2cc92d972972c65eb9ba ## 2. Select the Model and Inference Template -->
 
-<!-- translation-source-sha256: 79a3df3ae8b0a7af560e4e568ef993ef11a2a70597db4396fcfddbc07fa51abd ## 3. Configure P and D Roles and Resources -->
+<!-- translation-source-sha256: 598a7a9b07cee20689730ee899a0c0d06b7f24edc393c282513d7fd094a58179 ## 3. Configure P and D Roles and Resources -->
 
 <!-- translation-source-sha256: ae7fd8dadf3b593aff4eb9ef0d3636330850e9b46a4d6abe934a0a902789dfa3 ## 4. Submit the Deployment and Observe Both Roles -->
 
 <!-- translation-source-sha256: cff9d1bb49209157ba34a6f434d154126b8118cbdc7b4a948bc7192a831a15ce ## 5. Summarize a Long Document in the Playground -->
 
-<!-- translation-source-sha256: d4219faf025583a6e404102bf28866bc9fabe87ba83d767d3786d671151d1517 ## 6. Observe Service Status and Locate the Request -->
+<!-- translation-source-sha256: 628fc3af2c962abae1047f1edd7c2324fdaac55ce87814ae1730effdc9fc0889 ## 6. Observe Service Status and Locate the Request -->
 
 <!-- translation-source-sha256: 8e90f4a59648af23e78f7688c14a77b4a37519115b59a79b92a326f3603a2399 ## 7. Check the KV Handoff Self-Test and Logs -->
 
+<!-- translation-localized-code-block: 918370cca6020afafa58d56954f90344e6016bb18fcff6e82129140fefe09453 ce88acddf23cc28f2475ee8be1c8b4ca8de3cadd9fd501fbe22d6d191190fd10 -->
+
 <!-- translation-localized-code-block: 72dc08a2a75174c6d9f0be1839d5b681b8b34748cf3a5e06a32101bea03ee597 bc4fd77bfda54157577282ab2c885f548d169abac94ecd1be6323357eefa7009 Translate the natural-language summarization question; the page distinguishes translated practice input from historical screenshot measurements. -->
+
+<!-- translation-localized-code-block: d5ab94d323b916211b2b7364fda770a11d3a2a46dcbc123454bc36ddcbed4fb5 ff2255f76b5c26707345f30db331fccd086b123425d2744921e788ee56be83e2 -->

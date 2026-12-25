@@ -1,32 +1,34 @@
-import { Card, Tabs, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import PullProxies from "./PullProxies";
 import PullSourceRules from "./PullSourceRules";
 import Credentials from "./Credentials";
 import SyncGroups from "./SyncGroups";
-import { HelpTip } from "../../../ui-kit/HelpTip";
+import SettingsSection from "../SettingsSection";
 
 /**
- * PullSettingsCard is where an operator says how nodes get images and models:
- * source rules, the proxies nodes go out through, sync groups (shared by
- * images and models) and credentials. A
- * deployment carries no source of its own; every node reads these when it
- * pulls (ADR 0048).
+ * The pull settings say how nodes get images and models. Each kind is one
+ * block of the settings page: "Online pulls" holds the source rules, the
+ * proxies nodes go out through and the credentials for private registries and
+ * model sites; "Sync between nodes" holds the sync groups (shared by images
+ * and models). A deployment carries no source of its own; every node reads
+ * these when it pulls (ADR 0048).
  */
-export default function PullSettingsCard() {
+export function PullRulesSection() {
   const { t } = useTranslation("settings");
-  return (
-    <Card id="pull-settings" title={t("pull.title")}>
-      <Typography.Paragraph type="secondary">{t("pull.description")} <HelpTip content={t("pull.descriptionHelp")} /></Typography.Paragraph>
-      <Tabs
-        destroyInactiveTabPane
-        items={[
-          { key: "rules", label: t("pull.tabs.rules"), children: <PullSourceRules /> },
-          { key: "proxies", label: t("pull.tabs.proxies"), children: <PullProxies /> },
-          { key: "groups", label: t("pull.tabs.groups"), children: <SyncGroups /> },
-          { key: "credentials", label: t("pull.tabs.credentials"), children: <Credentials /> },
-        ]}
-      />
-    </Card>
-  );
+  return <SettingsSection id="pull-rules" title={t("pull.tabs.rules")}><PullSourceRules /></SettingsSection>;
+}
+
+export function PullProxiesSection() {
+  const { t } = useTranslation("settings");
+  return <SettingsSection id="pull-proxies" title={t("pull.tabs.proxies")}><PullProxies /></SettingsSection>;
+}
+
+export function PullCredentialsSection() {
+  const { t } = useTranslation("settings");
+  return <SettingsSection id="pull-credentials" title={t("pull.tabs.credentials")}><Credentials /></SettingsSection>;
+}
+
+export function SyncGroupsSection() {
+  const { t } = useTranslation("settings");
+  return <SettingsSection id="sync-groups" title={t("pull.tabs.groups")}><SyncGroups /></SettingsSection>;
 }

@@ -279,5 +279,44 @@ class ReleaseOrderTest(unittest.TestCase):
             self.assertEqual(stage_docs.release_weights(Path(workspace)), {})
 
 
+class SearchExcludeAndOutputsTest(unittest.TestCase):
+    def test_internal_adrs_and_ledgers_are_excluded_from_user_search_and_user_sections_emit_llmsfull(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            root = Path(workspace)
+            source = root / "docs"
+            for rel, body in (
+                ("README.md", "# 文档\n\n### 操作指南（how-to）\n\n**基础**\n- [指南](how-to/basic.md)\n"),
+                ("how-to/basic.md", "# 基础指南\n\n正文。\n"),
+                ("adr/0001-sample.md", "# ADR 0001\n\n决策。\n"),
+                ("dev/setup.md", "# 本地搭建\n\n步骤。\n"),
+                ("dev/ledgers/engineering-log.md", "# 工程台账\n\n记录。\n"),
+            ):
+                p = source / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            dest = root / "content"
+            with patch.multiple(
+                stage_docs, SOURCE=source, DEST=dest,
+                STATIC_ASSETS=root / "static" / "assets",
+            ), redirect_stdout(io.StringIO()):
+                stage_docs.main()
+            self.assertIn("search_exclude: true", (dest / "adr" / "0001-sample.md").read_text())
+            self.assertIn("search_exclude: true", (dest / "dev" / "ledgers" / "engineering-log.md").read_text())
+            self.assertNotIn("search_exclude: true", (dest / "how-to" / "basic.md").read_text())
+            self.assertNotIn("search_exclude: true", (dest / "dev" / "setup.md").read_text())
+            self.assertIn("LLMSFULL", (dest / "how-to" / "_index.md").read_text())
+            self.assertNotIn("LLMSFULL", (dest / "adr" / "_index.md").read_text())
+            self.assertNotIn("LLMSFULL", (dest / "dev" / "_index.md").read_text())
+
+    def test_reference_and_explanation_follow_readme_order(self):
+        root = Path(__file__).resolve().parents[1] / "docs"
+        ref = stage_docs.reference_weights(root)
+        exp = stage_docs.explanation_weights(root)
+        self.assertLess(ref["reference/web-ui-tour.md"], ref["reference/api.md"])
+        self.assertLess(ref["reference/openai-gateway.md"], ref["reference/api.md"])
+        self.assertLess(exp["explanation/architecture.md"], exp["explanation/choosing-features.md"])
+        self.assertLess(exp["explanation/choosing-features.md"], exp["explanation/sglang-logging.md"])
+
+
 if __name__ == "__main__":
     unittest.main()

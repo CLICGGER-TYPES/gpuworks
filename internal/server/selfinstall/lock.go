@@ -2,11 +2,14 @@ package selfinstall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"gpuworks.ai/gpuworks/internal/launchd"
+	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
 // lockMode is the mode the upgrade lock is kept at: group-writable, which is
@@ -20,23 +23,38 @@ import (
 // take the lock at all, and the group the installation already shares with that
 // account is the mechanism meant to cover this — expose/lock.go reached the same
 // conclusion for its own lock files and re-applies 0o664 for the same reason.
-const lockMode = 0o664
+const (
+	lockMode     = 0o664
+	rootLockMode = 0o600
+)
 
 // lockUpgrade takes the installation's upgrade lock and returns the release
 // function. Two upgrades at once would interleave their stops, backups and
 // binary swaps, so the second one fails immediately rather than waiting.
 //
-// Taking the lock also makes it usable by the account the service runs as, on
-// every path that takes it — including `--check` and an installation already at
-// the newest release, which return before the upgrade path's prepareDirs and
-// chownTree would have normalized the tree.
+// The lock file is always opened with O_NOFOLLOW and verified via fstat to be
+// a single-link regular file, preventing symlink or hard-link privilege
+// escalation. On root-owned Linux systemd (and shared-root) installations the
+// lock stays root-owned 0600 and is never handed to the service account. On
+// installations that share the tree with the service account (nohup, launchd),
+// shareLock keeps it usable by that account without following symlinks.
 func (i *Installer) lockUpgrade(ctx context.Context) (func(), error) {
-	if err := mkdirAll(i.layout.Dir, dirMode); err != nil {
+	rootOwned := i.isRootOwnedInstall()
+	parentMode := os.FileMode(dirMode)
+	mode := os.FileMode(lockMode)
+	if rootOwned {
+		parentMode = os.FileMode(0o755)
+		mode = rootLockMode
+	}
+	if err := mkdirAll(i.layout.Dir, parentMode); err != nil {
 		return nil, err
 	}
 	path := i.layout.LockPath()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, lockMode)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, mode)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("upgrade lock %s must not be a symbolic link", path)
+		}
 		// A lock file this account cannot open, as opposed to a directory it
 		// cannot write: the installation predates this rule, so its lock is
 		// 0600 and owned by whoever ran the CLI as root, while this run is the
@@ -51,7 +69,27 @@ func (i *Installer) lockUpgrade(ctx context.Context) (func(), error) {
 		}
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	i.shareLock(ctx, f, path)
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || pathtrust.LinkCount(info) > 1 {
+		f.Close()
+		return nil, fmt.Errorf("upgrade lock %s must be a regular file with a single link", path)
+	}
+	if rootOwned {
+		// On root-owned installs never share or chown the lock to the service
+		// account. Only tighten permissions on the verified fd once the install
+		// directory itself is already trusted root-owned.
+		if i.deps.Euid() == 0 && info.Mode().Perm() != rootLockMode {
+			if _, trustErr := trustedWriteParent(i.layout.Dir, -1); trustErr == nil {
+				_ = f.Chmod(rootLockMode)
+			}
+		}
+	} else {
+		i.shareLock(ctx, f, path)
+	}
 	acquired, err := lockFile(f)
 	if err != nil {
 		f.Close()
@@ -67,38 +105,18 @@ func (i *Installer) lockUpgrade(ctx context.Context) (func(), error) {
 	}, nil
 }
 
-// shareLock leaves an open lock file usable by the account the service runs as.
-// The lock is already open, so every failure here is narrated and not fatal:
-// this run works either way, and the next one gets another chance.
+// shareLock leaves an open lock file usable by the account the service runs as
+// on installations where the service account shares the install tree (such as
+// macOS launchd or nohup). Root-owned Linux systemd installations do not call
+// shareLock; their upgrade lock stays root-owned 0600.
 func (i *Installer) shareLock(ctx context.Context, f *os.File, path string) {
 	serviceUser := i.installedServiceUser()
-	// Ownership. This is the second half, not the first: the installation
-	// directory is setgid, so a file created here inherits its group no matter
-	// which account creates it, and the service account's own group access
-	// comes from that plus the group write below. chown only matters when the
-	// directory's group is not the service account's — a tree root created
-	// before the handover, or one an operator chowned by hand — and only root
-	// can do anything about it. A non-root run cannot chown, and does not need
-	// to: its file already carries whatever group the setgid directory gave it.
 	if i.deps.Euid() == 0 && serviceUser != "" && serviceUser != "root" {
 		group := i.serviceGroup(ctx, serviceUser)
-		if err := i.deps.Run.Run(ctx, Command{Path: "chown", Args: []string{serviceUser + ":" + group, path}, Sudo: true}); err != nil {
+		if err := i.deps.Run.Run(ctx, Command{Path: "chown", Args: []string{"-h", serviceUser + ":" + group, path}, Sudo: true}); err != nil {
 			i.io.Warn("warning: could not give the upgrade lock %s to %s:%s: %v", path, serviceUser, group, err)
 		}
 	}
-	// This half is the bug: the mode named in an open applies only to a file
-	// that call creates, and the creating process's umask decides what lands on
-	// disk. root's 022 turns 0664 into 0644, and the service account — which is
-	// in the group but is not the owner — then cannot open the lock for writing,
-	// which is what an exclusive flock needs. Re-apply it on every acquisition,
-	// which repairs that and anything an earlier run stripped.
-	//
-	// The condition is the invariant itself — a group member can read and write
-	// the file — and not "the mode differs from lockMode", because a file that
-	// already admits the group needs no repair and is not this run's to
-	// restyle. That matters because only the owner or root may chmod: a service
-	// account opening a file root owns would otherwise warn on every console
-	// upgrade, having opened the file perfectly well.
 	if info, err := f.Stat(); err == nil && info.Mode().Perm()&0o660 != 0o660 {
 		if err := f.Chmod(lockMode); err != nil {
 			i.io.Warn("warning: could not widen the upgrade lock %s to %04o: %v", path, lockMode, err)

@@ -28,11 +28,20 @@ func (o memberLeaderObservations) Latest() (uint64, bool) {
 // agent has not registered again through another member within it (ADR 0110
 // decision 12). It is given only to a member that serves the member route
 // (routesMemberSessions): the route's server runs the leader observation the
-// grace waits for (GWKS-981).
-func memberReconnectGrace(f *memberForward) hub.ReconnectGraceConfig {
+// grace waits for (GWKS-981). local reads this member's own database node's
+// leadership purely from memory so pending records are dropped when this
+// member loses leadership (GWKS-1012).
+func memberReconnectGrace(f *memberForward, local func() cluster.LocalLeadership) hub.ReconnectGraceConfig {
 	tier := cluster.ProcessStorageTier()
-	return hub.ReconnectGraceConfig{
+	cfg := hub.ReconnectGraceConfig{
 		Grace:        hub.ReconnectGrace(tier.Stretch),
 		Observations: memberLeaderObservations{f: f},
 	}
+	if local != nil {
+		cfg.LocalLeadership = func() (bool, bool, uint64) {
+			s := local()
+			return s.Known, s.Leading, s.LossSeq
+		}
+	}
+	return cfg
 }

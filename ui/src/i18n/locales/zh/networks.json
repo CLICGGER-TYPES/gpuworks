@@ -15,11 +15,12 @@
     "host_ethernet": "主机以太网",
     "host_rdma": "主机 RDMA",
     "accelerator_rdma": "加速器 RDMA",
-    "accelerator_hccs": "加速器 HCCS"
+    "accelerator_hccs": "加速器 HCCS",
+    "accelerator_ub": "加速器 UB"
   },
   "typeGroup": {
     "host": "$t(networks:type.host_ethernet) / $t(networks:type.host_rdma)",
-    "accelerator": "$t(networks:type.accelerator_rdma) / $t(networks:type.accelerator_hccs)",
+    "accelerator": "$t(networks:type.accelerator_rdma) / $t(networks:type.accelerator_hccs) / $t(networks:type.accelerator_ub)",
     "all": "$t(networks:typeGroup.host) / $t(networks:typeGroup.accelerator)"
   },
   "source": {
@@ -85,7 +86,7 @@
     "acceleratorInferred": "不需要填写选择器：加载节点后，每个节点的 rail 自动取链路 UP 且配了地址的加速卡，之后可以在节点列表里增删。握手走主机地址（默认是管理网地址），数据走加速卡网口。",
     "acceleratorBootstrapCidrHint": "只用于握手（HCCL rootInfo、MASTER_ADDR）：握手改走这个网段内的主机网卡。数据走加速卡网口，不在这个网段里。",
     "roleNotOnType": "加速器网络（$t(networks:typeGroup.accelerator)）只能承载参数流量，不能用于存储同步和服务。",
-    "typeHelp": "$t(networks:type.host_ethernet)：主机 TCP；$t(networks:type.host_rdma)：主机 IB/RoCE；$t(networks:type.accelerator_rdma)：卡载 RoCE；$t(networks:type.accelerator_hccs)：A3/910C HCCS/HIXL 及 vNIC。类型决定通信配置和设备注入。"
+    "typeHelp": "$t(networks:type.host_ethernet)：主机 TCP；$t(networks:type.host_rdma)：主机 IB/RoCE；$t(networks:type.accelerator_rdma)：卡载 RoCE；$t(networks:type.accelerator_hccs)：A3/910C HCCS/HIXL 及 vNIC。类型决定通信配置和设备注入。 $t(networks:type.accelerator_ub) 使用同一超节点内的 UB 直连端口。"
   },
   "detail": {
     "searchEthernetNodes": "搜索节点名称、IP、网卡或标签",
@@ -131,6 +132,7 @@
     "noResolvedIP": "未解析出 IP",
     "bootstrapCards": "Bootstrap IP / 加速卡",
     "cardAddresses": "加速卡与 {{fabric}} IP",
+    "ubCards": "UB 直连加速卡",
     "bootstrapPorts": "Bootstrap IP / HCA",
     "portCount_one": "{{count}} 个 HCA 端口",
     "portCount_other": "{{count}} 个 HCA 端口",
@@ -168,6 +170,10 @@
     "editBootstrapTitle": "指定 bootstrap",
     "bootstrapOverride": "bootstrap（留空则自动推断）"
   },
+  "ubWarning": {
+    "rdma_no_hca": "没有可用的 UB 直连端口，请检查端口状态和拓扑。",
+    "hca_unusable": "加速卡 {{value}} 没有可用的 UB 直连端点。"
+  },
   "cardWarning": {
     "rdma_no_hca": "没有可用的加速卡，请检查各卡的 {{fabric}} 链路状态和 IPv4 地址。",
     "hca_unusable": "加速卡 {{value}} 不可用，请检查该卡的 {{fabric}} 链路状态和 IPv4 地址。",
@@ -194,7 +200,7 @@
     "interfaces": "网卡",
     "rdma": "RDMA 端口",
     "accelerator": "加速卡网口",
-    "acceleratorHint": "加速卡自带的 RoCE 口，主机网卡里看不到",
+    "acceleratorHint": "显示卡载网络的链路状态，UB 端口按通信域标识。",
     "iface": {
       "name": "网卡",
       "addrs": "地址",
@@ -394,6 +400,7 @@
         "matrix": {
           "full": "全互通",
           "diagonal": "仅同号卡",
+          "incomplete": "部分已测",
           "mixed": "部分可达",
           "none": "全不通",
           "untested": "未测"
@@ -401,6 +408,7 @@
         "ping": {
           "full": "同号卡全通",
           "diagonal": "同号卡全通",
+          "incomplete": "部分已测",
           "mixed": "部分可达",
           "none": "全不通",
           "untested": "未测"
@@ -410,15 +418,17 @@
         "matrix": {
           "full": "全互通：任意卡号组合可用。",
           "diagonal": "按卡号互通：只有同号卡之间能通，部署时两端必须选相同卡号。",
+          "incomplete": "部分卡对没有匹配的直连端点。统计只包含已探测的卡对。",
           "mixed": "布线不规则：请逐个节点对查看可达的卡对，按它选卡。",
-          "none": "所有卡对都不通：请检查加速卡网口的链路与地址。",
+          "none": "已探测的卡对均未收到回应。请检查加速卡网口的链路与地址。",
           "untested": "没有测到任何卡对：请看下面各节点对的原因。"
         },
         "ping": {
           "full": "同号卡全部互通。",
           "diagonal": "同号卡全部互通。",
+          "incomplete": "部分卡对没有匹配的直连端点。统计只包含已探测的卡对。",
           "mixed": "部分同号卡不通：请逐个节点对查看。",
-          "none": "同号卡都不通：请检查加速卡网口的链路与地址，或用全卡矩阵看是否错位互通。",
+          "none": "已测同号卡均未响应。请检查链路与地址，或用全卡矩阵核对接线。",
           "untested": "没有测到任何卡对：请看下面各节点对的原因。"
         }
       },
@@ -430,6 +440,7 @@
         "unreachable": "超时未应答",
         "no_card": "{{node}} 没有这张卡：{{detail}}",
         "tool_failed": "{{node}} 的 hccn_tool 失败：{{detail}}",
+        "no_direct_link": "两端上报的端口中没有匹配的直连端点。",
         "no_peer_rail": "{{node}} 的这张卡在对端没有同号卡",
         "rpc_failed": "{{node}} 的 agent 调用失败：{{detail}}"
       },
@@ -439,6 +450,7 @@
     "cardEstimateFailed": "无法发起：{{detail}}"
   },
   "management": {
+    "refreshFailed": "管理网角色刷新失败，请重试以查看最新设置。",
     "name": "管理网",
     "intro": {
       "title": "管理网说明",
@@ -508,7 +520,8 @@
   "linkLayer": {
     "infiniband": "InfiniBand",
     "roce": "RoCE",
-    "hccs": "HCCS"
+    "hccs": "HCCS",
+    "ub": "UB"
   },
   "topology": {
     "guide": "网络使用指南",
@@ -650,6 +663,7 @@
   },
   "rail": {
     "gap": {
+      "ubUnknown": "未解析到 UB 直连端点",
       "inactive": "端口未激活",
       "no_ipv4": "所在网卡没有 IPv4 地址，无法使用 RoCE v2",
       "unknown": "节点没有上报这个端口"

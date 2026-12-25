@@ -256,7 +256,10 @@ func TestLivenessSleepingInstance(t *testing.T) {
 				t.Fatalf("failed reports = %+v, want one without the sleep phase", failed)
 			}
 			e.mu.Lock()
-			remembered := e.processes[spec.UUID]
+			var remembered *processFacts
+			if r := e.instances[spec.UUID]; r != nil {
+				remembered = r.process
+			}
 			e.mu.Unlock()
 			if remembered != nil {
 				t.Fatalf("the dead sleeper's process facts were kept for a later container: %+v", *remembered)
@@ -324,6 +327,10 @@ func TestStartupFailureCarriesTheEnginesLastErrorLine(t *testing.T) {
 			want: "container exited (code 2): ValueError: The model's max seq len (32768) is larger than the maximum number of tokens that can be stored in KV cache (12000).", cause: enginelog.CodeKVCacheInsufficient},
 		"glibc": {logs: "/usr/bin/python3: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.33' not found (required by /opt/gpuworks/libvruntime.so)\n",
 			want: "container glibc too old: missing GLIBC_2.33; Ascend dGPU images require glibc 2.33 or newer", cause: enginelog.CodeGLIBCTooOld},
+		"hygon driver lib missing": {
+			logs: "Traceback (most recent call last):\n  File \"/usr/local/bin/vllm-hcu-apply-patches\", line 8, in <module>\n    import torch\nImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory\n",
+			want: "container exited (code 2): ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory", cause: enginelog.CodeHygonDriverLibMissing,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			driver := newLivenessDriver()
@@ -350,6 +357,15 @@ func TestStartupFailureCarriesTheEnginesLastErrorLine(t *testing.T) {
 			}
 			if tc.cause == enginelog.CodeGLIBCTooOld && f.Causes[0].GLIBC != "GLIBC_2.33" {
 				t.Fatalf("glibc cause = %+v", f.Causes[0])
+			}
+			if tc.cause == enginelog.CodeHygonDriverLibMissing {
+				const errLine = "ImportError: librocm_smi64.so.2: cannot open shared object file: No such file or directory"
+				if !slices.Equal(f.Causes[0].Evidence, []string{errLine}) {
+					t.Fatalf("hygon cause evidence = %q, want %q", f.Causes[0].Evidence, errLine)
+				}
+				if got := (enginelog.Cause{Code: enginelog.CodeHygonDriverLibMissing}).Fallback(); got != "hygon driver lib missing" {
+					t.Fatalf("hygon cause fallback = %q", got)
+				}
 			}
 			if tc.cause == "" && len(f.Causes) != 0 {
 				t.Fatalf("unknown failure got causes %+v", f.Causes)
@@ -432,7 +448,12 @@ func TestLivenessIgnoresInstancesBeingStoppedOrRemoved(t *testing.T) {
 			t.Fatalf("a removed instance was reported failed: %+v", failed)
 		}
 		e.mu.Lock()
-		markers := len(e.servingEpoch)
+		markers := 0
+		for _, r := range e.instances {
+			if r.servingEpoch != 0 {
+				markers++
+			}
+		}
 		e.mu.Unlock()
 		if markers != 0 {
 			t.Fatalf("a removed instance is still watched: %d marker(s)", markers)

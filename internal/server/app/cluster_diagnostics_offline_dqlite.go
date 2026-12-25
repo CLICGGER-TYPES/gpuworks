@@ -23,8 +23,8 @@ func CollectClusterMemberDiagnostics(ctx context.Context, in ClusterMemberDiagno
 	if in.Local {
 		members = localMember{members}
 	}
-	m := diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), offlineNodes{}, noRecordsScope{}, log)
-	m.SetSources(recordlessSources{files: diagnosticsSources{logFile: in.LogFile, dataDir: in.DataDir}, why: errClusterRecordsOffline})
+	m := diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), diagnostics.OfflineNodes{}, diagnostics.NoRecordsScope{}, log)
+	m.SetSources(diagnostics.RecordlessSources{Files: diagnostics.ServerSources{LogFile: in.LogFile, DataDir: in.DataDir}, Why: errClusterRecordsOffline})
 	m.SetCluster(members)
 	if in.WorkDir != "" {
 		m.SetBundleDir(in.WorkDir)

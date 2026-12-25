@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/netplan"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func TestStoredTestRuns(t *testing.T) {
@@ -30,25 +31,25 @@ func TestStoredTestRuns(t *testing.T) {
 		}
 		return out
 	}
-	plan, err := PlanCardTest(TestCardMatrix, TestPatternMesh, nodes(24, 8))
+	plan, err := PlanCardTest(TestCardMatrix, TestPatternMesh, "", nodes(24, 8))
 	if want := (CardTestPlan{Nodes: 24, Pairs: 276, Rounds: 96, Probes: 17664, Seconds: 288, MaxSeconds: 600}); err != nil || plan != want {
 		t.Fatalf("plan = %+v %v, want %+v", plan, err, want)
 	}
-	if plan, err := PlanCardTest(TestCardPing, TestPatternRing, nodes(24, 8)); err != nil || plan.Rounds != 1 || plan.Seconds != 3 || plan.Probes != 192 {
+	if plan, err := PlanCardTest(TestCardPing, TestPatternRing, "", nodes(24, 8)); err != nil || plan.Rounds != 1 || plan.Seconds != 3 || plan.Probes != 192 {
 		t.Fatalf("ring plan = %+v %v", plan, err)
 	}
 	// 60 nodes in a full matrix are 240 rounds: the plan comes back with the
 	// refusal, so the caller can say by how much it is over.
-	plan, err = PlanCardTest(TestCardMatrix, TestPatternMesh, nodes(60, 8))
+	plan, err = PlanCardTest(TestCardMatrix, TestPatternMesh, "", nodes(60, 8))
 	var tooLong *CardTestTooLongError
 	if !errors.As(err, &tooLong) || plan.Rounds != 240 || plan.Seconds != 720 || tooLong.Plan != plan || !strings.Contains(err.Error(), "240 rounds") {
 		t.Fatalf("over the limit = %+v %v", plan, err)
 	}
 	// Exactly at the limit passes: 50 nodes are 200 rounds, 600 seconds.
-	if plan, err := PlanCardTest(TestCardMatrix, TestPatternMesh, nodes(50, 8)); err != nil || plan.Seconds != 600 {
+	if plan, err := PlanCardTest(TestCardMatrix, TestPatternMesh, "", nodes(50, 8)); err != nil || plan.Seconds != 600 {
 		t.Fatalf("at the limit = %+v %v", plan, err)
 	}
-	if plan, err := PlanCardTest(TestCardPing, TestPatternMesh, nil); err != nil || plan != (CardTestPlan{MaxSeconds: 600}) {
+	if plan, err := PlanCardTest(TestCardPing, TestPatternMesh, "", nil); err != nil || plan != (CardTestPlan{MaxSeconds: 600}) {
 		t.Fatalf("no nodes = %+v %v", plan, err)
 	}
 	// A card run's stored rails read back with what they measured.
@@ -78,5 +79,30 @@ func TestStoredTestRuns(t *testing.T) {
 	}
 	if DecodeTestPairs(`[{"reachable":true,"gbps":1}]`)[0].Status(true) != TestPassed || DecodeTestPairs(`[{"code":"offline"}]`)[0].Status(false) != TestFailed {
 		t.Fatal("statuses")
+	}
+}
+
+// A manual attachment may outlive both cards in the node inventories.
+func TestUBMatrixMissingPins(t *testing.T) {
+	const fabric = netplan.TypeAcceleratorUB
+	rails := netplan.Rails(nil, fabric, []string{"npu1"})
+	for _, kind := range []string{TestCardMatrix, TestCardPing} {
+		plan, err := PlanCardTest(kind, TestPatternMesh, netplan.CardProtocol(fabric), [][]netplan.Rail{rails, rails})
+		if err != nil || plan.Probes != 0 || plan.Rounds != 0 || plan.Seconds != 0 {
+			t.Errorf("%s: %+v, %v", kind, plan, err)
+		}
+	}
+}
+
+func TestOrderRingBreaksDisplayNameTiesByUUID(t *testing.T) {
+	nodes := map[string]store.Node{
+		"a": {UUID: "a", Name: "second"},
+		"b": {UUID: "b", Hostname: "first"},
+		"c": {UUID: "c", Name: "first"},
+	}
+	ids := []string{"a", "c", "b"}
+	OrderRing(ids, nodes)
+	if strings.Join(ids, ",") != "b,c,a" {
+		t.Fatalf("ring order = %v", ids)
 	}
 }

@@ -50,7 +50,7 @@ func productCode(err error) string {
 
 func TestParsePlacementReadsPD(t *testing.T) {
 	pd := parsePDText(t, `{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"tp":1,"units":[{"node_uuid":" n1 ","gpus":[0]},{"node_uuid":"n2"}]},"decode":{"tp":2,"units":[{"node_uuid":"n3","gpus":[0,1]}]}},"fallback":"fail"}}`)
-	if pd.Mode != "vllm-nixl" || len(pd.Units("prefill")) != 2 || pd.Units("prefill")[0].NodeUUID != "n1" {
+	if pd.Mode != "vllm-nixl-ucx" || len(pd.Units("prefill")) != 2 || pd.Units("prefill")[0].NodeUUID != "n1" {
 		t.Fatalf("pd = %+v", pd)
 	}
 	if pd.TP("decode") != 2 || pd.EffectiveFallback() != "fail" || pd.EffectiveKVLoadFailure() != "fail" || pd.InstanceCount() != 3 {
@@ -148,7 +148,7 @@ func TestValidatePDNodesSameNodeMode(t *testing.T) {
 		t.Fatalf("two nodes: %v", err)
 	}
 	var product *messages.ProductError
-	if !errors.As(err, &product) || product.Params()["nodes"] != "p1, p2" || product.Params()["mode"] != "sglang-ppu-ipc" {
+	if !errors.As(err, &product) || product.Params()["nodes"] != "p1, p2" || product.Params()["mode"] != "sglang-ppu-mooncake-ipc" {
 		t.Fatalf("params = %+v", product)
 	}
 }
@@ -373,7 +373,7 @@ func TestPDOfTellsAnOrdinaryPlacementFromAnUnreadablePDOne(t *testing.T) {
 		}
 	}
 	pd, err := PDOf(`{"pd":{"mode":"vllm-nixl","roles":{"decode":{"units":[{"node_uuid":"b"}]}}}}`)
-	if err != nil || pd == nil || pd.Mode != "vllm-nixl" || len(pd.Units("decode")) != 1 {
+	if err != nil || pd == nil || pd.Mode != "vllm-nixl-ucx" || len(pd.Units("decode")) != 1 {
 		t.Fatalf("stored PD placement = %+v, %v", pd, err)
 	}
 	pd, err = PDOf(map[string]any{"pd": map[string]any{"mode": "vllm-nixl", "roles": map[string]any{}}})
@@ -403,7 +403,7 @@ func TestValidatePDChecksPoliciesAgainstTheMode(t *testing.T) {
 	_, err := ValidatePD(sglang("decode", ""), "sglang")
 	var refusal *messages.ProductError
 	if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorPDFallbackInvalid ||
-		refusal.Params()["mode"] != "sglang-nixl" || refusal.Params()["allowed"] != "fail" {
+		refusal.Params()["mode"] != "sglang-nvidia-nixl-ucx" || refusal.Params()["allowed"] != "fail" {
 		t.Fatalf("sglang fallback decode: %v", err)
 	}
 	if _, err := ValidatePD(sglang("", "fail"), "sglang"); productCode(err) != messages.ErrorPDKVLoadFailureInvalid {

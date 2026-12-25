@@ -18,6 +18,20 @@ import (
 // UpdateNodeStatus applies a status.node report: host summary + GPU set.
 // GPUs are reconciled (upsert by node+index, delete missing) in one transaction.
 func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
+	return s.UpdateNodeStatusAt(uuid, st, time.Time{})
+}
+
+// UpdateNodeStatusAt applies a status.node report stamped at observedAt (or
+// the database's UTC clock when zero). Queued reports from a hub session pass
+// receipt time so an in-flight report fenced by deregister cannot stamp
+// last_seen_at later than the session's end time and cause SetNodesOfflineAt
+// to skip marking the disconnected node offline. If the row already carries a
+// newer last_seen_at (from a newer heartbeat or a re-registration on another
+// member), last_seen_at is not rolled back.
+func (s *Store) UpdateNodeStatusAt(uuid string, st proto.NodeStatus, observedAt time.Time) error {
+	if !observedAt.IsZero() {
+		observedAt = observedAt.UTC()
+	}
 	cordoned, uncordoned := false, false
 	cordonedFor := ""
 	var heldBy SchedulingSource
@@ -36,7 +50,17 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 			return err
 		}
 		updatedNodeID = n.ID
-		now := time.Now().UTC()
+		now := observedAt
+		if now.IsZero() {
+			var err error
+			if now, err = dbNow(tx); err != nil {
+				return err
+			}
+		}
+		lastSeen := now
+		if n.LastSeenAt != nil && n.LastSeenAt.After(lastSeen) {
+			lastSeen = n.LastSeenAt.UTC()
+		}
 		if adoptCards(st) != adoptNothing {
 			crossSig = crossSourceSignature(n.HostSystemUUID, st.GPUs)
 			var skip bool
@@ -79,7 +103,7 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 			"gpu_count":                 ownedCardCount(st.GPUs),
 			"partition_safety_protocol": st.Sys.PartitionSafetyProtocol,
 			"state":                     NodeStateOnline,
-			"last_seen_at":              now,
+			"last_seen_at":              lastSeen,
 		}
 		if len(st.PathUsage) > 0 {
 			if b, err := json.Marshal(st.PathUsage); err == nil {
@@ -88,7 +112,7 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 			}
 		}
 		adopt := adoptCards(st)
-		acceleratorReportUpdates(updates, st, now, adopt, n.GPUProbeFailedAt, n.TopoJSON)
+		acceleratorReportUpdates(updates, st, now, adopt, n.GPUProbeFailedAt, n.TopoJSON, s.parseTopoJSON)
 		if st.Sys.RuntimeDriver != "" {
 			updates["runtime_driver"] = st.Sys.RuntimeDriver
 		}
@@ -318,9 +342,14 @@ func (s *Store) publishNode(uuid, reason string) {
 }
 
 // MarkStaleOffline flips nodes whose last-seen is older than the cutoff to
-// offline. Used as a safety net; the hub also flips state on disconnect.
+// offline, judged against the database's UTC clock (GWKS-747). Used as a
+// safety net; the hub also flips state on disconnect.
 func (s *Store) MarkStaleOffline(ctx context.Context, olderThan time.Duration) error {
-	cutoff := time.Now().UTC().Add(-olderThan)
+	now, err := dbNow(s.db.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	cutoff := now.Add(-olderThan)
 	var nodes []Node
 	if err := s.db.WithContext(ctx).Select("uuid").
 		Where("state = ? AND (last_seen_at IS NULL OR last_seen_at < ?)", NodeStateOnline, cutoff).
@@ -328,7 +357,7 @@ func (s *Store) MarkStaleOffline(ctx context.Context, olderThan time.Duration) e
 		return err
 	}
 	for _, node := range nodes {
-		if err := s.SetNodeState(node.UUID, NodeStateOffline); err != nil {
+		if err := s.SetNodeStateAt(node.UUID, NodeStateOffline, now); err != nil {
 			return err
 		}
 	}

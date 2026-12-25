@@ -373,12 +373,12 @@ func TestOnlyADirectConnectionEndWaitsOutTheGrace(t *testing.T) {
 func TestDueOfflineWritesAreBatched(t *testing.T) {
 	h := newTestHub(t)
 	obs := &fakeObservations{}
-	clock := &graceClock{now: time.Unix(1000, 0)}
+	clock := &graceClock{now: time.Now().Add(time.Hour)}
 	h.now = clock.Now
 	h.SetReconnectGrace(ReconnectGraceConfig{Grace: time.Second, Observations: obs})
 	// Each write is one SetNodesOfflineAt call, one transaction.
 	var writes []int
-	h.offline.write = func(lastSeen map[string]time.Time) error {
+	h.offline.write = func(lastSeen map[string]time.Time) ([]string, error) {
 		writes = append(writes, len(lastSeen))
 		return h.store.SetNodesOfflineAt(lastSeen)
 	}

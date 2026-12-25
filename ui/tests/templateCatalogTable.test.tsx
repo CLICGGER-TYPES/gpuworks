@@ -139,3 +139,14 @@ test("the master state icon is named in Chinese too", async () => {
   assert.ok(screen.getByRole("img", { name: "模型文件已就位" }));
   assert.ok(screen.getByRole("img", { name: "模型已登记，文件未就位" }));
 });
+
+test("the export action appears only on rows the caller can export", () => {
+  const rows = [
+    { ...model("org/hidden", "Hidden", [spec({})]), can_export: false },
+    { ...model("org/saved", "Saved", [spec({})]), can_export: true },
+  ];
+  renderTable(rows);
+  const buttons = screen.getAllByRole("button", { name: "Export" });
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].closest("tr")?.textContent?.includes("Saved"), true);
+});

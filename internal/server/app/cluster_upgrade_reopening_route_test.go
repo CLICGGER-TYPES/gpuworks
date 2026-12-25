@@ -365,7 +365,7 @@ func TestInstallingDuringAReopeningRunsNoClose(t *testing.T) {
 	m.gate.setMaterialEligibility(eligibility)
 	var closes []admissionCloseCause
 	var mu sync.Mutex
-	eligibility.setOnInvalidated(func(cause admissionCloseCause) {
+	eligibility.SetOnInvalidated(func(cause admissionCloseCause) {
 		mu.Lock()
 		closes = append(closes, cause)
 		mu.Unlock()
@@ -398,8 +398,8 @@ func TestAnUnansweredProofDoesNotEndAReopening(t *testing.T) {
 			m := newReopeningMember(t, nil, false)
 			a := &App{memberState: memberState{businessHTTP: m.gate}}
 			eligibility := newMaterialEligibility(nil, func(context.Context) (bool, error) { return c.answer() }, time.Hour)
-			eligibility.setOnInvalidated(a.closeBusinessAdmission)
-			eligibility.setUpgradeHold(m.hold)
+			eligibility.SetOnInvalidated(a.closeBusinessAdmission)
+			eligibility.SetUpgradeHold(m.hold)
 			m.gate.setMaterialEligibility(eligibility)
 			_, _ = eligibility.Reprove(t.Context())
 			if got := m.hold.reopening(); got != c.reopens {

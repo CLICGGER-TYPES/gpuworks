@@ -87,9 +87,16 @@ func TestOutboundPolicyRoutesAndPayload(t *testing.T) {
 		t.Fatalf("conflict %d %s", rec.Code, rec.Body)
 	}
 	settings.err = errors.New("secret YAML value")
+	// A read that fails ran nothing: a retryable refusal on the read
+	// route. A save that fails may have written part of the file: 500
+	// (ADR 0147 decision 2). Neither carries the cause.
 	rec = serverSettingsCall(router, "GET", path, admin, "")
-	if rec.Code != 503 || strings.Contains(rec.Body.String(), "secret YAML value") || !strings.Contains(rec.Body.String(), ErrorServerOutboundPolicyUnavailable) {
-		t.Fatalf("unsafe failure %d %s", rec.Code, rec.Body)
+	if want := `{"code":"SERVER_OUTBOUND_POLICY_UNAVAILABLE","error":"the outbound policy configuration could not be read or saved","retry":true}` + "\n"; rec.Code != 503 || rec.Body.String() != want || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("unsafe read failure %d %s", rec.Code, rec.Body)
+	}
+	rec = serverSettingsCall(router, "PUT", path, admin, `{"restrict_private_hosts":false,"allow_private_hosts":[],"revision":"initial"}`)
+	if want := `{"code":"SERVER_OUTBOUND_POLICY_UNAVAILABLE","error":"the outbound policy configuration could not be read or saved"}` + "\n"; rec.Code != 500 || rec.Body.String() != want || rec.Header().Get("Retry-After") != "" {
+		t.Fatalf("unsafe save failure %d %s", rec.Code, rec.Body)
 	}
 	readonly := Router(Deps{Store: st, AuthSigner: signer})
 	if rec = serverSettingsCall(readonly, "PUT", path, admin, `{"restrict_private_hosts":false,"allow_private_hosts":[],"revision":"r"}`); rec.Code != 409 {

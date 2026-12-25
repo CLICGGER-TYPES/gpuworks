@@ -48,9 +48,17 @@ from an existing clone), verifies the commit, installs the CLI's dependencies,
 and builds the Registry from that revision's committed `public/r` with
 `registryDependencies` URLs rebased to `http://127.0.0.1:5211/r` and a
 `manifest.json` of source and rebased hashes. `add` and `check` run a temporary
-server on 5211 (or reuse one already serving the same revision) and stop it on
+server on 5211 (or reuse one already serving the same revision and patch) and stop it on
 exit; `scripts/zeron-registry.sh serve` keeps one running. Keep port 5211:
 install-state records the Registry base URL.
+
+Before installation the local Registry applies `scripts/zeron-interactions.patch`
+to the pinned `breadcrumb`, `data-table`, and `tooltip` sources (backports of
+fixes merged upstream in `Carlosfengv/zeron-ui` `6640941b`). The patch also
+preserves the console's `dialog-header` and `dialog-footer` slots. The manifest
+records the patch SHA-256 alongside upstream and local file hashes. When updating
+the pin to `6640941b` or later, verify the three interactions and the dialog
+slots, remove the hunks already covered upstream, then reinstall through the CLI.
 
 1. Check out the approved revision separately and read its swap-to-zeronui and
    zeron-page-builder skills. Review dependency closure and public APIs.
@@ -164,7 +172,7 @@ Confirmed 2026-11-06. Check every migrated page against this, by screenshot.
 | Frame | Top bar, side menu and frame share `surface-base`; the page is a white panel (radius 12, hairline `border`) 12px clear of the right and bottom edges (`--app-frame-gap`). No rule between menu and page. |
 | Side menu | 200px (56 folded), folds to icons below 1280px; items 32px, 36px apart; group names `fg-subtle`; collapse button pinned at the bottom under a rule, its icon in the menu icons' column. |
 | Icons | Shell icons come from `ui-kit/consoleIcons.ts` (HugeIcons, the set Zeron draws with): 16px in the menu and across the top bar, stroke 1.5. Top bar text 14px. No antd icons in the shell. |
-| Page header | `PageHeader` only. Title 18/600 (Zeron `text-title`) behind the 4x18 blue bar; description 14px, one line. Breadcrumb only on pages below a menu page (`parents`), 12px above the title: menu section / linked parents / current page. Parent links use the brand color; the current title is non-clickable and marked aria-current="page". Rich titles supply a plain `breadcrumbTitle` so status badges and controls are not duplicated. Page-wide controls (`toolbar`) 12px under the title row, flush left. |
+| Page header | `PageHeader` only, except on a page with its own second-level menu (Settings): there the page title (18/600, no bar or description) heads that menu's column and each category's title (16/600) heads the content column, with the category's page-wide actions at the end of that row; a category that is a single card shows no such row, and the card's own title band heads it. Elsewhere: title 18/600 (Zeron `text-title`) behind the 4x18 blue bar; description 14px, one line. Breadcrumb only on pages below a menu page (`parents`), 12px above the title: menu section / linked parents / current page. Parent links use the brand color; the current title is non-clickable and marked aria-current="page". Rich titles supply a plain `breadcrumbTitle` so status badges and controls are not duplicated. Page-wide controls (`toolbar`) 12px under the title row, flush left. |
 | Spacing | 16px from the header to the content and between top-level blocks; 24px between overview sections. Pages that fill the viewport subtract `--app-header-height`, `--app-frame-gap` and the panel borders. |
 | Blocks | Section title 16/600 above a `Container` tray (radius 16, `rounded-2xl`); white panels inside at radius 12 (`rounded-xl`), panel title 14/600. |
 | Controls | Zeron component defaults; do not restyle buttons or inputs per page. |
@@ -417,13 +425,13 @@ Resource names that open a drawer use the native link button variant (`variant="
 
 <!-- translation-source-sha256: 13c5c07cffc3a9231089d41ecf45a179558c616141e1c57672f4acf10a11c2c6 ## Directories and public APIs -->
 
-<!-- translation-source-sha256: e1a59e9f1ae0e2db365d11425279f53bad0d4520718a02e31139ee920be91443 ## Pinned source and synchronization -->
+<!-- translation-source-sha256: 0b5204df2a1e86bcb391c62e50e0763b1f8acaf76eb8ac61210122253fe477a5 ## Pinned source and synchronization -->
 
 <!-- translation-source-sha256: 4e6ecdfae8ebd5c05e8c7ff1dd34de61dc226b9b89faa8094a0d4a2c60f0c359 ## Verification -->
 
 <!-- translation-source-sha256: c7b61b2ede38b04e51393df4490c765efbc0d8ea7a17d80b16538e355c3e829e ## Migration close-out checklist -->
 
-<!-- translation-source-sha256: 1318afa013ade9be7b3751ffcdccc06b442a512cef5b728790ea7adc728bd6d9 ## Page look -->
+<!-- translation-source-sha256: 0be1fd9754370c380f2aa0e52658455cd4bdfdce7b6dc358621b6ad7e6a048d3 ## Page look -->
 
 <!-- translation-source-sha256: 4b30836bdd43985503aafd5807e275e3b328f812a2a3038781bd808b5bbeeae8 ## Vendor marks -->
 

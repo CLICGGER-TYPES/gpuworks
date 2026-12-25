@@ -62,6 +62,11 @@ export function editPayload(
   const unset = new Set(Array.isArray(body.quick_params_unset) ? (body.quick_params_unset as string[]) : []);
   for (const key of Object.keys(storedQuick)) if (!(key in quick)) unset.add(key);
   if (unset.size) body.quick_params_unset = [...unset];
+  if (Array.isArray(body.quick_params_no_inherit)) {
+    const noInherit = (body.quick_params_no_inherit as string[]).filter((key) => !unset.has(key));
+    if (noInherit.length) body.quick_params_no_inherit = noInherit;
+    else delete body.quick_params_no_inherit;
+  }
 
   // The form owns tp, pp and the GPU list of a placement; the rest of the
   // stored placement (a multi-node deployment's units) is the deployment's.
@@ -82,7 +87,7 @@ export function editPayload(
 // counted where it was made.
 function flatten(payload: Obj): Map<string, string> {
   const rows = new Map<string, string>();
-  const nested = new Set(["quick_params", "quick_params_unset", "container_overrides", "node_requirements", "placement"]);
+  const nested = new Set(["quick_params", "quick_params_unset", "quick_params_no_inherit", "container_overrides", "node_requirements", "placement"]);
   for (const [field, value] of Object.entries(payload))
     if (!nested.has(field) && value !== undefined) rows.set(field, stableStringify(value));
   if (isObject(payload.quick_params))
@@ -90,6 +95,8 @@ function flatten(payload: Obj): Map<string, string> {
       rows.set(`quick_params.${key}`, stableStringify(value));
   if (Array.isArray(payload.quick_params_unset))
     for (const key of payload.quick_params_unset as string[]) rows.set(`quick_params.${key}`, "unset");
+  if (Array.isArray(payload.quick_params_no_inherit))
+    for (const key of payload.quick_params_no_inherit as string[]) rows.set(`quick_params.${key}`, "no_inherit");
   const overrides = isObject(payload.container_overrides) ? payload.container_overrides : {};
   for (const [key, value] of Object.entries(overrides)) {
     if (key === "env" && isObject(value))

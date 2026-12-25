@@ -6,14 +6,26 @@ This guide explains how to configure model and image source addresses, outbound 
 
 **Prerequisites**: Administrator permissions are required to change pull settings. Prepare the addresses for source rules or proxies. To apply different rules to different nodes, first assign the corresponding labels to the nodes. The target node must be online to verify node behavior. To verify management node outbound access, that machine must also be able to reach the relevant addresses.
 
-Open **Settings → Image & model pulls** and choose an entry point for your goal:
+The pull settings are in the “Image & model sources” group of **Settings**: **Online pulls** has three tabs, source rules, proxies and credentials, and **Sync between nodes** holds the sync groups. Choose an entry point for your goal:
 
 | Problem to Solve | Configuration Entry Point |
 |---|---|
-| Retrieve files from a mirror, Harbor, or an internal model proxy | [Source rules](#来源规则) |
-| Access external addresses through an HTTP proxy from a node or the management node | [Proxies](#代理) |
-| Control which nodes automatically copy from each other and limit copy rates | [Sync groups](#同步组) |
-| Authenticate to private images or gated models | [Credentials](#凭据) |
+| Retrieve files from a mirror, Harbor, or an internal model proxy | Online pulls → [Source rules](#来源规则) |
+| Access external addresses through an HTTP proxy from a node or the management node | Online pulls → [Proxies](#代理) |
+| Control which nodes automatically copy from each other and limit copy rates | Sync between nodes → [Sync groups](#同步组) |
+| Authenticate to private images or gated models | Online pulls → [Credentials](#凭据) |
+
+```mermaid
+flowchart LR
+    Need["Deployment needs model / image"] --> Local{"Complete copy in local\nor readable shared storage?"}
+    Local -->|Yes| Ready["Use directly"]
+    Local -->|No| Sync{"Online peer in same\nsync group holds copy?"}
+    Sync -->|Yes| Peer["Peer-to-peer sync\n(direct preferred for images)"]
+    Sync -->|No / Failed| Rules["Combine matching source rules by label\n(alternative addresses first)"]
+    Rules --> Upstream{"Every matching rule\nallows upstream?"}
+    Upstream -->|Yes| Fallback["Append template / catalog / upstream\n(parallel probe + 30-min cooldown)"]
+    Upstream -->|No| OnlyAlt["Try alternatives only\n(none left -> WEIGHTS_FETCH_FORBIDDEN)"]
+```
 
 When a deployment starts, scales out, or is rebuilt, it first uses complete copies in local or readable shared storage, then tries copying from nodes in the same group, and finally pulls or downloads according to the rules. **Download to…** on the Models page explicitly downloads from the model's registered source. To manually use an existing copy, choose **Copy to…**; see [Download and Sync Models](download-and-sync-models.md). Changing rules does not replace existing files.
 
@@ -36,7 +48,12 @@ Reachability and latency probes do not guarantee actual download speed. Use down
 
 ## Source Rules
 
-1. Open **Settings → Image & model pulls → Source rules** and add a rule. A **Match** without a protocol is an image registry or image prefix. A match with `http://` or `https://` is a model site. Fill in the fields according to the corresponding table below.
+![Online pulls source rules page](../assets/screenshots/en/pull-settings.png)
+
+> [!TIP]
+> **Non-invasive rewrites**: Source rules apply only to pulls initiated by the platform and **never modify `daemon.json` or containerd `hosts.toml`**. After pulling from an alternative registry, the agent retags the image back to its original reference automatically.
+
+1. Open **Settings → Online pulls → Source rules** and add a rule. A **Match** without a protocol is an image registry or image prefix. A match with `http://` or `https://` is a model site. Fill in the fields according to the corresponding table below.
 2. Select **Applies to nodes** and enter alternative addresses in order. Turn off **Allow upstream** if connections to the original site are not allowed. For model rules, also decide whether to enable **Used by the management node for model metadata**.
 3. For a site rule, use [Test connectivity](#测试连通) to check the draft before saving. After saving, start the required download or pull on the target node and check the actual source and completion status. A successful test only means that the probe request succeeds; it does not guarantee that the full files can be downloaded.
 
@@ -111,7 +128,7 @@ If the management node and compute nodes have different networks, select **Used 
 
 Outbound requests for directory URLs, image archives, login tests, and similar operations use the management node proxy and are not rewritten by site rules.
 
-The management node needs no allowlist by default to access ordinary private model sites, HTTP directories, image registries, or local loopback destinations. When strict mode is enabled, the necessary hosts or network ranges must be authorized; in that mode, a configured proxy or network reachability alone is not sufficient. Platform administrators can manage the switch and allowlist under **Settings → Security & access → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next management-node HTTP request or redirect after saving, without restarting the server; response bodies already being read are not interrupted. Saving the page writes back to the same configuration file. If another page or a file edit has changed it, reload before saving to avoid overwriting another administrator's changes. A missing, unreadable, invalid, or over-1-MiB configuration file temporarily denies ordinary private and local loopback destinations while public access retains its existing policy; repairing the file restores the valid policy on the next request. Special metadata, link-local, and reserved addresses remain prohibited. See [Outbound HTTP Proxy Policy](../reference/configuration.md#出站-http-代理策略).
+The management node needs no allowlist by default to access ordinary private model sites, HTTP directories, image registries, or local loopback destinations. When strict mode is enabled, the necessary hosts or network ranges must be authorized; in that mode, a configured proxy or network reachability alone is not sufficient. Platform administrators can manage the switch and allowlist under **Settings → Network & security → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next management-node HTTP request or redirect after saving, without restarting the server; response bodies already being read are not interrupted. Saving the page writes back to the same configuration file. If another page or a file edit has changed it, reload before saving to avoid overwriting another administrator's changes. A missing, unreadable, invalid, or over-1-MiB configuration file temporarily denies ordinary private and local loopback destinations while public access retains its existing policy; repairing the file restores the valid policy on the next request. Special metadata, link-local, and reserved addresses remain prohibited. See [Outbound HTTP Proxy Policy](../reference/configuration.md#出站-http-代理策略).
 
 | Registered Source | If Reading Fails |
 |---|---|
@@ -185,7 +202,7 @@ The endpoint is `POST /api/v1/pull/source-rules/test`.
 
 Sync-group names must be unique after trimming, are case-sensitive, and are limited to 64 UTF-8 bytes for both create and rename. The list and delete confirmation show `#ID`. Upgrades deterministically suffix historical duplicate names by ID while preserving every group ID, node selector and rate limit.
 
-Add or edit a group under **Settings → Image & model pulls → Sync groups**, use node labels to define its scope, set a copy rate limit, and save. Then check that the source node matches your expectations in the deployment's acquisition estimate or actual copy progress. Nodes automatically copy images and models only from nodes in the same sync group:
+Add or edit a group under **Settings → Sync between nodes**, use node labels to define its scope, set a copy rate limit, and save. Then check that the source node matches your expectations in the deployment's acquisition estimate or actual copy progress. Nodes automatically copy images and models only from nodes in the same sync group:
 
 - A node in multiple groups can copy from any node in those groups. If two nodes share multiple groups, the strictest rate limit applies.
 - A node that belongs to no group does not copy automatically. You can only initiate copies manually from the Models or Images page.
@@ -198,7 +215,7 @@ The network used for copying is still selected according to [Storage Sync Networ
 
 ## Credentials
 
-Add entries under **Settings → Image & model pulls → Credentials** according to the table below, with one entry per host. After saving, use **Test login**, then verify with an actual pull on the target node. Passwords and tokens are stored encrypted and are never returned by the API or displayed again on the page.
+Add entries under **Settings → Online pulls → Credentials** according to the table below, with one entry per host. After saving, use **Test login**, then verify with an actual pull on the target node. Passwords and tokens are stored encrypted and are never returned by the API or displayed again on the page.
 
 | Type | What to Enter | How It Is Used |
 |---|---|---|
@@ -212,7 +229,7 @@ Add entries under **Settings → Image & model pulls → Credentials** according
 
 ## Proxies
 
-Add an entry under **Settings → Image & model pulls → Proxies**, fill in the fields below, and save. Use **Preview the proxy a node uses** to confirm the match scope, then open the target node details and check whether **Pull proxy** is applied. For Docker, also follow the [dockerd](#dockerd) status guidance below.
+Add an entry under **Settings → Online pulls → Proxies**, fill in the fields below, and save. Use **Preview the proxy a node uses** to confirm the match scope, then open the target node details and check whether **Pull proxy** is applied. For Docker, also follow the [dockerd](#dockerd) status guidance below.
 
 | Field | Meaning |
 |---|---|
@@ -305,7 +322,7 @@ Configuration migrates automatically during an upgrade. No manual steps are requ
 | Manually selected endpoints and proxy columns for each download | Removed. |
 | “Registry credentials” | Renamed “Credentials”, with existing entries classified as image registry credentials. |
 
-Proxies are migrated before the server starts serving requests. On success, old network settings are deleted. On failure, they are retained and migration is retried on the next startup.
+Proxies are migrated before the server starts serving requests. On success, old network settings are deleted. On failure, they are retained and migration is retried on the next startup. A running server also retries (from 2 seconds doubling up to once an hour). On a control-plane cluster the database leader migrates them at the start of its term and retries within the term (see [Data Rewrites After a Build Change](../explanation/control-plane-cluster.md#换构建之后的数据改写)).
 
 Behavior changes:
 
@@ -313,17 +330,17 @@ Behavior changes:
 - Models with directory URL sources previously connected directly without a proxy. They now download through the node proxy. Add internal file servers to `no_proxy`; otherwise, requests are sent through the proxy.
 - Model downloads previously retried the same address up to 16 times. They now switch addresses as described above when candidates remain; only the last address retains the 16-attempt limit.
 
-<!-- translation-source-sha256: b2bb0f5b303413a2df1c269b4e073eebcc4dea23582e259e917973be54578c62 # Configure Image and Model Pulls: Source Rules, Proxies, Sync Groups, and Credentials -->
+<!-- translation-source-sha256: 4d380c0902247dbe85daea81d2d9658c9dfe253a7ebc55b5264e93ae90d7aba8 # Configure Image and Model Pulls: Source Rules, Proxies, Sync Groups, and Credentials -->
 
 <!-- translation-source-sha256: a026840d9ebadd62f96e0e996a0a996dbf9d22701282bbcf2c29bf6e39fdfa92 ## Behavior Without Configuration -->
 
-<!-- translation-source-sha256: e9714272db01a3a0ee3070ab26c9bfa46124826a4e1bffb3f4754d3b7c8617b3 ## Source Rules -->
+<!-- translation-source-sha256: 00d792ec969de5ba40b88563403c6e36e47ab8038847c13aea30b5ed0e11b077 ## Source Rules -->
 
 <!-- translation-source-sha256: 29fe09cad805358fe6694f3bfc90ba4a4811da6b304fbf2325ae632f3868c7a9 ### Image Rules -->
 
 <!-- translation-source-sha256: 28a4b6917b37d7b6fe5bf5f879afe4e83d2420334180b307a5bfbea504093446 ### Common Rule Examples -->
 
-<!-- translation-source-sha256: 3edca40905b0d3194b262b882b0550a9f86df4e94e52ae5f3b014647b68adc87 ### Site Rules (Models) -->
+<!-- translation-source-sha256: f41675ffe5ce734ff41c40d03485b88661623eb25982d1ed24e5ccb24232e758 ### Site Rules (Models) -->
 
 <!-- translation-source-sha256: c6e410ed567a5735700cc9adb8f1ea8fe72d5914495e5455a6ac0a8939f7b1e9 ## Common Network Configuration Examples -->
 
@@ -335,11 +352,11 @@ Behavior changes:
 
 <!-- translation-source-sha256: d2ea8575dfd89234628b2455fcb1956c054b09749452418ab1960b4b0f0d5f33 ## Test Connectivity -->
 
-<!-- translation-source-sha256: 3befad7889d4e2269a34a8faf98ed413c32330cf52b6097e7b20fad22cba7c40 ## Sync Groups -->
+<!-- translation-source-sha256: 6bec810bb8c2fa84b8bf84a2c1fd73216756b993ab7138fcade02ba523f61ae9 ## Sync Groups -->
 
-<!-- translation-source-sha256: 23d1ad03fb7b0f143e48097d6f603bd32aa2678bd273b09f7a59e1338c0df559 ## Credentials -->
+<!-- translation-source-sha256: dbbd43bddd71b4ab329337b3e11e001215272d96857b988d76b8dfc063fc5976 ## Credentials -->
 
-<!-- translation-source-sha256: 6fdb5b07985559487589591641981a96f27bb5bfcd3e6f9e8dad23ad9205dcc7 ## Proxies -->
+<!-- translation-source-sha256: 28d93eff4fde10d16d6d48bb10dd7af217fdc1fa7b66fd61e4457cac2d240d58 ## Proxies -->
 
 <!-- translation-source-sha256: 2cadb69deca2840543f79952af40d08274842572ddaf4007a61666d8fc044795 ### dockerd -->
 
@@ -347,6 +364,8 @@ Behavior changes:
 
 <!-- translation-source-sha256: 1f5c4f11670d97521e84e7f5ba4e5d78fe0c4e2a5a41a3330484f830d7be18ff ## Estimates on the Deployment Page -->
 
-<!-- translation-source-sha256: 1eb299016a9a845b16895f992ee3c13f589a482cffd24853650a5cf1b6f69c94 ## Upgrade from Earlier Versions -->
+<!-- translation-source-sha256: 134444c9a293afffa173d745b3252b546ed82fdf53502b7e755df4d9ff85e66f ## Upgrade from Earlier Versions -->
+
+<!-- translation-localized-code-block: 1eb737e513b0e6469a162401ece44cf4c6b955834b0ded1e47cf9e451843a260 fab08a654e31dec1447f5a7301f822d5fcbe888a6bd1f9a3307fab9d7bee6569 -->
 
 <!-- translation-localized-code-block: cc414d43679c3ca4bb839fd237cd475e74be2c5c6d42c27abdf2bcf1101fe4e9 787bbac38ac38f3870567bcb2222c08d8463c6a1a327f386fb37b2909cf8c6fd Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->

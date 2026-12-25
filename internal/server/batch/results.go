@@ -216,6 +216,30 @@ func (p *partial) counts() (completed, failed int) {
 	return p.completed, p.failed
 }
 
+// offsetNow is the current logical byte length of the partial file (including
+// buffered writes).
+func (p *partial) offsetNow() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.offset
+}
+
+// flushToOffset flushes and syncs everything appended so far so bytes in
+// [0, offset) on disk are immutable and ready to be sliced into a segment.
+func (p *partial) flushToOffset() (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.w.Buffered() > 0 {
+		if err := p.w.Flush(); err != nil {
+			return 0, err
+		}
+		if err := p.f.Sync(); err != nil {
+			return 0, err
+		}
+	}
+	return p.offset, nil
+}
+
 func (p *partial) close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

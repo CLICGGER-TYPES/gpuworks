@@ -76,10 +76,10 @@ func TestImageAutoSelectionUpgradesRecorded249(t *testing.T) {
 			// Replay the production schema before 250. Old migrations use the
 			// current Image type, so restore the selection column of the reviewed build.
 			i := 0
-			for i < len(migrations) && migrations[i].Version < 249 {
+			for i < len(plainMigrations) && plainMigrations[i].Version < 249 {
 				i++
 			}
-			if err := migrateDB(db, migrations[:i]); err != nil {
+			if err := migrateDB(db, plainMigrations[:i]); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Exec("ALTER TABLE image_versions DROP COLUMN auto_select").Error; err != nil {

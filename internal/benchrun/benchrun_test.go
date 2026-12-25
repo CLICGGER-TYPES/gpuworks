@@ -349,6 +349,41 @@ func TestCanceledRunPreservesPartialPointWithoutTakingRunTerminalOwnership(t *te
 	}
 }
 
+func TestAbandonCanceledPointSkipsPartialPointPostProcessing(t *testing.T) {
+	endpoint := &fakeEndpoint{}
+	srv := endpoint.serve(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &recorder{}
+	hooks := rec.hooks()
+	origResult := hooks.Result
+	hooks.Result = func(seq int, r loadgen.Result) {
+		origResult(seq, r)
+		cancel()
+	}
+	Execute(ctx, Run{
+		TokenizerRef:         testTokenizerRef(t),
+		ID:                   11,
+		Model:                "m",
+		Client:               loadgen.Client{BaseURL: srv.URL},
+		Dataset:              json.RawMessage(`{"kind":"random"}`),
+		Search:               json.RawMessage(`{"concurrency":[1,2],"isl":[8],"osl":[3],"requests_per_point_multiplier":5}`),
+		AbandonCanceledPoint: func() bool { return true },
+	}, hooks)
+	if points := rec.points(t); len(points) != 0 {
+		t.Fatalf("abandoned canceled point should not be reported, got %+v", points)
+	}
+	for _, ev := range rec.events {
+		if ev == "detail" || ev == "point" || ev == "reported" {
+			t.Fatalf("abandoned canceled point should not invoke post-processing hooks, events=%v", rec.events)
+		}
+	}
+	for _, st := range rec.statuses {
+		if st.State != "running" {
+			t.Fatalf("abandoned canceled run took terminal ownership: %+v", st)
+		}
+	}
+}
+
 func TestAdaptiveRunFeedsObservationsWithMedianTPOT(t *testing.T) {
 	endpoint := &fakeEndpoint{}
 	srv := endpoint.serve(t)

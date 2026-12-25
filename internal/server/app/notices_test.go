@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/server/distribution"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/version"
@@ -89,7 +91,7 @@ func newNoticeRig(t *testing.T) *noticeRig {
 	client := &distribution.Client{Sources: []string{srv.URL}, Keys: distribution.Keys{"test": public}, IndexTimeout: 2 * time.Second}
 	logs := &bytes.Buffer{}
 	n := &noticeService{store: rig.store, client: func() *distribution.Client { return client }, settings: rig.settings,
-		log: slog.New(slog.NewTextHandler(logs, nil)), now: func() time.Time { return rig.now },
+		log: slog.New(slog.NewTextHandler(logs, nil)), now: func() time.Time { return rig.clock() },
 		started: time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)}
 	return &noticeRig{rig: rig, notices: n, source: source, key: private, logs: logs}
 }
@@ -99,9 +101,61 @@ func notice(id, severity, kind string, published time.Time) distribution.Notice 
 		URL: "https://gpuworks.ai/n/" + id, StartsAt: published, ExpiresAt: published.Add(90 * 24 * time.Hour)}
 }
 
+// The sign-in page may start a refresh without anyone signed in
+// (POST /api/v1/updates/prefetch), which leaves no audit event: all it writes is
+// the pruning of read marks, as the route's exemption says.
+func TestRefreshingNoticesWritesOnlyReadMarks(t *testing.T) {
+	r := newNoticeRig(t)
+	base := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	r.rig.setNow(base.Add(24 * time.Hour))
+	r.source.publish(t, r.key, notice("cve-1", distribution.SeverityCritical, distribution.KindSecurity, base))
+	marks := r.rig.store.InTenant(store.DefaultTenantID)
+	if err := marks.MarkNoticesRead(1, []string{"cve-1", "gone"}, r.rig.clock()); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	written := map[string]bool{}
+	note := func(tx *gorm.DB) {
+		what := tx.Statement.Table
+		if sql := strings.TrimSpace(tx.Statement.SQL.String()); sql != "" {
+			if verb, _, _ := strings.Cut(strings.ToUpper(sql), " "); verb == "SELECT" || verb == "PRAGMA" {
+				return
+			}
+			what = sql
+		}
+		mu.Lock()
+		written[what] = true
+		mu.Unlock()
+	}
+	calls := r.rig.store.DB().Callback()
+	for _, err := range []error{
+		calls.Create().Before("gorm:create").Register("seen", note), calls.Update().Before("gorm:update").Register("seen", note),
+		calls.Delete().Before("gorm:delete").Register("seen", note), calls.Raw().After("gorm:raw").Register("seen", note),
+		calls.Query().After("gorm:query").Register("seen", note), calls.Row().After("gorm:row").Register("seen", note),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.notices.Refresh()
+	for deadline := time.Now().Add(10 * time.Second); r.notices.refreshing.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh did not end")
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(written) != 1 || !written["notice_reads"] {
+		t.Errorf("a refresh wrote %v, want only notice_reads", written)
+	}
+	if reads, err := marks.NoticeReads(1); err != nil || !reads["cve-1"] || reads["gone"] {
+		t.Errorf("read marks = %v, %v", reads, err)
+	}
+}
+
 func TestNoticesListWhatAppliesMostUrgentFirst(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	base := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	ascendOnly := notice("cve-ascend", distribution.SeverityCritical, distribution.KindSecurity, base)
 	ascendOnly.When.Vendors = []string{"ascend"}
@@ -149,7 +203,7 @@ func TestNoticesListWhatAppliesMostUrgentFirst(t *testing.T) {
 
 func TestNoticesFetchPrunesReadMarksAndLogsSecurityOnce(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	base := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	cve := notice("cve-1", distribution.SeverityCritical, distribution.KindSecurity, base)
 	r.source.publish(t, r.key, cve, notice("event-1", distribution.SeverityInfo, distribution.KindEvent, base))
@@ -185,7 +239,7 @@ func TestNoticesFetchPrunesReadMarksAndLogsSecurityOnce(t *testing.T) {
 // one of them; a local build (no build time) is never in a build range.
 func TestNoticesMatchTheServerBuild(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	saved := version.BuildDate
 	t.Cleanup(func() { version.BuildDate = saved })
 	fixed := notice("cve-fixed", distribution.SeverityCritical, distribution.KindSecurity, time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC))
@@ -209,7 +263,7 @@ func TestNoticesMatchTheServerBuild(t *testing.T) {
 
 func TestNoticesRefreshIsThrottled(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	r.source.publish(t, r.key)
 	r.notices.Refresh()
 	deadline := time.Now().Add(2 * time.Second)
@@ -238,8 +292,8 @@ func TestNoticesRefreshIsThrottled(t *testing.T) {
 // bell stays empty and nothing is asked, not even in the background.
 func TestNoticesOfAnEditionWithoutAChannelAskNobody(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
-	r.source.publish(t, r.key, notice("community-only", distribution.SeverityCritical, distribution.KindSecurity, r.rig.now.Add(-time.Hour)))
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
+	r.source.publish(t, r.key, notice("community-only", distribution.SeverityCritical, distribution.KindSecurity, r.rig.clock().Add(-time.Hour)))
 	var asked []string
 	recording := &http.Client{Transport: roundTripRecorder(func(req *http.Request) { asked = append(asked, req.URL.String()) })}
 	client := distribution.Profile{Edition: "acme"}.Client(recording)

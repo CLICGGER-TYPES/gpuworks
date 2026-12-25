@@ -13,6 +13,7 @@ import { modelsApi } from "./client/models";
 import { imagesApi } from "./client/images";
 import { pullSourcesApi } from "./client/pullSources";
 import { inferenceTemplatesApi } from "./client/inferenceTemplates";
+import { community } from "./client/communityTemplates";
 import { evaluateApi } from "./client/evaluate";
 import { instancesApi } from "./client/instances";
 import { deploymentsApi } from "./client/deployments";
@@ -29,6 +30,7 @@ import { monitorApi } from "./client/monitor";
 import { telemetryApi } from "./client/telemetry";
 import { diagnosticsApi } from "./client/diagnostics";
 import { tenantsApi } from "./client/tenants";
+import { usersApi } from "./client/users";
 
 // The one `api` object every page calls. Each domain keeps its endpoints in
 // client/<domain>.ts; a new endpoint goes into its domain's file, not here.
@@ -48,6 +50,7 @@ export const api = {
   ...imagesApi,
   ...pullSourcesApi,
   ...inferenceTemplatesApi,
+  community,
   ...evaluateApi,
   ...instancesApi,
   ...deploymentsApi,
@@ -64,4 +67,5 @@ export const api = {
   ...telemetryApi,
   ...diagnosticsApi,
   ...tenantsApi,
+  ...usersApi,
 };

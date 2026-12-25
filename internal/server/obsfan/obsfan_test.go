@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -121,6 +122,62 @@ func (c *cluster) searchAll(t *testing.T, on uint64, f logstore.Filter) ([]Entry
 	}
 	t.Fatal("the search did not end")
 	return nil, nil
+}
+
+// GWKS-849: a member's page is in the order of the time stamped on each
+// line, which is the order the merge across members takes them in. So
+// whatever the page size, the pages of a search are every member's lines
+// once, newest time first, each member's own lines in its own page order:
+// with a node whose clock is behind, lines an agent sent late to the member
+// that led then, and lines on one millisecond on two members.
+func TestAMergedLogSearchIsInTimeOrderWhateverEachMemberStoredFirst(t *testing.T) {
+	c := newCluster(t)
+	inst := []string{"00000000000000000000000000000001", "00000000000000000000000000000002"}
+	const t0 = 7_000_000
+	c.logLines(t, 1, inst[0], t0+400, 60, "steady")
+	c.logLines(t, 1, inst[1], t0+100, 60, "clock behind")
+	c.logLines(t, 1, inst[0], t0, 40, "sent late")
+	c.logLines(t, 2, inst[0], t0+430, 50, "after the leader changed")
+	c.logLines(t, 2, inst[1], t0+20, 30, "sent late to the new leader")
+	c.logLines(t, 3, inst[1], t0+430, 10, "same milliseconds, third member")
+	c.logLines(t, 3, "another", t0+430, 10, "not asked for")
+
+	for name, f := range map[string]logstore.Filter{
+		"instances":    {Instances: inst},
+		"one instance": {Instance: inst[1]},
+		"node, window": {Node: "node-1", FromMS: t0 + 110, ToMS: t0 + 440},
+	} {
+		own := map[string][]logstore.Entry{}
+		total := 0
+		for id, name := range names {
+			whole := f
+			whole.Limit = logstore.MaxLimit
+			res, err := c.readers[id].Logs.Search(whole)
+			if err != nil {
+				t.Fatal(err)
+			}
+			own[name], total = res.Entries, total+len(res.Entries)
+		}
+		for _, limit := range []int{1, 7, 100} {
+			f.Limit = limit
+			all, _ := c.searchAll(t, 2, f)
+			if len(all) != total {
+				t.Fatalf("%s, pages of %d: %d lines, the members hold %d", name, limit, len(all), total)
+			}
+			given := map[string][]logstore.Entry{}
+			for i, e := range all {
+				if i > 0 && e.TimeMS > all[i-1].TimeMS {
+					t.Fatalf("%s, pages of %d: line %d (ts %d on %s) is newer than the line before it (ts %d)", name, limit, i, e.TimeMS, e.Member, all[i-1].TimeMS)
+				}
+				given[e.Member] = append(given[e.Member], e.Entry)
+			}
+			for member, lines := range own {
+				if !slices.Equal(given[member], lines) {
+					t.Fatalf("%s, pages of %d: the lines of %s are not its own page order (%d of %d)", name, limit, member, len(given[member]), len(lines))
+				}
+			}
+		}
+	}
 }
 
 // GWKS-797 b: lines received by an earlier leader stay on it. A search on

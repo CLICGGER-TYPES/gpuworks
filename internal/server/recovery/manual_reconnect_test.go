@@ -74,7 +74,7 @@ func TestRunningAgentProbeEndsOfflineAndRemainsRetryable(t *testing.T) {
 	r, st, _, provisioner := newRecoveryHarness(t)
 	node := newOfflineNode(t, st, true)
 	provisioner.probeResult = provision.ProbeResult{Reachable: true, AgentInstalled: true, AgentRunning: true}
-	outcome, err := r.recoverNode(context.Background(), node, false)
+	outcome, err := r.recoverStoreNode(context.Background(), node, false)
 	if err != nil || outcome.Recovered || outcome.Error == "" {
 		t.Fatalf("outcome=%+v err=%v", outcome, err)
 	}
@@ -89,7 +89,7 @@ func TestRunningAgentProbeEndsOfflineAndRemainsRetryable(t *testing.T) {
 	if err != nil || len(due) != 1 || due[0].UUID != node.UUID {
 		t.Fatalf("first failed probe should remain retryable: due=%+v err=%v", due, err)
 	}
-	outcome, err = r.recoverNode(context.Background(), updated, true)
+	outcome, err = r.recoverStoreNode(context.Background(), updated, true)
 	if err != nil || outcome.Phase != store.RecoveryPhaseBlocked {
 		t.Fatalf("repeated failed probe must retain the existing stop policy: %+v err=%v", outcome, err)
 	}
@@ -131,7 +131,7 @@ func TestRunningAgentRedialOnlyForManualServerDialRecovery(t *testing.T) {
 					t.Error("unexpected redial")
 					return errors.New("unexpected redial")
 				}}
-				outcome, err := r.recoverNode(context.Background(), node, force)
+				outcome, err := r.recoverStoreNode(context.Background(), node, force)
 				if err != nil || outcome.Recovered || outcome.Phase != store.RecoveryPhaseProbeFailed || provisioner.restarts != 0 || provisioner.installs != 0 {
 					t.Fatalf("outcome=%+v restart=%d install=%d err=%v", outcome, provisioner.restarts, provisioner.installs, err)
 				}

@@ -73,7 +73,15 @@ type Input struct {
 	// every data-parallel replica (deploy.ExpertParallelAcrossReplicas): a
 	// replica's cards then hold only its share of the experts.
 	ExpertParallel bool
-	GPUIndexes     []int // optional manual GPU selection
+	// EngramInHostMemory is set when the launch arguments state that the
+	// Engram tables stay in host memory (deploy.EngramTablesStatedInHostMemory),
+	// and EngramPlacementUnstated when they do not mention Engram at all.
+	EngramInHostMemory      bool
+	EngramPlacementUnstated bool
+	// CPUOffloadBudgetReplaced is set when other arguments decide what
+	// cpu_offload_gb would (deploy.ReplacesCPUOffloadBudget).
+	CPUOffloadBudgetReplaced bool
+	GPUIndexes               []int // optional manual GPU selection
 	// Consent is what the request says about the cards beyond GPUIndexes:
 	// the operator chose them (Placement.OperatorPinned), which consents to
 	// sharing them with processes outside the platform. It is set in one
@@ -160,9 +168,12 @@ type Output struct {
 
 	Result    scheduler.Result
 	Breakdown estimate.Breakdown
-	Config    *modelconfig.Config
-	Warnings  []messages.Warning
-	Eviction  []EvictSuggestion // when no fit but sleeping these would free room
+	// CPUOffload is what Breakdown and Result deducted for weights kept in
+	// host memory.
+	CPUOffload estimate.CPUOffload
+	Config     *modelconfig.Config
+	Warnings   []messages.Warning
+	Eviction   []EvictSuggestion // when no fit but sleeping these would free room
 	// Yield is set when no fit but the deployments sharing the node's cards
 	// by yield policy would make room by giving them up (launchYield).
 	Yield *LaunchYield
@@ -174,6 +185,42 @@ type Output struct {
 	Held           *LaunchHeld
 	Placement      placement.Result
 	PlacementError error
+}
+
+// startupGiB keeps small, positive engine budgets distinguishable from zero.
+func startupGiB(bytes int64) string {
+	gib := float64(bytes) / (1 << 30)
+	if gib > 0 && gib < 0.1 {
+		return fmt.Sprintf("%.2g", gib)
+	}
+	return fmt.Sprintf("%.1f", gib)
+}
+
+// ManualStartupWarning identifies the admission decision carried to the
+// create response and the instance timeline.
+func (o *Output) ManualStartupWarning() *messages.Warning {
+	for i := range o.Warnings {
+		if o.Warnings[i].Code == messages.WarningPlanningManualGPUStartup {
+			return &o.Warnings[i]
+		}
+	}
+	return nil
+}
+
+// Preserve each rank's warning when evaluation and creation deduplicate them.
+func (o *Output) identifyStartupRank(req *LaunchRequest) {
+	if req.PD == nil && req.Topology.NNodes <= 1 {
+		return
+	}
+	warning := o.ManualStartupWarning()
+	if warning == nil {
+		return
+	}
+	warning.Params["rank"] = req.Topology.NodeRank
+	warning.Params["node"] = req.Node.DisplayName()
+	if req.PD != nil {
+		warning.Params["role"] = req.PD.Role
+	}
 }
 
 // engineReserveBase is what the engine itself holds back besides weights and
@@ -189,7 +236,7 @@ func engineReserveBase(engine string) int64 {
 }
 
 // Evaluate estimates and schedules a deployment onto a node.
-func (in Input) Evaluate(st *store.Store) Output {
+func (in Input) Evaluate(st EvaluateReader) Output {
 	var out Output
 	cfg := LoadConfig(in.Model)
 	out.Config = cfg
@@ -219,9 +266,12 @@ func (in Input) Evaluate(st *store.Store) Output {
 	// tensor-parallel group. With the experts spread over every replica that
 	// is the non-expert part whole and only the replica's share of the
 	// experts; disk and the KV disk tier still count the whole checkpoint.
+	// Engram tables in host memory are on no card, so they are not spread
+	// either; the estimate deducts them whole.
+	cpuOffload := wholeCardCPUOffload(in, cfg, weightBytes)
 	residentWeightBytes := weightBytes
 	if in.ExpertParallel {
-		residentWeightBytes = estimate.ExpertParallelReplicaWeightBytes(weightBytes, in.Parallel.Normalized().DP)
+		residentWeightBytes = estimate.ExpertParallelReplicaWeightBytes(weightBytes-cpuOffload.HostTableBytes, in.Parallel.Normalized().DP) + cpuOffload.HostTableBytes
 	}
 	componentWeightBytes := in.ComponentWeightBytes
 	if componentWeightBytes < 0 {
@@ -254,8 +304,14 @@ func (in Input) Evaluate(st *store.Store) Output {
 		// A card that is busy or unhealthy now is a reason to wait, not to
 		// refuse; so is a disk that is full now.
 		for i := range snap.GPUs {
-			snap.GPUs[i].AllocatedBytes, snap.GPUs[i].SleepingBytes, snap.GPUs[i].Schedulable = 0, 0, true
+			snap.GPUs[i].AllocatedBytes, snap.GPUs[i].SleepingBytes = 0, 0
 			snap.GPUs[i].WholeGPUAllocated, snap.GPUs[i].ForeignBytes = false, 0
+			snap.GPUs[i].BlockedByForeignUse = false
+			// A node whose runtime does not carry the card is not a
+			// reason to wait: the card stays refused.
+			if snap.GPUs[i].RuntimeRefusal == nil {
+				snap.GPUs[i].Schedulable = true
+			}
 		}
 		diskNeedBytes, runtimeImageBytes = 0, 0
 		managedDirs = managedDirNeed{}
@@ -275,6 +331,10 @@ func (in Input) Evaluate(st *store.Store) Output {
 			candidates.GPUs = append(candidates.GPUs, scheduler.GPU{Index: gpu.Index})
 		}
 	}
+	// Target preflight constrains the plan, while candidates deliberately keep
+	// the full card list so a user can see alternatives to an explicit choice.
+	// Runtime refusals remain visible there through GPU.RuntimeRefusal and the
+	// scheduler's per-card refusal reason.
 	if NeedsTargetPreflight(in.Node) {
 		if refusal := constrainTargetGPUs(in, &snap); refusal != nil {
 			out.Result = scheduler.Result{OK: false, Message: *refusal, Explain: scheduler.Explain{Filters: []scheduler.Reason{*refusal}}}
@@ -295,38 +355,33 @@ func (in Input) Evaluate(st *store.Store) Output {
 	// admission enforces have to be the same one.
 	reserveBase := engineReserveBase(in.Engine)
 	graphs := in.Quick.EnforceEager == nil || !*in.Quick.EnforceEager
-	reserve := estimate.ReserveBytes(reserveBase, arch, graphs, util)
 	residentBytes := residentWeightBytes + componentWeightBytes
-	var dgpuStartupBudget int64
-	backend, _ := accelerator.Lookup(in.PartitionBackend)
-	if in.VRAMLimitBytes > 0 && residentBytes > 0 && !in.CustomCommand &&
-		accelerator.ReportsSliceCapacity(backend) && deploy.UsesDeviceMemoryStartupBudget(in.Engine) &&
-		in.Quick.CPUOffloadGB == 0 && in.Quick.KVCacheMemoryBytes == 0 {
-		// The whole-card driver shortfall is outside the slice and accounted
-		// for in its claim. Offload is skipped because the requested CPU
-		// allowance does not tell us which weights will remain on each GPU.
-		dgpuStartupBudget = int64(float64(in.VRAMLimitBytes) * util)
-		reserve = estimate.ReserveBytes(reserveBase, arch, graphs, 0)
-	}
+	dgpuStartupBudget, dgpuStartupOffload, reserve := dgpuStartupBudgetFor(in, residentBytes, util, reserveBase, arch, graphs)
+	maxUtil := deploy.MaxGPUMemUtil(in.Engine)
 	req := scheduler.Request{
-		ReserveBytes:           reserve,
-		ReserveBase:            reserveBase,
-		WeightBytes:            residentBytes,
-		MMEncoderBytes:         mmEncoder,
-		DiskNeedBytes:          diskNeedBytes,
-		RuntimeDiskNeedBytes:   runtimeImageBytes,
-		ManagedDirNeedBytes:    managedDirs.NeedBytes,
-		HeadCount:              estimate.HeadCount(cfg),
-		AllowedGPUIndexes:      in.GPUIndexes,
-		Consent:                in.Consent,
-		PerGPULimitBytes:       in.VRAMLimitBytes,
-		DGPUStartupBudgetBytes: dgpuStartupBudget,
-		PartitionBackend:       in.PartitionBackend,
-		GPUMemUtil:             util,
-		StorageRefusal:         storageAdmit.Refusal,
-		KVDiskMinKernel:        in.KVDiskMinKernel,
-		Features:               requestedInputFeaturesForVendor(in, snap.Vendor),
-		UtilizationIsShare:     deploy.UtilizationSizesMemory(in.Engine),
+		MaxGPUMemUtil:           maxUtil,
+		ReserveAtMax:            estimate.ReserveBytes(reserveBase, arch, graphs, maxUtil),
+		ReserveBytes:            reserve,
+		ReserveBase:             reserveBase,
+		WeightBytes:             residentBytes,
+		MMEncoderBytes:          mmEncoder,
+		CPUOffload:              cpuOffload,
+		DiskNeedBytes:           diskNeedBytes,
+		RuntimeDiskNeedBytes:    runtimeImageBytes,
+		ManagedDirNeedBytes:     managedDirs.NeedBytes,
+		HeadCount:               estimate.HeadCount(cfg),
+		AllowedGPUIndexes:       in.GPUIndexes,
+		Consent:                 in.Consent,
+		PerGPULimitBytes:        in.VRAMLimitBytes,
+		DGPUStartupBudgetBytes:  dgpuStartupBudget,
+		DGPUStartupOffloadBytes: dgpuStartupOffload,
+		PartitionBackend:        in.PartitionBackend,
+		GPUMemUtil:              util,
+		StorageRefusal:          storageAdmit.Refusal,
+		KVDiskMinKernel:         in.KVDiskMinKernel,
+		Features:                requestedInputFeaturesForVendor(in, snap.Vendor),
+		UtilizationIsShare:      deploy.UtilizationSizesMemory(in.Engine),
+		ContractUsesFullCard:    !deploy.UtilizationSizesMemory(in.Engine),
 	}
 	req.Parallel = in.Parallel
 	if !in.Parallel.Stated() && strings.TrimSpace(in.PlacementResolver) != "" && len(in.GPUIndexes) > 0 {
@@ -342,7 +397,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 			for index := range candidate {
 				indexes[index] = candidate[index].Index
 			}
-			resolved, err := placement.Resolve(context.Background(), in.PlacementResolver, placementGPU(in.Node, indexes, len(in.GPUIndexes) == 0, in.Parallel.NNodes))
+			resolved, err := placement.Resolve(context.Background(), in.PlacementResolver, placementGPU(in.Node, indexes, !in.Consent.CardsChosen, in.Parallel))
 			if err != nil {
 				candidateError = err
 				return scheduler.CandidateEvaluation{RejectionReason: err.Error()}
@@ -362,7 +417,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 		out.PlacementError = candidateError
 	}
 	if out.Result.OK && out.Result.Plan != nil && strings.TrimSpace(in.PlacementResolver) != "" {
-		out.Placement, out.PlacementError = placement.Resolve(context.Background(), in.PlacementResolver, placementGPU(in.Node, out.Result.Plan.GPUIndexes, len(in.GPUIndexes) == 0, in.Parallel.NNodes))
+		out.Placement, out.PlacementError = placement.Resolve(context.Background(), in.PlacementResolver, placementGPU(in.Node, out.Result.Plan.GPUIndexes, !in.Consent.CardsChosen, in.Parallel))
 		if out.PlacementError == nil && out.Placement.Reason != "" {
 			out.PlacementError = fmt.Errorf("placement rejected chosen GPU set: %s", out.Placement.Reason)
 		}
@@ -370,27 +425,37 @@ func (in Input) Evaluate(st *store.Store) Output {
 
 	// The breakdown is per GPU within one DP replica, using the same
 	// completed TP × PP topology as scheduling and launch assembly.
-	tp := 1
-	if in.Parallel.Stated() {
-		tp = in.Parallel.World()
-	} else if out.Result.OK && out.Result.Plan != nil {
-		tp = in.Parallel.Assigned(out.Result.Plan.TP).World()
+	count, indexes := out.Result.SizingGroup()
+	parallel := in.Parallel
+	if count > 0 {
+		parallel = parallel.Assigned(count)
 	}
+	tp := max(1, parallel.World())
 	runtimeMemoryBytesPerGPU := int64(0)
 	if out.Placement.GPUMemoryMiBPerDevice > 0 {
 		runtimeMemoryBytesPerGPU = out.Placement.GPUMemoryMiBPerDevice << 20
 	} else if !out.Result.OK {
-		runtimeMemoryBytesPerGPU = refusedPlacementContract(in.PlacementResolver, in.Node, in.GPUIndexes, in.Parallel.NNodes)
+		if len(indexes) == 0 {
+			indexes = in.GPUIndexes
+		}
+		runtimeMemoryBytesPerGPU = refusedPlacementContract(in.PlacementResolver, in.Node, indexes, !in.Consent.CardsChosen, in.Parallel)
 	}
+	out.CPUOffload = cpuOffload
 	out.Breakdown = estimate.Compute(estimate.Params{
 		Config: cfg, ReserveBase: reserveBase, WeightBytes: residentWeightBytes, ComponentWeightBytes: componentWeightBytes, PerDtype: nil,
 		KVDtype: kvDtype, Dtype: in.Quick.Dtype, KVBytesPerToken: in.KVBytesPerToken,
 		ReserveBytes: reserve,
-		MaxModelLen:  maxLen, TP: tp,
-		GPUMemUtil: util, VRAMLimitBytes: in.VRAMLimitBytes,
-		GPUCapacityBytes:         selectedGPUCapacity(in.Node, out.Result.Plan),
+		MaxModelLen:  maxLen, TP: tp, CPUOffload: cpuOffload, CPUOffloadTP: parallel.TP,
+		GPUMemUtil: breakdownGPUMemUtil(util, runtimeMemoryBytesPerGPU, req.ContractUsesFullCard), VRAMLimitBytes: in.VRAMLimitBytes,
+		GPUCapacityBytes:         selectedGPUCapacity(in.Node, indexes),
 		RuntimeMemoryBytesPerGPU: runtimeMemoryBytesPerGPU,
 	})
+	if plan := out.Result.Plan; plan != nil && plan.EstimateOverBudget {
+		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningManualGPUStartup, map[string]any{
+			"required_gib":  startupGiB(plan.PerGPUBytes),
+			"available_gib": startupGiB(plan.EstimateBudgetBytes),
+		}))
+	}
 	if totalWeightBytes == 0 {
 		out.Warnings = append(out.Warnings, messages.NewWarning(messages.WarningPlanningModelWeightUnknown, nil))
 	}
@@ -404,7 +469,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 		// (ExplainHolders): anything else reads nothing more. One read of
 		// the node's instances serves every re-plan.
 		shares := in.YieldPolicy != "" && in.YieldPolicy != yieldpolicy.Never
-		if !in.Unloaded && st != nil && (shares || view.reserved != nil || in.ExplainHolders) {
+		if !in.Unloaded && !isNilReader(st) && (shares || view.reserved != nil || in.ExplainHolders) {
 			if insts, err := st.InstancesForNode(in.Node.ID); err == nil {
 				out.Yield = launchYield(st, in.Node, insts, in.DeploymentID, in.YieldPolicy, req, dtypeOK, dtypeReason, view)
 				if out.Yield != nil {
@@ -423,6 +488,9 @@ func (in Input) Evaluate(st *store.Store) Output {
 				}
 			}
 		}
+		if !in.Unloaded {
+			explainForeignRelease(in.Node, req, snap, &out)
+		}
 	}
 	if out.Result.OK && !(in.Engine == deploy.EngineVLLM && in.Quick.MaxModelLen == -1) && out.Breakdown.ContextExceedsKVPool() {
 		// Deliberately non-blocking (GWKS-79): new attention layouts and engine
@@ -437,160 +505,4 @@ func (in Input) Evaluate(st *store.Store) Output {
 		}))
 	}
 	return out
-}
-
-// modelDiskNeed returns only the bytes that still have to arrive on the
-// selected node. A complete local artifact consumes no new capacity, while a
-// partial transfer reserves its remaining bytes. Missing or unusable state is
-// treated conservatively as a full download.
-func modelDiskNeed(st *store.Store, model *store.Model, node *store.Node, storageID uint, totalBytes int64) int64 {
-	if totalBytes <= 0 || st == nil || model == nil || node == nil || model.ID == 0 || node.ID == 0 {
-		return max(totalBytes, 0)
-	}
-	mf, err := st.ModelFileAt(store.FileRef{ModelID: model.ID, StorageID: storageID, NodeID: node.ID})
-	if err != nil {
-		return totalBytes
-	}
-	switch mf.State {
-	case proto.MFPresent, proto.MFRegistered:
-		return 0
-	case proto.MFDownloading, proto.MFSyncing:
-		if mf.Downloaded >= totalBytes {
-			return 0
-		}
-		if mf.Downloaded > 0 {
-			return totalBytes - mf.Downloaded
-		}
-	}
-	return totalBytes
-}
-
-func componentDiskNeed(st *store.Store, node *store.Node, storageID uint, fallbackBytes int64, artifacts []Artifact) int64 {
-	if len(artifacts) == 0 {
-		return max(fallbackBytes, 0)
-	}
-	var needed int64
-	for _, artifact := range artifacts {
-		needed += modelDiskNeed(st, &store.Model{ID: artifact.ModelID}, node, storageID, artifact.StorageBytes)
-	}
-	return needed
-}
-
-// refusedPlacementContract is the per-card memory a placement resolver
-// declares, for the breakdown of an evaluation the scheduler refused: with no
-// group chosen there is nothing it resolved against, and sizing the breakdown
-// on the weights instead would contradict a template that says they do not
-// apply (a tiered engine). The request's cards, else the node's, stand in; a
-// resolver that rejects them or cannot run declares nothing.
-func refusedPlacementContract(resolver string, node *store.Node, indexes []int, nnodes int) int64 {
-	if strings.TrimSpace(resolver) == "" || node == nil {
-		return 0
-	}
-	automatic := len(indexes) == 0
-	if automatic {
-		for _, gpu := range node.OwnedGPUs() {
-			indexes = append(indexes, gpu.Index)
-		}
-	}
-	if len(indexes) == 0 {
-		return 0
-	}
-	resolved, err := placement.Resolve(context.Background(), resolver, placementGPU(node, indexes, automatic, nnodes))
-	if err != nil || resolved.Reason != "" {
-		return 0
-	}
-	return resolved.GPUMemoryMiBPerDevice << 20
-}
-
-// placementGPU is the resolver's input for the cards one node gives the
-// instance. nnodes is the instance's node count: every rank of a multi-node
-// group resolves on its own node's cards, so a resolver that limits the whole
-// instance reads it beside the count.
-func placementGPU(node *store.Node, indexes []int, automatic bool, nnodes int) placement.GPU {
-	input := placement.GPU{Count: len(indexes), NNodes: max(nnodes, 1), Indexes: append([]int(nil), indexes...), Automatic: automatic}
-	selected := make(map[int]struct{}, len(indexes))
-	for _, index := range indexes {
-		selected[index] = struct{}{}
-	}
-	for _, gpu := range node.OwnedGPUs() {
-		if _, ok := selected[gpu.Index]; !ok {
-			continue
-		}
-		if input.Vendor == "" {
-			input.Vendor = strings.ToLower(strings.TrimSpace(gpu.Vendor))
-		}
-		input.Names = append(input.Names, gpu.Name)
-		memory := float64(gpu.MemoryTotal) / (1 << 30)
-		input.MemoriesGiB = append(input.MemoriesGiB, memory)
-		if input.MinMemoryGiB == 0 || (memory > 0 && memory < input.MinMemoryGiB) {
-			input.MinMemoryGiB = memory
-		}
-	}
-	return input
-}
-
-func selectedGPUCapacity(node *store.Node, plan *scheduler.Plan) int64 {
-	if node == nil {
-		return 0
-	}
-	selected := map[int]bool{}
-	if plan != nil {
-		for _, index := range plan.GPUIndexes {
-			selected[index] = true
-		}
-	}
-	var capacity int64
-	for _, gpu := range node.OwnedGPUs() {
-		// The scheduler's pick is the verdict: a card it chose for a
-		// partition may be one shared with processes outside the platform,
-		// which takes no whole-card work.
-		if (len(selected) > 0 && !selected[gpu.Index]) || (len(selected) == 0 && !gpu.CanTakeWork()) {
-			continue
-		}
-		if len(selected) > 0 {
-			if capacity == 0 || gpu.MemoryTotal < capacity {
-				capacity = gpu.MemoryTotal
-			}
-		} else if gpu.MemoryTotal > capacity {
-			capacity = gpu.MemoryTotal
-		}
-	}
-	return capacity
-}
-
-// LoadConfig parses the modelconfig stored in a model's Meta (config.json).
-func LoadConfig(m *store.Model) *modelconfig.Config {
-	if m == nil || m.Meta == "" {
-		return nil
-	}
-	cfg, err := modelconfig.Parse(strings.NewReader(m.Meta))
-	if err != nil {
-		return nil
-	}
-	return cfg
-}
-
-func nodeGPUProfile(node *store.Node) (string, string, string, float64) {
-	owned := node.OwnedGPUs()
-	if len(owned) == 0 {
-		return "", "", "", 0
-	}
-	g := owned[0]
-	for _, gpu := range owned {
-		if gpu.CanTakeWork() {
-			g = gpu
-			break
-		}
-	}
-	arch := node.ArchOf(g)
-	return node.VendorOf(g), arch.ID, arch.Family, parseCC(g.ComputeCapability)
-}
-
-// deploymentFeatures are the platform features a deployment asks of the nodes
-// it runs on, beyond its engine and accelerator (accelerator.Feature).
-func deploymentFeatures(in Input) []accelerator.Feature {
-	if in.TargetRequests != nil {
-		return nil
-	} // Every retained card was checked with its own resolved facts.
-	return requestedInputFeaturesForVendor(in, "")
 }

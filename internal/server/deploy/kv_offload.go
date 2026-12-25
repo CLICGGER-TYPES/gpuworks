@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	enginenames "gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/kvbackend"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
@@ -124,21 +125,31 @@ func normalizeFlagSpelling(flag string) string {
 // reach it; CollectTargetCapabilities does not, because planning validates
 // the assigned target afterwards.
 func validateKVBackendTarget(engine string, f requestedTopology, p Params) error {
-	if p.Quick.KVOffloadBackend == "" && p.Quick.KVOffloadingSize <= 0 && !p.Quick.KVDiskOffload {
+	active := f.native.memory || f.native.disk
+	if !f.commandKnown {
+		active = active || p.Quick.KVOffloadingSize > 0 || p.Quick.KVDiskOffload
+	}
+	if p.Quick.KVOffloadBackend == "" && !active {
 		return nil
 	}
 	row, ok := selectedKVBackend(engine, p.Quick)
 	if !ok {
 		return nil // validateKVBackend refuses an unknown id
 	}
-	// An empty vendor is a target not known yet (evaluate with no node,
-	// automatic placement): like accelerator.Supports and the profile's card
-	// list, the gate allows it, and the assigned target is checked after
-	// placement.
-	if strings.TrimSpace(p.Vendor) != "" && !row.Supports(p.Vendor) {
+	// Only an isolated native memory request can be decided by the image.
+	// A declared negative reaches validateImageKVOffload for its field error.
+	decidedByImage := f.commandKnown && f.native.memory && !f.native.disk && !f.native.other &&
+		nativeMemoryTier(row, p.Vendor, f.pd, p.ImageKV) != enginenames.KVTierUndeclared
+	if !kvBackendRunsOn(row, p.Vendor) && !decidedByImage {
+		// A vendor the platform does not recognise has no brand: the refusal
+		// names it as it was stated.
+		vendor := accelerator.VendorBrand(p.Vendor)
+		if vendor == "" {
+			vendor = strings.TrimSpace(p.Vendor)
+		}
 		return messages.NewProductError(messages.ErrorKVOffloadBackendUnsupportedOnTarget,
-			fmt.Sprintf("KV offload backend %s does not run on %s", row.ID, accelerator.VendorBrand(p.Vendor)),
-			map[string]any{"backend": row.ID, "vendor": accelerator.VendorBrand(p.Vendor)})
+			fmt.Sprintf("KV offload backend %s does not run on %s", row.ID, vendor),
+			map[string]any{"backend": row.ID, "vendor": vendor})
 	}
 	if !row.TopologyAllows(f.nodes, f.pp, f.dp) {
 		return messages.NewProductError(messages.ErrorKVOffloadBackendTopologyUnsupported,
@@ -148,11 +159,14 @@ func validateKVBackendTarget(engine string, f requestedTopology, p Params) error
 	return nil
 }
 
-// requestedTopology is what a resolved launch asks for in the terms a backend
-// bounds: how many nodes, and whether pipeline or data parallelism runs.
+// requestedTopology holds the placement and effective KV configuration
+// checked against a backend. Only a known command can opt in by image.
 type requestedTopology struct {
 	nodes  int
 	pp, dp bool
+
+	commandKnown, pd bool
+	native           nativeKVRequest
 }
 
 // kvBackendRequestsExternalCache reports whether the launch's selection keeps

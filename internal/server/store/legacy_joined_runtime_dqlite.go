@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -29,28 +30,37 @@ import (
 // session only when abandoning startup. After OpenStore succeeds, Store.Close
 // owns the session. Neither step calls the remote material/member HTTP API.
 type LegacyJoinedRaftSession struct {
-	db       *cluster.Database
-	id       uint64
-	address  string
-	raftDir  string
-	release  func() error
-	mu       sync.Mutex
-	once     sync.Once
-	closeErr error
-	owned    bool
+	db             *cluster.Database
+	id             uint64
+	address        string
+	raftDir        string
+	keyFingerprint string
+	release        func() error
+	mu             sync.Mutex
+	once           sync.Once
+	closeErr       error
+	owned          bool
 	// live is db for the cluster upgrade steps, which must not wait for a
 	// classification that holds mu behind a running migration.
 	live atomic.Pointer[cluster.Database]
-	// upgradeSets are the executable's extension migration sets, and
-	// migration the one schema migration this member runs at a time.
-	upgradeMu   sync.Mutex
-	upgradeSets []MigrationSet
-	migration   clusterMigrationRun
+	// upgradeSets are the executable's extension migration sets,
+	// upgradePostMigrate/upgradePostMigrateCheck the optional leader-only step
+	// and finish check run inside the upgrading window, and migration the one
+	// schema migration this member runs at a time.
+	upgradeMu               sync.Mutex
+	upgradeSets             []MigrationSet
+	upgradePostMigrate      func(context.Context, *Store) error
+	upgradePostMigrateCheck func(context.Context, *Store) error
+	migration               clusterMigrationRun
 }
 
 // newJoinedRaftSession is the session of a member whose database runs.
 func newJoinedRaftSession(db *cluster.Database, id uint64, address, raftDir string, release func() error) *LegacyJoinedRaftSession {
-	s := &LegacyJoinedRaftSession{db: db, id: id, address: address, raftDir: raftDir, release: release}
+	var keyFingerprint string
+	if db != nil {
+		keyFingerprint = db.TransportMemberKey()
+	}
+	s := &LegacyJoinedRaftSession{db: db, id: id, address: address, raftDir: raftDir, keyFingerprint: keyFingerprint, release: release}
 	s.live.Store(db)
 	return s
 }
@@ -137,6 +147,71 @@ func (s *LegacyJoinedRaftSession) OpenClassifiedStore(ctx context.Context, b *bu
 	return s.openClassifiedStore(ctx, b, false)
 }
 
+// TransportPolicySnapshot returns the running database's currently active
+// transport policy snapshot without blocking on an in-flight classification.
+// For a lease-only sparse candidate awaiting membership proof, it loads the
+// persisted policy under the session mutex.
+func (s *LegacyJoinedRaftSession) TransportPolicySnapshot() (identity.TransportPolicy, error) {
+	if s == nil {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is unavailable")
+	}
+	if db := s.live.Load(); db != nil {
+		return db.TransportPolicySnapshot()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		return s.db.TransportPolicySnapshot()
+	}
+	if s.release == nil || s.id == 0 || s.owned {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is closed")
+	}
+	path, err := s.sparseDatabasePath()
+	if err != nil {
+		return identity.TransportPolicy{}, err
+	}
+	return identity.LoadTransportPolicy(filepath.Join(path+".join", "transport-policy.json"))
+}
+
+// ApplyTransportPolicySnapshot applies an authenticated source transport policy
+// snapshot to the running database before SQL classification succeeds, breaking
+// bootstrap deadlocks when the local policy lacks a replacement leader's key.
+// For a lease-only sparse candidate awaiting membership proof, it enforces the
+// ADR 0137 decision 6 self-revocation guard and updates the persisted policy
+// atomically under the session mutex.
+func (s *LegacyJoinedRaftSession) ApplyTransportPolicySnapshot(snapshot identity.TransportPolicy) (identity.TransportPolicy, error) {
+	if s == nil {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is unavailable")
+	}
+	if db := s.live.Load(); db != nil {
+		return db.ApplyTransportPolicySnapshot(snapshot)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		return s.db.ApplyTransportPolicySnapshot(snapshot)
+	}
+	if s.release == nil || s.id == 0 || s.owned {
+		return identity.TransportPolicy{}, errors.New("joined Raft session is closed")
+	}
+	if s.keyFingerprint != "" && slices.Contains(snapshot.RevokedKeys, s.keyFingerprint) {
+		return identity.TransportPolicy{}, errors.New("runtime transport update cannot revoke this member's own key")
+	}
+	path, err := s.sparseDatabasePath()
+	if err != nil {
+		return identity.TransportPolicy{}, err
+	}
+	owner, err := identity.OpenRuntimeTransportPolicy(filepath.Join(path+".join", "transport-policy.json"))
+	if err != nil {
+		return identity.TransportPolicy{}, err
+	}
+	applied, err := owner.Apply(snapshot)
+	if closeErr := owner.Close(); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	return applied, err
+}
+
 func (s *LegacyJoinedRaftSession) openClassifiedStore(ctx context.Context, b *bus.Bus, legacyOnly bool) (*Store, bool, error) {
 	if s == nil {
 		return nil, false, errors.New("legacy joined Raft session is unavailable")
@@ -192,11 +267,10 @@ func (s *LegacyJoinedRaftSession) openClassifiedStore(ctx context.Context, b *bu
 }
 
 // The snapshot is a read-only transaction: it does not take the database's
-// writer (BEGIN, not BEGIN IMMEDIATE), so a writer held by another
-// connection (a recovering member's catch-up, a staggered peer's startup
-// write) does not make it wait or fail. It still queues behind this
-// process's own writers on the pool's admission, of which a starting member
-// has none. A begin that failed and failed reads
+// writer (BEGIN, not BEGIN IMMEDIATE) and does not queue on writer admission,
+// so a writer held by another connection (a recovering member's catch-up, a
+// staggered peer's startup write) does not make it wait or fail. A begin that
+// failed and failed reads
 // inside it are observed again when the database left them unobserved (busy,
 // interrupted, no leader, a dropped connection). A completion error after
 // successful reads remains fatal, even if the driver calls it ErrBadConn: an

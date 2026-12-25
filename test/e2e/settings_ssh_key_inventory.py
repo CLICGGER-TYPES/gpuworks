@@ -4,6 +4,7 @@ One optional textarea. Import stays disabled until the text is not blank.
 Reading it sends no PUT. Rotate fills no fields: one dangerous button, one
 empty POST, then the card and an independent GET agree after reload.
 """
+import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
@@ -73,7 +74,7 @@ def exercise_ssh_import_conflict(page, modal, card, ssh, base, key_path, rotate_
     }
 
 
-def exercise_ssh_rotate_minimum(page, card, ssh, initial, nodes_tab_name, base, key_path, rotate_path):
+def exercise_ssh_rotate_minimum(page, card, ssh, initial, category, base, key_path, rotate_path):
     """Rotate through the UI with no fields. The button, POST, card, reload and GET agree."""
     rotate = button(card, ssh["rotate"])
     expect(card.locator("button.ant-btn-dangerous").filter(has_text=ssh["rotate"])).to_have_count(1)
@@ -108,8 +109,11 @@ def exercise_ssh_rotate_minimum(page, card, ssh, initial, nodes_tab_name, base, 
     check(stored["authorize_command"] == body["authorize_command"] != initial["authorize_command"],
           "rotate response and GET do not agree on a new authorize command")
     page.reload()
-    expect(page.get_by_role("tab", name=nodes_tab_name, exact=True)).to_have_attribute("aria-selected", "true")
-    refreshed = page.locator(".ant-card").filter(has_text=ssh["title"]).first
+    # The reload reopens the category the URL fragment names; card is a locator, so it finds
+    # the re-rendered section again.
+    expect(page).to_have_url(re.compile(r"/settings" + re.escape(category.get_attribute("href")) + "$"))
+    expect(category).to_have_attribute("aria-current", "page")
+    refreshed = card
     expect(refreshed.get_by_text(stored["fingerprint"], exact=True)).to_be_visible()
     expect(refreshed.get_by_text(stored["authorize_command"], exact=True)).to_be_visible()
     return stored, {

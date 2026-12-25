@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -103,7 +104,11 @@ func (f *templateFixture) persistAllocatedRuntimeLaunch(t *testing.T, port int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, _, _, err := planning.DeploymentLaunch(dep, nil, node, model, nil)
+	requirements, err := f.st.DeploymentRequirements(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, _, _, err := planning.DeploymentLaunch(dep, requirements, node, model, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,13 +148,17 @@ func mustCreateRow(t *testing.T, err error) {
 	}
 }
 
+func (f *templateFixture) deployments() *deployment.Service {
+	return deployment.New(deployment.Deps{Store: f.st})
+}
+
 func TestLoadReadsWhatTheRunningInstanceRan(t *testing.T) {
 	f := newTemplateFixture(t)
-	source, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+	source, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := source.input
+	in := source.Input
 	if in.Image != "runner:vllm@sha" || in.GPUCount != 1 || len(in.GPUs) != 1 || in.GPUs[0].MemoryMiB != 96<<10 || in.GPUs[0].DriverVersion != "580.65" {
 		t.Fatalf("image %q, cards %d %+v", in.Image, in.GPUCount, in.GPUs)
 	}
@@ -159,8 +168,8 @@ func TestLoadReadsWhatTheRunningInstanceRan(t *testing.T) {
 	if !slices.Equal(in.Model.ResolvedRevisions, []string{templateCommit}) || in.Model.Quantization != "bf16" || len(in.Model.Operations) != 1 {
 		t.Fatalf("model facts = %+v", in.Model)
 	}
-	if op, ok := source.contract.CheckOperation(); !ok || op.Type != inferenceapi.OperationChat {
-		t.Fatalf("contract = %+v", source.contract)
+	if in.Model.Operations[0].Type != inferenceapi.OperationChat {
+		t.Fatalf("operations = %+v", in.Model.Operations)
 	}
 	out, err := templateexport.Build(in)
 	if err != nil {
@@ -195,7 +204,7 @@ func TestLoadRefusesDeploymentsASpecCannotDescribe(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTemplateFixture(t)
 			tc.mutate(f)
-			_, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+			_, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 			var product *messages.ProductError
 			if !errors.As(err, &product) || product.Params()["reason"] != tc.reason {
 				t.Fatalf("error = %v, want reason %s", err, tc.reason)
@@ -206,7 +215,7 @@ func TestLoadRefusesDeploymentsASpecCannotDescribe(t *testing.T) {
 
 func TestLoadReportsAMissingDeployment(t *testing.T) {
 	f := newTemplateFixture(t)
-	if _, err := loadTemplateSource(f.st, f.deployment.ID+100, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.deployments().TemplateSource(f.deployment.ID+100, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("error = %v, want store.ErrNotFound", err)
 	}
 }
@@ -243,31 +252,34 @@ func TestLoadStartsFromTheTemplateSpecTheDeploymentNames(t *testing.T) {
 	mustCreateRow(t, f.st.DB().Model(&store.Model{}).Where("id = ?", f.model.ID).Update("operations", `[{"type":"openai.embeddings","endpoint":"/v1/embeddings"}]`).Error)
 	f.persistRuntimeLaunch(t)
 
-	source, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+	source, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source.input.TemplateSpec == nil || source.input.Template == nil {
+	if source.Input.TemplateSpec == nil || source.Input.Template == nil {
 		t.Fatal("no template loaded")
 	}
-	if !slices.Equal(source.input.TemplateSpec.Args, []string{"--upstream"}) || !slices.Equal(source.input.TemplateArgs, []string{"--upstream"}) {
-		t.Fatalf("spec args %q template args %q, want the upstream spec", source.input.TemplateSpec.Args, source.input.TemplateArgs)
+	if !slices.Equal(source.Input.TemplateSpec.Args, []string{"--upstream"}) || !slices.Equal(source.Input.TemplateArgs, []string{"--upstream"}) {
+		t.Fatalf("spec args %q template args %q, want the upstream spec", source.Input.TemplateSpec.Args, source.Input.TemplateArgs)
 	}
-	if source.input.TemplateEnv["TEMPLATE_ENV"] != "1" {
-		t.Fatalf("template env = %v", source.input.TemplateEnv)
+	if source.Input.TemplateEnv["TEMPLATE_ENV"] != "1" {
+		t.Fatalf("template env = %v", source.Input.TemplateEnv)
 	}
-	if op, ok := source.contract.CheckOperation(); !ok || op.Type != inferenceapi.OperationEmbeddings || op.Endpoint == "" {
-		t.Fatalf("contract = %+v, want the snapshot's normalized contract", source.contract)
+	if source.Input.TemplateSpec.API == nil {
+		t.Fatal("lost the serving API")
+	}
+	if op, ok := source.Input.TemplateSpec.API.CheckOperation(); !ok || op.Type != inferenceapi.OperationEmbeddings || op.Endpoint == "" {
+		t.Fatalf("contract = %+v, want the snapshot's normalized contract", source.Input.TemplateSpec.API)
 	}
 
 	f.update(t, "template_spec_source", "user")
 	f.update(t, "template_snapshot", `{"template_id":1,"spec_name":"bf16-vllm","spec_source":"user","quantization":"bf16","weight_provider":"huggingface","weight_repo_id":"allenai/OLMo-2-0425-1B-Instruct","weight_revision":"`+templateCommit+`","extra_args":["--mine"],"env":{"TEMPLATE_ENV":"1"}}`)
 	f.persistRuntimeLaunch(t)
-	if source, err = loadTemplateSource(f.st, f.deployment.ID, nil); err != nil {
+	if source, err = f.deployments().TemplateSource(f.deployment.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(source.input.TemplateSpec.Args, []string{"--mine"}) {
-		t.Fatalf("spec args %q, want the user spec of the same name", source.input.TemplateSpec.Args)
+	if !slices.Equal(source.Input.TemplateSpec.Args, []string{"--mine"}) {
+		t.Fatalf("spec args %q, want the user spec of the same name", source.Input.TemplateSpec.Args)
 	}
 }
 
@@ -286,7 +298,7 @@ func TestCatalogTemplatesExportsAStoredDeployment(t *testing.T) {
 		sent = append(sent, fmt.Sprintf("%d %s max_tokens=%v", id, path, payload["max_tokens"]))
 		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: f.instance.UUID}
 	}}
-	out, err := exporter.Export(context.Background(), f.deployment.ID, nil)
+	out, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +320,49 @@ func TestCatalogTemplatesExportsAStoredDeployment(t *testing.T) {
 
 	f.update(t, "desired_state", store.DeployStopped)
 	sent = nil
-	if _, err := exporter.Export(context.Background(), f.deployment.ID, nil); err == nil || len(sent) != 0 {
+	if _, err := exporter.Export(context.Background(), f.deployment.ID, nil, false, true); err == nil || len(sent) != 0 {
 		t.Fatalf("stopped deployment: err %v, probes %q", err, sent)
+	}
+}
+
+// As with updateModelInferenceConfig, a model edit changes the current
+// definition, leaving the API in the running instance's launch intact.
+func TestCatalogTemplatesKeepsTheRunningAPIAfterModelEdit(t *testing.T) {
+	f := newTemplateFixture(t)
+	_, err := f.st.SetModelInferenceConfig(f.model.ID, `[{"type":"openai.completions","endpoint":"/v1/completions","mode":"stream"}]`, `["text"]`)
+	mustCreateRow(t, err)
+	exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, id, path string, _ map[string]any) templateexport.ProbeReply {
+		if id != f.instance.UUID || path != "/v1/chat/completions" {
+			t.Fatalf("wrong serving API %q %q", id, path)
+		}
+		return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
+	}}
+	out, err := exporter.Export(t.Context(), f.deployment.ID, nil, false, true)
+	mustCreateRow(t, err)
+	catalog, err := inferencecatalog.ParseYAML([]byte(out.YAML))
+	mustCreateRow(t, err)
+	api := catalog.Models[0].Specs[0].API
+	if !out.Saveable || len(out.Checks) != 1 || out.Checks[0].Status != proto.CheckPass || api == nil || len(api.Operations) != 1 || api.Operations[0].Type != inferenceapi.OperationChat || api.Operations[0].Endpoint != out.Checks[0].Params.Endpoint {
+		t.Fatalf("verified %+v, reimported API %+v", out.Checks, api)
+	}
+}
+
+func TestExportPinnedTP8Launch(t *testing.T) {
+	f := newTemplateFixture(t)
+	indexes := []int{0, 1, 2, 3, 4, 5, 6, 7}
+	for _, i := range indexes[2:] {
+		ident := fmt.Sprintf("GPU-x%d", i)
+		mustCreateRow(t, f.st.DB().Create(&store.GPU{NodeID: f.instance.NodeID, Index: i, Ident: ident, UUID: ident, Name: "NVIDIA H20", Vendor: "nvidia", MemoryTotal: 96 << 30, ComputeCapability: "9.0"}).Error)
+	}
+	f.update(t, "placement", `{"gpus":[0,1,2,3,4,5,6,7],"tp":8}`)
+	mustCreateRow(t, f.st.SetDeploymentRequirements(f.deployment.ID, map[string][]string{"gpuworks.ai/node": {"node-1"}}, store.PlacementSpread))
+	f.update(t, "template_snapshot", `{"placement":{"resolver":"def resolve(gpu):\n  if gpu.automatic or gpu.tensor_parallel != 8:\n    return reject('select eight cards')\n  return {}"}}`)
+	f.persistAllocatedRuntimeLaunch(t, 8000, indexes, parallelism.Spec{TP: 8, NNodes: 1})
+	source, err := deployment.New(deployment.Deps{Store: f.st}).TemplateSource(f.deployment.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.Input.GPUCount != 8 {
+		t.Fatalf("exported %d GPUs", source.Input.GPUCount)
 	}
 }

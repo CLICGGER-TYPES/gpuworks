@@ -6,7 +6,16 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// isTermCancelError reports errors produced when a leadership term ends rather
+// than by a real cloud account failure; neither the listing cache nor the
+// observed-issue tracker should remember them.
+func isTermCancelError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, store.ErrStaleSchedulingGeneration)
+}
 
 // failedClusterListTTL is how long a failed listing is remembered, so a cloud
 // that is down is asked about once in a while and not on every poll.
@@ -50,8 +59,12 @@ type listCacheEntry[V any] struct {
 	flight *listFlight
 }
 
-// listFlight is a read of the cloud that is going on.
-type listFlight struct{ done chan struct{} }
+// listFlight is a read of the cloud that is going on. err records the flight's
+// own error when it was not persisted into the cache entry (term cancellation).
+type listFlight struct {
+	done chan struct{}
+	err  error
+}
 
 func (c *listCache[V]) entry(providerID uint) *listCacheEntry[V] {
 	if c.entries == nil {
@@ -108,7 +121,11 @@ func (c *listCache[V]) get(ctx context.Context, providerID uint, maxAge time.Dur
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.fallbackLocked(e, time.Now())
+	v, err := c.fallbackLocked(e, time.Now())
+	if errors.Is(err, ErrListingPending) && f.err != nil {
+		return v, f.err
+	}
+	return v, err
 }
 
 // fallbackLocked is what a caller gets when the read it wanted is not a
@@ -142,8 +159,10 @@ func (c *listCache[V]) read(e *listCacheEntry[V], f *listFlight, fetch func(cont
 	defer c.mu.Unlock()
 	if err == nil {
 		e.have, e.at, e.value, e.err = true, time.Now(), v, nil
-	} else {
+	} else if !isTermCancelError(err) {
 		e.err, e.errAt = err, time.Now()
+	} else {
+		f.err = err
 	}
 	e.flight = nil
 	close(f.done)

@@ -29,6 +29,9 @@ type candidate struct {
 	// scheduling, so the gateway writes request priorities to it
 	// (runsPriority) and its engine runs a higher class first.
 	prioritized bool
+	// engineKey is the key the replica's engine demands as a bearer token
+	// (deploy.EngineAPIKey), "" for none; engineAuthTransport sends it.
+	engineKey string
 }
 
 type instanceState struct {

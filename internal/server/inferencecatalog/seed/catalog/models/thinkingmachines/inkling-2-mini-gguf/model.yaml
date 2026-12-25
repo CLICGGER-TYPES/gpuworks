@@ -92,4 +92,213 @@ specs:
     request_stats:
       timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
       timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+# Radeon PRO W7900 / W7900D (RDNA3 gfx1100, 48 GB, one card) through upstream llama.cpp
+# b13559 built for ROCm 10 (GGML_HIP). Measured 2026-12-21 on a W7900D through GPUWorks,
+# and again on 2026-12-22 with the published image: the IQ4_NL text model plus the Q8_0
+# vision projector at 64K context in four slots; playground TTFT 0.85 s, TPOT 21 ms, about
+# 48.7 tok/s on one stream; platform benchmark 40.2 output tok/s at C=1, 98.1 at C=4.
+# The image sets the rocBLAS / hipBLASLt kernel-library paths itself.
+- name: iq4nl-llamacpp-amd-gfx1100-w7900
+  display_name_zh_cn: W7900 系列 · GGUF IQ4_NL · llama.cpp · 64K
+  display_name_en: W7900 series · GGUF IQ4_NL · llama.cpp · 64K
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2
+  - docker.io/gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2
+  weights:
+    quantization: IQ4_NL
+    sources:
+    - modelscope:
+        repo_id: ggml-org/Inkling-2-Mini-GGUF
+        revision: 17b18b5652e0f45ec781825e5700a79686e713ef
+        subfolder: Inkling-2-Mini-IQ4_NL.gguf
+    - huggingface:
+        repo_id: ggml-org/Inkling-2-Mini-GGUF
+        revision: 0bdc580634ceac4c4d921f452777bf44228de9af
+        subfolder: Inkling-2-Mini-IQ4_NL.gguf
+  weight_bytes: 17627940768
+  gpus:
+    vendor: amd
+    arch_id: gfx1100
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 30:
+              return reject("one gfx1100 GPU with at least 32 GB is required")
+          return accept(gpu_memory_mib_per_device=24576)
+  entrypoint:
+  - llama-server
+  args:
+  - -m
+  - ${GPUWORKS_MODEL_PATH}/Inkling-2-Mini-IQ4_NL.gguf
+  - --mmproj
+  - /models/mmproj/mmproj-Inkling-2-Mini-Q8_0.gguf
+  - --alias
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - -ngl
+  - '99'
+  - -c
+  - '65536'
+  - -np
+  - '4'
+  - --jinja
+  - --metrics
+  # The repository holds 98.8 GB of quantizations side by side; naming the two
+  # files llama-server loads keeps the download at 18.0 GB.
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: IQ4_NL
+      sources:
+      - modelscope:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 17b18b5652e0f45ec781825e5700a79686e713ef
+          subfolder: Inkling-2-Mini-IQ4_NL.gguf
+      - huggingface:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 0bdc580634ceac4c4d921f452777bf44228de9af
+          subfolder: Inkling-2-Mini-IQ4_NL.gguf
+    weight_bytes: 17627940768
+    mount_path: /models/target
+  - name: mmproj
+    role: auxiliary
+    weights:
+      quantization: Q8_0
+      sources:
+      - modelscope:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 17b18b5652e0f45ec781825e5700a79686e713ef
+          subfolder: mmproj-Inkling-2-Mini-Q8_0.gguf
+      - huggingface:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 0bdc580634ceac4c4d921f452777bf44228de9af
+          subfolder: mmproj-Inkling-2-Mini-Q8_0.gguf
+    weight_bytes: 345910944
+    mount_path: /models/mmproj
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      map:
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+# Radeon AI PRO R9700 (RDNA4 gfx1201, 32 GB, one card; 29.9 GiB usable with ECC on), measured
+# 2026-12-22 through GPUWorks: 20.0 GiB on the card at 64K context in four slots, 63 tok/s
+# on one stream; platform benchmark 49.6 output tok/s at C=1, 94.8 at C=4.
+- name: iq4nl-llamacpp-amd-gfx1201-r9700
+  display_name_zh_cn: R9700 · GGUF IQ4_NL · llama.cpp · 64K
+  display_name_en: R9700 · GGUF IQ4_NL · llama.cpp · 64K
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2
+  - docker.io/gpuworks/gpuworks-runner:rocm10.0-llama.cpp-b13559-r2
+  weights:
+    quantization: IQ4_NL
+    sources:
+    - modelscope:
+        repo_id: ggml-org/Inkling-2-Mini-GGUF
+        revision: 17b18b5652e0f45ec781825e5700a79686e713ef
+        subfolder: Inkling-2-Mini-IQ4_NL.gguf
+    - huggingface:
+        repo_id: ggml-org/Inkling-2-Mini-GGUF
+        revision: 0bdc580634ceac4c4d921f452777bf44228de9af
+        subfolder: Inkling-2-Mini-IQ4_NL.gguf
+  weight_bytes: 17627940768
+  gpus:
+    vendor: amd
+    arch_id: gfx1201
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.min_memory_gib < 29:
+              return reject("one gfx1201 GPU with 32 GB is required")
+          return accept(gpu_memory_mib_per_device=24576)
+  entrypoint:
+  - llama-server
+  args:
+  - -m
+  - ${GPUWORKS_MODEL_PATH}/Inkling-2-Mini-IQ4_NL.gguf
+  - --mmproj
+  - /models/mmproj/mmproj-Inkling-2-Mini-Q8_0.gguf
+  - --alias
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - -ngl
+  - '99'
+  - -c
+  - '65536'
+  - -np
+  - '4'
+  - --jinja
+  - --metrics
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: IQ4_NL
+      sources:
+      - modelscope:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 17b18b5652e0f45ec781825e5700a79686e713ef
+          subfolder: Inkling-2-Mini-IQ4_NL.gguf
+      - huggingface:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 0bdc580634ceac4c4d921f452777bf44228de9af
+          subfolder: Inkling-2-Mini-IQ4_NL.gguf
+    weight_bytes: 17627940768
+    mount_path: /models/target
+  - name: mmproj
+    role: auxiliary
+    weights:
+      quantization: Q8_0
+      sources:
+      - modelscope:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 17b18b5652e0f45ec781825e5700a79686e713ef
+          subfolder: mmproj-Inkling-2-Mini-Q8_0.gguf
+      - huggingface:
+          repo_id: ggml-org/Inkling-2-Mini-GGUF
+          revision: 0bdc580634ceac4c4d921f452777bf44228de9af
+          subfolder: mmproj-Inkling-2-Mini-Q8_0.gguf
+    weight_bytes: 345910944
+    mount_path: /models/mmproj
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      map:
+        'llamacpp:requests_processing': requests_running
+        'llamacpp:requests_deferred': requests_waiting
+        'llamacpp:prompt_tokens_total': prompt_tokens_total
+        'llamacpp:prompt_tokens_cached_total': prompt_tokens_cache_hit_total
+        'llamacpp:tokens_predicted_total': generation_tokens_total
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
 input_modalities: [text, image]

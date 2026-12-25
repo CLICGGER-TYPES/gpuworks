@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // fakeCluster is the database and the admissions as the routes see them.
@@ -34,6 +36,9 @@ type fakeCluster struct {
 	undelivered []uint64
 	deliverErr  error
 	delivered   int
+	// marked is, at each call of the membership change, how many sends
+	// the request's write ledger held.
+	marked []int64
 }
 
 func key(n int) string { return strings.Repeat(string(rune('a'+n)), 64) }
@@ -74,7 +79,12 @@ func (f *fakeCluster) has(id uint64) bool {
 	return slices.ContainsFunc(f.members, func(m cluster.Member) bool { return m.ID == id })
 }
 
-func (f *fakeCluster) Remove(_ context.Context, id uint64, key string, _ bool) error {
+func (f *fakeCluster) Remove(ctx context.Context, id uint64, key string, _ bool) error {
+	f.marked = append(f.marked, rpccontext.LedgerFrom(ctx).Marks(rpccontext.CallSend))
+	return f.remove(id, key)
+}
+
+func (f *fakeCluster) remove(id uint64, key string) error {
 	if f.has(id) {
 		if f.refuse != nil {
 			return f.refuse
@@ -84,6 +94,9 @@ func (f *fakeCluster) Remove(_ context.Context, id uint64, key string, _ bool) e
 			return f.removeErr
 		}
 		f.members = slices.DeleteFunc(f.members, func(m cluster.Member) bool { return m.ID == id })
+	}
+	if key == "" {
+		return nil
 	}
 	f.calls = append(f.calls, "revoke")
 	if f.revokeErr != nil {
@@ -98,7 +111,8 @@ func (f *fakeCluster) Remove(_ context.Context, id uint64, key string, _ bool) e
 	return nil
 }
 
-func (f *fakeCluster) Replace(ctx context.Context, oldID, newID uint64, oldKey string, force bool) error {
+func (f *fakeCluster) Replace(ctx context.Context, oldID, newID uint64, oldKey string, _ bool) error {
+	f.marked = append(f.marked, rpccontext.LedgerFrom(ctx).Marks(rpccontext.CallSend))
 	if f.has(oldID) {
 		if f.refuse != nil {
 			return f.refuse
@@ -110,7 +124,7 @@ func (f *fakeCluster) Replace(ctx context.Context, oldID, newID uint64, oldKey s
 			}
 		}
 	}
-	return f.Remove(ctx, oldID, oldKey, force)
+	return f.remove(oldID, oldKey)
 }
 
 // threeAndASpare is members 1-3 voting and 4 a spare, each admitted with
@@ -409,5 +423,68 @@ func TestARevocationIsConfirmedOnlyByARevisionThatIncludesIt(t *testing.T) {
 	}
 	if len(ConfirmEach(ctx, 7, nil, ask)) != 0 {
 		t.Fatal("no members, yet some are undelivered")
+	}
+}
+
+// The membership change is marked on the request's write ledger right
+// before it is sent, once per change, so a failure after it is not answered
+// as a refusal that says nothing ran; the reads before it, a request refused
+// before it and a request that finds its steps taken send nothing and mark
+// nothing (ADR 0147 decision 3 B).
+func TestTheMembershipChangeIsMarkedBeforeItIsSent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(*fakeCluster)
+		replace bool
+		key     string
+		calls   int
+		marks   int64
+	}{
+		{name: "a removal", key: key(4), calls: 1, marks: 1},
+		{name: "a replacement", replace: true, key: key(3), calls: 1, marks: 1},
+		{name: "a removal whose change fails", setup: func(f *fakeCluster) { f.removeErr = errors.New("leadership lost") }, key: key(4), calls: 1, marks: 1},
+		{name: "a removal whose read fails", setup: func(f *fakeCluster) { f.membersErr = errors.New("connection refused") }, key: key(4)},
+		{name: "a removal of an unknown key", key: key(9)},
+		{name: "a removal of the serving member", key: key(1)},
+		{name: "a removal already done", setup: func(f *fakeCluster) {
+			f.members = f.members[:3]
+			now := time.Now()
+			f.admissions[3].RevokedAt = &now
+		}, key: key(4)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := threeAndASpare()
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			var observed atomic.Int64
+			stop := rpccontext.ObserveLedgers(rpccontext.LedgerObserver{Sent: func(_ context.Context, s rpccontext.Send) {
+				if s == rpccontext.CallSend {
+					observed.Add(1)
+				}
+			}})
+			defer stop()
+			ctx, ledger, end := rpccontext.OpenLedger(t.Context())
+			defer end()
+			if tc.replace {
+				_, _ = f.service().Replace(ctx, dto.ClusterMemberReplaceRequest{KeyFingerprint: tc.key, ReplacementKeyFingerprint: key(4)})
+			} else {
+				_, _ = f.service().Remove(ctx, dto.ClusterMemberRemoveRequest{KeyFingerprint: tc.key})
+			}
+			if len(f.marked) != tc.calls {
+				t.Fatalf("the change was called %d times, want %d", len(f.marked), tc.calls)
+			}
+			for i, before := range f.marked {
+				if before != int64(i+1) {
+					t.Fatalf("change %d sent with %d marks on the ledger: it is marked before it is sent", i+1, before)
+				}
+			}
+			if got := ledger.Marks(rpccontext.CallSend); got != tc.marks {
+				t.Fatalf("the ledger holds %d call marks, want %d: a membership change is a call to the database membership, not a COMMIT", got, tc.marks)
+			}
+			if got := observed.Load(); got != tc.marks {
+				t.Fatalf("a counting observer saw %d calls sent, want %d", got, tc.marks)
+			}
+		})
 	}
 }

@@ -126,7 +126,7 @@ func OpenSparseJoinedRaftCandidate(ctx context.Context, path, address, clusterID
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &LegacyJoinedRaftSession{id: id, address: address, raftDir: dir, release: release}, nil
+	return &LegacyJoinedRaftSession{id: id, address: address, raftDir: dir, keyFingerprint: fingerprint, release: release}, nil
 }
 
 // AwaitingMembershipProof identifies a lease-only candidate. It is not proof

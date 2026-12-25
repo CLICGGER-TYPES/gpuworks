@@ -164,3 +164,55 @@ type usageDailyBeforeTenants struct {
 }
 
 func (usageDailyBeforeTenants) TableName() string { return "usage_daily" }
+
+// usageHourlyV273 is usage_hourly as migration 273 (usage_tenants) rebuilds
+// it, with the per-tenant index (tenant_id, hour_ms) that migration 324
+// (metering_facts) widens to the page order.
+type usageHourlyV273 struct {
+	HourMS              int64 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:2;index:idx_usage_hourly_tenant_hour,priority:2"`
+	TenantID            uint  `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_hourly_tenant_hour,priority:1"`
+	APIKeyID            uint  `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:1"`
+	UserID              uint  `gorm:"primaryKey;autoIncrement:false"`
+	DeploymentID        uint  `gorm:"primaryKey;autoIncrement:false"`
+	Source              uint8 `gorm:"primaryKey;autoIncrement:false"`
+	Requests            int64
+	NoUsage             int64
+	PromptTokens        int64
+	CompletionTokens    int64
+	ReasoningTokens     int64
+	ReasoningReported   int64
+	CachedTokens        int64
+	CacheReported       int64
+	CacheReportedPrompt int64
+}
+
+func (usageHourlyV273) TableName() string { return "usage_hourly" }
+
+// usageDailyV273 is usage_daily as migration 273 rebuilds it.
+type usageDailyV273 struct {
+	Day                 int32 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:2;index:idx_usage_daily_tenant_day,priority:2"`
+	TenantID            uint  `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_daily_tenant_day,priority:1"`
+	APIKeyID            uint  `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:1"`
+	UserID              uint  `gorm:"primaryKey;autoIncrement:false"`
+	DeploymentID        uint  `gorm:"primaryKey;autoIncrement:false"`
+	Source              uint8 `gorm:"primaryKey;autoIncrement:false"`
+	Requests            int64
+	NoUsage             int64
+	PromptTokens        int64
+	CompletionTokens    int64
+	ReasoningTokens     int64
+	ReasoningReported   int64
+	CachedTokens        int64
+	CacheReported       int64
+	CacheReportedPrompt int64
+}
+
+func (usageDailyV273) TableName() string { return "usage_daily" }
+
+// usageRolledDayBeforeMetering is usage_rolled_days before migration 324
+// added card_samples and partial_samples, as migration 170 creates it.
+type usageRolledDayBeforeMetering struct {
+	Day int32 `gorm:"primaryKey;autoIncrement:false"`
+}
+
+func (usageRolledDayBeforeMetering) TableName() string { return "usage_rolled_days" }

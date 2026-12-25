@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/testenv/fakedigitalocean"
 )
 
@@ -194,12 +196,17 @@ func (c *handoverCluster) rentAcrossTheEvent(t *testing.T) func(t *testing.T) er
 		}
 		// An answer is never taken as the event cutting the rent unless
 		// it is a refusal the card allows (a 503 naming why and when to
-		// ask again). Any other answer, a 503 without a refusal reason
-		// among them, is the cell's failure as recorded; the rent is
-		// still checked for an orphan.
+		// ask again) or the ADR 0147 post-mutation cut answer (500
+		// CLUSTER_WRITE_OUTCOME_UNKNOWN without Retry-After/refusal headers,
+		// because POST /v2/droplets may already have created a billed
+		// droplet). Any other answer (such as 424 FAILED_DEPENDENCY with
+		// raw "context canceled", or a 503 without a refusal reason) fails
+		// the cell as recorded; the rent is still checked for an orphan.
 		leaked := c.rentFailed(t, a, path, name)
 		switch {
 		case status.code == http.StatusServiceUnavailable && status.refused:
+			return leaked
+		case isOutcomeUnknownAnswer(status):
 			return leaked
 		case leaked != nil:
 			return errors.Join(fmt.Errorf("the rent of %s was answered, not refused with a reason: %w", name, result.err), leaked)
@@ -211,6 +218,20 @@ func (c *handoverCluster) rentAcrossTheEvent(t *testing.T) func(t *testing.T) er
 		}
 		return fmt.Errorf("the rent of %s was answered, not refused with a reason: %w", name, result.err)
 	}
+}
+
+// isOutcomeUnknownAnswer reports the ADR 0147 decision 2 / GWKS-1153 answer
+// for a mutating request cut by a generation drain after an outbound call or
+// commit may have taken effect: HTTP 500 with code CLUSTER_WRITE_OUTCOME_UNKNOWN
+// and neither Retry-After nor X-Gpuworks-Refusal.
+func isOutcomeUnknownAnswer(status *handoverStatusError) bool {
+	if status == nil || status.code != http.StatusInternalServerError || status.refused || status.refusal != "" || status.retryAfter != "" {
+		return false
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	return json.Unmarshal(status.body, &body) == nil && body.Code == messages.ErrorClusterWriteOutcomeUnknown
 }
 
 // cloudRows syncs the account through any member and returns the instances

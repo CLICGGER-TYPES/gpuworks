@@ -125,24 +125,52 @@ func TestLegacySharedRootUpgradeMigratesAndRollbackKeepsTheTrustedRoot(t *testin
 					t.Fatalf("%s lost group write: %v %v", dir, info.Mode(), err)
 				}
 			}
-			for _, entry := range []string{h.layout.sharedConfigDir(), h.layout.LockPath(), h.layout.TmpDir(), h.layout.BackupsDir} {
+			for _, entry := range []string{h.layout.sharedConfigDir(), h.layout.TmpDir(), h.layout.BackupsDir} {
 				if !h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultCredentialGroup + " " + entry) {
 					t.Fatalf("%s was not handed to the service account: %v", entry, h.run.executed())
 				}
 			}
+			// The upgrade lock stays root-owned on root-owned layouts and is never
+			// handed to the service account.
+			if h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultCredentialGroup + " " + h.layout.LockPath()) {
+				t.Fatalf("upgrade lock was handed to the service account: %v", h.run.executed())
+			}
 			// Root runs the binary (sudo upgrade, root supervisor hooks), so
-			// it stays root's: never handed over, made root's after the
-			// handoff and again after a rollback restores it.
+			// it is never handed to the service account; an untrusted legacy
+			// binary is NOT blessed before replacement, and on rollback of an
+			// untrusted binary it is not silently blessed either.
 			bin := h.layout.Binary()
 			if h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultCredentialGroup + " " + bin) {
 				t.Fatalf("the binary was handed to the service account: %v", h.run.executed())
 			}
-			if !h.run.ranInOrder("sudo chown -R "+DefaultServiceUser+":"+DefaultCredentialGroup+" "+h.layout.TmpDir(),
-				"sudo chown -h 0:0 "+bin, "sudo chmod 0755 "+bin, "sudo systemctl stop") {
-				t.Fatalf("the binary was not made root's after the handoff: %v", h.run.executed())
+			// Neither before the first stop nor after rollback's stop may the
+			// untrusted legacy binary be blessed as root:root 0755.
+			cmds := h.run.executed()
+			firstStop := -1
+			lastStop := -1
+			for idx, c := range cmds {
+				if strings.HasPrefix(c, "sudo systemctl stop") {
+					if firstStop == -1 {
+						firstStop = idx
+					}
+					lastStop = idx
+				}
 			}
-			if failHealth && !h.run.ranInOrder("sudo systemctl stop", "sudo chown -h 0:0 "+bin) {
-				t.Fatalf("rollback did not make the restored binary root's: %v", h.run.executed())
+			for idx, c := range cmds {
+				if c == "sudo chown -h 0:0 "+bin {
+					if firstStop >= 0 && idx < firstStop {
+						t.Fatalf("untrusted legacy binary was blessed as root before replacement: %v", cmds)
+					}
+					if failHealth && lastStop >= 0 && idx > lastStop {
+						t.Fatalf("untrusted legacy binary was blessed as root on rollback: %v", cmds)
+					}
+				}
+			}
+			if !failHealth && !h.run.ranInOrder("sudo systemctl stop", "sudo chown -h 0:0 "+bin, "sudo chmod 0755 "+bin, "sudo systemctl restart") {
+				t.Fatalf("verified new binary was not made root's before restart: %v", h.run.executed())
+			}
+			if failHealth && !strings.Contains(h.errOut.String(), "was NOT marked root-owned") {
+				t.Fatalf("rollback of untrusted legacy binary did not warn operator:\n%s", h.errOut.String())
 			}
 			if h.run.ran("sudo chown -R " + DefaultServiceUser + ":" + DefaultCredentialGroup + " " + root) {
 				t.Fatal("the shared root itself was handed back to the service account")
@@ -151,7 +179,11 @@ func TestLegacySharedRootUpgradeMigratesAndRollbackKeepsTheTrustedRoot(t *testin
 				t.Fatalf("config = %s, want the private path", path)
 			}
 			changes, foreign := splitForeign(layoutHistory(t, h))
-			if len(changes) != 2 || changes[0].Kind != LayoutChangeSharedRootOwner || changes[1].Kind != LayoutChangeSharedConfigMoved {
+			if failHealth {
+				if len(changes) != 2 || changes[0].Kind != LayoutChangeSharedRootOwner || changes[1].Kind != LayoutChangeSharedConfigMoved {
+					t.Fatalf("rollback layout history = %+v", changes)
+				}
+			} else if len(changes) != 3 || changes[0].Kind != LayoutChangeSharedRootOwner || changes[1].Kind != LayoutChangeSharedConfigMoved || changes[2].Kind != LayoutChangeBinaryOwner {
 				t.Fatalf("layout history = %+v", changes)
 			}
 			// The agent's files from withSharedRoot do not belong to root

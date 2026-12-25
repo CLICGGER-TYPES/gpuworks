@@ -427,15 +427,15 @@ func runProperties(run Run, dataset datasetConfig, target targetSnapshot) [][2]s
 			[2]string{"Workload fingerprint", dataset.Fingerprint},
 		)
 	case "random", "":
-		properties = append(properties,
-			[2]string{"Input length", tokenCount(dataset.InputTokens)}, [2]string{"Output limit", tokenCount(dataset.OutputTokens)},
-		)
+		properties = append(properties, randomLengthProperties(run, dataset)...)
 	case "multiturn":
 		turns := dataset.Turns
 		if turns <= 0 {
 			turns = 3
 		}
-		properties = append(properties, [2]string{"Corpus", "OASST1 multi-turn"}, [2]string{"Turns per conversation", "up to " + strconv.Itoa(turns)}, [2]string{"Output limit", tokenCount(dataset.OutputTokens)})
+		doc, _ := benchsearch.ParseDocument(run.Search)
+		output, source := reportLength(run, doc.OSL, dataset.OutputTokens, false)
+		properties = append(properties, [2]string{"Corpus", "OASST1 multi-turn"}, [2]string{"Turns per conversation", "up to " + strconv.Itoa(turns)}, [2]string{"Output limit", output}, [2]string{"Output limit source", source})
 	case "imported":
 		properties = append(properties, [2]string{"Corpus", "Imported JSONL"})
 		if dataset.Profile != nil {

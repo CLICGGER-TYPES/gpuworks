@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -33,10 +35,10 @@ func TestManifestRefusalHeaderIsTheWireName(t *testing.T) {
 func skipManifest(t *testing.T, f *restartMaterialFixture, i int) {
 	t.Helper()
 	receiver := f.receivers[i]
-	if err := f.st.DB().Where("member_id=? AND digest=?", int64(receiver.memberID), f.pointer.Digest).Delete(&store.MaterialReplica{}).Error; err != nil {
+	if err := f.st.DB().Where("member_id=? AND digest=?", int64(receiver.MemberID()), f.pointer.Digest).Delete(&store.MaterialReplica{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(receiver.root, f.pointer.Digest[:2], f.pointer.Digest)); err != nil {
+	if err := os.Remove(filepath.Join(receiver.Root(), f.pointer.Digest[:2], f.pointer.Digest)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -46,7 +48,7 @@ func skipManifest(t *testing.T, f *restartMaterialFixture, i int) {
 func loseAgentBytes(t *testing.T, f *restartMaterialFixture, i int) {
 	t.Helper()
 	agent := materialTestDigest([]byte("restart agent bytes"))
-	if err := os.Remove(filepath.Join(f.receivers[i].root, agent[:2], agent)); err != nil {
+	if err := os.Remove(filepath.Join(f.receivers[i].Root(), agent[:2], agent)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -79,7 +81,7 @@ func TestMaterialSelfCheckTakesASkippedMemberAsPending(t *testing.T) {
 		t.Fatalf("asked %d members, want both", got)
 	}
 	pending := materialMembersPending(err)
-	if len(pending) != 1 || pending[0].member != f.receivers[0].memberID || pending[0].source != f.members[0].ID || pending[0].digest != f.pointer.Digest {
+	if len(pending) != 1 || pending[0].Member() != f.receivers[0].MemberID() || pending[0].Source() != f.members[0].ID || pending[0].Digest() != f.pointer.Digest {
 		t.Fatalf("pending members %+v in %v", pending, err)
 	}
 	if code := materialManifestRefusalCode(err); code != messages.ErrorMaterialManifestNotReceived {
@@ -87,18 +89,21 @@ func TestMaterialSelfCheckTakesASkippedMemberAsPending(t *testing.T) {
 	}
 }
 
-// The same answer from a member that acknowledged the manifest is a lost
-// acknowledged copy: a negative verdict that closes the source.
-func TestMaterialSelfCheckClosesWhenAnAcknowledgingMemberLostTheManifest(t *testing.T) {
+// The same answer from a member that acknowledged the manifest is pending
+// too: a peer may drop a copy it took before the publication committed
+// (ADR 0148 decisions 1 and 4). The verdict on a member that keeps refusing
+// is the installation that follows, which asks it again after pushing it
+// what it lacks (TestMaterialInstallationRefusalIsPendingOnlyWhenThisPassPushed).
+func TestMaterialSelfCheckTakesAnAcknowledgingMemberThatLostTheManifestAsPending(t *testing.T) {
 	f := newRestartMaterialFixture(t, "")
 	skipManifest(t, f, 0)
-	recordReceipt(t, f, f.receivers[0].memberID)
+	recordReceipt(t, f, f.receivers[0].MemberID())
 	_, err := f.check(t.Context())
-	if err == nil || !materialReplicationFailureInvalidates(err) {
-		t.Fatalf("a member that lost an acknowledged manifest did not close the source: %v", err)
+	if err == nil || materialReplicationFailureInvalidates(err) {
+		t.Fatalf("a member that lost an acknowledged manifest: %v, want pending", err)
 	}
-	if pending := materialMembersPending(err); len(pending) != 0 {
-		t.Fatalf("an acknowledging member counted as pending: %+v", pending)
+	if pending := materialMembersPending(err); len(pending) != 1 || pending[0].Member() != f.receivers[0].MemberID() || pending[0].Digest() != f.pointer.Digest {
+		t.Fatalf("pending members %+v in %v", pending, err)
 	}
 }
 
@@ -113,8 +118,8 @@ func TestMaterialSelfCheckClosesWhenAMemberLostReceivedBytes(t *testing.T) {
 	}
 	// The verdict names who refused what, with the code (decision 6).
 	var refusal *materialMemberRefusal
-	if !errors.As(err, &refusal) || refusal.member != f.receivers[0].memberID || refusal.source != f.members[0].ID ||
-		refusal.digest != f.pointer.Digest || refusal.action != materialActionInstalled {
+	if !errors.As(err, &refusal) || refusal.Member() != f.receivers[0].MemberID() || refusal.Source() != f.members[0].ID ||
+		refusal.Digest() != f.pointer.Digest || refusal.Action() != materialActionInstalled {
 		t.Fatalf("refusal %+v in %v", refusal, err)
 	}
 	if code := materialManifestRefusalCode(err); code != messages.ErrorMaterialManifestNotCurrent {
@@ -145,7 +150,7 @@ func TestMaterialSelfCheckKeepsTheSourceOpenWhenNoMemberConfirms(t *testing.T) {
 	if err == nil || materialReplicationFailureInvalidates(err) {
 		t.Fatalf("pending plus unreachable: %v", err)
 	}
-	if pending := materialMembersPending(err); len(pending) != 1 || pending[0].member != f.receivers[1].memberID {
+	if pending := materialMembersPending(err); len(pending) != 1 || pending[0].Member() != f.receivers[1].MemberID() {
 		t.Fatalf("pending members %+v in %v", pending, err)
 	}
 }
@@ -154,7 +159,7 @@ func TestMaterialSelfCheckKeepsTheSourceOpenWhenNoMemberConfirms(t *testing.T) {
 func TestMaterialProbeTakesASkippedMemberAsPending(t *testing.T) {
 	f := newRestartMaterialFixture(t, "")
 	skipManifest(t, f, 0)
-	err := probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, f.members)
+	err := probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members))
 	if err == nil || materialReplicationFailureInvalidates(err) {
 		t.Fatalf("probe of a skipped member: %v", err)
 	}
@@ -163,14 +168,21 @@ func TestMaterialProbeTakesASkippedMemberAsPending(t *testing.T) {
 	}
 	f = newRestartMaterialFixture(t, "")
 	skipManifest(t, f, 0)
-	recordReceipt(t, f, f.receivers[0].memberID)
-	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, f.members)
-	if err == nil || !materialReplicationFailureInvalidates(err) {
-		t.Fatalf("probe of a member that lost an acknowledged manifest: %v", err)
+	recordReceipt(t, f, f.receivers[0].MemberID())
+	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members))
+	if err == nil || materialReplicationFailureInvalidates(err) {
+		t.Fatalf("probe of a member that lost an acknowledged manifest: %v, want pending", err)
 	}
+	if pending := materialMembersPending(err); len(pending) != 1 || pending[0].Member() != f.receivers[0].MemberID() {
+		t.Fatalf("pending members %+v in %v", pending, err)
+	}
+	// Any other refusal of the probe is still a verdict that names the action.
+	f = newRestartMaterialFixture(t, "")
+	loseAgentBytes(t, f, 0)
+	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members))
 	var refusal *materialMemberRefusal
-	if !errors.As(err, &refusal) || refusal.member != f.receivers[0].memberID || refusal.action != materialActionVerify || refusal.digest != f.pointer.Digest {
-		t.Fatalf("refusal %+v in %v", refusal, err)
+	if err == nil || !materialReplicationFailureInvalidates(err) || !errors.As(err, &refusal) || refusal.Member() != f.receivers[0].MemberID() || refusal.Action() != materialActionVerify || refusal.Digest() != f.pointer.Digest {
+		t.Fatalf("probe of a member that lost received bytes: %v (refusal %+v)", err, refusal)
 	}
 }
 
@@ -229,7 +241,6 @@ func TestManifestRefusalCodes(t *testing.T) {
 	}{
 		{manifestNotCurrent, errors.New("digest mismatch"), "MATERIAL_MANIFEST_NOT_CURRENT"},
 		{manifestInterrupted, nil, "MATERIAL_MANIFEST_INTERRUPTED"},
-		{manifestReferencesNotPortable, noLeader, "MATERIAL_MANIFEST_REFERENCES_NOT_PORTABLE"},
 		{manifestInstallFailed, noLeader, "MATERIAL_MANIFEST_INSTALL_FAILED"},
 		{manifestNotInstalled, noLeader, "MATERIAL_MANIFEST_NOT_INSTALLED"},
 		{manifestChangedInstalling, noLeader, "MATERIAL_MANIFEST_CHANGED_DURING_CHECK"},
@@ -246,6 +257,56 @@ func TestManifestRefusalCodes(t *testing.T) {
 		}
 		if (label != "") != (code == "MATERIAL_MANIFEST_INTERRUPTED") {
 			t.Errorf("%q (%v): label %q disagrees with code %q", tc.reason, tc.cause, label, code)
+		}
+	}
+}
+
+// A refusal of the manifest during a full pass is pending only from a member
+// this pass pushed the manifest to: that member may have dropped its transit
+// copy before the publication (ADR 0148 decisions 1 and 4). The same code
+// from a member the pass did not push to (it holds the manifest from an
+// earlier pass, or refuses every caller, as READ_FORBIDDEN is also what a
+// holder answers a revoked or closing caller) stays a verdict, so a member
+// that keeps refusing an unchanged manifest is never skipped forever. A
+// refused entry upload after the manifest went out is the same: a member
+// that restarted in the middle of the pass forgot the transit that let it
+// take the entry. Both
+// call sites, the per-member transfer and the installation, pass what the
+// pass pushed (material_replication.go).
+func TestMaterialInstallationRefusalIsPendingOnlyWhenThisPassPushed(t *testing.T) {
+	member := store.ClusterTransportMember{ID: 7}
+	digest := strings.Repeat("d", 64)
+	for _, tc := range []struct {
+		code        string
+		pushed      bool
+		wantPending bool
+	}{
+		{messages.ErrorMaterialManifestNotReceived, true, true},
+		{messages.ErrorMaterialReadForbidden, true, true},
+		{messages.ErrorMaterialManifestNotReceived, false, false},
+		{messages.ErrorMaterialReadForbidden, false, false},
+		{messages.ErrorMaterialTransferForbidden, true, true},
+		{messages.ErrorMaterialTransferForbidden, false, false},
+		{messages.ErrorMaterialManifestNotCurrent, true, false},
+		{"", true, false},
+	} {
+		refused := fmt.Errorf("member 7: %w", materials.NewReceiverStatusFull(409, "refused", tc.code, false))
+		got, ok := pushedMaterialRefusal(member, 3, digest, tc.pushed, refused)
+		if ok != tc.wantPending {
+			t.Fatalf("code %q pushed=%v: ok=%v, want %v (%v)", tc.code, tc.pushed, ok, tc.wantPending, got)
+		}
+		var pending *materialMemberPending
+		if isPending := errors.As(got, &pending); isPending != tc.wantPending {
+			t.Fatalf("code %q pushed=%v: pending=%v, want %v (%v)", tc.code, tc.pushed, isPending, tc.wantPending, got)
+		}
+		if tc.wantPending {
+			if pending.Member() != member.ID || pending.Source() != 3 || pending.Digest() != digest || materialReplicationFailureInvalidates(got) {
+				t.Fatalf("code %q: pending %+v closes=%v", tc.code, pending, materialReplicationFailureInvalidates(got))
+			}
+			continue
+		}
+		if got != refused {
+			t.Fatalf("code %q pushed=%v: the refusal was rewritten to %v", tc.code, tc.pushed, got)
 		}
 	}
 }

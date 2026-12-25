@@ -5,8 +5,10 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -231,6 +233,69 @@ func (w *benchmarkChunkWriter) finish() {
 	chunk := append([]byte(nil), w.buf.Bytes()...)
 	w.report(proto.BenchmarkStatus{ID: w.runID, State: "running", PointIndex: w.seq, DetailSeq: w.part, DetailChunk: chunk, DetailFinal: true})
 }
+func (n *NodeRuntime) benchWork() *benchEngine { return n.bench }
+
+var benchHandlers = map[string]func(*benchEngine, context.Context, json.RawMessage) (any, error){
+	proto.RPCBenchProbe:  (*benchEngine).rpcBenchProbe,
+	proto.RPCBenchCancel: (*benchEngine).rpcBenchCancel,
+}
+
+func (e *benchEngine) handler(method string) func(context.Context, json.RawMessage) (any, error) {
+	if handle := benchHandlers[method]; handle != nil {
+		return func(ctx context.Context, raw json.RawMessage) (any, error) { return handle(e, ctx, raw) }
+	}
+	return nil
+}
+
+func (*benchEngine) rpcBenchProbe(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		URL    string `json:"url"`
+		APIKey string `json:"api_key,omitempty"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || strings.TrimSpace(p.URL) == "" {
+		return nil, errors.New("bench probe requires url")
+	}
+	baseURL, _ := loadgen.NormalizeBaseURL(p.URL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if p.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, &proto.RPCError{Code: proto.ErrorBenchEndpointNotFound, Message: "models probe returned " + resp.Status}
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, errors.New("models probe returned " + resp.Status)
+	}
+	var body any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (e *benchEngine) rpcBenchCancel(ctx context.Context, params json.RawMessage) (any, error) {
+	var p proto.BenchmarkCancelParams
+	if err := json.Unmarshal(params, &p); err != nil || p.ID == 0 {
+		return nil, errors.New("bench cancel requires id")
+	}
+	if e == nil {
+		return nil, errors.New("benchmark engine unavailable")
+	}
+	_, err := e.Cancel(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return proto.BenchmarkCancelResult{ID: p.ID, State: "canceled", Running: false}, nil
+}
+
 func containsString(values []string, target string) bool {
 	for _, value := range values {
 		if value == target {

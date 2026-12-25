@@ -24,6 +24,13 @@ func TestDockerArgHostAccessFindsEveryOptionOfTheClosedSet(t *testing.T) {
 		{[]string{"--pid=container:other"}, "--pid=container:other", "--pid"},
 		{[]string{"--ipc=host"}, "--ipc=host", "--ipc"},
 		{[]string{"--ipc", "container:other"}, "--ipc", "--ipc"},
+		// The Kubernetes runtime driver drops the quotes.
+		{[]string{`--ipc="host"`}, `--ipc="host"`, "--ipc"},
+		{[]string{"--ipc 'host'"}, "--ipc 'host'", "--ipc"},
+		{[]string{"--ipc", `"container:other"`}, "--ipc", "--ipc"},
+		// Values to docker, but the udocker driver mounts them.
+		{[]string{"--label --device=/root"}, "--label --device=/root", "--device"},
+		{[]string{"--label --device", "/root"}, "--label --device", "--device"},
 		{[]string{"--uts=host"}, "--uts=host", "--uts"},
 		{[]string{"--userns", "host"}, "--userns", "--userns"},
 		{[]string{"--cgroupns=host"}, "--cgroupns=host", "--cgroupns"},
@@ -46,6 +53,28 @@ func TestDockerArgHostAccessFindsEveryOptionOfTheClosedSet(t *testing.T) {
 		{[]string{"--cgroup-parent=/outside"}, "--cgroup-parent=/outside", "--cgroup-parent"},
 		{[]string{"--cidfile", "/etc/cron.d/x"}, "--cidfile", "--cidfile"},
 		{[]string{"--label-file=/etc/shadow"}, "--label-file=/etc/shadow", "--label-file"},
+		// Docker mounts the node's API socket and registry credentials.
+		{[]string{"--use-api-socket"}, "--use-api-socket", "--use-api-socket"},
+		{[]string{"--use-api-socket=true"}, "--use-api-socket=true", "--use-api-socket"},
+		{[]string{"--use-api-socket", "false"}, "--use-api-socket", "--use-api-socket"},
+		// The launch splits a row at its first space, so what follows an
+		// option that takes no value is an option too, also where the row
+		// follows an option that reads only its first half.
+		{[]string{"--init --privileged"}, "--init --privileged", "--privileged"},
+		{[]string{" --init   --privileged "}, "--init   --privileged", "--privileged"},
+		{[]string{"-it --pid=host"}, "-it --pid=host", "--pid"},
+		{[]string{"--init --pid", "host"}, "--init --pid", "--pid"},
+		{[]string{"--init --use-api-socket"}, "--init --use-api-socket", "--use-api-socket"},
+		{[]string{"--read-only --device=/dev/sda"}, "--read-only --device=/dev/sda", "--device"},
+		{[]string{"--init -lcdi.k8s.io/x=nvidia.com/gpu=all"}, "--init -lcdi.k8s.io/x=nvidia.com/gpu=all", "--label"},
+		{[]string{"--init -l", "cdi.k8s.io/x=nvidia.com/gpu=all"}, "--init -l", "--label"},
+		{[]string{"--group-add", "--init --cap-add=SYS_ADMIN"}, "--init --cap-add=SYS_ADMIN", "--cap-add"},
+		{[]string{"--label", "--label --privileged"}, "--label --privileged", "--privileged"},
+		{[]string{"-itw", "-w --privileged"}, "-w --privileged", "--privileged"},
+		{[]string{"--not-known", "--label --privileged"}, "--label --privileged", "--privileged"},
+		{[]string{"--not-known --privileged"}, "--not-known --privileged", "--privileged"},
+		// The value of a flag is only read after "=": this runs privileged.
+		{[]string{"--privileged false"}, "--privileged false", "--privileged"},
 		// Options only nerdctl has.
 		{[]string{"--pidfile", "/etc/cron.d/x"}, "--pidfile", "--pidfile"},
 		{[]string{"--rootfs", "/"}, "--rootfs", "--rootfs"},
@@ -91,6 +120,11 @@ func TestDockerArgHostAccessLeavesSafeOptionsAlone(t *testing.T) {
 		{"--ulimit", "memlock=-1"}, {"--oom-score-adj=-500"}, {"--cpuset-cpus=0-3"}, {"--user", "1000"},
 		{"--group-add", "video"}, {"--tmpfs", "/scratch"}, {"--add-host=a:10.0.0.1"}, {"--init"}, {"--read-only"},
 		{"--device-read-bps", "/dev/sda:1mb"},
+		{"--use-api-socket=false"}, {"--init --use-api-socket=false"}, {"--init --privileged=false"},
+		// The rest of a row whose option takes a value is that value.
+		{"--ulimit memlock=-1:-1"}, {"--tmpfs /a:size=1g"}, {"--label a=b c"}, {"--label=a=b --privileged"},
+		{"--health-cmd curl -f x"}, {"--health-cmd --privileged"}, {"--oom-score-adj -500"}, {"--workdir --pid=host"}, {"-w --pid=host"},
+		{"--init --label", "a=b c"}, {"--user 1000:1000"}, {"--group-add video "},
 		{"--rootfs=false"}, {"--log-driver=json-file"}, {"--log-driver", "journald"}, {"--log-opt=max-size=10m"}, {"--log-opt", "max-file=3"},
 		// Annotations and labels whose key does not ask for CDI devices.
 		{"--annotation=io.example/trace=on"}, {"--annotation", "example.com/x=cdi.k8s.io/y"}, {"--annotation=cdi.k8s.io"},
@@ -106,6 +140,24 @@ func TestDockerArgHostAccessLeavesSafeOptionsAlone(t *testing.T) {
 	}
 }
 
+// Every item of a row is listed with the row's index, in the order written.
+func TestDockerArgHostAccessNamesTheRow(t *testing.T) {
+	items := DockerArgHostAccess([]string{"--init", "--privileged --use-api-socket", "--cpuset-cpus", "0", "--init --pid=host"})
+	want := []struct {
+		index  int
+		arg    string
+		option string
+	}{{1, "--privileged --use-api-socket", "--privileged"}, {1, "--privileged --use-api-socket", "--use-api-socket"}, {4, "--init --pid=host", "--pid"}}
+	if len(items) != len(want) {
+		t.Fatalf("items = %+v, want %+v", items, want)
+	}
+	for i, w := range want {
+		if items[i].Index != w.index || items[i].Arg != w.arg || items[i].Option != w.option {
+			t.Errorf("items[%d] = %+v, want %+v", i, items[i], w)
+		}
+	}
+}
+
 // An item's key is its meaning: the option and its normalized value, so
 // another spelling of the same option and value is the same item (an edit
 // may keep what the deployment states, ADR 0129 decision 6).
@@ -117,6 +169,20 @@ func TestHostAccessKeyIsTheMeaningNotTheSpelling(t *testing.T) {
 	for _, args := range same[1:] {
 		if got := DockerArgHostAccess(args)[0].Key(); got != want {
 			t.Fatalf("%q: key %q, want %q", args, got, want)
+		}
+	}
+	for _, spellings := range [][][]string{
+		{{"--privileged"}, {"--privileged=true"}, {"--init --privileged"}},
+		{{"--use-api-socket"}, {"--use-api-socket=true"}, {"-it --use-api-socket"}},
+		{{"--pid=host"}, {"--pid host"}, {"--init --pid", "host"}, {`--pid="host"`}},
+		{{"--ipc=host"}, {`--ipc="host"`}, {"--ipc 'HOST'"}},
+		{{"--device=/dev/kfd"}, {`--device "/dev/kfd"`}, {"--label --device=/dev/kfd"}},
+		{{"--cap-add=SYS_ADMIN"}, {`--cap-add='SYS_ADMIN'`}},
+	} {
+		for _, args := range spellings[1:] {
+			if got, want := DockerArgHostAccess(args)[0].Key(), DockerArgHostAccess(spellings[0])[0].Key(); got != want {
+				t.Fatalf("%q: key %q, want %q", args, got, want)
+			}
 		}
 	}
 	if DockerArgHostAccess([]string{"--cap-add=NET_ADMIN"})[0].Key() == want {

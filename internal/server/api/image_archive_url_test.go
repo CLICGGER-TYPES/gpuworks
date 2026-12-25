@@ -539,7 +539,7 @@ func TestCancelImageToNodeWithoutAHookIsUnavailable(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/images/1/nodes/node-1/cancel", nil)
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(image.ID), "uuid": "node-1"}))
 	rec := httptest.NewRecorder()
-	h.cancelImageToNode(rec, req)
+	servedOn("POST /api/v1/images/{id}/nodes/{uuid}/cancel", h.cancelImageToNode)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 	}

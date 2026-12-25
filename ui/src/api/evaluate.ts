@@ -6,6 +6,19 @@ import type { AcquisitionResult } from "./acquisition";
 import type { ProductWarning, ScheduleExplain, ScheduleMessageLike, SchedulePlan, ScheduleReason } from "./scheduling";
 import type { Breakdown, RuntimeMount } from "./instances";
 
+export interface EvaluateBreakdown extends Breakdown {
+  // The parallelism the estimate is for; tensor_parallel is the number of
+  // weight shards, tp × pp.
+  tp?: number;
+  pp?: number;
+  hide_fit_summary?: boolean;
+  // What the estimate took off each GPU's weights for CPU weight offload.
+  cpu_offload_bytes_per_gpu?: number;
+  weight_padding_bytes_per_gpu?: number;
+  // The launch keeps weights in host memory that the estimate still counts.
+  offload_uncounted?: boolean;
+}
+
 // One dictionary flag the server took out of extra_args and put in its field.
 // The form follows that move instead of parsing arguments of its own: the
 // launch configuration has a single typed representation (ADR 0020).
@@ -14,6 +27,16 @@ export interface MovedLaunchFlag {
   flag: string;
   value: unknown;
   source: "extra_args";
+}
+
+// One dictionary key currently governed by a composite flag kept verbatim in
+// extra_args or template_args (such as vLLM's --speculative-config). The form
+// renders this server-derived ownership instead of parsing argument text itself.
+export interface CompositeFlagParam {
+  key: string;
+  flag: string;
+  value?: string;
+  source: "extra_args" | "template_args" | string;
 }
 
 export interface EvaluateFieldError {
@@ -33,6 +56,9 @@ export interface EvictionSuggestion {
 }
 
 export interface EligibleNode {
+  selectable?: boolean;
+  manual_gpu_count?: number;
+  manual_gpu_selection?: boolean;
   // Explicit node conditions, independently of vendor/chip/state checks.
   requirements_match?: boolean;
   uuid: string;
@@ -118,6 +144,9 @@ export interface EvaluateResponse {
   // Keys whose default the effective launch leaves to the engine: the form
   // starts them at "automatic" and the deployer may still turn them on or off.
   engine_decides_param_keys?: string[];
+  // Dictionary keys currently governed by composite flags kept verbatim in
+  // extra_args or template_args (extra_args wins when both set the same flag).
+  composite_flag_params?: CompositeFlagParam[];
   skipped?: boolean;
   skip_reason?: string;
   template_spec_source?: string;
@@ -143,7 +172,7 @@ export interface EvaluateResponse {
   rank_commands?: EvaluateRankCommand[];
   image: string;
   warnings: ProductWarning[];
-  breakdown?: Breakdown;
+  breakdown?: EvaluateBreakdown;
   eviction?: EvictionSuggestion[];
   selected_node?: {
     uuid: string;
@@ -171,10 +200,16 @@ export interface EvaluateResponse {
   // PD previews a PD disaggregated draft instance by instance (ADR 0028); the
   // command fields above then describe the first decode instance.
   pd?: EvaluatePd;
-  // The shell script a multi-node or PD draft's manual command starts from,
-  // written with platform variables the server expands per rank. Absent for a
-  // single launch and when no faithful script exists (MANUAL_DRAFT_UNAVAILABLE).
+  // The shell script the draft's manual command starts from: for a
+  // multi-node or PD draft one script for every rank, written with platform
+  // variables the server expands per rank; for a single launch its
+  // environment, preparation and command, with the assigned API port written
+  // as ${GPUWORKS_API_PORT}. Absent when no faithful script exists
+  // (MANUAL_DRAFT_UNAVAILABLE).
   manual_command_draft?: string;
+  // The API port the draft's own command states; every instance listens on
+  // it. Absent when the platform assigns each instance its port.
+  requested_api_port?: number;
   // The prefixed platform variable names these launches state, sorted.
   manual_command_variables?: string[];
   // Whether the draft may be created with a yield policy other than never,
@@ -214,7 +249,7 @@ export interface EvaluatePdUnit {
   gpus?: number[];
   fits: boolean;
   reason?: ScheduleMessageLike;
-  breakdown?: Breakdown;
+  breakdown?: EvaluateBreakdown;
   entrypoint?: string[];
   argv?: string[];
   command?: string[];
@@ -246,6 +281,9 @@ export interface EvaluatePd {
 }
 
 export interface EvaluateRankCommand {
+  gpu_indexes?: number[];
+  network_interface?: string;
+  rdma_rails?: string[];
   pre_start_argv?: string[];
   pre_start_script?: string;
   node_uuid: string;

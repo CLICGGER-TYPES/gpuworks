@@ -13,6 +13,10 @@ import (
 	"strings"
 )
 
+// ErrMemberAskNotFound means the asked member has no answerer registered for
+// the requested module name (for example an older program).
+var ErrMemberAskNotFound = errors.New("member has no answerer for module")
+
 // memberAskPrefix starts the member route's paths on which one member asks
 // another's module a question (Host.AskMember). Like every request on the
 // route it is served only to an admitted member's certificate; unlike a
@@ -60,38 +64,60 @@ func (f *memberForward) ask(ctx context.Context, member uint64, name string, que
 	if len(question) > MemberQuestionLimit {
 		return nil, fmt.Errorf("a question to a member is at most %d bytes", MemberQuestionLimit)
 	}
-	f.mu.Lock()
-	configured := f.peerTLS != nil
-	f.mu.Unlock()
-	if !configured {
-		return nil, ErrMemberRouteNotReady
-	}
-	proxy := f.proxyTo(member)
-	if proxy == nil {
-		return nil, fmt.Errorf("%w: member %d has no route", ErrMemberUnreachable, member)
-	}
-	f.mu.Lock()
-	address := f.routes[member]
-	f.mu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+address+memberAskPrefix+name, bytes.NewReader(question))
-	if err != nil {
-		return nil, err
-	}
-	resp, err := proxy.Transport.RoundTrip(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, member, err)
-	}
-	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, MemberQuestionLimit+1))
+	status, out, err := f.call(ctx, member, http.MethodPost, memberAskPrefix+name, nil, question, MemberQuestionLimit)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, member, err)
-	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%w: member %d answered %d", ErrMemberUnreachable, member, resp.StatusCode)
+		return nil, err
+	case status == http.StatusNotFound:
+		return nil, fmt.Errorf("%w: %w: member %d module %s", ErrMemberUnreachable, ErrMemberAskNotFound, member, name)
+	case status != http.StatusOK:
+		return nil, fmt.Errorf("%w: member %d answered %d", ErrMemberUnreachable, member, status)
 	case len(out) > MemberQuestionLimit:
 		return nil, errors.New("the member's answer is too large")
 	}
 	return out, nil
+}
+
+// call sends one request of this member's own to member over the route's
+// connection and returns the answer's status and body, cut one byte past
+// limit.
+func (f *memberForward) call(ctx context.Context, member uint64, method, path string, header http.Header, body []byte, limit int64) (int, []byte, error) {
+	f.mu.Lock()
+	address, configured := f.routes[member], f.peerTLS != nil
+	f.mu.Unlock()
+	if !configured {
+		return 0, nil, ErrMemberRouteNotReady
+	}
+	proxy := f.proxyTo(member)
+	if proxy == nil || address == "" {
+		return 0, nil, fmt.Errorf("%w: member %d has no route", ErrMemberUnreachable, member)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+address+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	if header != nil {
+		req.Header = header
+	}
+	resp, err := proxy.Transport.RoundTrip(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, member, err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: member %d: %v", ErrMemberUnreachable, member, err)
+	}
+	return resp.StatusCode, out, nil
+}
+
+// serving is the forwarder of the generation that serves now; once set there
+// is always one.
+func (m *memberRoute) serving() (*memberForward, error) {
+	if m == nil || m.current.Load() == nil {
+		return nil, ErrMemberRouteNotReady
+	}
+	return m.current.Load(), nil
 }
 
 // askMember is Host.AskMember on a cluster member.
@@ -122,6 +148,12 @@ func (a *App) memberAnswerer(name string) MemberAnswerer {
 		return own
 	}
 	if own := a.ownObservabilityAnswerer(name); own != nil {
+		return own
+	}
+	if own := a.ownStorageHeadroomAnswerer(name); own != nil {
+		return own
+	}
+	if own := a.ownHandoverNoteAnswerer(name); own != nil {
 		return own
 	}
 	if a.ext == nil {

@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -82,5 +83,30 @@ func TestAscendStillRunsACommandThePlatformCannotRead(t *testing.T) {
 		if got != wantCode {
 			t.Fatalf("%s: unreadable command answered %q, want %q (err = %v)", vendor, got, wantCode, err)
 		}
+	}
+}
+
+// TestCPUOffloadBytesGuardsEngineAndBounds verifies that CPUOffloadBytes gates
+// on engine support (ignoring SGLang), rejects NaN/non-positive values, and
+// clamps overflow or +Inf to math.MaxInt64.
+func TestCPUOffloadBytesGuardsEngineAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		engine string
+		gb     float64
+		want   int64
+	}{
+		{"vllm normal", EngineVLLM, 2, 2 << 30},
+		{"sglang ignores cpu_offload_gb", EngineSGLang, 2, 0},
+		{"nan returns zero", EngineVLLM, math.NaN(), 0},
+		{"negative returns zero", EngineVLLM, -1, 0},
+		{"positive inf clamps", EngineVLLM, math.Inf(1), math.MaxInt64},
+		{"huge finite clamps", EngineVLLM, 1e20, math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CPUOffloadBytes(tc.engine, LaunchConfig{CPUOffloadGB: tc.gb}); got != tc.want {
+				t.Fatalf("CPUOffloadBytes(%q, %v) = %d, want %d", tc.engine, tc.gb, got, tc.want)
+			}
+		})
 	}
 }

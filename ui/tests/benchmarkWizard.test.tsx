@@ -4,6 +4,8 @@ import { JSDOM } from "jsdom";
 import React from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
+import type { BenchmarkRun, ListQuery } from "../src/api";
+import { benchmarkRunsPage } from "./helpers/listPage.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 for (const name of ["window", "document", "navigator", "HTMLElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot", "HTMLBodyElement", "HTMLInputElement", "Document", "KeyboardEvent"] as const) {
@@ -133,7 +135,8 @@ test("a node-origin external rerun probes from that node without management-host
 });
 
 function page(entry = "/evaluations") {
-	mock.method(api, "benchmarks", async () => ({ items: [], total: 0 }));
+	// No runs yet, as GET /api/v1/benchmarks answers a page query for an empty history.
+	mock.method(api, "benchmarksPage", async (query: ListQuery) => benchmarkRunsPage<BenchmarkRun>([], query));
 	mock.method(api, "benchmarkMeta", async () => meta);
 	mock.method(api, "deploymentsPage", async () => ({ items: [deployment], total: 1, page: 1, page_size: 50 }));
 	mock.method(api, "nodesPage", async () => ({ items: [], total: 0, page: 1, page_size: 50 }));

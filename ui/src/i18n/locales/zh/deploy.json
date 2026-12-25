@@ -6,8 +6,16 @@
     "json_array_invalid": "以 [ 开头的文本要写成由字符串组成的 JSON 数组",
     "empty": "命令不能为空"
   },
+  "utilizationBudgetCause": {
+    "true": "权重可容纳但启动预留不足",
+    "false": "权重超预算"
+  },
   "apiError": {
-    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。"
+    "GPU_MEMORY_UTILIZATION_TOO_LOW": "每卡 {{card_gib}} GiB，比例 {{gpu_memory_utilization}} 可用 {{available_gib}} GiB，权重需 {{weights_gib}} GiB，启动共需 {{required_gib}} GiB。$t(deploy:utilizationBudgetCause.{{weights_fit}})，请提高显存利用率。",
+    "PD_MOONCAKE_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 Mooncake 传输引擎，请更换支持 Mooncake 的镜像或关闭 PD 分离。",
+    "PD_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 PPU Mooncake IPC 补丁。请切换到带有该补丁的镜像。",
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。",
+    "TEMPLATE_SPEC_NAME_REQUIRED": "请为 GPU“{{gpu}}”选择部署档位并设置 {{field}}。"
   },
   "noOperations": {
     "title": "这个部署不会暴露任何推理 API",
@@ -101,7 +109,13 @@
     "cloneSuccess": "模板已克隆",
     "cloneFailed": "克隆模板失败：{{detail}}"
   },
+  "startupRank": "{{node}} · Rank {{rank}}",
+  "startupUnit": "副本 {{unit}}",
   "warning": {
+    "POOLING_TASK_INCOMPATIBLE": "所选 {{engine}} 版本不支持 {{flag}}。请修改自定义参数，或在确认镜像支持后保留。",
+    "POOLING_TASK_UNVERIFIED": "无法确认所选 {{engine}} 镜像是否支持 {{flag}}。将原样传递，请核对镜像支持情况。",
+    "POOLING_TASK_UNSELECTED": "无法确认 {{engine}} 镜像支持的任务参数，平台未自动添加。请核对镜像，必要时在自定义参数中指定。",
+    "POOLING_TASK_CHANGED": "平台已自动调整任务参数（{{from}} → {{to}}）。可在自定义参数中手动指定。",
     "VLLM_OMNI_MISSING": "启动命令使用了 --omni，所选镜像 {{image}} 缺少 vLLM-Omni 扩展，预计启动失败。建议选择支持 Omni 的镜像。",
     "VLLM_OMNI_UNVERIFIED": "启动命令使用了 --omni，GPUWorks 暂时无法确认镜像 {{image}} 是否包含 vLLM-Omni 扩展。请核实镜像内容。",
     "DGPU_STARTUP_MEMORY": "显存利用率为 {{utilization}} 时，{{quota_gib}} GiB 的 dGPU 配额可能不足以完成 Decode 计算图捕获。你可以继续部署，或将利用率降到 {{max_utilization}} 或更低以预留显存。",
@@ -135,6 +149,7 @@
     "PLANNING_ENGINE_UNAVAILABLE": "推理引擎 {{engine}} 的配置不可用：{{detail}}；请重新选择引擎。",
     "PLANNING_GPU_ARCH_CAUTION": "GPU 架构注意事项：{{detail}}；请核对所选精度与镜像版本。",
     "PLANNING_MODEL_WEIGHT_UNKNOWN": "模型权重大小未知，当前显存估算不完整；请刷新模型元数据后重试。",
+    "PLANNING_MANUAL_GPU_STARTUP": "预计每卡启动需要 {{required_gib}} GiB，超过 {{available_gib}} GiB 的预算。可按手动选卡继续部署，引擎可能因显存不足而启动失败。",
     "PLANNING_KV_BELOW_CONTEXT": "预计 KV 缓存可容纳 {{kv_tokens}} 个 token，少于最大上下文 {{max_model_len}}。实际容量受注意力结构和推理引擎实现影响，估算可能不准确。可以降低最大上下文，也可以按当前配置继续部署；引擎可能启动失败。",
     "PLANNING_GPUS_CROSS_CPU": "所选的 GPU {{pairs}} 之间跨 CPU（SYS），多卡并行会明显变慢。请指定同一 NUMA 节点上的卡，或换一台卡都在同一颗 CPU 下的节点。",
     "IMAGE_PARTITION_PROFILE_UNBUILT": "镜像 CANN {{framework_version}} × {{arch}} 不在内嵌 dGPU 资产的已构建组合内；探针验证的是节点执行路径，镜像仍可能不兼容。",
@@ -152,7 +167,10 @@
     "ENGRAM_CONFIG_UNCERTAIN": "无法解析 Engram 配置（{{flag}}）；如果它使用共享内存，需要约 {{shm_gib}} GiB /dev/shm 和不受限的锁定内存，而 {{runtime}} 直接沿用宿主机设置，请检查配置和宿主机。",
     "ENGRAM_MANUAL_UNCHECKED": "手写命令中出现了 Engram（{{flag}}），但写法过于动态无法解析，平台没有据此推导共享内存和锁定内存设置。请确认共享内存与 memlock 足够，或改用引擎模式。",
     "MANUAL_COMMAND_PORT_UNSTATED": "手工命令没有设置 API 端口，引擎会监听自己的默认端口，与平台分配的端口不一致时部署会一直无法就绪。请在引擎命令中加上 {{flag}} {{variable}}。",
-    "MANUAL_COMMAND_PORT_TAKEN": "端口 {{port}} 在节点 {{node}} 上已被占用。命令里写的端口总会换成平台分配的端口，可直接写 {{flag}} {{variable}}。",
+    "REQUESTED_API_PORT_TAKEN": "命令里写的 API 端口 {{port}} 在节点 {{node}} 上已被占用。部署只在这个端口上运行：自动放置会选端口空闲的节点，没有时等待。",
+    "REQUESTED_API_PORT_OUTSIDE_KUBE_RANGE": "命令里写的 API 端口 {{port}} 不在 Kubernetes 入口 {{cluster}} 的引擎端口段 {{start}}–{{end}} 内；副本放到该入口的节点上时仍会占用这个端口。",
+    "REQUESTED_API_PORT_SCALING": "部署指定了 API 端口 {{port}}，每个节点只能放一个副本。扩容时没有端口空闲的节点，新副本会一直等待。",
+    "ENGINE_API_KEY_UNRESOLVED": "引擎的 {{flag}} 是 shell 变量，平台读不到 key，访问引擎 API 会被拒绝（401）。请直接写出 key 的值。",
     "ASCEND_SLEEP_EXPANDABLE_SEGMENTS_DISABLED": "昇腾上休眠不能与 expandable segments 共存，已把 {{variable}} 改为 {{value}}；如显存不足，请调低 gpu_memory_utilization 或 max_model_len 或关闭“可休眠”。",
     "KUBE_ENGINE_PORTS_OUTSIDE": "有运行中的实例占用的端口在新的引擎端口段 {{range}} 之外：{{instances}}。它们保留原端口、继续运行；只有之后启动的实例才使用新范围。",
     "PD_UCX_NETLINK_HANG": "节点 {{names}} 的内核会让 UCX 卡住，而 PD 模式 {{mode}} 经以太网用 NIXL 传 KV，引擎很可能一直起不来。部署仍允许创建；请先在该节点上关闭整机 IPv6，修复命令见下方。",
@@ -179,7 +197,10 @@
     "storage_not_found": "部署限定的存储 {{storage}} 已不存在；请修改部署的“存储”节点条件。"
   },
   "schedule": {
+    "gpu_memory_utilization_too_low": "$t(deploy:apiError.GPU_MEMORY_UTILIZATION_TOO_LOW)",
     "dgpu_startup_budget_exceeded": "预计每卡启动需要 {{required_gib}} GiB，当前 {{quota_gib}} GiB 的 dGPU 切片提供 {{budget_gib}} GiB 启动预算。请增加有效显存预算或选择显存需求更低的模型。",
+    "pd_mooncake_image_unsupported": "$t(deploy:apiError.PD_MOONCAKE_IMAGE_UNSUPPORTED)",
+    "pd_image_unsupported": "$t(deploy:apiError.PD_IMAGE_UNSUPPORTED)",
     "dgpu_quota_image_unsupported": "$t(deploy:apiError.DGPU_QUOTA_IMAGE_UNSUPPORTED)",
     "dgpu_startup_memory": "当时已拒绝部署：显存利用率为 {{utilization}} 时，{{quota_gib}} GiB 的 dGPU 配额可能不足以完成 Decode 计算图捕获。建议使用 {{max_utilization}} 或更低。",
     "runtime_unavailable": "节点没有可用的容器运行时；请安装并启动 Docker（NVIDIA GPU 还需 NVIDIA Container Toolkit），内置 runveil 只支持 x86_64 或 arm64 的 Linux 节点。",
@@ -211,6 +232,7 @@
     "no_free_gpu": "所选节点没有空闲 GPU；请停止或休眠其他部署，或更换节点。",
     "placement_rejected": "所选 GPU 组合不满足该推理模板的放置规则；请调整 GPU 数量或改选兼容 GPU。",
     "engine_ports_exhausted": "节点 {{node}} 的引擎端口 {{start}}–{{end}} 已被实例或主机上的其他服务全部占用；请释放该范围内的端口或更换节点。",
+    "engine_port_taken": "命令指定的 API 端口 {{port}} 在节点 {{node}} 上已被占用，部署只在该端口上运行。请释放端口或换节点。",
     "pool_empty": "当前没有节点能承载副本：共 {{nodes}} 台节点，{{unmet}} 台不满足部署的节点条件，{{cordoned}} 台已停止调度，{{offline}} 台离线。请让节点上线或恢复调度、接入满足条件的节点，或放宽条件。",
     "node_cordoned": "节点 {{node}} 已停止调度，副本等它恢复调度后再启动；也可以在“调整副本”里换一台节点。",
     "waiting_on_node": "副本已放置但还不能启动，等节点就绪后自动启动。",
@@ -222,8 +244,8 @@
     "model_unavailable": "模型 {{model}} 在节点 {{node}} 上获取失败或在等待选择来源，副本不会在这台节点上启动；请在模型页为该节点重试同步或改用公网下载。",
     "image_delivery_waiting": "正在等待镜像 {{image}} 到达节点 {{node}}。",
     "image_delivery_failed": "镜像 {{image}} 在节点 {{node}} 上预拉取失败，多机部署因此无法启动；平台会继续重试，也可在镜像页查看原因或检查拉取设置。",
-    "image_source_forbidden": "节点 {{node}} 适用的来源规则禁止了镜像 {{image}} 的所有来源（没有替代地址又关闭了回源），副本无法启动；请在设置 → 拉取设置 → 来源规则里调整。",
-    "weights_fetch_forbidden": "来源规则禁止了节点 {{node}} 下载模型 {{model}} 的所有地址，也没有可复制的节点或共享存储；请在设置 → 拉取设置 → 来源规则里调整，或在已有该模型的节点上登记路径、放进共享存储。",
+    "image_source_forbidden": "节点 {{node}} 适用的来源规则禁止了镜像 {{image}} 的所有来源（没有替代地址又关闭了回源），副本无法启动；请在设置 → 在线拉取 → 来源规则里调整。",
+    "weights_fetch_forbidden": "来源规则禁止了节点 {{node}} 下载模型 {{model}} 的所有地址，也没有可复制的节点或共享存储；请在设置 → 在线拉取 → 来源规则里调整，或在已有该模型的节点上登记路径、放进共享存储。",
     "filters_passed": "节点运行时、精度兼容性和磁盘检查均已通过。",
     "no_fit": "启动固定需求不足：需 {{gpus}} 张卡（TP {{tp}}×PP {{pp}}），候选 {{gpu_count}} 张；每卡需 {{required_gib}} GiB，按当前利用率可用 {{available_gib}} GiB。",
     "sleep_residue_blocks_startup": "休眠残留显存阻止引擎启动：启动需要 {{startup_gib}} GiB，但保留 {{sleeping_gib}} GiB 残留后实际只有 {{available_gib}} GiB 空闲。",
@@ -235,6 +257,7 @@
     "pinned_gpus_unavailable": "本部署钉住的 {{node}} 上的 GPU {{gpus}} 正被 {{holders}} 占用，副本会一直等待；可以释放这张卡、改钉其他卡，或把部署的放置方式改为自动，平台就会改用空闲的卡。",
     "topology_nvlink": "这 {{gpus}} 张 GPU 全部高速互联。",
     "topology_numa": "这 {{gpus}} 张 GPU 在同一 NUMA 节点内。",
+    "topology_same_cpu": "这 {{gpus}} 张 GPU 位于同一颗 CPU 下。",
     "topology_cross": "这 {{gpus}} 张 GPU 跨 NUMA 节点且仅经 PCIe 互联，性能可能较低。",
     "topology_single": "使用单张 GPU。",
     "packing": "装箱策略优先使用较少的 GPU。",
@@ -253,6 +276,7 @@
     "tenant_disabled": "等待中：租户已停用。平台管理员启用租户后副本才会启动，运行中的不会被停止。"
   },
   "placementReason": {
+    "manualGPUSelection": "手选 {{gpus}} 张整卡 · 预计显存不足",
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
     "ineligible": "该节点不满足本部署的节点要求。",
     "node_offline": "节点已离线。请让节点上线或选择其他节点。",
@@ -265,7 +289,8 @@
     "gpuCC": "CC {{value}}",
     "gpuNamePattern": "名称模式 {{value}}",
     "noReportedGPU": "未上报 GPU",
-    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。"
+    "hardwareDifference": "要求：{{required}}；实际：{{actual}}。没有 GPU 通过部署硬件检查。",
+    "candidateHardwareDifference": "没有 GPU 与候选模板规格（{{specs}}）匹配。实际：{{actual}}。"
   },
   "distributedRecommendationReason": {
     "no_layout": "没有符合已填并行度和这些节点 GPU 数量的 TP、PP 组合。"
@@ -274,6 +299,7 @@
     "sleeping_residue": "休眠实例需保留 {{sleeping_gib}} GiB 常驻显存。",
     "foreign_held": "平台外的进程占用此卡 {{foreign_gib}} GiB，另在其旁保留 {{foreign_headroom_gib}} GiB 余量。",
     "foreign_held_only": "平台外的进程占用此卡 {{foreign_gib}} GiB。",
+    "foreign_release_cards": "{{node}} 上受影响的 GPU 为 {{gpus}}。",
     "memory_contract_hint": "卸载权重或加载时量化的引擎，模板可用 placement 解析器声明每卡显存。",
     "image_delivery_detail": "失败原因：{{detail}}",
     "model_unavailable_detail": "失败原因：{{detail}}",
@@ -350,6 +376,8 @@
     "revisionUnknown": "版本未知"
   },
   "action": {
+    "keepTaskFlag": "确认保留 {{flag}} 并继续",
+    "noTaskFlag": "未指定",
     "autoImage": "将使用 {{image}} {{version}}（{{framework}} {{frameworkVersion}}）— 节点 {{nodeFramework}} {{nodeVersion}}",
     "willUseImage": "将使用 {{image}}",
     "resolveAfterSelection": "选择模型和节点后自动解析",
@@ -502,7 +530,7 @@
     "loading": "评估中，正在刷新配置结论",
     "selectModelNode": "完成模型与节点选择后显示评估",
     "forceDeployRisk": "",
-    "risk": "配置检查通过，但存在兼容性风险",
+    "risk": "配置检查通过，有需要留意的提醒",
     "passed": "配置评估通过",
     "title": "配置评估",
     "vram": "启动显存估算：{{text}}",
@@ -638,11 +666,11 @@
     "contextExceeds": "按最大上下文，一次请求放不进 KV 缓存。启动固定需求每卡约 {{required}} / {{capacity}} GiB。",
     "grade": {
       "rough": "粗估",
-      "notApplicable": "不适用",
       "measured": "实测",
       "incomplete": "不完整"
     },
     "segment": {
+      "catalog": "模板显存需求",
       "weights": "权重",
       "graph": "CUDA 图捕获",
       "multimodal": "多模态编码器",
@@ -656,9 +684,11 @@
     "measured": "实测",
     "maxConcurrency": "估算最大并发：{{value}}",
     "startupMinimum": "最小启动要求：{{value}} GiB",
+    "cpuOffload": "每卡有 {{value}} GiB 权重卸载到主机内存，估算已扣除。",
+    "offloadUncounted": "有权重放在主机内存，这里仍按显存计入，估算可能偏高。",
     "actualTotal": "实际测得占用：{{value}} GiB",
     "utilization": "（利用率 {{value}}%）",
-    "confidence": "估算置信度：{{value}}",
+    "kvBasis": "KV 容量依据：{{value}}",
     "partitionCapacity": "dGPU 上限 {{value}} GiB",
     "kvPoolSummary": "KV pool {{value}} GiB · 预计 {{tokens}} tokens",
     "measuredKvSummary": "KV pool {{value}} GiB · 引擎启动时报告 {{tokens}} tokens",
@@ -672,11 +702,14 @@
     "kvPoolNotApplicable": "KV pool {{value}} GiB · 该模型没有 KV cache"
   },
   "runtimeCommand": {
+    "rankGPUs": "GPU [{{indexes}}]",
+    "rankTopology": "TP{{tp}} / PP{{pp}}",
     "environment": "配置的环境变量",
     "launchCommand": "启动命令",
     "title": "启动配置预览",
     "description": "后端根据当前配置组装此预览。此处未检查 OCI 镜像内置的 ENV 和 ENTRYPOINT；部分运行时值会在容器启动时确定。",
     "dynamicBindings": "待实例绑定：API 端口和符号化模型路径会在创建各实例时确定，届时可能变化。",
+    "dynamicBindingsFixedPort": "待实例绑定：符号化模型路径会在创建各实例时确定，API 端口固定为 {{port}}。",
     "enterTitle": "切换为命令文本编辑？",
     "enterDescription": "切换后引擎参数不再控制命令；资源、环境变量和挂载仍可编辑。",
     "enter": "进入编辑",
@@ -736,6 +769,10 @@
     "valueSource": "取值方式",
     "engineDefault": "引擎自动决定",
     "engineDefaultHint": "不传参数，由引擎自行决定（不支持的模型会自动关闭）",
+    "fromExtraArgs": "自定义参数",
+    "fromTemplate": "模板参数",
+    "setByExtraArgs": "由自定义参数设置（{{flag}}）",
+    "setByTemplate": "由模板参数设置（{{flag}}）",
     "metricsHint": "关闭后无法查看监控数据",
     "recommendedSuffix": "（推荐）",
     "currentValue": "{{label}} 当前值",
@@ -790,6 +827,7 @@
       "previewTitle": "预览（以实际调度为准）",
       "multiAutoTitle": "自动挑选的节点",
       "autoGroupNoPreview": "目前凑不出可用的节点组，详见上方说明。",
+      "autoGroupRequiresTP": "填写 TP 后可预览节点组。",
       "systemConditions": "硬件与网络",
       "systemConditionsHelp": "只有带所选值的节点才是候选节点。同一类的多个值是「其中之一」，不同类必须同时满足。",
       "systemConditionsPlaceholder": "不限硬件与网络",
@@ -951,6 +989,7 @@
       "fromNodes": "留空的并行度将按模型和所有所选节点的可用资源推荐。",
       "tpAutomatic": "留空由显存估算与拓扑自动决定",
       "tpRequiredAuto": "自动放置需要先填写 TP：平台要知道每个节点给每个 rank 几张卡",
+      "enterTP": "填写 TP 并行度",
       "tensor": "张量并行",
       "expert": "专家并行",
       "moeOnly": "仅适用于 MoE",
@@ -1118,6 +1157,7 @@
   "edit": {
     "loading": "正在载入部署……",
     "loadFailed": "无法打开该部署",
+    "cloneUnavailable": "该部署不能克隆",
     "notFound": "该部署已不存在",
     "backToList": "返回推理服务",
     "title": "编辑部署：{{name}}",
@@ -1174,7 +1214,7 @@
       "apply": "生效方式选择",
       "noChanges": "没有任何变更。",
       "startAfter": "保存后启动部署",
-      "conflict": "部署已被他人修改",
+      "conflict": "部署配置已变化",
       "conflictHelp": "重新载入以查看当前配置，你自己的修改会保留。",
       "reload": "重新载入",
       "outdated_one": "{{count}} 个实例仍是旧配置。滚动更新或全部重启会替换全部副本。",

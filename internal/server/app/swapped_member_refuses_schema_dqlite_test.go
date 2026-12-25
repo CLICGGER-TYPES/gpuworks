@@ -208,6 +208,9 @@ func TestASwappedInMemberThatRefusesTheSchemaLeavesTheOtherTwoServing(t *testing
 		if view, err := app.ClusterUpgradeStep(t.Context(), second.cfg, enrollment.ClusterUpgradeLead, time.Minute); err != nil || view.Refused != "" || view.Error != "" {
 			t.Fatalf("handing the leadership to %s: %+v, %v", second.name, view, err)
 		}
+		servedEventually(t, "leadership handed to "+second.name, time.Minute, func() bool {
+			return second.upgradeView(t).Leader && !swapped.upgradeView(t).Leader
+		})
 	}
 	swapped.stop(t)
 	swapped.cfg.Extensions = releaseWith(2)
@@ -232,6 +235,14 @@ func TestASwappedInMemberThatRefusesTheSchemaLeavesTheOtherTwoServing(t *testing
 	}
 	seed.refusals()
 	second.refusals()
+
+	// After a leadership handover and stop of the former leader, the node's
+	// agent session may still be reconnecting to the surviving leader. Wait
+	// for a session-backed read on node A before deploying "during" (GWKS-972).
+	servedEventually(t, "node A's session reachable on the surviving cluster", time.Minute, func() bool {
+		status, _ := seed.call(t, http.MethodGet, "/api/v1/nodes/"+a.uuid+"/fs?path="+filepath.Dir(a.state), nil)
+		return status == http.StatusOK
+	})
 
 	// The other two serve every business meanwhile.
 	during := seed.deploy(t, a, "during")

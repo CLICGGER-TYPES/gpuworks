@@ -12,7 +12,7 @@ import { nodeDisplayName } from "../../nodeDisplay";
 import NodePicker from "../../nodes/NodePicker";
 import { gpuModelSummary } from "../../nodes/cardIdentity";
 import EligibleNodePicker from "./EligibleNodePicker";
-import { nodeRefusals, nodeConditionSummary } from "./deployPlacementRefusal";
+import { nodeRefusals, nodeConditionSummary, nodeSelectable } from "./deployPlacementRefusal";
 import DeployNodeRefusals from "./DeployNodeRefusals";
 import AutoGroupPreview from "./DeployAutoGroupPreview";
 import { DeployEditContext, LockedGroup } from "./DeployEditContext";
@@ -130,7 +130,7 @@ export default function NodeSection({
   const funnel = [
     eligibleNodes && !loading && (conditions
       ? t("workbench.node.conditionFunnel", { total: conditions.total, matched: conditions.matched.length, eligible: conditions.eligible })
-      : t("workbench.node.poolMatches", { count: eligibleNodes.filter((node) => node.eligible).length, total: fleet?.total ?? 0 })),
+      : t("workbench.node.poolMatches", { count: eligibleNodes.filter(nodeSelectable).length, total: fleet?.total ?? 0 })),
     conditions && conditions.eligible > 0 && mode === "auto"
       && t("workbench.node.planningFunnel", { passed: conditions.passed, tried: conditions.tried, untried: conditions.untried }),
   ].filter(Boolean).join(" · ");
@@ -306,7 +306,7 @@ export default function NodeSection({
                   {gpuModelSummary(selectedNode)}
                 </span>
                 <i />
-                <GPUGrid node={selectedNode} resourceContext={{ nodeUUID: selectedNode.uuid, candidates: result?.gpu_candidates, pending: loading, t }} />
+                <GPUGrid node={selectedNode} automatic={result?.plan?.plan?.gpus} resourceContext={{ nodeUUID: selectedNode.uuid, candidates: result?.gpu_candidates, pending: loading, t }} />
               </div>
             )}
           </div>
@@ -356,7 +356,8 @@ export default function NodeSection({
                       {index === 0 ? "Master" : "Worker"}
                     </Tag>
                     <strong>{node ? nodeDisplayName(node) : uuid.slice(0, 8)}</strong>
-                    <span>{node?.gpu_count || 0} GPU</span>
+                    {/* A node not read yet, or not readable, has no known count. */}
+                    <span>{node?.gpu_count ?? "—"} GPU</span>
                   </div>
                 );
               })}

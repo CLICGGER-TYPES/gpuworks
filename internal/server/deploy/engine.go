@@ -53,6 +53,9 @@ type Profile struct {
 	ParamDict        map[string]string `json:"param_dict,omitempty"`
 	ParamDefinitions []ParamDefinition `json:"param_specs,omitempty"`
 	QuickFormKeys    []string          `json:"quick_form_keys,omitempty"`
+	// ImageDependent tells the deploy form to resolve the dictionary again
+	// with the selected image before submitting its parameters.
+	ImageDependent bool `json:"image_dependent,omitempty"`
 	// KVDiskMinKernel is the lowest Linux major.minor release on which this
 	// engine's KV disk tier starts at all; empty means the engine states no
 	// floor. Clients compare it against the kernel a node reports instead of
@@ -108,6 +111,8 @@ type Engine interface {
 // capability means adding it here, which makes every adapter's coverage
 // visible instead of discoverable only where it is asserted.
 type EngineHooks interface {
+	// PoolingFlags identifies the task selectors understood by this release.
+	PoolingFlags(version string) poolingFlags
 	// FinalizeLaunch adjusts the fully merged launch as the engine's last word.
 	// Build sees only Params; an engine whose platform adjustments depend on
 	// the merged result — the operator's environment, the command mode, the

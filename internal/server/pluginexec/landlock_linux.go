@@ -59,7 +59,7 @@ func handledAccess(abi int) uint64 {
 // signal processes outside its own domain: the server and other plugins.
 func applyLandlock(l *Landlock, abi int) error {
 	handled := handledAccess(abi)
-	attr := unix.LandlockRulesetAttr{Access_fs: handled}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
 	if abi >= 6 {
 		attr.Scoped = unix.LANDLOCK_SCOPE_SIGNAL
 	}

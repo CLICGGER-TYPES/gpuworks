@@ -8,9 +8,11 @@ import (
 	"sync"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
-var ErrBusinessWritesClosed = errors.New("business writes are closed")
+var ErrBusinessWritesClosed = materialmodel.ErrBusinessWritesClosed
 
 // businessWriteBarrier guards ordinary replicated business writes. The
 // eligibility callback must read cheap, local cached state: it runs inside a
@@ -247,11 +249,13 @@ func (s *Store) withBusinessWritePoolTx(ctx context.Context, db *gorm.DB, fn fun
 	if b != nil {
 		release, err := b.acquire()
 		if err != nil {
-			return err
+			return clusterAnswer(phaseBegin, err)
 		}
 		defer release() // Hold through GORM's actual commit or rollback.
 	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// A refusal from inside the transaction (the gate closed, the phase
+	// stopped serving) rolled it back: nothing committed.
+	return clusterAnswer(phaseStatement, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if b != nil {
 			if err := b.check(ctx); err != nil {
 				return err
@@ -270,5 +274,5 @@ func (s *Store) withBusinessWritePoolTx(ctx context.Context, db *gorm.DB, fn fun
 			return b.check(ctx)
 		}
 		return nil
-	})
+	}))
 }

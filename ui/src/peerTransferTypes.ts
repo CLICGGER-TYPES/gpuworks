@@ -1,3 +1,5 @@
+import type { MemoryScope } from "./api/memoryScope";
+
 export interface PeerTransferObservation {
   transfer_id: string;
   kind: string;
@@ -20,7 +22,7 @@ export interface PeerTransferObservation {
   rate_wait_ms: number;
 }
 
-export interface PeerTransferSnapshot {
+export interface PeerTransferSnapshot extends MemoryScope {
   observed_at: string;
   server_started_at?: string;
   scope: "server_process";

@@ -32,6 +32,14 @@ type LogoDeletion struct {
 	Generation int64
 }
 
+// ModelLogoDigest answers the SHA-256 a content-named logo file carries in
+// its name (<64 hex digits>.png, .jpg, .gif or .webp), false for any other
+// name.
+func ModelLogoDigest(name string) (string, bool) {
+	digest, err := logoDigest(name)
+	return digest, err == nil
+}
+
 func logoDigest(name string) (string, error) {
 	if len(name) != 68 && len(name) != 69 {
 		return "", ErrLogoGCInvalid

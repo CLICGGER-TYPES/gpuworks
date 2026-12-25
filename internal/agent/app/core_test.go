@@ -76,15 +76,15 @@ func TestNodeRuntimeStateAndEmissionLifecycle(t *testing.T) {
 	if n.RuntimeDriverName() != "image-pull-test" {
 		t.Fatalf("runtime driver = %q", n.RuntimeDriverName())
 	}
-	if got := n.resolveModelPath("weights"); got != filepath.Join(n.modelsDir, "weights") {
+	if got := n.modelWork().resolveModelPath("weights"); got != filepath.Join(n.shared.modelsDir, "weights") {
 		t.Fatalf("relative model path = %q", got)
 	}
 	absolute := filepath.Join(t.TempDir(), "absolute")
-	if got := n.resolveModelPath(absolute); got != absolute {
+	if got := n.modelWork().resolveModelPath(absolute); got != absolute {
 		t.Fatalf("absolute model path = %q", got)
 	}
-	n.setNetwork(proto.NetworkConfig{ServingIP: "10.40.0.9", HTTPProxy: "http://proxy"})
-	if got := n.network(); got.ServingIP != "10.40.0.9" || got.HTTPProxy != "http://proxy" {
+	n.shared.setNetwork(proto.NetworkConfig{ServingIP: "10.40.0.9", HTTPProxy: "http://proxy"})
+	if got := n.shared.network(n.serverURL); got.ServingIP != "10.40.0.9" || got.HTTPProxy != "http://proxy" {
 		t.Fatalf("network config = %+v", got)
 	}
 
@@ -101,21 +101,21 @@ func TestNodeRuntimeStateAndEmissionLifecycle(t *testing.T) {
 
 	var kinds []string
 	n.Bind(func(kind string, _ any) error { kinds = append(kinds, kind); return nil })
-	n.reportInstance(proto.InstanceStatus{UUID: "i1"})
-	n.reportModelFile(proto.ModelFileStatus{Key: "m1"})
-	n.reportImageNode(proto.ImageNodeStatus{ImageRef: "repo/image:tag"})
+	n.link.reportInstance(n.log, n.logWork(), n.cardWork().recheckCardsAfterStartFailure, proto.InstanceStatus{UUID: "i1"})
+	n.modelWork().reportModelFile(proto.ModelFileStatus{Key: "m1"})
+	n.link.reportImageNode(n.log, n.logWork(), proto.ImageNodeStatus{ImageRef: "repo/image:tag"})
 	if len(kinds) != 3 || kinds[0] != proto.TStatusInstance || kinds[2] != proto.TStatusImageNode {
 		t.Fatalf("emitted kinds = %v", kinds)
 	}
 	n.Unbind()
-	n.reportInstance(proto.InstanceStatus{UUID: "offline"})
-	n.reportInstance(proto.InstanceStatus{UUID: "old-observation", RuntimeObservation: &proto.InstanceRuntimeObservation{}})
+	n.link.reportInstance(n.log, n.logWork(), n.cardWork().recheckCardsAfterStartFailure, proto.InstanceStatus{UUID: "offline"})
+	n.link.reportInstance(n.log, n.logWork(), n.cardWork().recheckCardsAfterStartFailure, proto.InstanceStatus{UUID: "old-observation", RuntimeObservation: &proto.InstanceRuntimeObservation{}})
 	if len(kinds) != 3 {
 		t.Fatalf("offline emit unexpectedly sent: %v", kinds)
 	}
 
 	// Benchmark status is queued while offline and flushed on the next bind.
-	n.reportBenchmark(proto.BenchmarkStatus{ID: 7, State: "done"})
+	n.link.reportBenchmark(proto.BenchmarkStatus{ID: 7, State: "done"})
 	flushed := make(chan proto.BenchmarkStatus, 1)
 	var reboundKinds []string
 	n.Bind(func(kind string, body any) error {
@@ -214,10 +214,10 @@ func TestRuntimeObservationBlockedSendDoesNotBlockRebindOrUseNewSender(t *testin
 		<-releaseOld
 		return nil
 	})
-	oldEpoch := n.captureObservationConnection()
+	oldEpoch := n.link.captureObservationConnection()
 	oldDone := make(chan bool, 1)
 	go func() {
-		oldDone <- n.reportRuntimeObservation(oldEpoch, proto.InstanceStatus{UUID: "old", RuntimeObservation: &proto.InstanceRuntimeObservation{}})
+		oldDone <- n.link.reportRuntimeObservation(n.log, oldEpoch, proto.InstanceStatus{UUID: "old", RuntimeObservation: &proto.InstanceRuntimeObservation{}})
 	}()
 	<-oldEntered
 
@@ -245,8 +245,8 @@ func TestRuntimeObservationBlockedSendDoesNotBlockRebindOrUseNewSender(t *testin
 	default:
 	}
 
-	newEpoch := n.captureObservationConnection()
-	if !n.reportRuntimeObservation(newEpoch, proto.InstanceStatus{UUID: "new", RuntimeObservation: &proto.InstanceRuntimeObservation{}}) {
+	newEpoch := n.link.captureObservationConnection()
+	if !n.link.reportRuntimeObservation(n.log, newEpoch, proto.InstanceStatus{UUID: "new", RuntimeObservation: &proto.InstanceRuntimeObservation{}}) {
 		t.Fatal("current connection rejected its observation")
 	}
 	select {
@@ -266,8 +266,8 @@ func TestNodeRuntimeStateSyncAndRPCValidation(t *testing.T) {
 	// The network config belongs to the node, not to the engine: a node that has
 	// not installed a container runtime yet still needs it for downloads and
 	// model sync.
-	if n.ModelsRoot() != root || n.network().HTTPProxy != "http://proxy:3128" {
-		t.Fatalf("state sync root/network = %q/%+v", n.ModelsRoot(), n.network())
+	if n.ModelsRoot() != root || n.shared.network(n.serverURL).HTTPProxy != "http://proxy:3128" {
+		t.Fatalf("state sync root/network = %q/%+v", n.ModelsRoot(), n.shared.network(n.serverURL))
 	}
 	images, _ := n.StatusSnapshot(context.Background(), nil)
 	if len(images) != 0 { // no runtime, so image presence cannot be checked
@@ -356,8 +356,8 @@ func TestNodeRuntimeStatusStreamsAndPartitionFacts(t *testing.T) {
 	n := newNodeRuntime(slog.Default(), &imagePullTestDriver{}, t.TempDir(), "", prober, nil)
 	// A synthetic prober describes cards that do not exist, so asking the
 	// host's libcuda about them would test the host rather than the fixture.
-	n.startCardSmoke(context.Background())
-	if n.cardSmoke.Load() != nil {
+	n.cardWork().startCardSmoke(context.Background())
+	if n.cards.smoke.Load() != nil {
 		t.Fatal("a synthetic NVIDIA prober started the host runtime check")
 	}
 	if got := n.PartitionAssets(context.Background()); got == nil {
@@ -426,7 +426,7 @@ func TestPartitionAssetFingerprintIsOrderIndependent(t *testing.T) {
 func TestNodeRuntimeListsContainersThroughTheSelectedDriver(t *testing.T) {
 	driver := &imagePullTestDriver{containers: []string{"gpuworks-11111111-222", "gpuworks-stale"}}
 	n := newNodeRuntime(slog.Default(), driver, t.TempDir(), "", metricsOnlyProber{}, nil)
-	names, err := n.listContainers(context.Background())
+	names, err := listContainers(n.runtimeDriver())(context.Background())
 	if err != nil || !slices.Equal(names, driver.containers) {
 		t.Fatalf("listContainers = %v, err=%v; want the driver's list", names, err)
 	}
@@ -434,7 +434,7 @@ func TestNodeRuntimeListsContainersThroughTheSelectedDriver(t *testing.T) {
 	// A node without a usable runtime must say so instead of reporting an empty
 	// container list: "no containers" is what an orphan sweep reads as success.
 	none := newNodeRuntime(slog.Default(), nil, t.TempDir(), "none", metricsOnlyProber{}, nil)
-	if _, err := none.listContainers(context.Background()); err == nil {
+	if _, err := listContainers(none.runtimeDriver())(context.Background()); err == nil {
 		t.Fatal("a node with no container runtime reported a successful empty listing")
 	}
 

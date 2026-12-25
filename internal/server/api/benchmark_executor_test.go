@@ -16,7 +16,7 @@ func (a *apiHandlers) serverBenchmarks() *benchexec.Executor {
 	tokenizers.Dir = a.d.Benchmarks.ArtifactDir
 	return benchexec.New(benchexec.Deps{
 		Store: a.d.Store, Bus: a.d.Bus, NodeSync: a.d.NodeSync, Secretbox: a.d.AISecretbox,
-		ArtifactDir: a.d.Benchmarks.ArtifactDir, Tokenizers: tokenizers, MetricsIngest: a.d.MetricsIngest,
+		ArtifactDir: a.d.Benchmarks.ArtifactDir, Tokenizers: tokenizers,
 		Transport:   func() http.RoundTripper { return a.outboundTransport() },
 		LoopbackURL: a.serverSettings().LoopbackURL,
 	})

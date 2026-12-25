@@ -46,7 +46,7 @@ func (a *apiHandlers) metricsQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	matchers := map[string]string{}
-	for _, key := range []string{"node", "gpu", "gpu_uuid", "instance", "benchmark", "point", "iface", "hca", "role"} {
+	for _, key := range []string{"node", "gpu", "gpu_uuid", "instance", "benchmark", "point", "iface", "hca", "role", "class", "member"} {
 		if v := q.Get(key); v != "" {
 			matchers[key] = v
 		}

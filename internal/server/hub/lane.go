@@ -177,7 +177,10 @@ func (s *Session) attachDataVia(data *yamux.Session, via laneVia) {
 		retire := endPolicies[reason].retire && s.retiresLanes()
 		if retire {
 			s.recordLaneLocked(data) // off the session: a stream the agent opens on it is reset
-			s.lanes[data].viaMemberRoute = viaMemberRoute
+			rec := s.lanes[data]
+			rec.viaMemberRoute = viaMemberRoute
+			rec.checkedDirect = via.checkedDirect
+			rec.activity = via.activity
 		}
 		s.dataMu.Unlock()
 		s.hub.log.Info("data lane attached after its session ended", "node", s.NodeUUID, "reason", reason)
@@ -196,6 +199,8 @@ func (s *Session) attachDataVia(data *yamux.Session, via laneVia) {
 	s.recordLaneLocked(data)
 	rec := s.lanes[data]
 	rec.viaMemberRoute = viaMemberRoute
+	rec.checkedDirect = via.checkedDirect
+	rec.activity = via.activity
 	var current chan struct{}
 	if (viaMemberRoute || via.checkedDirect) && rec.current == nil {
 		current = make(chan struct{})

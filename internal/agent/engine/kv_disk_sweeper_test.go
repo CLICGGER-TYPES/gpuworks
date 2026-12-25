@@ -308,7 +308,7 @@ func TestEngineKVDiskTargetsGroupReplicasByDeployment(t *testing.T) {
 	for _, spec := range []proto.InstanceDesiredState{
 		kvDiskSpec("i-2", 42, 4096), kvDiskSpec("i-1", 42, 4096), kvDiskSpec("i-3", 43, 8192), unlimited, plain,
 	} {
-		e.desired[spec.UUID] = spec
+		e.setDesiredLocked(spec)
 	}
 	e.mu.Unlock()
 
@@ -343,7 +343,7 @@ func TestEngineReleasesTheDiskTierDirectoryWithTheLastInstance(t *testing.T) {
 	dir := e.kvDiskDir(42)
 
 	e.mu.Lock()
-	e.desired[second.UUID] = second
+	e.setDesiredLocked(second)
 	e.mu.Unlock()
 	e.releaseKVDiskDir(first)
 	if _, err := os.Stat(dir); err != nil {
@@ -351,7 +351,7 @@ func TestEngineReleasesTheDiskTierDirectoryWithTheLastInstance(t *testing.T) {
 	}
 
 	e.mu.Lock()
-	delete(e.desired, second.UUID)
+	e.clearDesiredLocked(second.UUID)
 	e.mu.Unlock()
 	e.releaseKVDiskDir(second)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -397,7 +397,7 @@ func TestCleanupOrphansReclaimsOnlyTheDiskTierOfADeploymentWithNoDesiredInstance
 		}
 	}
 	e.mu.Lock()
-	e.desired[kept.UUID] = kept
+	e.setDesiredLocked(kept)
 	e.mu.Unlock()
 
 	if err := e.CleanupOrphans(context.Background(), e.driver.ListContainers); err != nil {

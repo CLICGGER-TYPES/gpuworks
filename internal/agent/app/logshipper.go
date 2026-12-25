@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,8 +36,18 @@ type instanceLogs struct {
 	byID map[string]*instanceLog
 	// quiet and max override logDrainQuiet and logDrainMax in tests;
 	// readerWait overrides logFollow's wait between readers, brokenWait
-	// brokenFollowWait.
-	quiet, max, readerWait, brokenWait time.Duration
+	// brokenFollowWait, quickEnd logFollow's quick-end time.
+	quiet, max, readerWait, brokenWait, quickEnd time.Duration
+	// report tells the server how an instance's shipped log follow ended,
+	// for the instance's timeline; false when it could not be sent (no
+	// connection). Set once by the composition root, before any follower
+	// runs.
+	report func(proto.InstanceLogFollow) bool
+}
+
+// reportEnd is report, false when none is set.
+func (l *instanceLogs) reportEnd(r proto.InstanceLogFollow) bool {
+	return l.report != nil && l.report(r)
 }
 
 type instanceLog struct {
@@ -166,18 +177,18 @@ func (l *instanceLogs) forgetStopped(running map[string]bool) {
 
 // shipLogs follows each running instance's logs and pushes batches for
 // persistence + search. One follower per instance, started as they appear.
-func (n *NodeRuntime) shipLogs(ctx context.Context) {
-	n.runLogShipper(ctx, 5*time.Second, logShipperDeps{
+func (nl *nodeLogs) shipLogs(ctx context.Context) {
+	nl.runLogShipper(ctx, 5*time.Second, logShipperDeps{
 		running: func() []string {
 			var out []string
-			for _, s := range n.engine.RunningSpecs() {
+			for _, s := range nl.deps.engine().RunningSpecs() {
 				out = append(out, s.UUID)
 			}
 			return out
 		},
-		containerExists: n.instanceContainerExists,
+		containerExists: nl.instanceContainerExists,
 		follow: func(uuid string, f *logFollower) {
-			go n.followOne(f.ctx, uuid, f)
+			go nl.followOne(f.ctx, uuid, f)
 		},
 	})
 }
@@ -201,7 +212,7 @@ type logShipperDeps struct {
 // instance UUID — is released here so the next tick starts a fresh one. Before
 // the release hook, a stream end silently marked the UUID as followed forever
 // and the instance shipped no further logs.
-func (n *NodeRuntime) runLogShipper(ctx context.Context, tick time.Duration, deps logShipperDeps) {
+func (nl *nodeLogs) runLogShipper(ctx context.Context, tick time.Duration, deps logShipperDeps) {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
@@ -212,17 +223,17 @@ func (n *NodeRuntime) runLogShipper(ctx context.Context, tick time.Duration, dep
 			running := map[string]bool{}
 			for _, uuid := range deps.running() {
 				running[uuid] = true
-				if !n.instanceLogs.wantsFollower(uuid) {
+				if !nl.instanceLogs.wantsFollower(uuid) {
 					continue
 				}
 				if deps.containerExists != nil && !deps.containerExists(ctx, uuid) {
 					continue
 				}
-				if f := n.instanceLogs.start(ctx, uuid); f != nil {
+				if f := nl.instanceLogs.start(ctx, uuid); f != nil {
 					deps.follow(uuid, f)
 				}
 			}
-			n.instanceLogs.forgetStopped(running)
+			nl.instanceLogs.forgetStopped(running)
 		}
 	}
 }
@@ -243,8 +254,8 @@ func (n *NodeRuntime) runLogShipper(ctx context.Context, tick time.Duration, dep
 // shipped, however it stopped. A runtime that does not stamp its lines has
 // no position: after a broken follow its last lines are shipped again, and
 // after a follow that reached the container's end, nothing.
-func (n *NodeRuntime) drainInstanceLogs(ctx context.Context, uuid string, exited bool) func() {
-	l := &n.instanceLogs
+func (nl *nodeLogs) drainInstanceLogs(ctx context.Context, uuid string, exited bool) func() {
+	l := &nl.instanceLogs
 	l.mu.Lock()
 	if l.byID == nil {
 		l.byID = map[string]*instanceLog{}
@@ -267,13 +278,13 @@ func (n *NodeRuntime) drainInstanceLogs(ctx context.Context, uuid string, exited
 		}
 		switch {
 		case streamed && pos.same > 0:
-			n.shipFinalLogs(ctx, uuid, pos)
+			nl.shipFinalLogs(ctx, uuid, pos)
 		case streamed && broken:
 			// A runtime that does not stamp its lines has no position: its
 			// last lines go again, repeated rather than lost.
-			n.shipFinalLogs(ctx, uuid, logPosition{})
+			nl.shipFinalLogs(ctx, uuid, logPosition{})
 		case exited && !streamed:
-			n.shipFinalLogs(ctx, uuid, logPosition{})
+			nl.shipFinalLogs(ctx, uuid, logPosition{})
 		}
 	}
 	return func() {
@@ -309,53 +320,56 @@ func (l *instanceLogs) finish(ctx context.Context, f *logFollower) {
 // shipFinalLogs ships the last lines of a container no follower is reading:
 // what it wrote after pos (at most finalLogLines), or its last finalLogLines
 // lines from a zero pos.
-func (n *NodeRuntime) shipFinalLogs(ctx context.Context, uuid string, pos logPosition) {
+func (nl *nodeLogs) shipFinalLogs(ctx context.Context, uuid string, pos logPosition) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	lines, err := readLogFrom(ctx, n.engine.Driver(), n.engine.ContainerNameFor(uuid), pos, finalLogLines)
+	eng := nl.deps.engine()
+	lines, err := readLogFrom(ctx, eng.Driver(), eng.ContainerNameFor(uuid), newInstanceMask(eng, uuid), pos, finalLogLines)
 	if err != nil {
-		n.log.Warn("read exited container's logs before removal", "instance", uuid, "err", err)
+		nl.deps.log().Warn("read exited container's logs before removal", "instance", uuid, "err", err)
 		return
 	}
 	batch := make([]proto.LogLine, 0, 64)
 	for _, line := range lines {
-		if ll, ok := n.instanceLogLine(uuid, line); ok {
+		if ll, ok := nl.instanceLogLine(uuid, line); ok {
 			batch = append(batch, ll)
 		}
 		if len(batch) == 64 {
-			n.emit(proto.TLogs, proto.LogBatch{Lines: batch})
+			nl.deps.emit(proto.TLogs, proto.LogBatch{Lines: batch})
 			batch = make([]proto.LogLine, 0, 64)
 		}
 	}
 	if len(batch) > 0 {
-		n.emit(proto.TLogs, proto.LogBatch{Lines: batch})
+		nl.deps.emit(proto.TLogs, proto.LogBatch{Lines: batch})
 	}
 }
 
 // instanceLogLine stamps one line of container output for shipping. Access-log
 // noise (the platform's own scraper traffic) is dropped rather than shipped:
 // on a live deployment it was 52% of all stored rows while carrying no
-// diagnostic signal. Application endpoints never match the filter.
-func (n *NodeRuntime) instanceLogLine(uuid, line string) (proto.LogLine, bool) {
-	if logline.IsNoise(line) {
-		if dropped := n.logNoiseDropped.Add(1); dropped%10000 == 1 {
-			n.log.Info("dropping scraper access-log noise", "instance", uuid, "dropped", dropped)
+// diagnostic signal. Application endpoints never match the filter. Noise and
+// level are read from the line as it was printed; what ships is masked.
+func (nl *nodeLogs) instanceLogLine(uuid string, line containerLine) (proto.LogLine, bool) {
+	if logline.IsNoise(line.raw) {
+		if dropped := nl.noiseDropped.Add(1); dropped%10000 == 1 {
+			nl.deps.log().Info("dropping scraper access-log noise", "instance", uuid, "dropped", dropped)
 		}
 		return proto.LogLine{}, false
 	}
-	return proto.LogLine{Instance: uuid, TimeMS: time.Now().UnixMilli(), Line: line, Level: logline.Level(line), Source: "instance"}, true
+	return proto.LogLine{Instance: uuid, TimeMS: time.Now().UnixMilli(), Line: line.masked, Level: logline.Level(line.raw), Source: "instance"}, true
 }
 
 // instanceContainerExists reports whether the instance's container exists
 // yet. Optimistic on any doubt (no engine, probe error): a flaky probe must
 // not stop log shipping, and followOne's own retry still covers a container
 // that disappears right after the check.
-func (n *NodeRuntime) instanceContainerExists(ctx context.Context, uuid string) bool {
-	driver := n.engine.Driver()
+func (nl *nodeLogs) instanceContainerExists(ctx context.Context, uuid string) bool {
+	eng := nl.deps.engine()
+	driver := eng.Driver()
 	if driver == nil {
 		return true
 	}
-	st, err := driver.Status(ctx, n.engine.ContainerNameFor(uuid))
+	st, err := driver.Status(ctx, eng.ContainerNameFor(uuid))
 	if err != nil {
 		return true
 	}
@@ -367,7 +381,7 @@ func (n *NodeRuntime) instanceContainerExists(ctx context.Context, uuid string) 
 // runtime's log reader is broken), or a drain has shipped the rest. f is nil
 // in tests that drive the follower without a shipper; with f, the follow
 // reads on from where the instance's last follower got to.
-func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower) {
+func (nl *nodeLogs) followOne(ctx context.Context, uuid string, f *logFollower) {
 	var drainReq chan chan struct{}
 	state := &logFollowState{}
 	if f != nil {
@@ -375,8 +389,9 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 		drainReq = f.drain
 		state = &f.state
 	}
-	driver := n.engine.Driver()
-	lineCh := make(chan string, 256)
+	eng := nl.deps.engine()
+	driver := eng.Driver()
+	lineCh := make(chan containerLine, 256)
 	endCh := make(chan error, 1)
 	wake := make(chan struct{})
 	// The follow writes state until it returns; release (deferred above,
@@ -388,13 +403,13 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 		}
 	}()
 	follow := &logFollow{
-		driver: driver, container: n.engine.ContainerNameFor(uuid), tail: shipperTail,
+		driver: driver, container: eng.ContainerNameFor(uuid), mask: newInstanceMask(eng, uuid), tail: shipperTail,
 		// Desired state is visible before a slow image pull/create has
 		// produced the runtime log file. Keep trying so startup failures are
 		// still shipped after the file appears.
 		waitForLog: true,
-		state:      state, wait: n.instanceLogs.readerWait, wake: wake,
-		deliver: func(line string) error {
+		state:      state, wait: nl.instanceLogs.readerWait, wake: wake, quickEnd: nl.instanceLogs.quickEnd,
+		deliver: func(line containerLine) error {
 			select {
 			case lineCh <- line:
 				return nil
@@ -404,15 +419,15 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 		},
 		opened: func() {
 			if f != nil {
-				n.instanceLogs.markStreamed(uuid, f)
+				nl.instanceLogs.markStreamed(uuid, f)
 			}
 		},
 		// A reader that ends while the instance is still running is a
 		// container restart (or runtime hiccup); count it so the gap is
 		// visible.
 		ended: func() {
-			restarts := n.logFollowerRestarts.Add(1)
-			n.log.Warn("instance log stream ended; re-following", "instance", uuid, "restarts", restarts)
+			restarts := nl.followerRestarts.Add(1)
+			nl.deps.log().Warn("instance log stream ended; re-following", "instance", uuid, "restarts", restarts)
 		},
 	}
 	go func() {
@@ -428,7 +443,7 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 		if len(batch) == 0 {
 			return
 		}
-		n.emit(proto.TLogs, proto.LogBatch{Lines: batch})
+		nl.deps.emit(proto.TLogs, proto.LogBatch{Lines: batch})
 		// Hand over ownership: the connection may marshal the batch
 		// asynchronously, so the next lines must append into a fresh slice
 		// instead of reusing the handed-off backing array.
@@ -451,10 +466,10 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 		case drained = <-drainReq:
 			drainReq = nil
 			close(wake)
-			quiet = time.NewTimer(n.instanceLogs.drainQuiet())
+			quiet = time.NewTimer(nl.instanceLogs.drainQuiet())
 			defer quiet.Stop()
 			quietC = quiet.C
-			deadlineC = time.After(n.instanceLogs.drainMax())
+			deadlineC = time.After(nl.instanceLogs.drainMax())
 		case <-quietC:
 			finishDrain()
 			return
@@ -467,10 +482,15 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 				// once again: the next one waits (brokenFollowWait).
 				var end *proto.LogtailEnd
 				if errors.As(<-endCh, &end) && end.Code == proto.ErrorLogFollowBroken {
-					n.log.Warn("instance log follow ended: the runtime's log reader keeps ending", "instance", uuid, "code", end.Code,
-						"runtime", end.Runtime, "restarts", end.Restarts, "next_follow_in", n.instanceLogs.brokenFollowWait())
+					nl.deps.log().Warn("instance log follow ended: the runtime's log reader keeps ending", "instance", uuid, "code", end.Code,
+						"runtime", end.Runtime, "restarts", end.Restarts, "next_follow_in", nl.instanceLogs.brokenFollowWait())
 					if f != nil {
 						f.broken = true
+					}
+					// The instance's timeline says so once per break: every
+					// retry of the same break ends here again.
+					if !state.brokenReported {
+						state.brokenReported = nl.instanceLogs.reportEnd(proto.InstanceLogFollow{UUID: uuid, End: *end})
 					}
 				}
 				if drained != nil {
@@ -481,11 +501,11 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 				return
 			}
 			if quiet != nil {
-				quiet.Reset(n.instanceLogs.drainQuiet())
+				quiet.Reset(nl.instanceLogs.drainQuiet())
 			}
 			// Real lines are never dropped — a slow consumer backpressures
 			// instead, which the runtime pipe propagates to `logs -f`.
-			ll, ok := n.instanceLogLine(uuid, line)
+			ll, ok := nl.instanceLogLine(uuid, line)
 			if !ok {
 				continue
 			}
@@ -496,5 +516,22 @@ func (n *NodeRuntime) followOne(ctx context.Context, uuid string, f *logFollower
 		case <-flush.C:
 			send()
 		}
+	}
+}
+
+// logFollowReporter is instanceLogs.report over the node's connection: bound
+// returns the connection's send, nil while there is none. A report that
+// cannot be sent now is tried again at the follow's next end.
+func logFollowReporter(log *slog.Logger, bound func() func(string, any) error) func(proto.InstanceLogFollow) bool {
+	return func(report proto.InstanceLogFollow) bool {
+		send := bound()
+		if send == nil {
+			return false
+		}
+		if err := send(proto.TInstanceLogFollow, report); err != nil {
+			log.Warn("instance log follow report not sent", "instance", report.UUID, "err", err)
+			return false
+		}
+		return true
 	}
 }

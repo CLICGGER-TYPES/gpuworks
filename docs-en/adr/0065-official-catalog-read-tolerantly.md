@@ -29,6 +29,17 @@ A template written for a newer server affects only itself: an older server still
 - Released servers without this decision (v26.11.0–v26.11.3) do not benefit: a version-3 catalog tells them to upgrade the server first. No downgraded compatibility package is published for them.
 - The reason of a skip is the parser's or validator's own error text and is not translated.
 
+## Amendment (2026-12-22): Unknown model_config Keys Are Ignored Instead of Skipping the Model
+
+`model_config` is an excerpt of the model's own `config.json`, and its key names are chosen by the model's author. When the estimate starts using another fact, the built-in templates state more keys: once the row counts and width of the Engram tables were added to DeepSeek-V4.1-Flash, the released v26.13.0 would skip every spec of those three models under decision 1 and refuse to import a template with these keys under decision 6, although without them the memory estimate is merely too high.
+
+- Every way of reading a catalog (official packages, and a user's YAML and packages) ignores a `model_config` key it does not know, and the model and its specs stay usable. A value of the wrong type is still an error.
+- A user's import reports the warning `CATALOG_MODEL_CONFIG_KEYS_IGNORED` with the key names, so a misspelt key is still noticed. An official package does not list them: no model or spec was left out.
+- A test keeps the built-in catalog to keys the platform knows.
+- Only `model_config` is relaxed. Any other unknown field of a model or spec changes how it is deployed and is still handled by decisions 1 and 6.
+
+v26.13.0 does not include this amendment; it takes an upgrade to a version that does.
+
 <!-- translation-source-sha256: c6e1d14d55bd15bfb8d66e7c13073a4fb56cad5bf071c916d67038fd016fa083 # ADR 0065: Official Inference Catalog Packages Are Read Tolerantly per Model and Spec, and What Cannot Be Read Stays as It Is -->
 
 <!-- translation-source-sha256: 63e15eae1cef7f7f2ab3431a08a91d66f571ca2c43579f3b84f8b31877fb3237 ## Background -->
@@ -37,4 +48,6 @@ A template written for a newer server affects only itself: an older server still
 
 <!-- translation-source-sha256: dc1b119b785f452c7e55f8d467f73b17f35e2702d77a7eb10397cd396d3aeb96 ## Result -->
 
-<!-- translation-source-sha256: f35571f15dec542c23378fa4dc6fb721f2e4d43b63b75c831c7c7a5ea878fa75 ## Costs and What Is Not Done -->
+<!-- translation-source-sha256: 974c23e89f86449778c0bc534a3201ec8e9a2def27ae51cff283932bd2f4f9a8 ## Costs and What Is Not Done -->
+
+<!-- translation-source-sha256: b3af1f6a0592104509bd43c5252420232010ac2786e1763448e8578fdf5c7868 ## Amendment (2026-12-22): Unknown model_config Keys Are Ignored Instead of Skipping the Model -->

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"strings"
@@ -39,7 +40,10 @@ const maxRequestShapeChars = 3000
 // ones read "object".
 const maxRequestShapeDepth = 3
 
-var timeType = reflect.TypeFor[time.Time]()
+var (
+	timeType            = reflect.TypeFor[time.Time]()
+	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+)
 
 // requestShape is t as the keys and JSON types a body of it takes, e.g.
 // {model_id: integer, placement: {gpus: [integer], tp: integer}, quick_params: object}.

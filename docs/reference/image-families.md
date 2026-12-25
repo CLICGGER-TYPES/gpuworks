@@ -42,6 +42,49 @@ Agent 的周期 `status.node` 消息在 `images[]` 中上报以下字段（仅�
 
 ## 系统镜像
 
+当前内置推理目录共收录 **418 个模型、1,337 份启动规格**，覆盖 8 类加速卡架构，各厂商启动规格分布如下：
+
+```echarts {height="380px"}
+title:
+  text: "内置推理目录启动规格按加速器厂商分布（共 1,337 份）"
+  left: center
+  top: 4
+  textStyle:
+    fontSize: 14
+tooltip:
+  trigger: item
+  formatter: "{b}: {c} 份 ({d}%)"
+legend:
+  bottom: 0
+series:
+  - name: "启动规格数"
+    type: pie
+    radius: ["36%", "62%"]
+    center: ["50%", "55%"]
+    itemStyle:
+      borderRadius: 6
+      borderWidth: 2
+    label:
+      formatter: "{b}: {c}"
+    data:
+      - name: NVIDIA CUDA
+        value: 807
+      - name: 华为昇腾 CANN
+        value: 224
+      - name: 平头哥 PPU
+        value: 203
+      - name: 海光 DCU
+        value: 54
+      - name: AMD ROCm
+        value: 20
+      - name: Apple Silicon
+        value: 18
+      - name: 摩尔线程 MUSA
+        value: 9
+      - name: 昆仑芯 XRE
+        value: 2
+```
+
 内置目录 `internal/server/imagecatalog/catalog-seed.json` 由 [`gpuworks-image-manifest`](cli.md#gpuworks-image-manifest)
 从 gpuworks-runner 构建矩阵生成，当前 48 个版本，全部是 `gpuworks/gpuworks-runner:<id>-<revision>`，
 按引擎 × 框架分 16 个系列：
@@ -104,8 +147,8 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
   `UPDATE_SOURCES_UNAVAILABLE`，索引可用但没有源提供与索引一致的目录文件时返回 502 `UPDATE_DOWNLOAD_FAILED`
   （`detail` 都列出每个源的原因），渠道没有发布镜像目录时返回 404 `UPDATE_NOT_PUBLISHED`，库都不动。
 - **上传 manifest**：`POST /api/v1/images/import`，请求体就是 manifest JSON 本身。服务器不能访问公网时用它：
-  在能联网的机器上下载签名渠道索引中 `image_catalog_v7.path` 对应的文件；读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
-  正式发布的兼容目录版本形如 `2026-12-02.0123abcd-schema4`、`2026-12-02.0123abcd-schema3`。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
+  在能联网的机器上下载签名渠道索引中 `image_catalog_v10.path` 对应的文件；读 schema 9 的服务使用 `image_catalog_v9.path`，读 schema 8 的服务使用 `image_catalog_v8.path`，读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，最高支持 schema 4 的服务（如 v26.12.0）使用 `image_catalog_v4.path`，最高支持 schema 3 的服务（如 v26.11.4）使用 `<channel>/manifest.json`。
+  由 schema 10 生成的兼容目录版本形如 `schema9.<SHA-256 前 8 位>`（schema 3 至 7 用完整的 SHA-256，因为 v26.12 与 v26.13 靠它识别这些目录），只随相应旧读者可见的内容变化。新服务也识别旧目录使用的日期后缀格式。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
 
 两条路径都把本次的 `catalog_version` 记为当前目录版本，设置页「版本与更新」据此显示是否有更新。
 上传的目录与渠道目录不同时不算「有更新」，该行显示「已上传」。这时「检查更新」和「改用渠道目录」都先弹确认，确认后渠道目录才按下面的规则替换它，只在上传目录里的版本随之删除或转为旧版本；接口不带 `replace_uploaded=true` 时返回 409 `IMAGE_CATALOG_UPLOADED`。
@@ -136,14 +179,15 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
 
 ### manifest 格式
 
-内嵌种子使用 schema 7，兼容导入 schema 2 至 6。schema 7 加入镜像能力声明 `capabilities`，其中 `dgpu: false` 禁用该镜像的 dGPU 配额，省略 `dgpu` 时沿用节点能力判断。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 6、5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
+内嵌种子使用 schema 10，兼容导入原生 schema 2 至 9 的目录。`capabilities.pd_ipc: false` 只阻止 PPU 同机 IPC 模式。`capabilities.mooncake: false` 会阻止使用 Mooncake 传输引擎的 PD 部署。省略此字段表示尚未验证。schema 7 加入镜像能力声明 `capabilities`，其中 `dgpu: false` 禁用该镜像的 dGPU 配额，省略 `dgpu` 时沿用节点能力判断。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 9、8、7、6、5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
 `IMAGE_MANIFEST_INVALID`。`catalog_version` 必填，形如 `<日期>.<内容 hash 前 8 位>`，日期为 `YYYY-MM-DD`（生成器拒绝其他格式），用于展示、日志与更新时的等值比较；可选的 `sha256` 是正文完整性哈希（按 `sha256` 字段置空后的规范 JSON 计算），存在时不匹配即拒绝。
+
+schema 10 的可选字段 `download_size_bytes` 记录仓库下载量。在镜像系列中展开版本行即可查看。单平台取压缩层字节之和，多平台取各平台合计的最大值；缺少测量时显示「—」。归档体积和节点运行时体积各自独立。
 
 ```json
 {
-  "schema_version": 6,
+  "schema_version": 10,
   "catalog_version": "2026-10-09.f085e40b",
-  "sha256": "<正文 sha256，可选>",
   "series": [
     {
       "name": "vLLM · CUDA",
@@ -152,14 +196,15 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
       "framework": "cuda",
       "versions": [
         {
-          "name": "cuda13.0-vllm0.30.0-r2",
-          "image_ref": "gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r2",
+          "name": "cuda13.0-vllm0.30.0-r4",
+          "image_ref": "gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4",
           "engine_version": "0.30.0",
           "framework_version": "13.0",
           "arch": "multi",
+          "download_size_bytes": 10055140754,
           "registry_sources": [
-            "quay.io/gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r2",
-            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r2"
+            "quay.io/gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4",
+            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4"
           ],
           "notes": "..."
         }

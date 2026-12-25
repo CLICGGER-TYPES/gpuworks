@@ -163,20 +163,20 @@ var (
 	}
 )
 
-// closedAnswer is a closed member's refusal on the wire: plain text, the
-// code, and when to ask again.
+// closedAnswer is a closed member's refusal on the wire: the coded
+// CLUSTER_MEMBER_NOT_READY body, the refusal code, and when to ask again
+// (ADR 0147 decision 2).
 func closedAnswer(refusal string) chainWant {
-	want := notReady(refusal)
-	want.contentType = "text/plain; charset=utf-8"
-	return want
+	return notReady(refusal)
 }
 
-// The cluster upgrade's answers: a coded JSON body, and for a browser that
+// The cluster upgrade's answers: a coded JSON body in the refusal's shape
+// (ADR 0147 decision 3 A: the body gains retry), and for a browser that
 // opens the console the page that follows the upgrade's progress, byte for
 // byte the one the member embeds.
 var (
 	upgradeAnswer = chainWant{status: http.StatusServiceUnavailable, refusal: refusalClusterUpgrade, noStore: true, retryAfter: "5", contentType: "application/json",
-		body: `{"code":"CLUSTER_UPGRADE_IN_PROGRESS","error":"the control-plane cluster is being upgraded; the request was not processed"}` + "\n"}
+		body: `{"code":"CLUSTER_UPGRADE_IN_PROGRESS","error":"the control-plane cluster is being upgraded; the request was not processed","retry":true}` + "\n"}
 	upgradeNavigation = func() chainWant { want := upgradePage; want.body = string(clusterUpgradePage); return want }()
 )
 
@@ -265,9 +265,9 @@ func enterReadinessMargin(t *testing.T, c *chainCluster) {
 	if ready, err := proof.Reprove(t.Context()); !ready || err != nil {
 		t.Fatalf("member 1's proof: %t %v", ready, err)
 	}
-	_, _, remaining := proof.eligibleForResult(0)
-	offset.Store(int64(remaining - proof.readinessMargin()/2))
-	if ready, reason, _ := proof.readiness(); ready || reason != "headroom" || !proof.Eligible() {
+	_, _, remaining := proof.EligibleForResult(0)
+	offset.Store(int64(remaining - proof.ReadinessMargin()/2))
+	if ready, reason, _ := proof.Readiness(); ready || reason != "headroom" || !proof.Eligible() {
 		t.Fatalf("member 1's proof is not in its readiness margin: ready %t (%s), eligible %t", ready, reason, proof.Eligible())
 	}
 	m.proof = proof

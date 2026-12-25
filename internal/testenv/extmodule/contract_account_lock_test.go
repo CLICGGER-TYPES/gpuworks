@@ -65,7 +65,7 @@ func TestAModuleLocksOnlyOrdinaryAccountsOfItsSource(t *testing.T) {
 	if err := acc.Lock("acme", "nobody", nil, store.LockReasonPolicy); !isCode(err, messages.ErrorExternalIdentityNotFound) {
 		t.Fatalf("lock an unlinked identity = %v", err)
 	}
-	erin, _, err := e.Store().LinkedAccount("acme", "corp:1")
+	erin, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", "corp:1")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -102,6 +102,10 @@ func TestMaterialConsumerReadsSelectOnlyRowsNamingFiles(t *testing.T) {
 	if err != nil || len(admitted) != 1 || admitted[0].SourceMemberID != 1 || admitted[0].Digest != "d1" {
 		t.Fatalf("admitted manifests = %#v %v", admitted, err)
 	}
+	allCluster, err := s.ClusterMaterialManifests(ctx, "c1")
+	if err != nil || len(allCluster) != 3 {
+		t.Fatalf("cluster manifests = %#v %v, want 3 (admitted + revoked + unknown in c1)", allCluster, err)
+	}
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()

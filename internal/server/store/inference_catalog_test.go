@@ -457,3 +457,49 @@ func TestListInferenceSpecWeightSourcesReadsOnlyTwoColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlineImportRequiresOneSpecAndAnUnambiguousOrigin(t *testing.T) {
+	st := newTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	for _, tc := range []struct {
+		n                int
+		channel, version string
+	}{
+		{0, "nightly", "v1"}, {2, "nightly", "v1"}, {1, "", "v1"}, {1, "release", ""},
+	} {
+		model := InferenceModel{ModelID: "org/example", Specs: make([]InferenceSpecRow, tc.n)}
+		if err := st.ImportOnlineInferenceSpec([]InferenceModel{model}, false, tc.channel, tc.version); err == nil {
+			t.Fatalf("accepted incomplete selection: %+v", tc)
+		}
+	}
+	if _, err := st.InferenceModelByModelID("org/example"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("invalid selection changed the library")
+	}
+}
+
+func TestReconcileRollsBackWhenComponentReferencesAreUnreadable(t *testing.T) {
+	st := newTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	model := func(id, source string) InferenceModel {
+		return InferenceModel{ModelID: id, Source: source, Specs: []InferenceSpecRow{{Name: "default", Engine: "vllm", Image: "test:image", Quantization: "bf16", WeightSources: "[]", GPUs: "{}"}}}
+	}
+	if err := st.ReconcileInferenceCatalog([]InferenceModel{model("org/stale", "upstream"), model("org/user", "user")}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := st.InferenceModelByModelID("org/user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.Model(&user.Specs[0]).Update("components", "{").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReconcileInferenceCatalog([]InferenceModel{model("org/new", "upstream")}); err == nil || !strings.Contains(err.Error(), "decode components") {
+		t.Fatalf("invalid component references: %v", err)
+	}
+	if old, err := st.InferenceModelByModelID("org/stale"); err != nil || len(old.Specs) != 1 {
+		t.Fatal("partial removal of the old catalog")
+	}
+	if _, err := st.InferenceModelByModelID("org/new"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("partial replacement persisted")
+	}
+}

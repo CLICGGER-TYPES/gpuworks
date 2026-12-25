@@ -4,18 +4,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
 func TestRemainingMigrationsPreserveLegacyNodeGPUAndTopologyFields(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "legacy.db")
-	gdb, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	gdb := openTestSQLiteFile(t, dbPath, nil)
 	legacySQL := []string{
 		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at DATETIME)`,
 		`CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, token_hash TEXT, hostname TEXT, state TEXT, nvidia_driver TEXT, topo_json TEXT)`,
@@ -41,7 +35,7 @@ func TestRemainingMigrationsPreserveLegacyNodeGPUAndTopologyFields(t *testing.T)
 	// The point of this assertion is that a legacy database migrates all the way
 	// to head, so head comes from the registry rather than a literal that has to
 	// be bumped by every new migration.
-	head := migrations[len(migrations)-1].Version
+	head := plainMigrations[len(plainMigrations)-1].Version
 	version, err := st.CurrentMigration()
 	if err != nil || version != head {
 		t.Fatalf("current migration = %d, err=%v, want %d", version, err, head)
@@ -67,10 +61,7 @@ func TestRemainingMigrationsPreserveLegacyNodeGPUAndTopologyFields(t *testing.T)
 
 func TestBenchmarkCleanupReconcilesOccupiedMigrationVersions(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "occupied-migrations.db")
-	gdb, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	gdb := openTestSQLiteFile(t, dbPath, nil)
 	for _, statement := range []string{
 		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at DATETIME)`,
 		`CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT)`,
@@ -100,7 +91,7 @@ func TestBenchmarkCleanupReconcilesOccupiedMigrationVersions(t *testing.T) {
 		t.Fatal("removed benchmark_baselines table was recreated")
 	}
 	version, err := st.CurrentMigration()
-	head := migrations[len(migrations)-1].Version
+	head := plainMigrations[len(plainMigrations)-1].Version
 	if err != nil || version != head {
 		t.Fatalf("current migration = %d, err=%v, want %d", version, err, head)
 	}
@@ -108,10 +99,7 @@ func TestBenchmarkCleanupReconcilesOccupiedMigrationVersions(t *testing.T) {
 
 func TestOutOfBandRecoveryMigratesWhenVersion50IsOccupied(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "occupied-v50.db")
-	gdb, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	gdb := openTestSQLiteFile(t, dbPath, nil)
 	for _, statement := range []string{
 		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at DATETIME)`,
 		`CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT)`,

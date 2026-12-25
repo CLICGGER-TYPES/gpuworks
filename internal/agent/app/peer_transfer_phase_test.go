@@ -16,7 +16,7 @@ func TestPeerTransferPhaseStaysWithOriginatingConnection(t *testing.T) {
 		oldFrames = append(oldFrames, body.(proto.PeerTransferPhase))
 		return nil
 	})
-	report := node.peerTransferPhaseReporter(true, "attempt", "relay")
+	report := node.link.peerTransferPhaseReporter(node.log, true, "attempt", "relay")
 	report("connected")
 	report("invented")
 	node.Unbind()
@@ -25,7 +25,7 @@ func TestPeerTransferPhaseStaysWithOriginatingConnection(t *testing.T) {
 		return nil
 	})
 	report("confirming")
-	node.peerTransferPhaseReporter(false, "legacy", "direct")("connected")
+	node.link.peerTransferPhaseReporter(node.log, false, "legacy", "direct")("connected")
 	if len(oldFrames) != 1 || len(newFrames) != 0 || oldFrames[0] != (proto.PeerTransferPhase{TransferID: "attempt", Transport: "relay", Phase: "connected"}) {
 		t.Fatalf("old=%+v new=%+v", oldFrames, newFrames)
 	}

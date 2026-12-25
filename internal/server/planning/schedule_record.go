@@ -65,6 +65,8 @@ type ComputeNetworkRecord struct {
 	Interface  string `json:"interface"`
 	IP         string `json:"ip"`
 	LinkLayer  string `json:"link_layer,omitempty"`
+
+	HCAs []string `json:"hcas,omitempty"`
 }
 
 // NewScheduleRecord is the record of one launch plan. explainNetwork records
@@ -81,7 +83,7 @@ func NewScheduleRecord(plan LaunchPlan, explainNetwork bool, pd *PDRecord, unit 
 	if topology := plan.Topology; explainNetwork && topology.NetworkName != "" {
 		record.Network = &ScheduleNetwork{Compute: &ComputeNetworkRecord{
 			Name: topology.NetworkName, Management: topology.NetworkID == 0, Type: topology.Network.Type,
-			Interface: topology.Network.Interface, IP: topology.NodeAddress, LinkLayer: topology.Network.LinkLayer,
+			Interface: topology.Network.Interface, IP: topology.NodeAddress, LinkLayer: topology.Network.LinkLayer, HCAs: topology.Network.HCAs,
 		}}
 	}
 	return record

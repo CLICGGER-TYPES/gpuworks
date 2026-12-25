@@ -249,3 +249,39 @@ func TestOnlyAnEstimateTooLargeForAnEmptyCardCarriesTheContractHint(t *testing.T
 		}
 	})
 }
+
+// The budget is compared with weights on one shard. A measured template contract
+// replaces the weight estimate and cannot be broken down into weights and reserve.
+func TestUtilizationBudgetUsesShardedWeightsOnlyForEstimatedStartup(t *testing.T) {
+	req := Request{WeightBytes: 14 * giB, MMEncoderBytes: 2 * giB, ReserveBytes: 4 * giB,
+		AllowedTPs: []int{2}, GPUMemUtil: .25, UtilizationIsShare: true}
+	node := reasonNode(gpu(0, 32, true, 0), gpu(1, 32, true, 0))
+	res := Schedule(req, node)
+	if res.OK || res.Message.Code != ReasonGPUUtilizationTooLow || res.Message.Params["weights_bytes"] != int64(8*giB) || res.Message.Params["weights_fit"] != true {
+		t.Fatalf("expected exactly enough budget for the sharded weights, got %+v", res.Message)
+	}
+	req.EvaluateCandidate = func([]GPU) CandidateEvaluation { return CandidateEvaluation{GPUMemoryBytesPerDevice: 12 * giB} }
+	res = Schedule(req, node)
+	if res.OK || res.Message.Code != ReasonNoFit || res.Message.Params["weights_bytes"] != nil {
+		t.Fatalf("a measured requirement must not be diagnosed from weight bytes: %+v", res.Message)
+	}
+}
+
+func TestOnlyRecommendAnAttainableUtilizationBudget(t *testing.T) {
+	for _, tc := range []struct {
+		util                float64
+		weights, maxReserve int64
+		want                string
+	}{
+		{.98, 98 * giB, giB, ReasonNoFit},
+		{.7, 98 * giB, giB, ReasonNoFit},
+		{.7, 97 * giB, 2 * giB, ReasonNoFit},
+		{.7, 97 * giB, giB, ReasonGPUUtilizationTooLow},
+	} {
+		req := Request{WeightBytes: tc.weights, ReserveBytes: giB, ReserveAtMax: tc.maxReserve, AllowedTPs: []int{1}, GPUMemUtil: tc.util, MaxGPUMemUtil: .98, UtilizationIsShare: true}
+		got := Schedule(req, reasonNode(gpu(0, 100, true, 0)))
+		if got.OK || got.Message.Code != tc.want || (tc.want == ReasonNoFit && got.Message.Params[ParamMemoryContractHint] != true) {
+			t.Fatalf("budget %+v: %+v", tc, got.Message)
+		}
+	}
+}

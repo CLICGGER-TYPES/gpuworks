@@ -1,4 +1,4 @@
-report: {Layout:{Dir:<dir> DataDir:<dir>/data LogsDir:<dir>/logs BackupsDir:<dir>/backups UnitDir:<units> LaunchdDir:<launchd>} Mode:systemd ServiceUser:gpuworks AdminUser:admin Password: PasswordSource:unchanged URL:http://<addr> HealthURL:http://<addr>/healthz Credentials:<dir>/data/initial-credentials Adopted:true GroupHint:operator was added to the gpuworks group; new terminals get the access, this one needs `newgrp gpuworks` (or a re-login) first. ReleaseID:dev Listen:{Console:[<addr>] Agent:[] Gateway:[]}}
+report: {Layout:{Dir:<dir> DataDir:<dir>/data LogsDir:<dir>/logs BackupsDir:<dir>/backups UnitDir:<units> LaunchdDir:<launchd>} Mode:systemd ServiceUser:gpuworks AdminUser:admin Password: PasswordSource:unchanged URL:http://<addr> HealthURL:http://<addr>/healthz Credentials:<dir>/data/initial-credentials Adopted:true GroupHint:operator was added to the gpuworks group; new terminals get the access, this one needs `newgrp gpuworks` (or a re-login) first. ReleaseID:dev Listen:{Console:[<addr>] Agent:[] Gateway:[]} LayoutChecks:[{ID:install_binary_ownership Status:pass Code:INSTALL_BINARY_ROOT_OWNED Params:map[path:<dir>/gpuworks] Message:installed binary <dir>/gpuworks is root-owned (0755) with a single link} {ID:install_dir_ownership Status:pass Code:INSTALL_DIR_ROOT_OWNED Params:map[dir:<dir>] Message:install directory <dir> is owned by root (0755)}]}
 error: <nil>
 commands:
   <dir>/gpuworks version
@@ -9,13 +9,45 @@ commands:
   sudo chmod 0644 <units>/gpuworks.service
   sudo systemctl daemon-reload
   sudo systemctl enable gpuworks
-  sudo chown -R gpuworks:gpuworks <dir>
-  sudo chmod -R g+rwX <dir>
-  sudo find <dir> -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/server-config
+  sudo chmod -R g+rwX <dir>/server-config
+  sudo find <dir>/server-config -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/tmp
+  sudo chmod -R g+rwX <dir>/tmp
+  sudo find <dir>/tmp -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/backups
+  sudo chmod -R g+rwX <dir>/backups
+  sudo find <dir>/backups -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/data
+  sudo chmod -R g+rwX <dir>/data
+  sudo find <dir>/data -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/logs
+  sudo chmod -R g+rwX <dir>/logs
+  sudo find <dir>/logs -type d -exec chmod g+s {} +
+  sudo chown -h 0:0 <dir>
+  sudo chmod 00755 <dir>
+  sudo chown -h 0:0 <dir>/gpuworks
+  sudo chmod 0755 <dir>/gpuworks
   sudo systemctl restart gpuworks
-  sudo chown -R gpuworks:gpuworks <dir>
-  sudo chmod -R g+rwX <dir>
-  sudo find <dir> -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/server-config
+  sudo chmod -R g+rwX <dir>/server-config
+  sudo find <dir>/server-config -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/tmp
+  sudo chmod -R g+rwX <dir>/tmp
+  sudo find <dir>/tmp -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/backups
+  sudo chmod -R g+rwX <dir>/backups
+  sudo find <dir>/backups -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/data
+  sudo chmod -R g+rwX <dir>/data
+  sudo find <dir>/data -type d -exec chmod g+s {} +
+  sudo chown -R gpuworks:gpuworks <dir>/logs
+  sudo chmod -R g+rwX <dir>/logs
+  sudo find <dir>/logs -type d -exec chmod g+s {} +
+  sudo chown -h 0:0 <dir>
+  sudo chmod 00755 <dir>
+  sudo chown -h 0:0 <dir>/gpuworks
+  sudo chmod 0755 <dir>/gpuworks
 stdout:
   created system user gpuworks
 stderr:
@@ -29,5 +61,7 @@ files:
   data/master.key
   gpuworks
   logs/
+  server-config/
+  server-config/server.yaml
   server.yaml
   tmp/

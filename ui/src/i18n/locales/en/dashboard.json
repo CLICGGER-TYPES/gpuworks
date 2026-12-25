@@ -126,7 +126,7 @@
     "cardsCenter": "cards",
     "cardsAria": "{{total}} cards by state",
     "cardState": {
-      "awake": "Serving",
+      "awake": "In use",
       "asleep": "Asleep",
       "free": "Free",
       "held_outside": "Held outside the platform",
@@ -136,7 +136,7 @@
     "yieldsLastHour": "Yields in the last hour",
     "yieldsUnit": "{{count}}",
     "allocationRate": "Allocation",
-    "allocationTip": "Cards taken by inference services (serving or asleep) ÷ all cards, the same count as Card occupancy.",
+    "allocationTip": "Cards in use or asleep ÷ all cards. In use includes cards claimed by instances that are still starting.",
     "cardsOf": "{{used}} / {{total}} cards",
     "gpuUtilization": "GPU utilization",
     "gpuUtilizationTip": "Average compute utilization of the platform's cards on online nodes.",

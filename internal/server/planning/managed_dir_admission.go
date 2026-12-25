@@ -49,7 +49,9 @@ func managedDirAdmission(policy storagePolicyReader, node *store.Node, dirBytes,
 		return managedDirNeed{DirBytes: dirBytes}
 	}
 	need := managedDirNeed{AvailBytes: usage.AvailableBytes, DirBytes: dirBytes, Path: usage.Path}
-	need.ReserveBytes = policy.StoragePolicy().ReserveFreeBytes
+	if !isNilReader(policy) {
+		need.ReserveBytes = policy.StoragePolicy().ReserveFreeBytes
+	}
 	if need.ReserveBytes <= 0 {
 		need.ReserveBytes = store.DefaultReserveFreeBytes(usage.TotalBytes)
 	}

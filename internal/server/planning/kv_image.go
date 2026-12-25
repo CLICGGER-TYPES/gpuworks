@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"encoding/hex"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
@@ -10,9 +11,12 @@ import (
 )
 
 // ImageRefReader is the read a launch needs to find its image's catalog row;
-// *store.Store satisfies it.
+// *store.Store satisfies it. A reference pinned by digest also reaches the
+// official row that declares that digest, since a template may name the same
+// image through its private registry.
 type ImageRefReader interface {
 	ResolveImageRef(ref string) (*store.Image, error)
+	ImageByRegistryDigest(digest string) (*store.Image, error)
 }
 
 // ImageKVOffloadOf is what the catalog row of a launch's image declares about
@@ -23,23 +27,52 @@ func ImageKVOffloadOf(images ImageRefReader, ref string) deploy.ImageKVOffload {
 	return lookupCatalogImage(images, ref).kvOffload()
 }
 
-// catalogImageLookup is one read of a launch's image from the catalog. A
-// launch plan needs several facts of the row (its size, its node cache
-// record, its KV offload declaration) and reads it once for all of them.
+// catalogImageLookup reads a launch's image facts from the catalog once. The
+// ordinary row owns the image size and node cache record, matching acquisition
+// and delivery. A digest pin may additionally reach the official declaration
+// row for capability declarations.
 type catalogImageLookup struct {
-	ref   string
-	image *store.Image
+	ref         string
+	image       *store.Image
+	declaration *store.Image
 }
 
 func lookupCatalogImage(images ImageRefReader, ref string) *catalogImageLookup {
 	lookup := &catalogImageLookup{ref: strings.TrimSpace(ref)}
-	if images == nil || lookup.ref == "" {
+	if isNilReader(images) || lookup.ref == "" {
 		return lookup
 	}
 	if row, err := images.ResolveImageRef(lookup.ref); err == nil {
 		lookup.image = row
 	}
+	// A digest pin names content, not a registry spelling: the official
+	// catalog row that declares the digest owns capability declarations even
+	// when a custom alias carrying the same pin resolves first. Size and node
+	// cache identity stay on the ordinary row so planning agrees with
+	// acquisition and delivery.
+	if digest, ok := pinnedDigest(lookup.ref); ok {
+		if row, err := images.ImageByRegistryDigest(digest); err == nil {
+			lookup.declaration = row
+		}
+	}
 	return lookup
+}
+
+// pinnedDigest is the digest of a reference the user, a deployment or a
+// template pinned with @sha256:<64 hex>.
+func pinnedDigest(ref string) (string, bool) {
+	before, digest, ok := strings.Cut(strings.TrimSpace(ref), "@")
+	if !ok || strings.TrimSpace(before) == "" {
+		return "", false
+	}
+	digest = strings.ToLower(digest)
+	if len(digest) != len("sha256:")+64 || !strings.HasPrefix(digest, "sha256:") {
+		return "", false
+	}
+	if _, err := hex.DecodeString(digest[len("sha256:"):]); err != nil {
+		return "", false
+	}
+	return digest, true
 }
 
 // row is the catalog row the lookup read, nil when it read none: the catalog
@@ -59,16 +92,31 @@ func (l *catalogImageLookup) sizeBytes() int64 {
 }
 
 func (l *catalogImageLookup) kvOffload() deploy.ImageKVOffload {
-	if l == nil || l.image == nil {
+	if l == nil || l.declarationRow() == nil {
 		return deploy.ImageKVOffload{}
 	}
+	image := l.declarationRow()
 	return deploy.ImageKVOffload{
 		Image:         l.ref,
-		MemoryTier:    enginenames.KVTierSupport(l.image.KVMemoryTier),
-		DiskTier:      enginenames.KVTierSupport(l.image.KVDiskTier),
-		NeedsHMAOff:   l.image.KVNeedsHMAOff,
-		DiskMinKernel: l.image.KVDiskMinKernel,
+		Engine:        image.Engine,
+		Vendor:        accelerator.FrameworkVendor(image.Framework),
+		MemoryTier:    enginenames.KVTierSupport(image.KVMemoryTier),
+		DiskTier:      enginenames.KVTierSupport(image.KVDiskTier),
+		NeedsHMAOff:   image.KVNeedsHMAOff,
+		DiskMinKernel: image.KVDiskMinKernel,
 	}
+}
+
+// declarationRow is the row that declares capabilities: the digest-matched
+// official row when present, otherwise the ordinary resolved row.
+func (l *catalogImageLookup) declarationRow() *store.Image {
+	if l == nil {
+		return nil
+	}
+	if l.declaration != nil {
+		return l.declaration
+	}
+	return l.image
 }
 
 // ImageCapabilitiesOf reads the deployment policy for an explicitly selected image.
@@ -77,12 +125,15 @@ func ImageCapabilitiesOf(images ImageRefReader, ref string) deploy.ImageCapabili
 }
 
 func (l *catalogImageLookup) capabilities() deploy.ImageCapabilities {
-	if l.row() == nil {
+	if l.declarationRow() == nil {
 		return deploy.ImageCapabilities{}
 	}
+	image := l.declarationRow()
 	return deploy.ImageCapabilities{
-		KVOffload:     l.kvOffload(),
-		DGPUSupported: l.image.DGPUSupported,
-		Vendor:        accelerator.VendorBrand(accelerator.FrameworkVendor(l.image.Framework)),
+		KVOffload:         l.kvOffload(),
+		DGPUSupported:     image.DGPUSupported,
+		MooncakeSupported: image.MooncakeSupported,
+		PDIPC:             image.PDIPC,
+		Vendor:            accelerator.VendorBrand(accelerator.FrameworkVendor(image.Framework)),
 	}
 }

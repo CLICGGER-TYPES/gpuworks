@@ -58,10 +58,12 @@ func (u *Usage) Add(o Usage) {
 	u.CacheReportedPrompt += o.CacheReportedPrompt
 }
 
-// QualityKey is one row of the service quality: an hour, a deployment and
-// the priority class its requests ran at ("" before classes).
+// QualityKey is one row of the service quality: an hour, the tenant the
+// request acted in, a deployment and the priority class its requests ran at
+// ("" before classes).
 type QualityKey struct {
 	HourMS        int64
+	TenantID      uint
 	DeploymentID  uint
 	PriorityClass string
 }
@@ -153,7 +155,7 @@ func (r *Requests) ObserveWeighted(rec uxrecord.Request, weight int64) {
 		s.usage[uk] = u
 	}
 	addUsage(u, &rec, weight)
-	qk := QualityKey{HourMS: hour, DeploymentID: rec.DeploymentID, PriorityClass: rec.PriorityClass}
+	qk := QualityKey{HourMS: hour, TenantID: rec.TenantID, DeploymentID: rec.DeploymentID, PriorityClass: rec.PriorityClass}
 	q := s.quality[qk]
 	if q == nil {
 		q = new(Quality)

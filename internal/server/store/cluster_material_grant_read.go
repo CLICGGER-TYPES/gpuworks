@@ -51,7 +51,8 @@ func readClusterMaterialGrantInput(tx *gorm.DB, key string) (MaintenancePhaseSta
 		a.key_fingerprint AS admission_key_fingerprint, a.invitation_hash AS admission_invitation_hash,
 		a.address AS admission_address, a.enrollment_origin AS admission_enrollment_origin,
 		a.admitted_at AS admission_admitted_at, a.revoked_at AS admission_revoked_at,
-		a.material_grant_sequence AS admission_material_grant_sequence
+		a.material_grant_sequence AS admission_material_grant_sequence,
+		a.member_id AS admission_member_id
 		FROM (SELECT 1) AS singleton
 		LEFT JOIN maintenance_phase AS p ON p.id = 1
 		LEFT JOIN cluster_identities AS i ON i.id = 1

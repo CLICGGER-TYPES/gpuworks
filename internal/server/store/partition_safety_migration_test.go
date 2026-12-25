@@ -5,15 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
 func TestPartitionSafetyMigrationIsAtomicAndIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "partition-safety.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "partition-safety.db"), nil)
 	if err := db.Exec("CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT)").Error; err != nil {
 		t.Fatal(err)
 	}

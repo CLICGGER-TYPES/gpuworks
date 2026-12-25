@@ -13,7 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-var accessLogRequestID = regexp.MustCompile(`^r[0-9]+$`)
+var accessLogRequestID = regexp.MustCompile(`^r[0-9a-f]{8}-[0-9]+$`)
 
 // TestGatewayRefusalsBeforeForwardingNameTheRequest drives the server's real
 // handler chain: every /v1 answer the gateway gives without reaching an

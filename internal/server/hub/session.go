@@ -17,7 +17,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
-	"gpuworks.ai/gpuworks/internal/version"
 )
 
 var (
@@ -81,6 +80,7 @@ type Session struct {
 	path            sessionPath // how the connection reached the hub; set before handshake
 	proto           int
 	lastSeen        atomic.Int64 // unix ms
+	maxSeenUnixNano atomic.Int64 // max wall-clock UTC last_seen_at stamped by this session
 	// instanceID and hostname are the agent process's, from its hello;
 	// written before register publishes the session (duplicate_agents.go).
 	instanceID, hostname string
@@ -100,8 +100,10 @@ type Session struct {
 	nvidiaIsolation atomic.Pointer[proto.NVIDIAIsolation]
 	// ucxNetlinkHang is the host's UCX hang as the last status stated it:
 	// non-nil while its IPv6 route dump hangs UCX (NIXL). Live, never stored.
-	ucxNetlinkHang atomic.Pointer[proto.UCXNetlinkHang]
-	rpcSeq         atomic.Uint64
+	ucxNetlinkHang      atomic.Pointer[proto.UCXNetlinkHang]
+	accessAddressStatus atomic.Pointer[proto.AccessAddressStatus]
+	verifyInFlight      atomic.Bool
+	rpcSeq              atomic.Uint64
 
 	// caps is what the agent advertised in its hello. Written during handshake,
 	// which completes before hub.register publishes the session; every reader
@@ -127,8 +129,9 @@ type Session struct {
 	// endReason and closed are the session's end (End, session_end.go): the
 	// reason, empty while it lives, and a channel closed with it, for those
 	// that wait without dataMu. Both change once, under dataMu.
-	closed    chan struct{}
-	endReason string
+	closed        chan struct{}
+	handshakeDone chan struct{} // closed once Registered and server Hello have been written; nil when constructed without handshake
+	endReason     string
 	// telTail holds, per batch type, the done channel of the telemetry
 	// stream accepted last (telemetry.go); guarded by telMu.
 	telMu   sync.Mutex
@@ -266,11 +269,6 @@ func (s *Session) handshake() error {
 		_ = s.send(proto.TReject, 0, proto.Reject{Reason: proto.RejectStaleSession, Detail: "another connection took this node"})
 		return &handshakeRejectError{reason: proto.RejectStaleSession, err: errors.New("relayed session was replaced")}
 	}
-	// A diagnostic handshake must preserve an earlier upgrade failure. Only a
-	// formal connection running this version can clear that observation.
-	if strings.TrimSpace(hello.Version) == version.Version {
-		s.hub.setUpgradeError(n.UUID, "")
-	}
 	s.upgradeSessionID = s.sessionID
 	if s.upgradeSessionID == "" {
 		var err error
@@ -286,8 +284,17 @@ func (s *Session) handshake() error {
 	// s.sessionID already set by acceptYamuxServer) closes the race. register also
 	// marks the node online and replaces any prior session for this UUID.
 	// Persist the handshake facts first so that the instant the node reads as
-	// online (register below) they are already on record.
+	// online (register below) they are already on record. Bail out if the
+	// transport already closed while token lookup or persistence was waiting
+	// (e.g. a storage stall during election) so a dead connection cannot evict
+	// a newer live session.
+	if err := s.checkBeforeRegister(); err != nil {
+		return err
+	}
 	s.recordHandshakeFacts(n, hello)
+	if err := s.checkBeforeRegister(); err != nil {
+		return err
+	}
 	if id := strings.TrimSpace(hello.InstanceID); len(id) <= maxInstanceIDLen {
 		s.instanceID = id
 	}
@@ -295,15 +302,21 @@ func (s *Session) handshake() error {
 	if hello.ConnectMode != "server_dial" {
 		s.dialedServerURL = proto.NormalizeServerURL(hello.ServerURL)
 	}
+	s.handshakeDone = make(chan struct{})
 	s.hub.register(s)
-	if err := s.send(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID}); err != nil {
+	if err := s.checkBeforeRegister(); err != nil {
+		return err
+	}
+	regAccessAddr := s.onAccessAddressHandshake(n, hello)
+	if err := s.sendHandshake(proto.TRegistered, 0, proto.Registered{NodeUUID: n.UUID, NodeToken: registeredToken, Proto: negotiated, SessionID: s.sessionID, AccessAddress: regAccessAddr}); err != nil {
 		return err
 	}
 
 	// Server hello reply completes the handshake.
-	if err := s.send(proto.THello, 0, s.hub.serverHello()); err != nil {
+	if err := s.sendHandshake(proto.THello, 0, s.hub.serverHello()); err != nil {
 		return err
 	}
+	close(s.handshakeDone)
 	s.lastSeen.Store(time.Now().UnixMilli())
 	s.upgradeHandshakeComplete.Store(true)
 	return nil
@@ -350,6 +363,8 @@ func (s *Session) handle(env proto.Envelope) {
 		s.handleStorageStatus(env.D)
 	case proto.TStatusBenchmark:
 		s.handleBenchmarkStatus(env.D)
+	case proto.TInstanceLogFollow:
+		s.handleInstanceLogFollow(env.D)
 	case proto.TMetrics:
 		s.handleMetrics(env.D)
 	case proto.TLogs:
@@ -361,7 +376,6 @@ func (s *Session) handle(env proto.Envelope) {
 			return
 		}
 		if status.State == "failed" {
-			s.hub.setUpgradeError(s.NodeUUID, status.Error)
 			s.observeUpgradeFailure(status)
 			s.hub.log.Error("agent self-upgrade failed", "node", s.NodeUUID, "err", status.Error)
 		} else {
@@ -369,27 +383,13 @@ func (s *Session) handle(env proto.Envelope) {
 		}
 	case proto.TRPCResp:
 		s.dispatchRPCResp(env)
+	case proto.TAccessAddressVerify:
+		s.handleAccessAddressVerify(env)
+	case proto.TAccessAddressStatus:
+		s.handleAccessAddressStatus(env.D)
 	default:
 		s.hub.log.Debug("unhandled ctrl msg", "t", env.T, "node", s.NodeUUID)
 	}
-}
-
-// send writes one envelope as a JSON line on the ctrl stream (mutex-guarded).
-func (s *Session) send(t string, id uint64, d any) error {
-	if s.sendFn != nil { // test seam: observe envelopes without a transport
-		return s.sendFn(t, id, d)
-	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	env := proto.Envelope{T: t, ID: id, D: raw}
-	line, err := json.Marshal(env)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	return s.writeCtrl(line)
 }
 
 // openStream opens a new yamux stream and writes its one-line JSON header. ctx
@@ -402,6 +402,9 @@ func (s *Session) send(t string, id uint64, d any) error {
 // silently replaced by ctrl: see dataLaneRoute and docs/adr for why the two
 // planes must not share a connection.
 func (s *Session) openStream(ctx context.Context, hdr proto.StreamHeader) (net.Conn, error) {
+	if err := s.waitHandshake(ctx); err != nil {
+		return nil, err
+	}
 	ysess, usedData, err := s.dataLaneRoute(ctx, hdr.Kind)
 	if err != nil {
 		return nil, err

@@ -76,6 +76,9 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 	objectChanges("quick_params", dep.QuickParams, next.QuickParams)
 	if dep.ExtraArgs != next.ExtraArgs {
 		add("extra_args", restart, dep.ExtraArgs, next.ExtraArgs)
+	} else if dep.GeneratedTaskArgs != next.GeneratedTaskArgs {
+		// Taking ownership of the same flags changes future edits only.
+		add("extra_args", live, deployment.EditableExtraArgs(dep), deployment.EditableExtraArgs(next))
 	}
 	if dep.Image != next.Image {
 		add("image", restart, dep.Image, next.Image)
@@ -86,13 +89,25 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 		add("sleepable", restart, dep.Sleepable, next.Sleepable)
 	}
 	if dep.PriorityScheduling != next.PriorityScheduling {
-		add("priority_scheduling", restart, dep.PriorityScheduling, next.PriorityScheduling)
+		layer := restart
+		// Correcting a stale flag omitted from the old launch needs no restart.
+		if dep.PriorityScheduling && st != nil {
+			if vendor, err := deployment.PriorityVendor(st, dep, reqs); err == nil && vendor != "" {
+				if enabled, err := deployment.StoredPriorityScheduling(dep, vendor, false); err == nil && !enabled {
+					layer = live
+				}
+			}
+		}
+		add("priority_scheduling", layer, dep.PriorityScheduling, next.PriorityScheduling)
 	}
 	if dep.VRAMLimitBytes != next.VRAMLimitBytes {
 		add("vram_limit_gib", restart, float64(dep.VRAMLimitBytes)/(1<<30), float64(next.VRAMLimitBytes)/(1<<30))
 	}
 	if dep.PartitionBackend != next.PartitionBackend {
 		add("partition_backend", restart, dep.PartitionBackend, next.PartitionBackend)
+	}
+	if dep.Name != next.Name {
+		add("name", live, dep.Name, next.Name)
 	}
 	if max(dep.Replicas, 1) != max(next.Replicas, 1) {
 		add("replicas", live, max(dep.Replicas, 1), max(next.Replicas, 1))

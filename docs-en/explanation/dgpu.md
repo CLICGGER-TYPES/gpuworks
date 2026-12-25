@@ -3,7 +3,21 @@
 dGPU (dynamic GPU) injects GPU memory budgets and the required runtime libraries into containers, constraining multiple instances on the same physical GPU to their respective memory limits.
 It does not virtualize the GPU into two PCIe devices with independent failure domains, fixed bandwidth, and fixed compute capacity.
 
-Implementations and upstreams per backend: NVIDIA uses [HAMi-core](https://github.com/Project-HAMi/HAMi-core) (`libvgpu.so`); Ascend uses vcann-rt from openEuler [ubs-virt](https://atomgit.com/openeuler/ubs-virt) (`libvruntime.so`), a software-level logical quota rather than the driver-level vNPU partitioning of Ascend `npu-smi`; PPU and AMD use ppu-slicing-shim (hooking the PPU HGGC runtime and HGML) and rocm-slicing-shim (`libvrocm.so`); Hygon uses native driver vdevs. Pinned upstream revisions and this repository's patches are listed in `build/runtime-assets/manifest.json`.
+```mermaid
+flowchart TB
+  gpu["Physical Accelerator (GPU / NPU / PPU / DCU)"] --> shim
+  subgraph shim["Vendor Slicing Layer"]
+    direction LR
+    nv["NVIDIA<br/>HAMi-core (libvgpu.so)"]
+    asc["Ascend<br/>vcann-rt (libvruntime.so)"]
+    ppu["PPU / AMD<br/>slicing-shim + /dev/shm ledger"]
+    hyg["Hygon<br/>Native driver vdev"]
+  end
+  shim --> c1["Instance Container A<br/>Sees only its memory quota"]
+  shim --> c2["Instance Container B<br/>Sees only its memory quota"]
+```
+
+Implementations and upstreams per backend: NVIDIA uses [HAMi-core](https://github.com/Project-HAMi/HAMi-core) (`libvgpu.so`); Ascend uses vcann-rt from openEuler [ubs-virt](https://atomgit.com/openeuler/ubs-virt) (`libvruntime.so`), a software-level logical quota rather than the driver-level vNPU partitioning of Ascend `npu-smi`; PPU and AMD use ppu-slicing-shim (hooking the PPU HGGC runtime and HGML) and rocm-slicing-shim (`libvrocm.so`); Hygon uses native driver vdevs. Pinned upstream revisions and this repository's patches are listed in `build/runtime-assets/manifest.json`; for the HAMi libvgpu binaries, see `build/runtime-assets/libvgpu/README.md`.
 
 - NVIDIA uses HAMi-core: libvgpu.so and CUDA environment variables. The quota is a hard GPU memory limit. HAMi enforces its compute cap by throttling kernel launches,
   which caps ordinary kernels, but does not constrain the CUDA graphs and cuBLAS used by vLLM by default. With multiple inference instances sharing one GPU, it cannot allocate compute proportionally,
@@ -22,13 +36,15 @@ Implementations and upstreams per backend: NVIDIA uses [HAMi-core](https://githu
   dGPU has been tested on MI300X (gfx942) under Docker and runveil; other models and combinations remain unverified. The ledger reaches the instance
   pod the same way as PPU's: always a host /dev/shm path, pre-created through the host root and hostPath-mounted only on Kubernetes.
 
-The server derives partition capability status/reason from hardware facts, assets, and behavioral probes; the agent does not declare
-ready on its own. When the capability requirements are not met, full GPU deployment remains available, but a request with a dGPU memory limit must fail explicitly (for example, the scheduler returns
-partition_unavailable), rather than silently dropping the quota. NVIDIA and AMD are exempt from behavioral probes but must still meet asset, architecture, and runtime requirements; Ascend, PPU, and Hygon must pass a per-GPU behavioral probe. For platform and environment boundaries, see the [Support Matrix](../reference/support-matrix.md).
+> [!WARNING] Never silently falls back to whole-GPU deployment
+> The server derives partition capability status/reason from hardware facts, assets, and behavioral probes; the agent does not declare ready on its own. When capability requirements are not met, full-GPU deployment remains available, but a request with a dGPU memory limit fails explicitly (for example, `partition_unavailable`) rather than silently dropping the quota. NVIDIA and AMD are exempt from behavioral probes but must still meet asset, architecture, and runtime requirements; Ascend, PPU, and Hygon must pass a per-GPU behavioral probe. For platform and environment boundaries, see the [Support Matrix](../reference/support-matrix.md).
 
-The image catalog declares that `cann9.2-910b-vllm0.32.0rc1-r1` does not support a dGPU memory quota. On an Ascend 910B4, the per-card probe passed, but the vLLM worker still calculated its budget from 29.49 GiB of device memory and used about 15 GiB with an 8 GiB quota. The probe checks the quota reported in its own container and does not exercise the inference worker's allocation path. [GWKS-666 / PR #374](https://github.com/flitai-io/gpuworks/pull/374) tracks ACL memory queries and accounting for this image. Its verification used the updated agent and slicing library. The catalog guard still covers older agents. Before removing it, validate inference within the quota, refusal above it, and probe coverage of the worker path on this image with the supported agent and library versions. If older agents remain supported, scope admission by the agent and library versions first.
+> [!NOTE] Known image restriction: `cann9.2-910b-vllm0.32.0rc1-r1`
+> The image catalog marks this image as unsupported for dGPU memory quotas (with older agents and slicing libraries on Ascend 910B4, the per-card probe passed while the inference worker still budgeted against full device memory and exceeded an 8 GiB limit). Running instances continue to serve after a catalog update, while restarts, failovers, scale-outs, or edits that create new instances return `DGPU_QUOTA_IMAGE_UNSUPPORTED`. Choose another image or disable the quota to create new instances (the image remains supported for full-device deployments).
 
-Instances already running continue to serve after the catalog update. A restart, recovery, scale-out, or edit that needs a new instance fails with `DGPU_QUOTA_IMAGE_UNSUPPORTED` if the image and quota still apply. Choose another image or disable the quota before creating new instances. The same image remains available for full-device deployments.
+On a PPU, `GPU 0` in the container log refers to the first device visible inside that container. When troubleshooting memory errors, check the device UUID against the host PPU index assigned to the instance. The numeric suffix of the device file can also differ from the host index.
+
+With HGGC 13, check both the probe result and the total in the vLLM startup log entry `Free memory on device`. For example, a worker assigned an 8 GiB slice of a 96 GiB card should see 8 GiB in total. If it still sees the entire card, upgrade the compute node agent and recreate the instance so that new processes load the updated slicing library.
 
 ## Quota Changes: Immediate on the Platform, Engine-Dependent in Use
 
@@ -55,8 +71,10 @@ If one is specified, only that backend can be used. Automatic placement does not
 With automatic placement, the deployment form determines whether dGPU can be enabled from the backends available on candidate nodes, not from the node chosen by the scheduler:
 when every GPU already has an instance, full GPU deployment cannot find a node, which is exactly when partitioning is needed most.
 
-<!-- translation-source-sha256: 7c6914f2a3fcb5ce8498f1b266213ee57f56976a22770e81d0799dfc6914c446 # What dGPU Is and Is Not -->
+<!-- translation-source-sha256: 2788d4797768dde81254867674e6d298ec198709d8c2992ce158dd9a9e0051b9 # What dGPU Is and Is Not -->
 
 <!-- translation-source-sha256: 543be05d41f0c90eb1a9a4a2f57ddeac69a700a145fdaccd7a69bb56a34eac9d ## Quota Changes: Immediate on the Platform, Engine-Dependent in Use -->
 
 <!-- translation-source-sha256: fa2d2249f99fe8dd74fc8b773f0e8ae1e2a6d4019745919d6c24d8899aa67b26 ## How Scheduling Accounts for a dGPU Instance -->
+
+<!-- translation-localized-code-block: 4470fd7aaa466ab623fc952d847d7a80670e076697c2e5a06a0f4606e6c8e252 4ffa6b24627c138d444a13bae4b8d9ec7607f993fd206aae150fa98c5b9de5d3 -->

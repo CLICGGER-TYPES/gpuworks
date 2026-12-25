@@ -60,32 +60,22 @@ type Engine struct {
 	mu          sync.Mutex
 	assetMu     sync.Mutex // serializes content-addressed cache publication
 	partitionMu sync.Mutex // serializes per-card virtual-id allocation
-	desired     map[string]proto.InstanceDesiredState
+	// instances holds all active per-instance state keyed by instance UUID
+	// (desired generation, reconcile/teardown attempt, pending follow-up,
+	// cleanup obligation, engine process facts, serving epoch, and active
+	// health probe). Pruned atomically once removal and teardown complete.
+	instances map[string]*instanceRecord
 	// desiredKnown is false until the control plane has sent the full
 	// desired set once. Before that an empty `desired` means "not told
 	// yet", not "this node runs nothing" — the two look identical and
 	// reading the second is how a card the platform itself is using gets
 	// called somebody else's (see NodeRuntime.cardsInUse).
-	desiredKnown    bool
-	inFlight        map[string]bool                       // uuid currently being reconciled
-	inFlightCancel  map[string]context.CancelFunc         // cancels startup work before removal waits for it
-	cleanupRequired map[string]proto.InstanceDesiredState // old generation must be reclaimed before a replacement starts
-	pending         map[string]pendingEnsure
-	// processes is, by instance UUID, what the agent learned about the
-	// instance's engine process (processFacts); it goes with the container.
-	processes map[string]*processFacts
+	desiredKnown bool
 	// runtimeEpoch identifies the one serialized start/adopt attempt allowed to
 	// publish a runtime observation for an instance. Removal invalidates it
 	// before teardown, so a slow inspect cannot publish after replacement.
 	runtimeEpoch     map[string]uint64
 	nextRuntimeEpoch uint64
-	// servingEpoch names, per instance, the start/adopt attempt that reported
-	// it running; only such an instance is watched for its container exiting.
-	// liveness.go explains why the other maps cannot tell this.
-	servingEpoch map[string]uint64
-	// Read-only HTTP probes do not occupy inFlight: container exits must still
-	// be observed while an engine is slow to answer. One task per instance.
-	healthProbes map[string]*healthProbeTask
 	// Runtime observations are tied to the ctrl connection that was current
 	// before runtime inspection began. The reporter validates that connection
 	// epoch again without holding Engine.mu before doing any network I/O.
@@ -178,15 +168,8 @@ func NewWithProber(driver runtime.Driver, report Reporter, log *slog.Logger, sta
 		runtimeMounts:         newRuntimeMountManager(stateDir, driver),
 		extractLibvgpu:        assets.ExtractLibvgpu,
 		checkPorts:            portCheckFor(driver),
-		desired:               map[string]proto.InstanceDesiredState{},
-		inFlight:              map[string]bool{},
-		inFlightCancel:        map[string]context.CancelFunc{},
-		cleanupRequired:       map[string]proto.InstanceDesiredState{},
-		pending:               map[string]pendingEnsure{},
-		processes:             map[string]*processFacts{},
+		instances:             map[string]*instanceRecord{},
 		runtimeEpoch:          map[string]uint64{},
-		servingEpoch:          map[string]uint64{},
-		healthProbes:          map[string]*healthProbeTask{},
 		residueSettle:         defaultResidueSettle,
 		headlessProbeInterval: time.Second,
 		headlessStableChecks:  3,
@@ -423,6 +406,7 @@ func toWorkloadSpec(spec proto.InstanceDesiredState, name string) runtime.Worklo
 	for k, v := range spec.Env {
 		env[k] = v
 	}
+	accelerator.DropEmptyPlatformOwnedEnv(env)
 	ws := runtime.WorkloadSpec{
 		Name:        name,
 		Image:       spec.Image,
@@ -467,8 +451,10 @@ func (e *Engine) CleanupOrphans(ctx context.Context, listContainers func(ctx con
 	}
 	e.mu.Lock()
 	keep := map[string]bool{}
-	for uuid := range e.desired {
-		keep[containerName(uuid)] = true
+	for uuid, r := range e.instances {
+		if r.hasDesired {
+			keep[containerName(uuid)] = true
+		}
 	}
 	e.mu.Unlock()
 	var failures []string
@@ -503,13 +489,10 @@ func (e *Engine) Driver() runtime.Driver {
 	return e.driver
 }
 
-// hostRootFor is "/proc/1/root" (kube.HostRoot) for the kube driver, else
-// "". See Engine.hostRoot.
+// hostRootFor returns the host filesystem root declared by driver's runtime
+// registration (e.g. "/proc/1/root" for kube), or "". See Engine.hostRoot.
 func hostRootFor(driver runtime.Driver) string {
-	if driver != nil && driver.Name() == "kube" {
-		return "/proc/1/root"
-	}
-	return ""
+	return runtime.HostRootOf(driver)
 }
 
 // RunningSpecs returns desired-running, awake instance specs for log shipping.
@@ -519,9 +502,9 @@ func (e *Engine) RunningSpecs() []proto.InstanceDesiredState {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var out []proto.InstanceDesiredState
-	for _, s := range e.desired {
-		if s.DesiredState == "running" && e.processOfLocked(s.UUID).sleepLevel == 0 {
-			out = append(out, s)
+	for uuid, r := range e.instances {
+		if r.hasDesired && r.desired.DesiredState == "running" && e.processOfLocked(uuid).sleepLevel == 0 {
+			out = append(out, r.desired)
 		}
 	}
 	return out
@@ -538,23 +521,19 @@ func (e *Engine) StorageUsers() (specs []proto.InstanceDesiredState, settled boo
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	settled = e.desiredKnown
-	for _, s := range e.desired {
+	for _, r := range e.instances {
 		// One wanted stopped has no container once its teardown is confirmed;
 		// until then it is listed below with what it had mounted.
-		if s.DesiredState != "stopped" {
-			specs = append(specs, s)
+		if r.hasDesired && r.desired.DesiredState != "stopped" {
+			specs = append(specs, r.desired)
 		}
-	}
-	for _, s := range e.cleanupRequired {
-		specs = append(specs, s)
-		if s.ModelPath == "" && len(s.Mounts) == 0 {
-			settled = false // removed before this agent knew what it mounted
+		if r.hasCleanup {
+			specs = append(specs, r.cleanup)
+			if r.cleanup.ModelPath == "" && len(r.cleanup.Mounts) == 0 {
+				settled = false // removed before this agent knew what it mounted
+			}
 		}
-	}
-	for uuid := range e.inFlight {
-		_, wanted := e.desired[uuid]
-		_, reclaiming := e.cleanupRequired[uuid]
-		if !wanted && !reclaiming {
+		if r.inFlight && !r.hasDesired && !r.hasCleanup {
 			settled = false
 		}
 	}

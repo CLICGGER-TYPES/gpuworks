@@ -21,7 +21,7 @@ type GroupNetworks interface {
 // and the template's hardware contract. Nothing is reserved; a trial only
 // says whether the launch would be refused, and on which node.
 type UnitTrial struct {
-	Store        *store.Store
+	Store        LaunchPlanReader
 	Networks     GroupNetworks
 	Deployment   *store.Deployment
 	Requirements map[string][]string
@@ -85,5 +85,5 @@ func (t UnitTrial) PDNetwork(members []store.Node) error {
 	if err != nil {
 		return err
 	}
-	return CheckPDNetwork(t.Mode, members, group, t.Deployment.Sleepable)
+	return CheckPDNetwork(t.Mode, members, group, t.Deployment.Sleepable, t.PD)
 }

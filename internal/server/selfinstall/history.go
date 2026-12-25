@@ -37,6 +37,9 @@ type HistoryEntry struct {
 	Error             string `json:"error,omitempty"`
 	// LayoutChanges lists what an ActionLayout entry changed.
 	LayoutChanges []LayoutChange `json:"layout_changes,omitempty"`
+	// LayoutChecks records coded, parameterized check results for an
+	// ActionLayout entry (ADR 0067).
+	LayoutChecks []LayoutCheckResult `json:"layout_checks,omitempty"`
 }
 
 // stampNow formats an audit timestamp.

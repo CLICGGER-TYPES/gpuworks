@@ -1,0 +1,396 @@
+/* Site-specific layout and table refinements for GPUWorks docs (OINK v1.9.1+).
+   Keep palette tokens owned by OINK's visual presets (slate / paper / github / ink)
+   so preset switching and dark mode work cleanly across every theme. */
+
+:root {
+  --td-shell-sidebar-w: 236px;
+}
+
+.td-site-header {
+  box-shadow: none;
+}
+
+.td-shell-wordmark,
+.td-site-header .td-nav-title {
+  letter-spacing: 0.015em;
+}
+
+.td-shell-sidebar__brand-row {
+  gap: 4px;
+}
+
+.td-shell-sidebar__brand {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+}
+
+.td-shell-sidebar__brand > img {
+  flex-shrink: 0;
+}
+
+.td-shell-sidebar__brand .td-shell-wordmark {
+  min-width: 0;
+  margin-inline-end: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.td-shell-sidebar__brand-row > .td-shell-iconbtn {
+  flex: 0 0 auto;
+}
+
+@media (min-width: 768px) {
+  .td-shell-sidebar__search {
+    display: none;
+  }
+}
+
+.td-shell-sidebar__viewport {
+  padding-inline: 12px;
+}
+
+.td-shell-tree__row {
+  border-radius: 6px;
+}
+
+.td-shell-layout {
+  --td-shell-content-top: 2rem;
+}
+
+.td-shell-layout--w-normal .td-shell-article {
+  max-width: 1120px;
+  padding-inline: clamp(20px, 3vw, 48px);
+}
+
+.td-shell-layout--w-full .td-shell-article {
+  max-width: none;
+  padding-inline: clamp(16px, 2vw, 28px);
+}
+
+/* Full-bleed ReDoc API Explorer presentation */
+.td-redoc {
+  margin-block: 0.75rem 1.25rem;
+}
+
+.td-redoc__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.td-redoc__action {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-decoration: none;
+  color: inherit;
+  background: var(--bs-body-bg);
+}
+
+.td-redoc__action:hover {
+  border-color: var(--bs-link-color);
+  color: var(--bs-link-color);
+  text-decoration: none;
+}
+
+.td-redoc__frame {
+  block-size: calc(100vh - 11.5rem);
+  min-block-size: 680px;
+  border-radius: 10px;
+}
+
+.td-content {
+  overflow-wrap: break-word;
+}
+
+.td-content .td-code {
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+/* Column-aware widths for dense reference and API tables */
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) {
+  margin-block: 1.25rem 1.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 8px;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table {
+  width: 100%;
+  min-width: 36rem;
+  max-width: none;
+  table-layout: fixed;
+  font-size: 15px;
+  line-height: 1.72;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table th,
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table td {
+  padding: 0.75rem 0.95rem;
+  min-width: 0;
+  border-bottom: 1px solid var(--bs-border-color);
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table tbody tr:last-child > td {
+  border-bottom: 0;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table code {
+  overflow-wrap: anywhere;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="2"] th:first-child {
+  width: 30%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"] {
+  min-width: 42rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"] th:first-child {
+  width: 25%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="4"] {
+  min-width: 50rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="5"] {
+  min-width: 62rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="6"] {
+  min-width: 72rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="7"] {
+  min-width: 80rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns] th[data-gw-column="#"] {
+  width: 3rem;
+  padding-inline: 0.6rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table td[data-gw-column="#"] {
+  text-align: center;
+  padding-inline: 0.6rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table th:is([data-gw-column="层"], [data-gw-column="Layer"]) {
+  width: 8rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table th:is([data-gw-column="贡献什么"], [data-gw-column="Contribution"]) {
+  width: 30%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table th:is([data-gw-column="与其他层的关系"], [data-gw-column="Relationship to Other Layers"]) {
+  width: 26%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"] th:is([data-gw-column="引擎"], [data-gw-column="Engine"]) {
+  width: 6rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table th[data-gw-column="HTTP"] {
+  width: 5rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="Method"]) th[data-gw-column="Method"] {
+  width: 5.5rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="Method"]) th[data-gw-column="Path"] {
+  width: 34%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="Method"]) th[data-gw-column="鉴权"] {
+  width: 5.5rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="Method"]) th[data-gw-column="Authentication"] {
+  width: 10rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="日期"], [data-gw-column="Date"])) th:is([data-gw-column="编号"], [data-gw-column="Number"]) {
+  width: 6rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="日期"], [data-gw-column="Date"])) th:is([data-gw-column="日期"], [data-gw-column="Date"]) {
+  width: 8rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="单位"], [data-gw-column="Unit"])) th:is([data-gw-column="短名"], [data-gw-column="Short Name"]) {
+  width: 28%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="单位"], [data-gw-column="Unit"])) th:is([data-gw-column="类型"], [data-gw-column="Type"]) {
+  width: 7.5rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="单位"], [data-gw-column="Unit"])) th:is([data-gw-column="单位"], [data-gw-column="Unit"]) {
+  width: 8rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="成熟度"], [data-gw-column="Maturity"])) th:is([data-gw-column="厂商"], [data-gw-column="Vendor"]),
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="成熟度"], [data-gw-column="Maturity"])) th[data-gw-column="dGPU"] {
+  width: 7rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="成熟度"], [data-gw-column="Maturity"])) th:is([data-gw-column="成熟度"], [data-gw-column="Maturity"]) {
+  width: 9rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="页面名"], [data-gw-column="Page name"])) {
+  min-width: 62rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="页面名"], [data-gw-column="Page name"])) th:is([data-gw-column="页面名"], [data-gw-column="Page name"]) {
+  width: 8rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="页面名"], [data-gw-column="Page name"])) th:is([data-gw-column="路径"], [data-gw-column="Path"]) {
+  width: 14rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="页面名"], [data-gw-column="Page name"])) th:is([data-gw-column="延伸阅读"], [data-gw-column="Further reading"]) {
+  width: 11rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="提交"], [data-gw-column="Commit"])) th:is([data-gw-column="编号"], [data-gw-column="ID"]) {
+  width: 7rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="提交"], [data-gw-column="Commit"])) th:is([data-gw-column="状态"], [data-gw-column="Status"]) {
+  width: 5rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="提交"], [data-gw-column="Commit"])) th:is([data-gw-column="提交"], [data-gw-column="Commit"]) {
+  width: 6.5rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th:is([data-gw-column="提交"], [data-gw-column="Commit"])) th:is([data-gw-column="问题"], [data-gw-column="Issue"]) {
+  width: 30%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) {
+  min-width: 88rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) th:is([data-gw-column="模型"], [data-gw-column="Model"]),
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) th[data-gw-column="tested revision"] {
+  width: 14rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) th[data-gw-column="Hugging Face"] {
+  width: 9rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) th:is([data-gw-column="状态"], [data-gw-column="Status"]),
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) th[data-gw-column="ModelScope"] {
+  width: 11rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table:has(th[data-gw-column="tested revision"]) th:is([data-gw-column="研究引擎"], [data-gw-column="Research engine"]) {
+  width: 12rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"]:has(th:is([data-gw-column="调度"], [data-gw-column="Scheduling"])) th:is([data-gw-column="级别"], [data-gw-column="Level"]),
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"]:has(th:is([data-gw-column="调度"], [data-gw-column="Scheduling"])) th:is([data-gw-column="调度"], [data-gw-column="Scheduling"]) {
+  width: 6rem;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"]:has(th:is([data-gw-column="指标"], [data-gw-column="Metric"])) th:is([data-gw-column="指标"], [data-gw-column="Metric"]) {
+  width: 38%;
+}
+
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"]:has(th:is([data-gw-column="指标"], [data-gw-column="Metric"])) th:is([data-gw-column="标签"], [data-gw-column="Labels"]),
+.td-content .td-table-scroll:not(.td-table-scroll--matrix) > table[data-gw-columns="3"]:has(th:is([data-gw-column="指标"], [data-gw-column="Metric"])) th:is([data-gw-column="类型"], [data-gw-column="Type"]) {
+  width: 8.5rem;
+}
+
+.gw-table-hint {
+  margin-block: 1.25rem -0.75rem;
+  color: var(--bs-secondary-color);
+  font-size: 0.8125rem;
+  text-align: right;
+}
+
+.gw-inline-outline {
+  margin: 1.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 8px;
+  background: var(--td-shell-card);
+}
+
+.gw-inline-outline .td-shell-aside-group__rail-toggle {
+  display: none;
+}
+
+.gw-inline-outline .td-shell-aside-group__head {
+  padding: 0.5rem;
+}
+
+.gw-inline-outline .td-shell-aside-group__title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.gw-inline-outline .td-shell-toc__body {
+  padding: 0.5rem;
+}
+
+.gw-inline-outline[hidden] {
+  display: none;
+}
+
+@media (min-width: 1200px) {
+  .td-shell-toc {
+    width: 210px;
+    flex-basis: 210px;
+  }
+  .td-shell-toc__panel {
+    width: 210px;
+    padding-inline: 12px 20px;
+  }
+  [data-td-shell-toc="collapsed"] .td-shell-toc {
+    width: 0;
+    flex-basis: 0;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .td-shell-layout .td-shell-article {
+    padding-inline: 20px;
+  }
+}
+
+@media print {
+  .gw-inline-outline,
+  .gw-table-hint {
+    display: none;
+  }
+  .td-content .td-table-scroll:not(.td-table-scroll--matrix) > table {
+    min-width: 0 !important;
+    table-layout: auto;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  .td-content:lang(en) .td-table-scroll > table {
+    min-width: 40rem;
+    overflow-wrap: normal;
+  }
+}

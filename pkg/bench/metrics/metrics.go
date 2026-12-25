@@ -101,124 +101,6 @@ func (s Snapshot) ProcessSample() ProcessSample {
 	}
 }
 
-// PeakThroughput contains aggregate token-rate peaks calculated over a rolling
-// window. Output includes generated tokens only; Total includes input/prefill
-// and generated tokens.
-type PeakThroughput struct {
-	Output float64
-	Total  float64
-}
-
-type tokenPhase struct {
-	start, end time.Time
-	output     float64
-	total      float64
-}
-
-// RollingPeakThroughput calculates the maximum aggregate token rate in any
-// rolling window. Token work is prorated by overlap: input tokens occupy the
-// request's prefill interval (start..TTFT), while output tokens occupy its
-// decode interval (TTFT..latency). Failed requests contribute no tokens.
-//
-// If the observed point is shorter than window, the observed duration is used,
-// which makes the peak equal to the full-point average. observedEnd should be
-// captured immediately after Runner.Run returns.
-func RollingPeakThroughput(requests []Request, observedEnd time.Time, window time.Duration) PeakThroughput {
-	if window <= 0 {
-		window = 10 * time.Second
-	}
-	var phases []tokenPhase
-	var instants []tokenPhase
-	var observedStart time.Time
-	for _, r := range requests {
-		if r.Error != nil || r.StartedAt.IsZero() {
-			continue
-		}
-		end := r.StartedAt.Add(r.Latency)
-		if end.Before(r.StartedAt) {
-			end = r.StartedAt
-		}
-		if observedStart.IsZero() || r.StartedAt.Before(observedStart) {
-			observedStart = r.StartedAt
-		}
-		prefillEnd := r.StartedAt.Add(r.TTFT)
-		if prefillEnd.Before(r.StartedAt) {
-			prefillEnd = r.StartedAt
-		}
-		if prefillEnd.After(end) {
-			prefillEnd = end
-		}
-		appendPhase := func(start, finish time.Time, output, total float64) {
-			phase := tokenPhase{start: start, end: finish, output: output, total: total}
-			if finish.After(start) {
-				phases = append(phases, phase)
-			} else if output != 0 || total != 0 {
-				instants = append(instants, phase)
-			}
-		}
-		appendPhase(r.StartedAt, prefillEnd, 0, float64(r.InputTokens))
-		appendPhase(prefillEnd, end, float64(r.OutputTokens), float64(r.OutputTokens))
-	}
-	if observedStart.IsZero() || !observedEnd.After(observedStart) {
-		return PeakThroughput{}
-	}
-	duration := observedEnd.Sub(observedStart)
-	if duration < window {
-		window = duration
-	}
-	if window <= 0 {
-		return PeakThroughput{}
-	}
-	lastStart := observedEnd.Add(-window)
-	candidates := []time.Time{observedStart, lastStart}
-	addCandidate := func(candidate time.Time) {
-		if candidate.Before(observedStart) {
-			candidate = observedStart
-		}
-		if candidate.After(lastStart) {
-			candidate = lastStart
-		}
-		candidates = append(candidates, candidate)
-	}
-	for _, phase := range append(append([]tokenPhase(nil), phases...), instants...) {
-		addCandidate(phase.start)
-		addCandidate(phase.end)
-		addCandidate(phase.start.Add(-window))
-		addCandidate(phase.end.Add(-window))
-	}
-	var peak PeakThroughput
-	windowSeconds := window.Seconds()
-	for _, start := range candidates {
-		end := start.Add(window)
-		var outputTokens, totalTokens float64
-		for _, phase := range phases {
-			overlapStart := phase.start
-			if start.After(overlapStart) {
-				overlapStart = start
-			}
-			overlapEnd := phase.end
-			if end.Before(overlapEnd) {
-				overlapEnd = end
-			}
-			if !overlapEnd.After(overlapStart) {
-				continue
-			}
-			fraction := float64(overlapEnd.Sub(overlapStart)) / float64(phase.end.Sub(phase.start))
-			outputTokens += phase.output * fraction
-			totalTokens += phase.total * fraction
-		}
-		for _, event := range instants {
-			if !event.start.Before(start) && !event.start.After(end) {
-				outputTokens += event.output
-				totalTokens += event.total
-			}
-		}
-		peak.Output = math.Max(peak.Output, outputTokens/windowSeconds)
-		peak.Total = math.Max(peak.Total, totalTokens/windowSeconds)
-	}
-	return peak
-}
-
 type Accumulator struct {
 	mu       sync.Mutex
 	requests []Request
@@ -334,11 +216,15 @@ func summarize(rs []Request, now, cutoff time.Time, withITL bool) Snapshot {
 	if !inputValid || !outputValid {
 		s.AggregationError = "token totals exceed the supported integer range; aggregate throughput is unavailable"
 	}
+	sort.Float64s(ttft)
+	sort.Float64s(tpott)
+	sort.Float64s(lat)
+	sort.Float64s(itl)
 	for _, p := range Percentiles {
-		s.TTFT[p] = durationQuantile(ttft, p)
-		s.TPOT[p] = durationQuantile(tpott, p)
-		s.Latency[p] = durationQuantile(lat, p)
-		s.ITL[p] = durationQuantile(itl, p)
+		s.TTFT[p] = sortedDurationQuantile(ttft, p)
+		s.TPOT[p] = sortedDurationQuantile(tpott, p)
+		s.Latency[p] = sortedDurationQuantile(lat, p)
+		s.ITL[p] = sortedDurationQuantile(itl, p)
 	}
 	elapsed := elapsedSeconds(rs, now, cutoff)
 	if elapsed > 0 {
@@ -470,11 +356,10 @@ func elapsedSeconds(rs []Request, now, cutoff time.Time) float64 {
 	}
 	return max.Sub(min).Seconds()
 }
-func durationQuantile(v []float64, p int) time.Duration {
+func sortedDurationQuantile(v []float64, p int) time.Duration {
 	if len(v) == 0 {
 		return 0
 	}
-	sort.Float64s(v)
 	idx := int(math.Ceil(float64(p)/100*float64(len(v)))) - 1
 	if idx < 0 {
 		idx = 0

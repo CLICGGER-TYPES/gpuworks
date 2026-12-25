@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -32,9 +33,12 @@ type candidateRemoteSetFixture struct {
 	client               *http.Client
 	server               *httptest.Server
 	mu                   sync.Mutex
-	requests             [][]materialBatchItem
-	beforeServe          func(http.ResponseWriter, *http.Request) bool
-	handler              http.Handler
+	// requests records each batch read by its items, a GET of one file as
+	// that file with Bytes 0 and a HEAD probe as that file with Bytes -1.
+	requests    [][]materialBatchItem
+	beforeServe func(http.ResponseWriter, *http.Request) bool
+	handler     http.Handler
+	receiver    *materialReceiver
 }
 
 func newCandidateRemoteSetFixture(t *testing.T, memberID uint64) *candidateRemoteSetFixture {
@@ -108,11 +112,23 @@ func newCandidateRemoteSetFixture(t *testing.T, memberID uint64) *candidateRemot
 	if _, err := st.ClaimClusterInvitation(t.Context(), clusterID, token, senderKey, "127.0.0.1:9911"); err != nil {
 		t.Fatal(err)
 	}
-	f := &candidateRemoteSetFixture{store: st, t: t, root: t.TempDir(), memberID: memberID, clusterID: clusterID, senderKey: senderKey}
+	// The receiver keeps its copies where a member's does, under the data
+	// directory's material-replicas, so a digest cache over that directory
+	// finds them by the same keys.
+	root := filepath.Join(t.TempDir(), materialCopiesDirectory)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &candidateRemoteSetFixture{store: st, t: t, root: root, memberID: memberID, clusterID: clusterID, senderKey: senderKey}
 	receiver, err := newMaterialReceiver(f.root, memberID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.receiver = receiver
+	// The member's first derivation and cleanup have run, and the sender is
+	// a database member: the holder routes serve what is published (ADR
+	// 0148 decision 1).
+	openMaterialHoldersForTest(receiver, materialWanted{}, store.ClusterTransportMember{ID: 11, KeyFingerprint: senderKey})
 	bundle := &enrollmentBundle{info: EnrollmentInfo{ClusterID: clusterID, CAFingerprint: pin, Protocol: store.ClusterProtocolVersion}, tls: serverTLS, trust: trust}
 	handler := enrollmentMaterialHandlerWithReceiver(bundle, st, http.NotFoundHandler(), nil, receiver)
 	f.handler = handler
@@ -134,6 +150,8 @@ func newCandidateRemoteSetFixture(t *testing.T, memberID uint64) *candidateRemot
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 		} else if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, materialReplicaPath+"/") {
 			items = []materialBatchItem{{Digest: strings.TrimPrefix(r.URL.Path, materialReplicaPath+"/")}}
+		} else if r.Method == http.MethodHead && strings.HasPrefix(r.URL.Path, materialReplicaPath+"/") {
+			items = []materialBatchItem{{Digest: strings.TrimPrefix(r.URL.Path, materialReplicaPath+"/"), Bytes: -1}}
 		} else {
 			http.Error(w, "unexpected method or route", http.StatusBadRequest)
 			return
@@ -174,29 +192,46 @@ func (f *candidateRemoteSetFixture) put(body []byte) materialBatchItem {
 
 func (f *candidateRemoteSetFixture) source(sourceID uint64, files []materialBatchItem) (store.MaterialManifestRecord, materialManifest) {
 	f.t.Helper()
-	manifest := materialManifest{Version: materialManifestVersion, ClusterID: f.clusterID, SourceMemberID: sourceID, SourceKey: f.senderKey, Classes: slices.Clone(requiredMaterialClasses)}
-	for i, file := range files {
-		manifest.Files = append(manifest.Files, materialManifestFile{Class: MaterialOfflineImage, Path: "images/" + file.Digest + ".tar", SHA256: file.Digest, Bytes: file.Bytes})
-		if i == 0 {
-			manifest.Files[0].Class = MaterialMasterSecret
-			manifest.Files[0].Path = "master.key"
-		}
-	}
-	slices.SortFunc(manifest.Files, func(a, b materialManifestFile) int {
-		if a.Class != b.Class {
-			return strings.Compare(string(a.Class), string(b.Class))
-		}
-		return strings.Compare(a.Path, b.Path)
-	})
-	raw, err := json.Marshal(manifest)
-	if err != nil {
+	raw, manifest := agentOverrideManifestForTest(f.t, f.clusterID, sourceID, f.senderKey, files)
+	put := f.put(raw)
+	// The manifest is the source's current publication, which the holder
+	// routes serve with its entries.
+	pointer := store.MaterialManifestRecord{SourceMemberID: int64(sourceID), ClusterID: f.clusterID, SourceKey: f.senderKey, Digest: put.Digest, Bytes: put.Bytes, RecordedAt: time.Now().UTC()}
+	if err := f.store.DB().Save(&pointer).Error; err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := parseMaterialManifest(raw, store.ClusterIdentity{ClusterID: f.clusterID}, sourceID, f.senderKey); err != nil {
+	pointer.RecordedAt = time.Time{}
+	return pointer, manifest
+}
+
+// publish makes files entries of the sender's current publication, the
+// agent overrides its published manifest lists: the holder routes serve them
+// as they serve every published manifest's non-secret trust-root entries
+// (ADR 0148 decision 1). A later call replaces the publication.
+func (f *candidateRemoteSetFixture) publish(files []materialBatchItem) {
+	f.t.Helper()
+	f.source(11, files)
+}
+
+// mirrorPublications makes the publications of source's sender current in
+// f's database too, its key admitted there, as two holders of one cluster
+// see the same rows: f's holder routes then serve the manifests and their
+// entries copied to it (ADR 0148 decision 1).
+func (f *candidateRemoteSetFixture) mirrorPublications(source *candidateRemoteSetFixture) {
+	f.t.Helper()
+	admission := store.ClusterAdmission{KeyFingerprint: source.senderKey, InvitationHash: strings.Repeat("e", 64), Address: "127.0.0.1:9912", AdmittedAt: time.Now().UTC()}
+	if err := f.store.DB().Save(&admission).Error; err != nil {
 		f.t.Fatal(err)
 	}
-	pointer := f.put(raw)
-	return store.MaterialManifestRecord{SourceMemberID: int64(sourceID), ClusterID: f.clusterID, SourceKey: f.senderKey, Digest: pointer.Digest, Bytes: pointer.Bytes}, manifest
+	var pointers []store.MaterialManifestRecord
+	if err := source.store.DB().Find(&pointers).Error; err != nil {
+		f.t.Fatal(err)
+	}
+	for _, pointer := range pointers {
+		if err := f.store.DB().Save(&pointer).Error; err != nil {
+			f.t.Fatal(err)
+		}
+	}
 }
 
 func (f *candidateRemoteSetFixture) takeRequests() [][]materialBatchItem {
@@ -218,4 +253,60 @@ func assertCandidateRemoteSetReads(t *testing.T, requests [][]materialBatchItem,
 	if !maps.Equal(actual, expected) {
 		t.Fatalf("actual reads %v, want %v (requests=%v)", actual, expected, requests)
 	}
+}
+
+// agentOverrideManifestForTest answers a manifest of the source sourceID,
+// whose key is sourceKey, listing files as its agent overrides, a
+// non-secret trust-root class a manifest lists, named so that the manifest
+// keeps the order given; and its bytes, which parse as that source's.
+func agentOverrideManifestForTest(t *testing.T, clusterID string, sourceID uint64, sourceKey string, files []materialBatchItem) ([]byte, materialManifest) {
+	t.Helper()
+	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: sourceID, SourceKey: sourceKey, Classes: slices.Clone(manifestMaterialClasses)}
+	for i, file := range files {
+		manifest.Files = append(manifest.Files, materialManifestFile{Class: MaterialAgentOverride, Path: fmt.Sprintf("dl/%03d-%s", i, file.Digest), SHA256: file.Digest, Bytes: file.Bytes})
+	}
+	slices.SortFunc(manifest.Files, func(a, b materialManifestFile) int {
+		if a.Class != b.Class {
+			return strings.Compare(string(a.Class), string(b.Class))
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseMaterialManifest(raw, store.ClusterIdentity{ClusterID: clusterID}, sourceID, sourceKey); err != nil {
+		t.Fatal(err)
+	}
+	return raw, manifest
+}
+
+// pushMaterialManifestForTest pushes through client, to the member memberID
+// at origin, the manifest of the sender sourceID whose key is senderKey
+// listing files as its agent overrides, as a sender pushes its manifest
+// before its files: the receiver then takes those files from that sender and
+// serves them back for one sync interval (ADR 0148 decision 1). It answers
+// the manifest's digest.
+func pushMaterialManifestForTest(t *testing.T, client *http.Client, origin, clusterID string, sourceID uint64, senderKey string, files []materialBatchItem, memberID uint64) string {
+	t.Helper()
+	raw, _ := agentOverrideManifestForTest(t, clusterID, sourceID, senderKey, files)
+	source := filepath.Join(t.TempDir(), "manifest")
+	if err := os.WriteFile(source, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := materialTestDigest(raw)
+	if _, err := sendMaterialReplica(t.Context(), client, origin, source, digest, memberID); err != nil {
+		t.Fatalf("push the sender's manifest: %v", err)
+	}
+	return digest
+}
+
+// openMaterialHoldersForTest opens receiver's holder routes as this
+// member's first derivation and the cleanup after it do, wanted being the
+// set it derived, and records members as the database members its
+// replication loop last observed (ADR 0148 decision 1).
+func openMaterialHoldersForTest(receiver *materialReceiver, wanted materialWanted, members ...store.ClusterTransportMember) {
+	receiver.Holders().RememberWanted(wanted)
+	receiver.Holders().Open()
+	receiver.Holders().ObserveMembers(members)
 }

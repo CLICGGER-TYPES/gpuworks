@@ -1,12 +1,12 @@
 package analytics
 
 import (
+	"context"
 	"sort"
 	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
-	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -34,7 +34,7 @@ type gpuScope struct {
 	holders map[cardKey][]string
 }
 
-func (s *Service) gpuScope(q GPUQuery) (*gpuScope, error) {
+func (s *Service) gpuScope(ctx context.Context, q GPUQuery) (*gpuScope, error) {
 	inv, err := s.Store.CardInventory()
 	if err != nil {
 		return nil, err
@@ -54,7 +54,7 @@ func (s *Service) gpuScope(q GPUQuery) (*gpuScope, error) {
 			sc.cards = append(sc.cards, c)
 		}
 	}
-	sc.holders, err = s.holdersNow()
+	sc.holders, err = s.holdersNow(ctx)
 	return sc, err
 }
 
@@ -110,7 +110,7 @@ func (s *Service) nameNodes(sc *gpuScope, uuids []string) error {
 
 // groupRows are the table's rows of the groups' statistics, with the
 // scope's cards, nodes, models and holders of each.
-func (sc *gpuScope) groupRows(by statsdb.GPUGroupBy, groups map[string]rollup.GPU) []dto.GPUGroupRow {
+func (sc *gpuScope) groupRows(by store.GPUGroupBy, groups map[string]rollup.GPU) []dto.GPUGroupRow {
 	type acc struct {
 		cards   int
 		free    int
@@ -121,7 +121,7 @@ func (sc *gpuScope) groupRows(by statsdb.GPUGroupBy, groups map[string]rollup.GP
 	accs := map[string]*acc{}
 	for _, c := range sc.cards {
 		key := c.Model
-		if by == statsdb.GPUByNode {
+		if by == store.GPUByNode {
 			key = c.NodeUUID
 		}
 		a := accs[key]
@@ -143,7 +143,7 @@ func (sc *gpuScope) groupRows(by statsdb.GPUGroupBy, groups map[string]rollup.GP
 	out := make([]dto.GPUGroupRow, 0, len(groups))
 	for key, g := range groups {
 		row := dto.GPUGroupRow{Key: key, Label: sc.heatLabel(by, key), Models: []string{}, Deployments: []dto.GPUHolding{}, GPUFigures: gpuFigures(g)}
-		if by == statsdb.GPUByNode {
+		if by == store.GPUByNode {
 			row.NodeDeleted = sc.deleted[key]
 		}
 		if a := accs[key]; a != nil {
@@ -163,15 +163,15 @@ func (sc *gpuScope) groupRows(by statsdb.GPUGroupBy, groups map[string]rollup.GP
 	return out
 }
 
-func (sc *gpuScope) heatLabel(by statsdb.GPUGroupBy, group string) string {
+func (sc *gpuScope) heatLabel(by store.GPUGroupBy, group string) string {
 	switch by {
-	case statsdb.GPUByNode:
+	case store.GPUByNode:
 		if n := sc.names[group]; n != "" {
 			return n
 		}
-	case statsdb.GPUByCard:
+	case store.GPUByCard:
 		return cardLabel(group, sc.names)
-	case statsdb.GPUByModel:
+	case store.GPUByModel:
 		if group == "" {
 			return "?"
 		}
@@ -181,8 +181,8 @@ func (sc *gpuScope) heatLabel(by statsdb.GPUGroupBy, group string) string {
 
 // holdersNow are the deployments that hold each card of the online nodes
 // now.
-func (s *Service) holdersNow() (map[cardKey][]string, error) {
-	snap, err := s.Store.GPUTimeSnapshot()
+func (s *Service) holdersNow(ctx context.Context) (map[cardKey][]string, error) {
+	snap, err := s.Store.GPUTimeSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -14,14 +14,14 @@ import (
 // 5): the server records them on the copy's row. Each failure is classified
 // where it happens, by errors.Is on the error it carries.
 
-// peerRefusal is the refusal a peer copy's listen answers with: code, with
-// err's text as its English fallback and reason.
+// peerRefusal is the refusal a peer copy's listen or send answers with:
+// code, with err's text as its English fallback and reason.
 func peerRefusal(code string, err error) error {
 	return &proto.RPCError{Code: code, Message: err.Error(), Params: map[string]any{"reason": err.Error()}}
 }
 
-// remountRefusal is the listen's answer when the storage gate did not let it
-// through: the gate's own STORAGE_REMOUNTING refusal, which the server retries
+// remountRefusal is the listen's or the send's answer when the storage gate
+// did not let it through: the gate's own STORAGE_REMOUNTING refusal, which the server retries
 // (ADR 0116 decision 5), or PEER_TRANSFER_FAILED for anything else.
 func remountRefusal(err error) error {
 	var refusal *proto.RPCError

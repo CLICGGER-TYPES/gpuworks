@@ -121,6 +121,11 @@ type BenchmarkPointResult struct {
 const (
 	BenchmarkWarningTokenizerLoad = "BENCHMARK_TOKENIZER_LOAD_FAILED"
 	BenchmarkWarningAgenticDrift  = "BENCHMARK_AGENTIC_LENGTH_DRIFT"
+	// BenchmarkWarningTokenizerEngineFallback marks a run configured to use
+	// the target's own tokenizer that loaded the fallback its reference
+	// names instead, because the target could not be asked: its local token
+	// counts are the fallback's, not the engine's.
+	BenchmarkWarningTokenizerEngineFallback = "BENCHMARK_TOKENIZER_ENGINE_FALLBACK"
 	// BenchmarkWarningConflictOverridden marks a run the user started on top of
 	// an active one. Concurrent runs share GPUs and node resources, so the
 	// results of both may be depressed; the warning keeps that decision visible

@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -19,7 +20,7 @@ import (
 // manage them, and the choice is stored once it has accepted.
 func (a *apiHandlers) updateNodeAccelerator(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
@@ -46,6 +47,10 @@ func (a *apiHandlers) updateNodeAccelerator(w http.ResponseWriter, r *http.Reque
 	}
 	if preference != proto.AcceleratorPreferenceAuto && !node.HostHasAcceleratorVendor(preference) {
 		writeProductError(w, http.StatusBadRequest, ErrorNodeAcceleratorNotOnHost, "the node's host has no cards of that vendor", map[string]any{"accelerator": preference})
+		return
+	}
+	if a.d.Online != nil && !a.d.Online(uuid) && a.nodeSessionReconnecting(uuid) {
+		writeErr(w, http.StatusServiceUnavailable, messages.NodeSessionReconnectingRefusal(uuid))
 		return
 	}
 	ds, err := a.d.Store.DesiredStateForNode(node.ID)

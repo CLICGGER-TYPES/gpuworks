@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-yamux/v5"
@@ -28,19 +29,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 	"gpuworks.ai/gpuworks/internal/version"
+	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // Hub manages all agent sessions.
 type Hub struct {
-	outboundAllowPrivateHosts []string
-	readPrivateHosts          func() []string
-	store                     *store.Store
-	networks                  Networks
-	log                       *slog.Logger
-	now                       func() time.Time
-	agentBinary               func(name string) ([]byte, error) // /dl/ artifacts, for pushed upgrades
-	proxies                   *auth.ProxyTrust
-	runtimeAssetLoader        func(packageDigest, modelID, file string) ([]byte, error)
+	store              *store.Store
+	networks           Networks
+	log                *slog.Logger
+	now                func() time.Time
+	clusterClock       func() time.Time
+	proxies            *auth.ProxyTrust
+	runtimeAssetLoader func(packageDigest, modelID, file string) ([]byte, error)
 	// enginePorts reads the controller's engine port range; nil sends none.
 	enginePorts func() proto.PortRange
 	// joinRefusal says whether a node that has never joined may join now
@@ -58,8 +58,10 @@ type Hub struct {
 	onLogsWait        func(ctx context.Context, nodeUUID string, lines []proto.LogLine) error // telemetry.go
 	onBenchmarkDetail BenchmarkDetailSink
 	// onCardChecks and onNodeGone: card_checks.go.
-	onCardChecks func(nodeUUID string, nodeID uint, at time.Time, gpus []proto.GPUInfo)
-	onNodeGone   func(nodeUUID string)
+	onCardChecks  func(nodeUUID string, nodeID uint, at time.Time, gpus []proto.GPUInfo)
+	onNodeGone    func(nodeUUID string)
+	accessAddress *AccessAddressHooks
+	transferHooks atomic.Pointer[TransferHooks]
 
 	// The node queues persist per-node reports (status, heartbeats, image
 	// presence, storage) off the session read loops; see statusqueue.go for
@@ -79,22 +81,19 @@ type Hub struct {
 	mu               sync.RWMutex
 	peerRelayMu      sync.Mutex
 	peerRelayManager *peerRelayManager
-	imageSyncMu      sync.Mutex
-	imageSyncOwners  map[string]context.CancelFunc
-	sessions         map[string]*Session             // keyed by node UUID
-	duplicates       duplicateAgents                 // agent processes trading a node (duplicate_agents.go)
-	replaced         map[string]string               // node UUID to the session identity last replaced (relay_replaced.go)
-	retiring         retiringLanes                   // data lanes retiring, by node (lane_retiring.go)
-	imageWatches     map[[2]uint]map[string]struct{} // active image/node watchers, owned by transfer id
+	sessions         map[string]*Session // keyed by node UUID
+	duplicates       duplicateAgents     // agent processes trading a node (duplicate_agents.go)
+	replaced         map[string][]string // node UUID to recently replaced session identities (relay_replaced.go)
+	retiring         retiringLanes       // data lanes retiring, by node (lane_retiring.go)
 	rejectMu         sync.Mutex
 	rejects          []RejectEvent
 	upgradeMu        sync.RWMutex
-	upgradeErrors    map[string]string
 	upgradeObserver  func(agentupgrade.Observation)
-	reconnectMu      sync.Mutex
-	reconnect        map[string]reconnectState
-
+	// reconnectMu guards reconnect and reconnectAttempts.
+	reconnectMu       sync.Mutex
+	reconnect         map[string]reconnectState
 	reconnectAttempts map[string]*serverDialReconnectAttempt
+	serverDial        serverDialGate
 
 	// usage counts agent-link failures for the usage report; nil counts
 	// nothing.
@@ -164,20 +163,32 @@ func (h *Hub) SetSinks(onMetrics func(string, []proto.MetricSample), onLogs func
 	h.onLogs = onLogs
 }
 
+// ParseTopologyJSON parses raw accelerator topology output and overlays
+// reported card NUMA affinity, returning the JSON-encoded topoparse.Topology.
+func ParseTopologyJSON(raw string, reported []proto.GPUInfo) string {
+	numaByIndex := make(map[int]int, len(reported))
+	for _, g := range reported {
+		numaByIndex[g.Index] = g.NUMANode
+	}
+	return topoparse.ParseToJSON(raw, numaByIndex)
+}
+
 // New builds a Hub.
 func New(st *store.Store, log *slog.Logger) *Hub {
+	if st != nil {
+		st.SetTopologyParser(ParseTopologyJSON)
+	}
 	h := &Hub{
-		store:         st,
-		networks:      network.New(st, network.StoreCatalog{Store: st}),
-		log:           log,
-		now:           time.Now,
-		sessions:      make(map[string]*Session),
-		upgradeErrors: make(map[string]string),
-		reconnect:     make(map[string]reconnectState),
-		touchQ:        newTouchQueue(log, st),
-		pushLimiter:   make(chan struct{}, initialPushConcurrency),
-		copies:        prepobs.NewCopies(),
-		retries:       prepobs.NewRetries(),
+		store:       st,
+		networks:    network.New(st, network.StoreCatalog{Store: st}),
+		log:         log,
+		now:         time.Now,
+		sessions:    make(map[string]*Session),
+		reconnect:   make(map[string]reconnectState),
+		touchQ:      newTouchQueue(log, st),
+		pushLimiter: make(chan struct{}, initialPushConcurrency),
+		copies:      prepobs.NewCopies(),
+		retries:     prepobs.NewRetries(),
 	}
 	h.statusQ = newStatusQueue(h)
 	h.storageQ = newStorageQueue(h)
@@ -199,27 +210,6 @@ func (h *Hub) RunNodeQueues(ctx context.Context) {
 	go func() { defer wg.Done(); h.storageQ.run(ctx) }()
 	go func() { defer wg.Done(); h.RunPeerTransferMetrics(ctx) }()
 	wg.Wait()
-}
-
-func (h *Hub) setUpgradeError(uuid, message string) {
-	h.upgradeMu.Lock()
-	defer h.upgradeMu.Unlock()
-	if strings.TrimSpace(message) == "" {
-		delete(h.upgradeErrors, uuid)
-	} else {
-		h.upgradeErrors[uuid] = message
-	}
-}
-
-// UpgradeErrors returns the latest asynchronous upgrade failure by node UUID.
-func (h *Hub) UpgradeErrors() map[string]string {
-	h.upgradeMu.RLock()
-	defer h.upgradeMu.RUnlock()
-	out := make(map[string]string, len(h.upgradeErrors))
-	for k, v := range h.upgradeErrors {
-		out[k] = v
-	}
-	return out
 }
 
 func (h *Hub) recordReject(token, reason, remote string) {
@@ -280,14 +270,22 @@ func (h *Hub) DialAgentWithSecret(ctx context.Context, addr, secret string) erro
 
 // tcpTimeout only bounds opening the socket. Authentication keeps its own
 // deadline; the caller's context can cancel either stage of the handshake.
-func (h *Hub) dialAgentWithSecret(ctx context.Context, addr, secret string, tcpTimeout time.Duration) error {
+func (h *Hub) dialAgentWithSecret(parentCtx context.Context, addr, secret string, tcpTimeout time.Duration) (retErr error) {
 	sessionCtx, done, ok := h.sessionWork.begin()
 	if !ok {
 		return errSessionsStopped
 	}
 	defer done()
-	ctx, cancel := context.WithCancel(ctx)
+	if !h.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
+	ctx, cancel, untrack, canceledByGate := h.serverDial.begin(parentCtx)
+	defer untrack()
 	defer cancel()
+	defer func() { retErr = h.serverDialErr(parentCtx, canceledByGate, retErr) }()
+	if !h.serverDialAllowed() {
+		return errServerDialNotLeader
+	}
 	stopDial := context.AfterFunc(sessionCtx, cancel)
 	defer stopDial()
 	if strings.TrimSpace(secret) == "" {
@@ -414,10 +412,14 @@ func (h *Hub) acceptYamuxServerAs(netConn net.Conn, lane, sessionID string, path
 	}
 	// handshake registers the session (non-smoke) before it sends Registered.
 	if err := sess.handshake(); err != nil {
-		// go-yamux does not flush queued frames on Close; give the agent a
-		// chance to read the reject/smoke reply written during handshake.
-		sess.flushCtrlBeforeClose()
-		sess.End(endHandshakeFailed)
+		if errors.Is(err, errServerDialNotLeader) {
+			sess.End(retireLeaderChanged)
+		} else {
+			// go-yamux does not flush queued frames on Close; give the agent a
+			// chance to read the reject/smoke reply written during handshake.
+			sess.flushCtrlBeforeClose()
+			sess.End(endHandshakeFailed)
+		}
 		h.deregister(sess)
 		return nil, nil, err
 	}
@@ -487,9 +489,33 @@ func (h *Hub) register(s *Session) {
 	if offlineInFlight != nil {
 		<-offlineInFlight // the online write lands after it (ADR 0110 decision 12.4)
 	}
-	_ = h.store.SetNodeState(s.NodeUUID, store.NodeStateOnline)
+	_, _ = s.applyCurrent(func(uint) error {
+		at := h.clusterNow()
+		s.noteSeenAt(at)
+		return h.store.SetNodeStateAt(s.NodeUUID, store.NodeStateOnline, at)
+	})
 	_ = h.store.ClearNodeRecovery(s.NodeUUID)
-	h.trackSessionWork(func() { h.resumeDirectImageTransfers(s.NodeUUID) })
+	if hooks := h.transferHooks.Load(); hooks != nil && hooks.OnNodeConnected != nil {
+		h.trackSessionWork(func() { hooks.OnNodeConnected(s.NodeUUID) })
+	}
+}
+
+// SetClusterClock installs the leader-adjusted UTC clock used for persisted
+// replicated node liveness timestamps (last_seen_at) and recency checks on a
+// control-plane cluster member (ADR 0109 decision 12, GWKS-747). Passing nil
+// falls back to the member's local clock.
+func (h *Hub) SetClusterClock(now func() time.Time) {
+	h.clusterClock = now
+}
+
+// clusterNow returns the UTC timestamp to stamp on replicated node liveness
+// records (last_seen_at) and compare against them: the leader-adjusted cluster
+// clock when configured, otherwise this process's local clock.
+func (h *Hub) clusterNow() time.Time {
+	if h.clusterClock != nil {
+		return h.clusterClock().UTC()
+	}
+	return h.now().UTC()
 }
 
 // trackSessionWork counts a child before starting it. Call only while its
@@ -518,7 +544,12 @@ func (h *Hub) deregister(s *Session) {
 		reason := s.endedFor()
 		var offline *pendingOffline
 		if !s.keepsNode(reason) {
-			offline = h.offline.placeLocked(s, h.now(), h.offline.graceFor(s, reason))
+			endedAt := h.clusterNow()
+			if last := s.maxSeenAt(); last.After(endedAt) {
+				endedAt = last
+			}
+			grace := h.offline.graceFor(s, reason)
+			offline = h.offline.placeWithDeadlineLocked(s, endedAt, h.now().Add(grace), grace)
 		}
 		h.mu.Unlock()
 		h.statusQ.forget(s.NodeUUID) // a stale report would mark it online again
@@ -535,6 +566,9 @@ func (h *Hub) deregister(s *Session) {
 		if h.onNodeGone != nil {
 			h.onNodeGone(s.NodeUUID)
 		}
+		if h.accessAddress != nil && h.accessAddress.OnDisconnect != nil {
+			h.accessAddress.OnDisconnect(s.NodeUUID)
+		}
 		return
 	}
 	h.mu.Unlock()
@@ -542,10 +576,14 @@ func (h *Hub) deregister(s *Session) {
 
 // serverHello builds the hello the server sends back to the agent.
 func (h *Hub) serverHello() proto.Hello {
+	caps := []string{proto.CapTelemetryStream, proto.CapInstanceCardRebind, proto.CapLogtailEnd}
+	if h.clusterMember {
+		caps = append(caps, proto.CapCtrlLiveness)
+	}
 	return proto.Hello{
 		ProtoMin: proto.ProtoMin,
 		ProtoMax: proto.ProtoMax,
 		Version:  version.Version,
-		Caps:     []string{proto.CapTelemetryStream, proto.CapInstanceCardRebind, proto.CapLogtailEnd},
+		Caps:     caps,
 	}
 }

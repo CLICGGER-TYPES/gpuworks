@@ -14,9 +14,9 @@ GWKS-199 遇到识别规则误判的目录：Qwen-Image 这类 pipeline 的组�
 
 1. **agent 只报告事实。** 新 RPC `model.inspect_dir` 返回 `modelmetadata.DirInspection`：路径、大小、识别报告与每条发现（`check`、`path`、`detail`）。目录内容有问题时它照样返回，只在目录不能检查时（不存在、不是目录、在指定的存储外）返回错误。
 2. **server 判定。** 三个入口都经 `admitModelDir` 判定：不带 `force` 时只登记完整的目录（恰好一个完整的模型入口、目录非空、没有未完成的下载），否则返回 `MODEL_DIRECTORY_REJECTED`，参数 `findings` 列出全部发现，`forceable` 说明带 `force` 重试能否登记。控制台只在 `forceable` 为 true 时提供强制登记。
-3. **force 按拒绝清单放行。** 带 `force` 时，只有 `forceRefuses` 列出的检查仍然拒绝：空目录（`empty_model_directory`）与未完成的下载（`unfinished_download`）。其余发现，包括这个版本还不认识的检查，都作为警告放行。一个检查只在满足下列条件之一时加入清单：运维不需要 GPUWorks 改动就能在目录里消除它（删掉残留的 `.part`），或者越过它登记永远没有意义（目录里没有字节）。
+3. **force 按拒绝清单放行。** 带 `force` 时，只有 `forceRefuses` 列出的检查仍然拒绝：空目录（`empty_model_directory`）、未完成的下载（`unfinished_download`）和已知属于另一模型的组件（`model_component`）。其余发现，包括这个版本还不认识的检查，都作为警告放行。一个检查只在满足下列条件之一时加入清单：运维不需要 GPUWorks 改动就能在目录里消除它（删掉残留的 `.part`），或者越过它登记永远没有意义（目录里没有字节），或者该目录已由另一个模型拥有。
 4. **越过的发现不落库。** 发现随登记响应返回（`registration_findings`），server 日志记一条 warn，写明节点、路径与越过的检查。越过了发现的登记不改写模型已有的元数据。目录本身完整时，带不带 `force` 结果相同。
-5. **删除登记或导入的目录前重新检查。** 两个删除入口（`DELETE /api/v1/models/{id}/nodes/{uuid}`、`DELETE /api/v1/models/{id}/storages/{storage_id}`）对登记或导入来的、仍在磁盘上的目录先调 `model.inspect_dir`：仍是一个完整模型时照旧删除；不是时只删记录、保留文件，响应带 `files_kept: true`；目录已不在时只删记录（agent 以 `PATH_NOT_FOUND` 回答）；检查失败时返回 409，什么都不删。GPUWorks 自己写下的目录（下载、复制、缓存）不检查。共享存储上的检查与删除经同一个能检查的在线写节点；不支持 `model.inspect_dir` 的老 agent 判断不了目录归谁，所以节点或共享存储的写节点都是老 agent 时返回 409 `AGENT_UPGRADE_REQUIRED`，什么都不删：共享存储的导入与删除可能经不同节点，agent 也可能被回滚，「老 agent 不可能接受过强制登记」并不成立。
+5. **删除登记或导入的目录前重新检查。** 两个删除入口（`DELETE /api/v1/models/{id}/nodes/{uuid}`、`DELETE /api/v1/models/{id}/storages/{storage_id}`）对登记或导入来的、仍在磁盘上的目录先调 `model.inspect_dir`：仍是一个完整模型时照旧删除；不是时只删记录、保留文件，响应带 `files_kept: true`；目录已不在时只删记录（agent 以 `PATH_NOT_FOUND` 回答）；检查失败时返回 409，什么都不删。GPUWorks 自己写下的目录（下载、复制、缓存）不检查。本地检查保留所选存储根下的父模型上下文。共享存储上的检查与删除经同一个能检查的在线写节点；不支持 `model.inspect_dir` 的老 agent 判断不了目录归谁，所以节点或共享存储的写节点都是老 agent 时返回 409 `AGENT_UPGRADE_REQUIRED`，什么都不删：共享存储的导入与删除可能经不同节点，agent 也可能被回滚，「老 agent 不可能接受过强制登记」并不成立。
 6. **不保留 `model.register_path`。** 新 server 遇到老 agent 时以 `AGENT_UPGRADE_REQUIRED` 要求升级，不再回退到读文件。新 agent 不再响应 `model.register_path`。
 
 ## 取舍

@@ -4,17 +4,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
 func TestPartitionFrameworkMigrationFromVersion49IsIdempotent(t *testing.T) {
-	gdb, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "partition-v49.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	gdb := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "partition-v49.db"), nil)
 	for _, statement := range []string{
 		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at DATETIME)`,
 		`CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, partition_mode TEXT)`,
@@ -67,10 +61,7 @@ func TestPartitionFrameworkMigrationFromVersion49IsIdempotent(t *testing.T) {
 }
 
 func TestPartitionProbeMigrationReconcilesOccupiedVersion51And52(t *testing.T) {
-	gdb, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "partition-occupied-v52.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	gdb := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "partition-occupied-v52.db"), nil)
 	for _, statement := range []string{
 		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at DATETIME)`,
 		`CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, partition_assets TEXT, partition_mode TEXT)`,

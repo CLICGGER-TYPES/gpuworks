@@ -113,7 +113,7 @@ func TestCopyResumeInvalidatesSameSizeChangedSource(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(source, "model.safetensors"), stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
-	r.copyModelDir(context.Background(), copyTask("changed", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("changed", source), target, target)
 	if got := r.lastFile(t, "changed"); got.State != proto.MFPresent {
 		t.Fatal(got)
 	}
@@ -127,24 +127,24 @@ func TestBlockedCopyRetainsSlotAndRejectsOverlappingTargets(t *testing.T) {
 	r := newStorageTestRuntime(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	target := filepath.Join(t.TempDir(), "model")
-	r.dlMu.Lock()
-	r.startTransferLocked(context.Background(), "blocked", target, true, "attempt", func(ctx context.Context) { close(started); <-release })
+	r.modelWork().dlMu.Lock()
+	r.modelWork().startTransferLocked(context.Background(), "blocked", target, true, "attempt", func(ctx context.Context) { close(started); <-release })
 	<-started
-	if !r.copyTaskRunning(proto.ModelFileTask{Key: "blocked", TransferID: "replacement"}, false) {
+	if !r.modelWork().copyTaskRunning(proto.ModelFileTask{Key: "blocked", TransferID: "replacement"}, false) {
 		t.Fatal("canceled worker lost its slot")
 	}
-	r.dlMu.Lock()
-	available := r.writerSlotAvailableLocked("other", filepath.Join(target, "nested"), true)
-	active := r.downloading["blocked"]
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	available := r.modelWork().writerSlotAvailableLocked("other", filepath.Join(target, "nested"), true)
+	active := r.modelWork().downloading["blocked"]
+	r.modelWork().dlMu.Unlock()
 	if available {
 		t.Fatal("overlapping writer admitted")
 	}
 	close(release)
 	<-active.done
-	r.dlMu.Lock()
-	available = r.writerSlotAvailableLocked("other", target, true)
-	r.dlMu.Unlock()
+	r.modelWork().dlMu.Lock()
+	available = r.modelWork().writerSlotAvailableLocked("other", target, true)
+	r.modelWork().dlMu.Unlock()
 	if !available {
 		t.Fatal("returned worker leaked its slot")
 	}

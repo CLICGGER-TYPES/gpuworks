@@ -50,7 +50,10 @@ type RunningInstance struct {
 	// Observation, when the server resolved one, replaces MetricPath and the
 	// legacy map (prometheus.go mappingFor).
 	Observation *proto.InstanceObservation
-	GPUIndexes  []int
+	// Authorization is the header value the engine's API demands
+	// (proto.ResolvedLaunch.EngineAuthorization), "" for none.
+	Authorization string
+	GPUIndexes    []int
 	// DGPUUsage reads what a dGPU instance's slice holds on each of its
 	// cards, in GPUIndexes order, and whether the figures carry a compute
 	// utilization (engine.DGPUUsage). Nil, or no devices, for an instance
@@ -231,7 +234,7 @@ func (c *Collector) gpuSamples(ctx context.Context, now int64) []proto.MetricSam
 	// A slow driver may answer from an earlier query; the samples then carry
 	// that query's time, not this tick's.
 	ctx, answered := gpu.WithResultTime(ctx)
-	metrics, err := c.prober.Metrics(ctx)
+	metrics, err := gpu.CollectMetrics(ctx, c.prober)
 	if err != nil {
 		c.log.Debug("gpu metrics failed", "vendor", c.prober.Vendor(), "err", err)
 		return nil
@@ -332,6 +335,9 @@ func (c *Collector) inferSamples(ctx context.Context, now int64) []proto.MetricS
 			path = "/" + path
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(in.scrapePort())+path, nil)
+		if in.Authorization != "" {
+			req.Header.Set("Authorization", in.Authorization)
+		}
 		jsonFormat := in.Observation != nil && in.Observation.MetricFormat == "json"
 		// Ask for the format the declaration parses, as a Prometheus scraper
 		// does: an endpoint that negotiates (Strata 0.2 answers JSON by default

@@ -74,12 +74,12 @@ func TestSettingErrorDiagnosticsKeepStatusAndPrivateValues(t *testing.T) {
 			}
 			defer cancel()
 			w := call(ctx)
+			// Every mode keeps 500 here: a closed member and a lost
+			// connection are answered 503 only as the refusal the store of a
+			// build with the cluster runtime makes of them (ADR 0147 decision
+			// 3, cluster_answer_dqlite.go); the API does not translate the
+			// bare errors this fixture injects above the store's pools.
 			want := http.StatusInternalServerError
-			// A closed member, or one whose connection is still lost after the
-			// whole retry budget, hands the write to another member.
-			if mode == "business-closed" || mode == "bad-connection" {
-				want = http.StatusServiceUnavailable
-			}
 			if w.Code != want {
 				t.Fatalf("status changed: got%d want%d body%s", w.Code, want, w.Body)
 			}
@@ -96,7 +96,7 @@ func TestSettingErrorDiagnosticsKeepStatusAndPrivateValues(t *testing.T) {
 		})
 	}
 	h.d.Log = nil
-	if w := call(t.Context()); w.Code != http.StatusServiceUnavailable {
+	if w := call(t.Context()); w.Code != http.StatusInternalServerError {
 		t.Fatalf("nil logger changed closed-write status%d", w.Code)
 	}
 }

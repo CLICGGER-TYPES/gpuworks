@@ -18,16 +18,17 @@ It cannot be turned on in the following cases; the deployment form gives the rea
 | Reason | Details |
 |---|---|
 | The engine is not vLLM or SGLang | Other engines have no priority scheduling the platform can drive |
-| The engine build for the accelerator is unverified | Turned on for NVIDIA (vLLM, SGLang; measured), AMD (vLLM, SGLang) and Hygon (vLLM); the latter two run the same scheduler code as upstream, confirmed by source and not yet measured on a card. Ascend, PPU, Kunlunxin, Hygon SGLang and others stay off for now |
 | Unverified entrypoint or pipeline | No automatic injection for SGLang diffusion, `sglang serve` without an explicit LLM mode, vLLM omni/pipelines, custom or unknown image entrypoints, or a fully handwritten command; choose a supported LLM entrypoint or turn this switch off |
 | PD disaggregated deployment | Not supported yet |
 | Conflicting scheduling arguments | vLLM's `--scheduling-policy` is not `priority`; SGLang's `--schedule-policy` is not `fcfs` or `lof` (for example `lpm`), or `--schedule-low-priority-values-first` is set |
+
+Priority scheduling in vLLM and SGLang runs in the engine's CPU-side scheduler queue independent of accelerator kernels, so the platform enables it across all supported accelerators (NVIDIA, AMD, Ascend, T-Head PPU, Hygon, Kunlunxin, Moore Threads, Apple Silicon, and others).
 
 When the conflict comes from the inference template (some templates use `--schedule-policy lpm` for prefix-cache hits), the switch offers one click: it adds `--schedule-policy fcfs` to the custom arguments, overriding the template's value, and evaluation then judges again. Doing so loses the original policy's optimization. When the conflict comes from the user's own arguments, the user changes them.
 
 ## Priority Classes
 
-A priority class is a name and a value, **larger is more important**, from -100 to 100. Classes are managed under Settings → Nodes and Deployments → Request priority, by administrators only. Five classes are built in:
+A priority class is a name and a value, **larger is more important**, from -100 to 100. Classes are managed under Settings → Inference services → Request priority, by administrators only. Five classes are built in:
 
 | Name | Value | Use |
 |---|---|---|
@@ -43,7 +44,7 @@ One class is the **default**: it is used by API keys bound to no class, requests
 
 ## Key Binding and Client Choice
 
-On the API Keys page an administrator can bind a key:
+On the API Keys page an administrator of the default tenant can bind a key of that tenant (classes are platform data: another tenant's administrator sees the binding of its keys but cannot change it; those keys are unbound, so a request that names no class runs at the default class, and a client may still name a class whose value is not above the default, a higher one being lowered to the default):
 
 - **Class**: the class the key's requests run at by default; unbound, the default class.
 - **What clients may ask for** (the policy); clients name a class with the request header `X-GPUWorks-Priority-Class: <name>`:
@@ -63,9 +64,43 @@ Requests from these three do not take their class from a key; an administrator c
 
 ## How the Gateway Writes the Priority
 
+As a request passes through the gateway, effective priority resolution, busy-slot checks, and engine-direction mapping follow this flow:
+
+```mermaid
+flowchart TD
+  Req["Inference request (optional header X-GPUWorks-Priority-Class)"] --> Auth{"Carries an API key?"}
+  Auth -->|"No (anonymous access)"| DefaultCls["Ignore header; use default class"]
+  Auth -->|"Yes"| CheckHeader{"Header names a class?"}
+  CheckHeader -->|"No"| KeyOwn["Use key's bound class (or default if unbound)"]
+  CheckHeader -->|"Yes"| Valid{"Class exists? (case-insensitive)"}
+  Valid -->|"No"| Err400["Return 400 PRIORITY_CLASS_UNKNOWN (no forward, no wake)"]
+  Valid -->|"Yes"| Policy{"Key policy"}
+  Policy -->|"Within ceiling (default)"| CapCeil["Take min(requested class, ceiling)"]
+  Policy -->|"Fixed"| KeyOwn
+  Policy -->|"Down only"| CapOwn["Take min(requested class, key's own class)"]
+
+  DefaultCls --> Eff["Effective priority class → write response header X-GPUWorks-Priority-Class"]
+  KeyOwn --> Eff
+  CapCeil --> Eff
+  CapOwn --> Eff
+
+  Eff --> Busy{"Request carries busy-rejection declaration?"}
+  Busy -->|"Yes"| SlotCheck["Check replica slots: priority-scheduled replicas count only in-flight >= this priority; others count all"]
+  Busy -->|"No"| Route["Select replica by deployment routing policy"]
+  SlotCheck -->|"No room"| RejectBusy["Return busy rejection for upstream gateway failover"]
+  SlotCheck -->|"Has room"| Route
+
+  Route --> TargetCheck{"Target launched with priority scheduling & not an aux route?"}
+  TargetCheck -->|"Yes"| Strip1["Strip client priority & X-Vllm-Priority; set X-GPUWorks-Priority-Scheduling: on"]
+  Strip1 --> Engine{"Target engine"}
+  Engine -->|"vLLM"| VLLM["Set body.priority = -class value (lower runs first)"]
+  Engine -->|"SGLang"| SGLang["Set body.priority = +class value (higher runs first)"]
+  TargetCheck -->|"No (incl. /v1/tokenize)"| Off["Strip X-Vllm-Priority, rewrite existing body.priority to 0; set X-GPUWorks-Priority-Scheduling: off"]
+```
+
 The gateway first decides the request's class, names it in the response header `X-GPUWorks-Priority-Class`, and then:
 
-- when the target instance was actually launched with priority scheduling (judged from its launch command; an instance of a deployment that asks for it but landed on an accelerator that does not allow it does not count) and the request is not an auxiliary route such as `/v1/tokenize` or `/v1/detokenize`, writes the class value into the body's `priority` in the engine's direction: negated for vLLM (lower values run first), as is for SGLang;
+- when the target instance was actually launched with priority scheduling (judged from its launch command) and the request is not an auxiliary route such as `/v1/tokenize` or `/v1/detokenize`, writes the class value into the body's `priority` in the engine's direction: negated for vLLM (lower values run first), as is for SGLang;
 - otherwise (auxiliary endpoints such as tokenize included) sets a `priority` the body already has to `0`, and leaves a body without one untouched.
 
 The response header `X-GPUWorks-Priority-Scheduling` says which: `on` for the first, `off` for the second.
@@ -103,18 +138,20 @@ Afterwards, call `GET /v1/key` with the gateway's key to check (see [Key Informa
 
 <!-- translation-source-sha256: d7e74375c5cd59bb288240923a8a8f631dac536b5e4f4511c9f8d60b5ba72683 # Request Priority -->
 
-<!-- translation-source-sha256: 0cbe3098670221077975fb0d59dc1994dd3810d41b38fc6bd0e64f49c655b47b ## The Switch on a Deployment -->
+<!-- translation-source-sha256: ae31e2e90f016a3557a9fcb2648ed74d434bafee68dac6c4b77c0f1d802fc6e6 ## The Switch on a Deployment -->
 
-<!-- translation-source-sha256: e68bb5553e31da8b61d16b83d68a2774087b167273eaee5b406fa2db9bda789c ## Priority Classes -->
+<!-- translation-source-sha256: cf7fa85f8454907413a41d6fdf37e67e3fde6bd976a4ed75eebba61f21df24c8 ## Priority Classes -->
 
-<!-- translation-source-sha256: 79a42ca4732c0d2c8691e80b541bd1984cd98117902a03aba80f9efe56474e29 ## Key Binding and Client Choice -->
+<!-- translation-source-sha256: 02ef35339d84afbd6118a6d0e3a9a88b5e45b143763289ef3b6f8dd892786d9a ## Key Binding and Client Choice -->
 
 <!-- translation-source-sha256: c3e6ec30b3d17ad88cb0201462ebf5a15443cfeae174275ada4509afa8650ba4 ## Playground, Batches and Evaluations -->
 
-<!-- translation-source-sha256: ad69b3aed66393ea5f9b0dd604ead45756bffa34984279967de5b7bbf42a6151 ## How the Gateway Writes the Priority -->
+<!-- translation-source-sha256: f099d4f25ef891cc0b30f0cf73a0f9b330e53fec51ae50c8299769ef7a3a7bad ## How the Gateway Writes the Priority -->
 
 <!-- translation-source-sha256: 01165cd92505eddcfc41e12f3f1b2759daed743432a39e7cb6e4dbd6fe26919c ## Observation -->
 
 <!-- translation-source-sha256: 6be6137f5187a29d1a1852aba1bce2c31de0f3d6c7e58de3377f051b4f88e2d6 ## Connecting an Upstream Gateway -->
 
 <!-- translation-source-sha256: 245f7e46fb3f64ff70d4f3565e372fe1260ec1aeeb39f40ee88a85361bb15526 ## Effects and Limits -->
+
+<!-- translation-localized-code-block: 27de783b3adb48a10ad6fd7d57dbc213c0b08688b2c6d44e34c0c033dd474069 d441e582105a647ee9caaa146925b7fcad5c6a94fbcd80ab25dde1b3ae5da011 -->

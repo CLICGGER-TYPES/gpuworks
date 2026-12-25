@@ -25,8 +25,10 @@ var probeKey probeKeyType
 
 // probeTrace collects what the probe's caller wants back from the path.
 type probeTrace struct {
-	instanceUUID string
-	message      string
+	instanceUUID        string
+	prefillUUID         string
+	message             string
+	dataLaneUnavailable bool
 }
 
 func probeFrom(ctx context.Context) *probeTrace {
@@ -47,10 +49,16 @@ func (p *Proxy) acctFor(ctx context.Context) *Accountant {
 type ProbeReply struct {
 	// NoReplica: no awake running replica to send it to; nothing was sent.
 	NoReplica bool
+	// DataLaneUnavailable: the gateway rejected the probe because the selected
+	// replica's node has no live agent session or data lane on this member;
+	// nothing reached the inference service.
+	DataLaneUnavailable bool
 	// HTTPStatus is the reply's status, 0 when none came.
 	HTTPStatus int
 	// InstanceUUID is the replica that answered, or the last one tried.
 	InstanceUUID string
+	// PrefillUUID identifies the stage that participated in a PD reply. Empty on decode-only fallback.
+	PrefillUUID string
 	// Message is the start of an error reply, or why none came.
 	Message string
 }
@@ -130,7 +138,7 @@ func (p *Proxy) probeSelected(ctx context.Context, deploymentID uint, path strin
 		}
 	}()
 	p.serveSelectedTarget(w, req, servedName, tgt, deploymentID)
-	out = ProbeReply{HTTPStatus: w.status, InstanceUUID: trace.instanceUUID, Message: trace.message}
+	out = ProbeReply{DataLaneUnavailable: trace.dataLaneUnavailable, HTTPStatus: w.status, InstanceUUID: trace.instanceUUID, PrefillUUID: trace.prefillUUID, Message: trace.message}
 	if w.status == 0 && w.wrote {
 		out.HTTPStatus = http.StatusOK
 	}

@@ -21,6 +21,10 @@
       "title": "容器 glibc 版本过低",
       "fix": "使用 glibc 2.33 及以上的镜像，或不设 dGPU 限额部署。"
     },
+    "HYGON_DRIVER_LIB_MISSING": {
+      "title": "节点海光驱动过旧或缺少镜像所需驱动库",
+      "fix": "升级节点海光驱动与 /opt/hyhal 至 DTK 26.04 配套版，或换匹配驱动的镜像。确认其已挂载且未被 LD_LIBRARY_PATH 覆盖。"
+    },
     "PINNED_HOST_ALLOCATION_FAILED": {
       "title": "锁页主机内存申请失败",
       "title_allocation": "申请 {{size}} 锁页主机内存失败（{{native_code}}）",
@@ -28,6 +32,7 @@
     },
     "DGPU_MEMORY_LIMIT_EXCEEDED": {
       "title": "达到 dGPU 显存上限",
+      "title_allocation": "dGPU 显存申请失败：本次申请 {{request}}，总配额 {{quota}}，剩余 {{available}}，超出 {{shortfall}}",
       "fix": "提高 dGPU 显存上限，或降低显存利用率或 --max-model-len。"
     },
     "KV_CACHE_INSUFFICIENT": {

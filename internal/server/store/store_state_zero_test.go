@@ -20,6 +20,10 @@ func TestAZeroStoreAnswersAsAStoreWithoutTheParts(t *testing.T) {
 	if leader := s.DatabaseNodeLeader(); !leader.Known {
 		t.Fatalf("DatabaseNodeLeader on a zero store = %+v, want a known leader", leader)
 	}
+	s.SetDatabaseLocalLeadership(func() cluster.LocalLeadership { return cluster.LocalLeadership{Known: true, Leading: true, LossSeq: 3} })
+	if local := s.DatabaseLocalLeadership(); local != (cluster.LocalLeadership{}) {
+		t.Fatalf("DatabaseLocalLeadership on a zero store = %+v, want zero", local)
+	}
 	if _, ok := s.DatabaseHandoverNode(); ok {
 		t.Fatal("DatabaseHandoverNode on a zero store reported a node")
 	}

@@ -3,6 +3,25 @@
 All endpoints under `/api/v1` follow the conventions in this document. Follow them when adding or modifying endpoints. `make check-api-conventions`
 (`scripts/apiconv`) checks the aspects that can be determined from types. For individual endpoint descriptions, see [api.md](api.md).
 
+```mermaid
+flowchart LR
+    subgraph Mgmt["Control Plane Management API (/api/v1/*)"]
+        M1["Web Console Session Cookie"]
+        M2["Login JWT (/api/v1/auth/login)"]
+        M3["Platform API Token gwp_... (read / recoverable / write scope)"]
+        M1 --> MAPI["Nodes / Storage / Models / Deployments / Evaluations"]
+        M2 --> MAPI
+        M3 --> MAPI
+    end
+    subgraph Infer["OpenAI-Compatible Gateway (/v1/* & /serve/<name>/*)"]
+        I1["Inference Token gw-... (tenant / deployment scope / priority class)"]
+        I1 --> IAPI["Chat / Embeddings / Rerank / Batch / Tokenize"]
+    end
+```
+
+> [!WARNING]
+> **Do not mix credentials**: Management JWTs and platform tokens (`gwp_...`) work only on `/api/v1/*` and cannot call the `/v1/*` gateway; inference tokens (`gw-...`) work only on `/v1/*` and `/serve/*` and cannot call management APIs.
+
 ## Example: Sign In and Query the Inference Service List
 
 GPUWorks groups inference service configuration and running instances under deployments. Use `GET /api/v1/deployments` to query the deployment list.
@@ -142,8 +161,12 @@ The JSON bodies of management API writes (`POST`, `PUT`, `PATCH`) are read by on
   `TP` are the same field); the keys of a map (such as the variable names of `container_overrides.env`) and of an open field are compared as written. Bodies agents send (below) are not checked.
 - A sub-object with a named type is read by the same rules at every level, such as a deployment's `placement`:
   `placement.nnodes` is answered `REQUEST_FIELD_UNKNOWN`, and `placement.pd.roles.decode.replicas` carries its full path too.
-- Fields typed `any`, `map[string]any` or `json.RawMessage` are open (such as a deployment's `quick_params` and
-  `container_overrides`): the endpoint judges the keys inside them by its own rules. A key in the wrong place is answered
+  A deployment's `container_overrides` is read the same way: `container_overrides.extra_mounts[0].readonly` is answered
+  `REQUEST_FIELD_UNKNOWN` (it is written `read_only`), and a `container_overrides.env.FLAG` value that is not a string is
+  answered `REQUEST_FIELD_TYPE`; in an edit request the paths start with `deployment.`. Evaluate returns these problems as
+  field errors (`ok: false`); create and edit answer 400 with the same code and path. Stored deployments are read as they
+  are, and the draft echoes only what these fields mean, so writing it back unchanged is still accepted.
+- Fields typed `any`, `map[string]any` or `json.RawMessage` are open (such as a deployment's `quick_params`): the endpoint judges the keys inside them by its own rules. A key in the wrong place is answered
   400 `REQUEST_FIELD_MISPLACED`. The `params.field` value names its path in the request, and `params.use` names the supported field:
   `quick_params.tensor_parallel_size`, for example, is written `placement.tp`, and `quick_params.served_model_name` is written `served_name`.
   If the operation has a dedicated endpoint, `params.use` can give its HTTP method and path, such as `PUT /api/v1/deployments/{id}/yield-policy`.
@@ -236,9 +259,49 @@ Clients first check the HTTP status, then read `code` and `params`. For a generi
 These conventions apply to the management API. For the inference gateway's error format, see [OpenAI-Compatible Gateway](openai-gateway.md). Error codes are defined in
 `internal/server/api/errors.go`, the per-area `errors_<area>.go` files (such as `errors_images.go` for the image catalog and update sources), and `internal/server/messages` (generic codes in `messages/http.go`). Individual endpoints may also return business-specific error codes.
 
-The cluster enrollment listener also uses `CLUSTER_TLS_REQUIRED` (426, enrollment requires a completed HTTPS handshake), `CLUSTER_REQUEST_INVALID` (400), `CLUSTER_INVITATION_REQUIRED` (401, enrollment needs the invitation bearer), `CLUSTER_IDENTITY_MISMATCH` (409), `CLUSTER_ADMISSION_REJECTED` (403), and `CLUSTER_UNAVAILABLE` (503). The member route on which a member renews its certificate answers `CLUSTER_CERTIFICATE_RENEWAL_REFUSED` (403: the member is revoked, or its admission does not match the certificate it presented; retrying does not help, see [ADR 0119](../adr/0119-member-certificate-renewal.md)) when it refuses. Issuing an invitation uses the existing management session; a non-administrator still receives `ADMINISTRATOR_REQUIRED`. While a control-plane cluster upgrades its schema, every member answers business requests (including `/api/v1/readyz`) with 503 `CLUSTER_UPGRADE_IN_PROGRESS` and `Retry-After`; the request was not processed, and the members recover on their own when the upgrade ends. A member that does not lead and whose clock differs from the leader's by more than 30 seconds answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_CLOCK_SKEW`, with `Retry-After` and the parameters `offset_ms` and `limit_ms`; the request was not processed, and the member recovers on its own once the offset is back within 5 seconds (see [ADR 0109](../adr/0109-member-serving-state.md) decision 12). A member whose data is superseded by a restore of the cluster (it has seen a higher generation of the same cluster) answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_DATA_SUPERSEDED`, without `Retry-After`, with the parameters `generation`, `superseding_generation` and `peer`; the member does not recover on its own: stop it, delete its old data directory and join it again (see [ADR 0137](../adr/0137-membership-and-cluster-generation.md)).
+Platform access-address verification and convergence use the following error and warning codes (see [ADR 0153](../adr/0153-access-address-is-a-replicated-setting.md)): `ENTRY_PROOF_NONCE_INVALID` (400, invalid `nonce` on `/api/v1/entry-proof`); 7-step check failure codes `ACCESS_ADDRESS_INVALID`, `ACCESS_ADDRESS_LOOKUP_FAILED`, `ACCESS_ADDRESS_IS_MEMBER`, `ACCESS_ADDRESS_MEMBERS_MIXED`, `ACCESS_ADDRESS_UNREACHABLE`, `ACCESS_ADDRESS_NOT_THIS_PLATFORM`, `ACCESS_ADDRESS_HOLDER_NOT_READY`, `ACCESS_ADDRESS_VIP_NOT_HELD`, `ACCESS_ADDRESS_VIP_HELD_BY_SEVERAL`, `ACCESS_ADDRESS_HOLDER_UNSTABLE`, and `ACCESS_ADDRESS_CHECK_INCOMPLETE` (`PUT /api/v1/access-address` returns 409 when verification fails); warning codes `ACCESS_ADDRESS_SEVERAL_KEYS` and `ACCESS_ADDRESS_HTTPS_NODES_STAY`; and agent convergence/doctor codes `AGENT_ACCESS_ADDRESS_NOT_PERSISTABLE`, `AGENT_ACCESS_ADDRESS_DOWNGRADE_REFUSED`, `AGENT_ACCESS_ADDRESS_PROBE_FAILED`, `AGENT_ACCESS_ADDRESS_REVERTED`, and `AGENT_ACCESS_ADDRESS_STRANDED` (defined in `internal/proto/access_address.go`).
 
-A member of a control-plane cluster answers 503 (code `SERVICE_UNAVAILABLE`) when it cannot commit a write: only the member holding the database leader can commit it and this member is not that one, or this member's business writes are closed. Nothing is committed, and the cluster entry can send the request to another member. A member that has not opened business answers business paths with 503 and the plain-text body `member business service is not ready`, not JSON.
+The cluster enrollment listener also uses `CLUSTER_TLS_REQUIRED` (426, enrollment requires a completed HTTPS handshake), `CLUSTER_REQUEST_INVALID` (400), `CLUSTER_INVITATION_REQUIRED` (401, enrollment needs the invitation bearer), `CLUSTER_IDENTITY_MISMATCH` (409), `CLUSTER_ADMISSION_REJECTED` (403), and `CLUSTER_UNAVAILABLE` (503: the enrollment identity is unavailable and the request did not run; 500: a cluster operation failed for a reason nothing classifies and may have run, so query the existing admission before retrying). The member route on which a member renews its certificate answers `CLUSTER_CERTIFICATE_RENEWAL_REFUSED` (403: the member is revoked, or its admission does not match the certificate it presented; retrying does not help, see [ADR 0119](../adr/0119-member-certificate-renewal.md)) when it refuses. Issuing an invitation uses the existing management session; a non-administrator still receives `ADMINISTRATOR_REQUIRED`. While a control-plane cluster upgrades its schema, every member answers business requests (including `/api/v1/readyz`) with 503 `CLUSTER_UPGRADE_IN_PROGRESS` and `Retry-After`; the request was not processed, and the members recover on their own when the upgrade ends. A member that does not lead and whose clock differs from the leader's by more than 30 seconds answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_CLOCK_SKEW`, with `Retry-After` and the parameters `offset_ms` and `limit_ms`; the request was not processed, and the member recovers on its own once the offset is back within 5 seconds (see [ADR 0109](../adr/0109-member-serving-state.md) decision 12). A member whose data is superseded by a restore of the cluster (it has seen a higher generation of the same cluster) answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_DATA_SUPERSEDED`, without `Retry-After`, with the parameters `generation`, `superseding_generation` and `peer`; the member does not recover on its own: stop it, delete its old data directory and join it again (see [ADR 0137](../adr/0137-membership-and-cluster-generation.md)).
+
+A member of a control-plane cluster answers 503 if and only if the request did not run: no write was committed, and no node RPC or outbound call that changes something was sent. The cluster entry may send it to another member, and a client may send it again after `Retry-After`. A failure that may have run is never a 503 (see [ADR 0147](../adr/0147-one-cluster-refusal-and-console-reconnect.md) decision 2). One known exception: the OpenAI-compatible upload `POST /v1/files` answers 503 `BATCH_FILE_NOT_REPLICATED` when no majority of the members takes the file, although before that answer the file was written on this member and its bytes were sent to other members (the product owner's decision, see [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)). An inference engine's own 503 that the gateway passes back is not one of these; see [OpenAI-compatible gateway](openai-gateway.md).
+
+A member's refusal is such a 503: `Content-Type: application/json`, body `{"code":…,"error":…,"params":{…},"retry":true|false}` (`params` left out when there are none). `retry` `true` says the state ends by itself, and the answer carries `Retry-After` (whole seconds, at least 1); `false` says someone has to act, there is no `Retry-After`, and a client does not send the request again by itself. The `X-Gpuworks-Refusal` header gives the diagnostic refusal code (it may change between releases and is not in the body), and the answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. A member that has not opened business answers business paths (`/api/v1/readyz` included) this way with `CLUSTER_MEMBER_NOT_READY`, for example:
+
+```json
+{"code": "CLUSTER_MEMBER_NOT_READY", "error": "member business service is not ready", "retry": true}
+```
+
+A state that ends by itself carries `Retry-After: 2`; a state an operator has to end (refusal codes such as `member_revoked`, `cluster_identity_conflict`, `target_not_current`) has `retry` `false`. When only the member holding the scheduling leadership can commit a write and this member is not that one, or the cluster database is changing its leader (no leader at the dial, or the connection was lost on a read, a `BEGIN` or a statement of a transaction whose `COMMIT` was not sent), the statement did not run and the member answers 503 `CLUSTER_LEADER_CHANGING` with `Retry-After: 1`; when waiting before work begins (writer admission queue, pool connection acquisition, leader search, or `BEGIN`) reaches its upper bound, nothing was written and the member answers 503 `CLUSTER_DATABASE_BUSY` with `Retry-After: 2`, `retry: true`, and param `waited_ms`; when this member's business writes are closed it answers 503 `CLUSTER_MEMBER_NOT_READY` with `Retry-After: 2` and the refusal code `business_writes_closed`; when the database leader refused a statement for its checkpoint for longer than the wait it answers 503 `CLUSTER_DATABASE_CHECKPOINT_BUSY` with the params `statement`, `attempts` and `waited_ms`, and `retry` `false`. Only a server built with the cluster runtime answers these codes; a single server's database errors are as they were (see [ADR 0147](../adr/0147-one-cluster-refusal-and-console-reconnect.md) decisions 3 and 4).
+
+A write that fails after it may have taken effect answers 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`, without `Retry-After` or the refusal header: the entry does not send it elsewhere, and a client reads the result back before deciding whether to do it again. So does a `COMMIT` that was sent and whose answer was lost, and a refusal that comes after the route's handler already committed a write, or sent a node RPC or an outbound call that may change something; the original code is in the param `refused_code`. Only read routes, routes whose every send is proven to be recorded, and (route, code) pairs registered as refused before any work still answer 503 when the handler sent nothing. A request whose client went away is answered nothing, and the access log records it as `client_closed`.
+
+When a control-plane member does not yet hold a data-tier material file needed by a request (catalog package, runtime asset, offline image, benchmark detail, or model logo) and no reachable holder answers, only that request answers 503 `MATERIAL_NOT_ON_THIS_MEMBER` (with `Retry-After`, `retry: true`, params `class` and `digest`) while the member stays ready; a server-origin benchmark run that cannot fetch its managed tokenizer after waiting up to two full sync intervals fails persistently before sending requests with `BENCHMARK_TOKENIZER_UNAVAILABLE` (param `tokenizer_ref`), see [ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md) decision 5.
+
+## /api/v1 Compatibility and Deprecation Policy
+
+`/api/v1` is the stable external contract of the management control plane (consumed by the console, platform API tokens, scripts, and MCP clients). Within `/api/v1`, changes follow an **additive-only** guarantee:
+
+- **Non-breaking changes (permitted directly within `/api/v1`)**:
+  - Adding new routes or supporting additional HTTP methods;
+  - Adding optional query parameters or optional request-body fields with well-defined backward-compatible defaults;
+  - Adding new fields to response objects (clients must ignore unknown response fields);
+  - Adding new business error codes, warning codes, or enum values outside the five fixed check states (clients must fall back to displaying `error` for unrecognized codes; see [Errors](#错误));
+  - Relaxing input validation or widening accepted parameter bounds.
+- **Breaking changes (prohibited within `/api/v1` without a deprecation window)**:
+  - Removing or renaming existing routes, query parameters, request fields, or response fields;
+  - Changing the JSON type, unit, or established semantics of an existing request or response field;
+  - Turning a previously optional request field into a required one, or tightening validation so previously valid requests are rejected without prior deprecation;
+  - Changing the meaning of or removing an existing stable error code (refining a generic code into a more specific stable code within the same HTTP status class is permitted).
+  - Note: write request bodies strictly reject unknown fields and response read-only fields cannot be sent back verbatim (see [Request Bodies](#请求体) and [ADR 0114](../adr/0114-management-request-body-contract.md)); sending undeclared request fields is therefore outside the compatibility guarantee.
+
+### Deprecation Notice and Removal Window
+
+When an `/api/v1` route, field, or parameter must be replaced or removed, its compatibility lifecycle aligns with the **N-2 release-line support window** of [ADR 0122](../adr/0122-compat-code-support-window.md):
+
+1. **Advance notice and replacement**: mark the old route, field, or parameter as deprecated in the [API reference](api.md) and the corresponding release notes, documenting its replacement and the latest release line that still depends on the old form; attach `Deprecation` / `Sunset` response headers when appropriate to signal callers to migrate.
+2. **N-2 retention and compatibility markers**: keep server-side compatibility handling in place until the old form leaves the support window, annotated with `compat: until vYY.M` on the owning Go declaration and listed in `scripts/compat-sites.txt` (where `vYY.M` is the latest registered release line in `scripts/release-lines.txt` that still depends on it).
+3. **Scheduled removal**: once `vYY.M` falls earlier than the oldest line in the current N-2 window, remove the compatibility code and update the documentation in the release-line registration change enforced by `make check-compat-markers`, leaving no indefinite compatibility branches in the codebase.
+4. **Incompatible protocol changes**: changes that cannot be expressed additively within `/api/v1` require an ADR and either a new major version prefix (such as `/api/v2`) or an explicitly announced migration path in the release notes.
 
 ## Checks
 
@@ -250,7 +313,7 @@ call, and reports:
 
 This check is included in `make test-unit`.
 
-<!-- translation-source-sha256: 9430ec1d83972f42a839d9a62667c21c0b2c4958de6d971ca86affe1f9247305 # HTTP API Conventions -->
+<!-- translation-source-sha256: a441b2524882d15be0e448de4665dced57470b216c0c7d3b79e5a064f9da4b19 # HTTP API Conventions -->
 
 <!-- translation-source-sha256: 4eedc84c97a083698f30bb59136ba3a9e08cd89a5611541a493d9654395a8762 ## Example: Sign In and Query the Inference Service List -->
 
@@ -266,14 +329,20 @@ This check is included in `make test-unit`.
 
 <!-- translation-source-sha256: f48d1e262baadf4e58cd76b542e243659f052e731b0b0c9089ff9ec9f5f92d51 ## Opaque Fields -->
 
-<!-- translation-source-sha256: af3c2288685cd8e5ddc95333e28a514415e7534555912a673fb2f0eb0b263179 ## Request Bodies -->
+<!-- translation-source-sha256: 8256c1a082c151f2cd040d0f5ed05a726f1ae1f73d84274537d228692e505fc9 ## Request Bodies -->
 
 <!-- translation-source-sha256: 45246930eb15fb28bdee8f1e45cdc066df26656c641684fb62651b59316c2f53 ## Errors -->
 
 <!-- translation-source-sha256: 81caebc1fd4a638b7a52ff820004191e4bc9e63fec045bab81ae9da3cb67a461 ### Common HTTP Statuses and Error Codes -->
 
-<!-- translation-source-sha256: 921821f688ec08b0a3cd5e3ce7eff04a24b5abfec54fd5f633f165b4b17d7989 ### Refusals of Something Still in Use -->
+<!-- translation-source-sha256: 9dcefba58aa05930a19b9707e76eee223c420d8050bdaf600ad77d0a12470918 ### Refusals of Something Still in Use -->
+
+<!-- translation-source-sha256: 42c52e4f06510212c79250bf1453c9adee6ba20ef36fcc973fe8ee0d75a9498f ## /api/v1 Compatibility and Deprecation Policy -->
+
+<!-- translation-source-sha256: 471fd920a2e35de825a7fd4c953ef8129ae1843845e9b2b8bc7229a16267f747 ### Deprecation Notice and Removal Window -->
 
 <!-- translation-source-sha256: bdd75ee5112cec32ed080569cff9a49c8a785efea72efb8951bb812243add9a4 ## Checks -->
+
+<!-- translation-localized-code-block: 467261b8e80caf36ac28fc7120dfdfa15bbb77b0ec496fff3fd31a6701089591 d6ae8d03c59b356f09f8df23c4f7380d385b726bdcd6ecf4538c971fbb5608c1 -->
 
 <!-- translation-localized-code-block: bae0e4c7d262a34ee3ef790d5e20acb056000102304e33d31fffd72989b4b11c 575be17f25555cdcb9a913a995f63b3814eab0f2391908631ca49f5fa2d37787 Translate password input prompt -->

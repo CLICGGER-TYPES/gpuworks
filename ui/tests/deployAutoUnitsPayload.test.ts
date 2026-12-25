@@ -14,7 +14,7 @@ const pdRoles = {
   prefill: { tp: 1, pp: 2, units: [{ node_uuid: "n-2", followers: [{ node_uuid: "n-3" }] }] },
 };
 const pdDraft = (extra: Record<string, unknown> = {}) => ({
-  model_id: 3, node_selection_mode: "pd", nnodes: 1, pd_mode: "vllm-nixl", pd_fallback: "decode", pd_roles: pdRoles, ...extra,
+  model_id: 3, node_selection_mode: "pd", nnodes: 1, pd_mode: "vllm-nixl-ucx", pd_fallback: "decode", pd_roles: pdRoles, ...extra,
 });
 const multiDraft = (extra: Record<string, unknown> = {}) => ({
   model_id: 3, node_selection_mode: "multi", nnodes: 2, tp: 8, distributed_nodes: ["n-1", "n-2"], node_uuid: "n-1", master_addr: "10.0.0.1", master_port: 29500, ...extra,
@@ -34,7 +34,7 @@ test("multi-node and PD drafts are automatic until the deployer says manual", ()
 test("an automatic PD draft states its units without node, cards or followers, keeping counts, TP and PP", () => {
   const pd = buildPdPlacement(pdDraft());
   assert.deepEqual(pd, {
-    mode: "vllm-nixl",
+    mode: "vllm-nixl-ucx",
     roles: {
       decode: { tp: 2, units: [{}, {}] },
       prefill: { tp: 1, pp: 2, units: [{}] },
@@ -89,7 +89,7 @@ test("a stored multi-node or PD draft reads as manual unless it says auto", () =
   const multi = { nnodes: 2, node_uuids: ["n-1", "n-2"], placement: { tp: 4 } };
   assert.equal(draftToFormValues(multi).units_placement, "manual");
   assert.equal(draftToFormValues({ ...multi, placement_mode: "auto" }).units_placement, "auto");
-  const pd = { placement: { pd: { mode: "vllm-nixl", roles: { decode: { tp: 1, units: [{ node_uuid: "n-1" }] } } } } };
+  const pd = { placement: { pd: { mode: "vllm-nixl-ucx", roles: { decode: { tp: 1, units: [{ node_uuid: "n-1" }] } } } } };
   assert.equal(draftToFormValues(pd).units_placement, "manual");
   assert.equal(draftToFormValues({ ...pd, placement_mode: "auto" }).units_placement, "auto");
   assert.equal(draftToFormValues({ nnodes: 1, placement_mode: "auto" }).units_placement, undefined, "a single node has no units placement");

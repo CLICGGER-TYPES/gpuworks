@@ -7,6 +7,7 @@ import type { ModelNodePresence } from "./models";
 import type { ProductWarning, ScheduleMessage } from "./scheduling";
 import type { Instance } from "./instances";
 import type { ProductMessage } from "../apiError";
+import type { CompositeFlagParam } from "./evaluate";
 
 // The server's health check of a deployment: a minimal request through the
 // gateway every minute, and again soon after a replica comes back. It only
@@ -15,6 +16,10 @@ export type HealthStatus = "ok" | "timeout" | "failed" | "off" | "no_replica" | 
 
 export interface HealthProbe {
   at_ms: number;
+  // Strictly increasing check sequence within the active checker lifetime.
+  seq?: number;
+  // Cluster member ID that ran the check; absent on a single server.
+  member_id?: number;
   status: "ok" | "timeout" | "failed";
   // A timeout's latency is the threshold.
   latency_ms: number;
@@ -66,6 +71,7 @@ export type DeploymentListItem = Pick<
   | "health"
   | "operations"
   | "created_at"
+  | "clone_eligible"
 > & {
   // preparation is the first of the deployment's model_progress still being
   // prepared while it is active (dto.DeploymentListItem).
@@ -92,7 +98,14 @@ export interface DeploymentRuntimeNode {
   instances: number;
 }
 
+export interface GPUSelection {
+  indexes?: number[];
+  editable: boolean;
+  cloneable: boolean;
+}
+
 export interface Deployment {
+  gpu_selection?: GPUSelection;
   warnings?: ProductWarning[];
   operations?: Array<
     Pick<
@@ -105,6 +118,7 @@ export interface Deployment {
   template_spec_source?: string;
   template_spec_name?: string;
   template_scenario?: string;
+  catalog_selection_snapshot?: { model_id?: string; spec_name?: string; spec_source?: string; catalog_channel?: string; catalog_version?: string };
   template_deviated: boolean;
   name: string;
   model_id: number;
@@ -245,6 +259,8 @@ export interface Deployment {
   // than never, and schedule_capabilities what its schedule may order: the
   // server's decisions, which the pages render and do not re-derive.
   yield_policy_eligible: Eligibility;
+  // Whether the deployment may be cloned, as it is or modified.
+  clone_eligible?: Eligibility;
   schedule_capabilities: ScheduleCapabilities;
   // Whether the health check can be turned on: the server's decision, shown
   // as is.
@@ -269,11 +285,15 @@ export type UnitsPlacementMode = "auto" | "manual";
 // Each argument source lists the dictionary keys of flags it keeps whole,
 // such as vLLM's --speculative-config, so the form can preserve them.
 export interface DeploymentDraft {
+  gpu_selection?: GPUSelection;
   deployment: Record<string, unknown>;
   revision: string;
   locked: string[];
   template_param_keys?: string[];
   extra_arg_param_keys?: string[];
+  composite_flag_params?: CompositeFlagParam[];
+  // Whether the draft may also start a new deployment (from=<id>).
+  clone_eligible?: Eligibility;
 }
 
 // live applies to the deployment at once; restart is read by a launch, so a
@@ -311,11 +331,13 @@ export interface DeploymentEditPlan {
   // alone allows: "partition_change" (dGPU on/off or another backend).
   apply_note?: "partition_change";
   revision: string;
+  generated_task_args?: string;
 }
 
 export interface DeploymentEditBody {
   deployment: Record<string, unknown>;
   base_revision: string;
+  expected_generated_task_args?: string;
   apply?: DeploymentEditApply;
   start?: boolean;
   wake?: boolean;
@@ -370,12 +392,14 @@ export interface DeploymentCandidates {
 // in rank order. It carries no TP/PP of its own - the role's tp/pp cover the
 // whole unit.
 export interface DeploymentPdFollower {
+  selected_gpus?: number[];
   node_uuid: string;
   node_name?: string;
   gpus?: number[];
 }
 
 export interface DeploymentPdUnit {
+  selected_gpus?: number[];
   node_uuid: string;
   node_name?: string;
   gpus?: number[];

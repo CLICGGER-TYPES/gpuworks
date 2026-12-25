@@ -26,6 +26,9 @@ func TestLaunchConfigConflictCodeMatchesItsProducer(t *testing.T) {
 	if ErrorLaunchConfigUnsetConflict != deploy.ErrorLaunchConfigUnsetConflict {
 		t.Fatalf("api code %q, deploy code %q", ErrorLaunchConfigUnsetConflict, deploy.ErrorLaunchConfigUnsetConflict)
 	}
+	if ErrorLaunchConfigTemplateConflict != deploy.ErrorLaunchConfigTemplateConflict {
+		t.Fatalf("api code %q, deploy code %q", ErrorLaunchConfigTemplateConflict, deploy.ErrorLaunchConfigTemplateConflict)
+	}
 	if ErrorQuickParamJSON != deploy.ErrorQuickParamJSON {
 		t.Fatalf("api code %q, deploy code %q", ErrorQuickParamJSON, deploy.ErrorQuickParamJSON)
 	}
@@ -42,6 +45,8 @@ func TestDockerArgCodesMatchTheirProducer(t *testing.T) {
 		ErrorDockerArgUseMountField:      deploy.ErrorDockerArgUseMountField,
 		ErrorDockerArgUseEntrypointField: deploy.ErrorDockerArgUseEntrypointField,
 		ErrorDockerArgUseResourceField:   deploy.ErrorDockerArgUseResourceField,
+		ErrorDockerArgNotAnOption:        deploy.ErrorDockerArgNotAnOption,
+		ErrorDockerArgValueMissing:       deploy.ErrorDockerArgValueMissing,
 		ErrorShmSizeWithHostIPC:          deploy.ErrorShmSizeWithHostIPC,
 		ErrorExtraArgsJSONInvalid:        deploy.ErrorExtraArgsJSONInvalid,
 	} {
@@ -144,7 +149,7 @@ func TestRejectsOutOfRangeUtilizationAtTheWriteBoundary(t *testing.T) {
 			// in 1% of a card, which the create refuses for capacity - never
 			// for the share's bound.
 			if name == "the floor itself" {
-				if text := ok.Body.String(); ok.Code != http.StatusBadRequest || !strings.Contains(text, ErrorDeploymentNeverFits) || strings.Contains(text, "gpu_memory_utilization must") {
+				if text := ok.Body.String(); ok.Code != http.StatusBadRequest || !strings.Contains(text, ErrorGPUUtilizationTooLow) || strings.Contains(text, "gpu_memory_utilization must") {
 					t.Fatalf("create=%d: %s", ok.Code, text)
 				}
 				return

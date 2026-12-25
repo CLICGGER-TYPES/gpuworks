@@ -12,12 +12,14 @@ set -eu
 #   2. Budget regressions vs baseline — the ratchet in part 1 is a promise about
 #      this tree in isolation; this part makes it mechanical by diffing
 #      scripts/arch-constraints.txt against the copy at the merge base with
-#      origin/master. A "max" or "warn" key whose limit grew, or a "min" key
-#      whose limit shrank, fails unless scripts/arch-constraints.md records it
-#      in a `- 放宽` line naming a Jira ticket and the condition for bringing
-#      the limit back. New or removed keys are not a regression. When no
-#      baseline can be resolved (shallow clone, no origin remote, already on
-#      the default branch) this prints a NOTE and is skipped, never failed.
+#      the remote's master. A "max" or "warn" key whose limit grew, or a "min"
+#      key whose limit shrank, fails unless scripts/arch-constraints.md records
+#      it in a `- 放宽` line naming a Jira ticket and the condition for bringing
+#      the limit back. A key whose direction changed fails, record or not. New
+#      or removed keys are not a regression. When no baseline can be resolved
+#      (shallow clone, no remote master that shares history with HEAD) this
+#      prints a NOTE and is skipped, or fails with GPUWORKS_TEST_STRICT=1, as
+#      CI runs it. HEAD being the baseline itself passes either way.
 #      A third direction, "warn", is a soft budget: over the limit prints a
 #      WARNING and never fails.
 #      ui_bundle_gzip_kb is a warn key measured by scripts/check_ui_bundle_size.sh
@@ -146,15 +148,15 @@ tenant_table_skip='^(tenant_store[a-z_]*|cross_tenant[a-z_]*|tenant_guard[a-z_]*
 # tenantChildTables in internal/server/store/entities_tenant.go) grow with it.
 # acrossTenants, the cross-tenant handle, is a helper of every table: a
 # statement it issues is one of its listed call sites (cross_tenant_sites).
-tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances,api_keys,batches,batch_files,benchmark_runs,usage_hourly,usage_daily,management_sessions,platform_tokens,sign_in_tickets"
-tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance,APIKey,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,ManagementSession,PlatformToken,SignInTicket"
+tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances,api_keys,batches,batch_files,benchmark_runs,usage_hourly,usage_daily,management_sessions,platform_tokens,sign_in_tickets,mfa_factors,mfa_totp_factors,mfa_challenges,card_time_hourly,card_time_daily,quality_hourly,quality_daily,sched_deployment_hourly,sched_deployment_daily,private_origins,deployment_origins,community_operations,audit_events"
+tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance,APIKey,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,ManagementSession,PlatformToken,SignInTicket,MFAFactor,TOTPFactor,MFAChallenge,CardTimeHourly,CardTimeDaily,QualityHourly,QualityDaily,SchedDeploymentHourly,SchedDeploymentDaily,PrivateOrigin,DeploymentOrigin,CommunityOperation,AuditEvent"
 # The cross-tenant query builders start their statement on acrossTenants
 # and are listed call sites themselves; a chain from one is the handle's.
 tenant_handle_across_builders="apiKeyByPrefix,liveInstancesQuery,ledgerDeploymentsQuery,yieldEventsQuery,recentScheduleEventsQuery,residencyBoundaryQuery,residencyRemovedQuery,residencyWindowQuery,residencyPriorQuery,activityReplayQuery,historyKindQuery,openBenchmarkRunsQuery,queuedBenchmarkRunsQuery"
-tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,tenantDeployments,tenantInstances,tenantDeletedDeployments,tenantAPIKeys,keys,tenantBatches,tenantBatchFiles,batches,batchFiles,tenantBenchmarkRuns,benchmarkRuns,tenantUsageDays,usageDayRows,usageIn,acrossTenants,$tenant_handle_across_builders,credentialAccounts,credentialAccountLinks,sessions,platformTokens,tenantSessions,tenantPlatformTokens"
-tenant_handle_child_tables="deployment_node_requirements,lifecycle_schedules,instance_events,instance_model_files,api_key_deployments,batch_metadata,benchmark_points,notice_reads"
-tenant_handle_child_types="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,APIKeyDeployment,BatchMetadata,BenchmarkPoint,NoticeRead"
-tenant_handle_child_helpers="DeploymentNodeRequirement:acrossTenants,DeploymentNodeRequirement:requirementsOf,LifecycleSchedule:acrossTenants,LifecycleSchedule:schedulesOf,InstanceEvent:acrossTenants,InstanceEvent:eventsUnder,InstanceModelFile:acrossTenants,APIKeyDeployment:acrossTenants,APIKeyDeployment:grantsOf,APIKeyDeployment:grantsUnder,BatchMetadata:metadataOf,BatchMetadata:metadataUnder,BatchMetadata:acrossTenants,BenchmarkPoint:pointsOf,BenchmarkPoint:acrossTenants,NoticeRead:noticeReadsOf,NoticeRead:acrossTenants$(printf '%s' "$tenant_handle_across_builders" | tr ',' '\n' | sed 's/^/,InstanceEvent:/' | tr -d '\n')"
+tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,tenantDeployments,tenantInstances,tenantDeletedDeployments,tenantAPIKeys,keys,tenantBatches,tenantBatchFiles,batches,batchFiles,tenantBenchmarkRuns,benchmarkRuns,tenantUsageDays,usageDayRows,usageIn,acrossTenants,$tenant_handle_across_builders,credentialAccounts,credentialAccountLinks,sessions,platformTokens,tenantSessions,tenantPlatformTokens,mfaFactors,totpFactors,mfaChallenges,tenantMFAFactors,tenantTOTPFactors,tenantMFAChallenges,tenantAuditEvents,auditEvents"
+tenant_handle_child_tables="deployment_node_requirements,lifecycle_schedules,instance_events,instance_model_files,api_key_deployments,batch_metadata,batch_result_segments,benchmark_points,notice_reads"
+tenant_handle_child_types="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,APIKeyDeployment,BatchMetadata,BatchResultSegment,BenchmarkPoint,NoticeRead"
+tenant_handle_child_helpers="DeploymentNodeRequirement:acrossTenants,DeploymentNodeRequirement:requirementsOf,LifecycleSchedule:acrossTenants,LifecycleSchedule:schedulesOf,InstanceEvent:acrossTenants,InstanceEvent:eventsUnder,InstanceModelFile:acrossTenants,APIKeyDeployment:acrossTenants,APIKeyDeployment:grantsOf,APIKeyDeployment:grantsUnder,BatchMetadata:metadataOf,BatchMetadata:metadataUnder,BatchMetadata:acrossTenants,BatchResultSegment:segmentsOf,BatchResultSegment:segmentsUnder,BatchResultSegment:acrossTenants,BenchmarkPoint:pointsOf,BenchmarkPoint:acrossTenants,NoticeRead:noticeReadsOf,NoticeRead:acrossTenants$(printf '%s' "$tenant_handle_across_builders" | tr ',' '\n' | sed 's/^/,InstanceEvent:/' | tr -d '\n')"
 
 # tenant_table_hits prints "file:line:text" for every production store line
 # that names a table of tenant_handle_tables or tenant_handle_child_tables in
@@ -320,9 +322,9 @@ state_reads_skip='^internal/(testenv/|server/store/(account_state|migration_[a-z
 # `// Ownership:` line with them, and a child's parents with the tenant list.
 # A new entity type goes into a list here, into the ADRs, and gets its
 # comment, in the same change.
-ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily"
-ownership_tenant_child="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,BenchmarkPoint,BatchMetadata,APIKeyDeployment,NoticeRead"
-ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,DebugSessionRecord,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession"
+ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,MFAFactor,TOTPFactor,MFAChallenge,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,CardTimeHourly,CardTimeDaily,QualityHourly,QualityDaily,SchedDeploymentHourly,SchedDeploymentDaily,PrivateOrigin,DeploymentOrigin,CommunityOperation,AuditEvent"
+ownership_tenant_child="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,BenchmarkPoint,BatchMetadata,BatchResultSegment,APIKeyDeployment,NoticeRead"
+ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,DebugSessionRecord,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,ProviderSSHHostKey,Storage,StorageNode,StorageNodeState,StorageCacheOperation,RetiredCacheDisposition,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession,MeteringPeriod,MeteringWriter,GPUHourly,GPUDaily,GPUNodeHourly,GPUNodeDaily,GPUModelHourly,GPUModelDaily,SchedReasonHourly,SchedReasonDaily,SchedCardHourly,SchedCardDaily,StatsRolledDay,StatsRollupState,StatsLocalImport,CommunityCopy,CommunityRelease,CommunitySync,CommunityReleaseDigest"
 ownership_cloud="CloudHost,CloudResourceLease"
 ownership_pstate="Owner,AvailabilityTable,AvailabilityRow,AvailabilityStep,AvailabilityLimit,FleetCapacity,CapacityStep,CapacityKeep,NodeHold,Banner,BannerStep,Attestation,ActionRestriction,CountLimit,TenantCapacity,NoticeParam,Down,Override,Clock,Marker"
 
@@ -366,6 +368,18 @@ measure() {
     grep -rlE "['\"]@ant-design/icons(/[^'\"]*)?['\"]" ui/src \
       --include='*.ts' --include='*.tsx' 2>/dev/null \
       | grep -v '\.test\.' | grep -v '^ui/src/components/ui/' | drop_ui_overlays | grep -c . || true
+    ;;
+  ui_test_ant_selectors)
+    # Non-comment lines in UI unit and browser tests referencing ant- CSS class
+    # selectors/names (ADR 0158). Excludes @ant-design/* imports and words
+    # ending in "ant-" (assistant-, tenant-, quant-).
+    {
+      grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/tests \
+        --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' --include='*.py' 2>/dev/null || true
+      grep -rnE '(^|[^A-Za-z0-9_@-])\.?ant-[a-z]' ui/src \
+        --include='*.test.ts' --include='*.test.tsx' --include='*.test.js' --include='*.test.jsx' 2>/dev/null \
+        | drop_ui_overlays || true
+    } | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|#)' | grep -c . || true
     ;;
   ui_untested_shared_files)
     untested_shared_ui | grep -c . || true
@@ -490,7 +504,7 @@ measure() {
       | grep -vE '^[[:space:]]*//' | grep -c . || true
     ;;
   store_db_accessor_callers)
-    grep -rnE '\.(Readiness)?DB\(\)' internal cmd pkg scripts test --include='*.go' 2>/dev/null \
+    grep -rnE '\.(Readiness|Read)?DB\(\)' internal cmd pkg scripts test --include='*.go' 2>/dev/null \
       | grep -v '_test\.go' | grep -v '^internal/server/store/' | grep -c . || true
     ;;
   store_entities_without_ownership)
@@ -525,9 +539,10 @@ measure() {
         | while IFS= read -r hit; do
             file=${hit%%:*}; rest=${hit#*:}; line=${rest%%:*}
             fn=$(awk -v n="$line" 'NR <= n && /^func / { fn = $0; sub(/^func (\([^)]*\) )?/, "", fn); sub(/[[(].*/, "", fn) } NR == n { print fn; exit }' "$file")
+            # Balance case parentheses inside $(...) for macOS /bin/sh.
             case "$file:$fn" in
-              internal/server/deployment/create.go:persist|internal/server/deployment/clone_deployment.go:Create) ;;
-              *) printf '%s\n' "$hit" ;;
+              (internal/server/deployment/create.go:persist|internal/server/deployment/clone_deployment.go:Create) ;;
+              (*) printf '%s\n' "$hit" ;;
             esac
           done | grep -c . || true)
       echo $((di + calls))
@@ -538,8 +553,8 @@ measure() {
     rm -f "$di_err"
     ;;
   store_global_unique_account_keys)
-    # Text columns of the account entities that a unique key holds without
-    # the tenant, from their GORM tags and from raw DDL on their tables, read
+    # Text columns of the entities that store tenant_id (ownership_tenant)
+    # and of APIKeyDeployment that a unique key holds without the tenant, from their GORM tags and from raw DDL on their tables, read
     # from the syntax tree (ADR 0094 decision 9.2). When it refuses input it
     # cannot read, its reason goes to stderr and REFUSED fails the check.
     # Intent: scripts/arch-constraints.md.
@@ -551,9 +566,9 @@ measure() {
       sed 's/^/    /' "$uk_dir/err" >&2
       echo BROKEN
     elif ! "$uk_dir/structcount" -dir internal/server/store \
-      -type User,UserIdentity,SignInTicket,APIKey,APIKeyDeployment,ManagementSession,PlatformToken,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily \
+      -type "$ownership_tenant,APIKeyDeployment" \
       -measure uniquekeys \
-      -exempt APIKey.Prefix,PlatformToken.Hash,ManagementSession.TokenHash,SignInTicket.TokenHash,Instance.UUID,Batch.ID,BatchFile.ID 2>"$uk_dir/err"; then
+      -exempt APIKey.Prefix,PlatformToken.Hash,ManagementSession.TokenHash,SignInTicket.TokenHash,Instance.UUID,Batch.ID,BatchFile.ID,CommunityOperation.TicketHash 2>"$uk_dir/err"; then
       sed 's/^/    /' "$uk_dir/err" >&2
       echo REFUSED
     fi
@@ -622,7 +637,7 @@ measure() {
     decl_count internal/server/app '^func \(a \*App\) Run\(' '^[[:blank:]]+(goBG\(|bg\.start\(|go[[:blank:]])'
     ;;
   app_prod_lines)
-    find internal/server/app -maxdepth 1 -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c '' || true
+    find internal/server/app -type f -name '*.go' ! -name '*_test.go' -exec cat {} + | grep -c '' || true
     ;;
   api_fanout)
     go list -e -f '{{join .Imports "\n"}}' ./internal/server/api 2>/dev/null \
@@ -640,6 +655,14 @@ measure() {
          inside && /^\t[A-Z]/ {n++}
          END {print n+0}' internal/server/api/dependencies.go
     ;;
+  api_deployment_store_calls)
+    # Lines of the deployment handlers (internal/server/api/deployments*.go)
+    # that use the store directly (a.d.Store). The deployment use cases
+    # belong in internal/server/deployment; a handler decodes, calls and maps
+    # the answer.
+    grep -nE 'a\.d\.Store' internal/server/api/deployments*.go 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
+    ;;
   api_opaque_response_fields)
     CGO_ENABLED=0 go run ./scripts/apiconv -opaque 2>/dev/null || echo 999
     ;;
@@ -649,7 +672,8 @@ measure() {
     ;;
   api_handwritten_json_decoders)
     grep -rn 'json\.NewDecoder(' internal/server/api --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go' | grep -v '^internal/server/api/request_body\.go:' | grep -c . || true
+      | grep -v '_test\.go' | grep -v '^internal/server/api/request_body\.go:' \
+      | grep -v '^internal/server/api/dto/request_fields\.go:' | grep -c . || true
     ;;
   api_raw_request_body_reads)
     grep -rnE '[A-Za-z_]\.Body\b|\breadJSONBody\(' internal/server/api --include='*.go' 2>/dev/null \
@@ -766,7 +790,7 @@ measure() {
     # Calls of the store readers that list the replicated rows naming
     # cluster material (the Rows methods of store/material_consumer_reads.go,
     # CompleteCatalogPackageReferences, BatchFileDigestsAcrossTenants) in
-    # server production code outside internal/server/app/material_rows.go.
+    # server production code outside internal/server/materials/material_rows.go.
     # The rows enter the material code there, split into rows to check
     # against this member and faults of the row alone, which close no
     # member (ADR 0095 decision 12). The reader list is read from the store
@@ -774,7 +798,7 @@ measure() {
     readers=$( { grep -oE '^func \(s \*Store\) [A-Za-z]+Rows\(' internal/server/store/material_consumer_reads.go 2>/dev/null \
       | sed -E 's/^func \(s \*Store\) ([A-Za-z]+)\($/\1/'; echo CompleteCatalogPackageReferences; echo BatchFileDigestsAcrossTenants; } | paste -sd'|' -)
     grep -rnE "\.(${readers})\(" internal/server --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/app/material_rows\.go:' | grep -c . || true
+      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/materials/material_rows\.go:' | grep -c . || true
     ;;
   server_datadir_paths_undeclared)
     # Names directly under the server's data directory that server
@@ -803,11 +827,11 @@ measure() {
   material_holds_outside_materials)
     # Calls of the cluster material transport's hold and fetch
     # (holdMaterialOnMajority, fetchMaterialToPath) in server production code
-    # outside the transport itself (internal/server/app/material_majority.go)
-    # and its memberdata.Holder (internal/server/app/material_holder_dqlite.go):
+    # outside the transport itself (internal/server/materials/material_majority.go)
+    # and its memberdata.Holder (internal/server/materials/material_holder_dqlite.go):
     # business code reaches them through memberdata.Materials.
-    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go:' | grep -vE '^internal/server/app/(material_majority|material_holder_dqlite)\.go:' \
+    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath|HoldMaterialOnMajority|FetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^internal/server/materials/(material_majority|material_holder_dqlite)\.go:' \
       | grep -c . || true
     ;;
   member_data_paths_without_handover_cell)
@@ -824,7 +848,7 @@ measure() {
     # row, keeps the value in effect over a failed read and never writes a
     # default back. Counts, outside the store and that package, every raw
     # access to a settings row and every hand-written follow interval.
-    grep -rnE '\.(LookupSetting|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
+    grep -rnE '\.(LookupSetting|LookupSettingContext|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -vE '^internal/server/(store|replicated)/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c . || true
     ;;
   member_local_reads_outside_fanout)
@@ -906,7 +930,8 @@ measure() {
     # handover amendment). Background work belongs in a leader-only worker
     # with a declared handover. context.WithoutCancel(r.Context()) under a
     # timeout the handler waits for is not counted: it ends before the
-    # response does.
+    # response does. Without a timeout it is counted by
+    # server_unbounded_detached_contexts.
     grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -c . || true
     ;;
@@ -918,23 +943,25 @@ measure() {
     grep -cE '^[[:space:]]+"[a-z_]+": +handoverGap\(' internal/server/app/leader_handover_cells_test.go 2>/dev/null || true
     ;;
   leader_workers_on_member_store)
-    # Leader-only workers of the community server built on the member's own
-    # store rather than the leadership term's view (App.termStore): the
-    # memberStore entries of leaderWorkerStores
-    # (TestEveryLeaderWorkerIsBuiltOnTheTermStore lists every leader-only
-    # worker there, ADR 0109 decision 2).
-    grep -cE '^[[:space:]]+"[a-z_]+": +memberStore\(' internal/server/app/leader_term_store_test.go 2>/dev/null || true
+    # Leader-only workers and leader-state shared services of the community
+    # server built on the member's own store rather than the leadership term's
+    # view (App.termStore): the memberStore/sharedMemberStore entries of
+    # leaderWorkerStores (TestEveryLeaderWorkerIsBuiltOnTheTermStore) and
+    # sharedServiceStores (TestEverySharedServiceWriteIsRegistered, ADR 0109
+    # decision 2).
+    grep -hE '^[[:space:]]+"[a-zA-Z0-9_.]+": +(sharedM|m)emberStore\(' \
+      internal/server/app/leader_term_store_test.go \
+      internal/server/app/shared_service_store_test.go 2>/dev/null | grep -c . || true
     ;;
   server_unbounded_detached_contexts)
-    # Contexts in the server (outside api, which api_detached_contexts
-    # counts, and selfinstall's install and upgrade steps) detached from
-    # their parent with context.WithoutCancel and not bounded on the same
+    # Contexts in the server, api included (selfinstall's install and
+    # upgrade steps are not), detached from their parent with context.WithoutCancel and not bounded on the same
     # line by WithTimeout or WithDeadline: work on one ends only when
     # something else ends it, so each is listed in arch-constraints.md with
     # what does (GWKS-1024: a collection detached this way never ended).
     grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' \
-      | grep -vE '^internal/server/(api|selfinstall)/' \
+      | grep -v '^internal/server/selfinstall/' \
       | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
       | grep -vE 'With(Timeout|Deadline)\(context\.WithoutCancel\(' \
       | grep -c . || true
@@ -945,8 +972,56 @@ measure() {
     # whose instances are still waking (SLEEP_WAKE_IN_FLIGHT, ADR 0059), and
     # a wake through planning's wake (level 0). The store's own wrappers of
     # one method by another are excluded.
-    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep)\(' internal cmd pkg --include='*.go' 2>/dev/null \
+    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep|WriteSleepOrder|OrderYieldSleeps)\(' internal cmd pkg --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -v '^internal/server/planning/' | grep -v '^internal/server/store/' | grep -c . || true
+    ;;
+  decision_event_writes_outside_tx)
+    # Writes of decision-critical event codes (store.DecisionEventCodes:
+    # WAKE_ORDERED, AUTO_WAKE, SLEEP_ORDERED, AUTO_SLEEP, YIELDED_FOR_WAKE,
+    # NODE_REPLACED, NODE_REPLACE_REVERTED, PD_HANDOFF_VERIFIED,
+    # PD_HANDOFF_NOT_RDMA, PD_HANDOFF_FAILED) via non-transactional
+    # AddDeploymentEventCode / AddInstanceEventCode (or their thin wrappers
+    # operatorEvent / operatorEventOfKind / actions.Record) outside store.
+    # Every such event is read back by control-plane decisions and must be
+    # written in the same store transaction as its action (GWKS-1043).
+    find internal cmd pkg -name '*.go' ! -name '*_test.go' ! -path 'internal/server/store/*' -type f 2>/dev/null \
+      | xargs -r awk '
+        BEGIN {
+          call_re = "(AddDeploymentEventCode|AddInstanceEventCode|operatorEvent|operatorEventOfKind|actions\\.Record)\\("
+          code_re = "(EventWakeOrdered|EventAutoWake|EventSleepOrdered|EventAutoSleep|EventYieldedForWake|EventNodeReplaced|EventNodeReplaceReverted|EventPDHandoffVerified|EventPDHandoffNotRDMA|EventPDHandoffFailed|WAKE_ORDERED|AUTO_WAKE|SLEEP_ORDERED|AUTO_SLEEP|YIELDED_FOR_WAKE|NODE_REPLACED|NODE_REPLACE_REVERTED|PD_HANDOFF_VERIFIED|PD_HANDOFF_NOT_RDMA|PD_HANDOFF_FAILED|pdverify\\.(EventKind|EventVerified|EventNotRDMA|EventFailed))"
+        }
+        FNR == 1 { in_call = 0; buf = ""; depth = 0 }
+        {
+          line = $0
+          sub(/\/\/.*/, "", line)
+          if (!in_call && line ~ /^[[:space:]]*func[[:space:]]/) next
+          if (!in_call && line ~ call_re) {
+            in_call = 1
+            buf = ""
+            depth = 0
+            start = line
+            sub(".*" call_re, "(", start)
+            line = start
+          }
+          if (in_call) {
+            buf = buf " " line
+            for (i = 1; i <= length(line); i++) {
+              c = substr(line, i, 1)
+              if (c == "(") depth++
+              else if (c == ")") {
+                depth--
+                if (depth <= 0) {
+                  if (buf ~ code_re) count++
+                  in_call = 0
+                  buf = ""
+                  break
+                }
+              }
+            }
+          }
+        }
+        END { print count + 0 }
+      ' | awk '{ s += $1 } END { print s + 0 }' || true
     ;;
   template_recipes_without_readme)
     # Directories under build/inference-templates with no README.md. Every
@@ -963,6 +1038,46 @@ measure() {
          inside && /^\}/ {exit}
          inside && /^\t"/ {n++}
          END {print n+0}' internal/server/api/delete_rule_routes_test.go
+    ;;
+  audit_routes_pending)
+    # Write routes that record no audit event yet (ADR 0104 decision 4): the
+    # entries of auditRoutesPending and memberRoutesPending, which the
+    # coverage tests hold to the routes.
+    CGO_ENABLED=0 go run ./scripts/auditroutes -count pending 2>/dev/null || echo NOTFOUND
+    ;;
+  audit_exempt_routes)
+    # Routes that change or may change something and leave no audit event:
+    # the entries of auditExemptRoutes, memberProtocolRoutes and
+    # auditUnrecordedGets.
+    CGO_ENABLED=0 go run ./scripts/auditroutes -count exempt 2>/dev/null || echo NOTFOUND
+    ;;
+  read_routes_excluded_for_a_missing_fixture)
+    # Routes of effect read that are not read routes because the sweep's
+    # rig lacks what their handler needs (ADR 0147 decision 3 B): the
+    # entries of readRouteExclusions whose reason is exDependency, exAgent
+    # or exOutbound, which TestReadRoutesSendNothing holds to the routes of
+    # effect read. Prints NOTFOUND when the table is gone.
+    awk '/^var readRouteExclusions = map\[string\]string\{/ {inside=1; found=1; next}
+         inside && /^\}/ {inside=0}
+         inside && /^\t"[^"]+": +(exDependency|exAgent|exOutbound),$/ {n++}
+         END {if (found) print n+0; else print "NOTFOUND"}' internal/server/api/read_route_exclusions_test.go
+    ;;
+  cluster_refusal_writers)
+    # Places in internal/server's non-test code that set Retry-After or
+    # X-Gpuworks-Refusal on a response, the header name resolved with
+    # go/types, in the untagged and the dqlite build (ADR 0147 decision 2).
+    # The tool is built first, so a build failure (BROKEN) is told apart from
+    # a package that does not type-check (REFUSED); stderr is shown only when
+    # either fails. Intent: scripts/arch-constraints.md.
+    rw_dir=$(mktemp -d)
+    if ! CGO_ENABLED=0 go build -o "$rw_dir/refusalwriters" ./scripts/refusalwriters 2>"$rw_dir/err"; then
+      sed 's/^/    /' "$rw_dir/err" >&2
+      echo BROKEN
+    elif ! "$rw_dir/refusalwriters" -tags dqlite ./internal/server/... 2>"$rw_dir/err"; then
+      sed 's/^/    /' "$rw_dir/err" >&2
+      echo REFUSED
+    fi
+    rm -rf "$rw_dir"
     ;;
   delete_tables_pending)
     # Tables whose resource is not in the deletion registry yet (ADR 0138
@@ -1122,7 +1237,6 @@ process_name_hits() {
 soft_budget_hint() {
   case "$1" in
   ui_antd_icon_import_files) printf '%s' ": use ui/src/ui-kit/consoleIcons.ts instead of @ant-design/icons" ;;
-  app_prod_lines) printf '%s' ": put a feature's logic in its own package; app keeps construction and adapters" ;;
   esac
 }
 
@@ -1149,6 +1263,15 @@ while IFS= read -r line || [ -n "$line" ]; do
     echo "  FAIL: $key carries a fourth field; reasons belong in the key's section of $BUDGET_DOC" >&2
     failures=$((failures + 1))
   fi
+  # [ x -gt abc ] is an error that counts as false, so a typo in the limit
+  # would turn the budget off.
+  case "$limit" in
+  *[!0-9]*)
+    echo "  FAIL: $key limit must be a non-negative integer (got '$limit')" >&2
+    failures=$((failures + 1))
+    continue
+    ;;
+  esac
   if ! measured=$(measure "$key"); then
     echo "  FAIL: $key measurement failed" >&2
     exit 1
@@ -1232,18 +1355,24 @@ done < "$BUDGET_FILE"
 # Part 1 above is a ratchet on THIS tree; it cannot by itself stop someone
 # from raising a limit in scripts/arch-constraints.txt without a record,
 # since a raised limit still "passes" its own new value. This section catches
-# that by comparing the file against the copy at the merge base with
-# origin/master (or, when CI names the merge request's base commit, against
-# $GPUWORKS_ARCH_BASELINE; the checkout must then hold that commit). A key
+# that by comparing the file against the copy at the baseline commit:
+# $GPUWORKS_ARCH_BASELINE when CI names the merge request's base commit and the
+# checkout holds it, else the merge base with a remote's master. A key
 # that loosened fails unless scripts/arch-constraints.md holds the line
 #   - 放宽 `<key>` <old>→<new>（GWKS-<n>）：<reason>；回落条件：<condition>
 # with the baseline limit as <old> and the current one as <new>. A raise that
 # is already in the baseline is not looked at; a key added or removed on this
-# branch is not a regression.
+# branch is not a regression. A changed direction always fails: max to warn
+# turns a hard limit off whatever the number says, so no record covers it.
 echo "budget regressions vs baseline (scripts/arch-constraints.txt):"
 
 # resolve_arch_baseline prints a commit sha on stdout and returns 0, or
-# returns 1 with nothing printed when no baseline is reachable. It never lets
+# returns 1 with nothing printed when no baseline is reachable. Which remote
+# holds the project's master differs per clone (origin may be a fork or another
+# host, with an older master or one that shares no history with HEAD), so it
+# takes the merge base with every remote's master and keeps the one nearest to
+# HEAD. With one remote that is the merge base with origin/master.
+# scripts/compatmarkers/baseline.go follows the same rule. It never lets
 # a failed git call escape under `set -e`: every risky command sits in an
 # `if`/`||` so this function's own failure path is the only way out.
 resolve_arch_baseline() {
@@ -1252,20 +1381,25 @@ resolve_arch_baseline() {
       printf '%s\n' "$GPUWORKS_ARCH_BASELINE"
       return 0
     fi
+    echo "  NOTE: GPUWORKS_ARCH_BASELINE names $GPUWORKS_ARCH_BASELINE, which this checkout does not hold; trying the remotes' master" >&2
   fi
-  if git rev-parse --verify -q origin/master >/dev/null 2>&1; then
-    base=$(git merge-base HEAD origin/master 2>/dev/null) || return 1
-    if [ -n "$base" ]; then
-      printf '%s\n' "$base"
-      return 0
+  nearest=""
+  for ref in $(git for-each-ref --format='%(refname)' 'refs/remotes/*/master' 2>/dev/null); do
+    base=$(git merge-base HEAD "$ref" 2>/dev/null) || continue
+    if [ -z "$nearest" ] || git merge-base --is-ancestor "$nearest" "$base" 2>/dev/null; then
+      nearest=$base
     fi
-  fi
-  return 1
+  done
+  [ -n "$nearest" ] || return 1
+  printf '%s\n' "$nearest"
 }
 
 baseline_sha=$(resolve_arch_baseline || true)
-if [ -z "$baseline_sha" ]; then
-  echo "  NOTE: no baseline commit for $BUDGET_FILE (shallow clone, no origin/master, or nothing to diff against); skipping"
+if [ -z "$baseline_sha" ] && [ "${GPUWORKS_TEST_STRICT:-}" = 1 ]; then
+  echo "  FAIL: no baseline commit for $BUDGET_FILE (shallow clone, or no remote master that shares history with HEAD), and GPUWORKS_TEST_STRICT=1; fetch the full history or set GPUWORKS_ARCH_BASELINE" >&2
+  failures=$((failures + 1))
+elif [ -z "$baseline_sha" ]; then
+  echo "  NOTE: no baseline commit for $BUDGET_FILE (shallow clone, or no remote master that shares history with HEAD); skipping. Set GPUWORKS_ARCH_BASELINE to compare"
 elif [ "$baseline_sha" = "$(git rev-parse HEAD)" ]; then
   echo "  NOTE: HEAD is the baseline commit; nothing to compare for $BUDGET_FILE"
 else
@@ -1292,14 +1426,21 @@ else
       climit=$(printf '%s\n' "$cline" | awk -F'\t' '{print $2}')
       cdirection=$(printf '%s\n' "$cline" | awk -F'\t' '{print $3}')
       if [ "$cdirection" != "$bdirection" ]; then
-        continue # a direction flip is caught by the per-key loop above.
+        echo "  FAIL: $bkey changed direction ($bdirection -> $cdirection); restore $bdirection" >&2
+        failures=$((failures + 1))
+        section_failures=$((section_failures + 1))
+        continue
       fi
+      # The budget loop has already failed a current limit that is no number.
+      case "$blimit$climit" in
+      *[!0-9]*) continue ;;
+      esac
       loosened=no
       case "$cdirection" in
       max | warn) [ "$climit" -gt "$blimit" ] && loosened=yes ;;
       min) [ "$climit" -lt "$blimit" ] && loosened=yes ;;
       esac
-      record="- 放宽 \`$bkey\` $blimit→$climit（GWKS-"
+      record="- 放宽 \`$bkey\` ${blimit}→${climit}（GWKS-"
       if [ "$loosened" = yes ] \
         && ! grep -E "^$record[0-9]+）：.+；回落条件：.+" "$BUDGET_DOC" >/dev/null 2>&1; then
         echo "  FAIL: $bkey $cdirection budget loosened ($blimit -> $climit) without a record; add this line under its section in $BUDGET_DOC:" >&2
@@ -1309,7 +1450,7 @@ else
       fi
     done <"$baseline_tmp"
     if [ "$section_failures" -eq 0 ]; then
-      echo "  ok: no budget loosened without a record in $BUDGET_DOC (baseline $baseline_sha)"
+      echo "  ok: no budget changed direction or loosened without a record in $BUDGET_DOC (baseline $baseline_sha)"
     fi
   else
     echo "  NOTE: $BUDGET_FILE not found at baseline $baseline_sha; skipping"
@@ -1317,16 +1458,71 @@ else
   rm -f "$baseline_tmp"
 fi
 
+# The two audit budgets count routes; this compares their names and what each
+# exemption allows, so that a covered route cannot make room for a new one that
+# records nothing.
+echo "audit routes vs baseline (scripts/auditroutes):"
+if [ -z "$baseline_sha" ]; then
+  # A strict run has already failed for the missing baseline.
+  echo "  NOTE: no baseline commit; the names of the audit route lists are not compared"
+elif ! CGO_ENABLED=0 go run ./scripts/auditroutes -baseline "$baseline_sha"; then
+  failures=$((failures + 1))
+fi
+
 # --- dependency direction (plan §5.3) --------------------------------------
 # Hard rules, never budgets: a violation here is an inverted layer, not debt.
 echo "dependency direction:"
 
+# list_imports prints "<import path>\t<space separated imports>" for every
+# package with a non-test Go file in the build the go flags in "$@" select.
+list_imports() {
+  go list -e "$@" -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}	{{join .Imports " "}}{{end}}' ./... 2>/dev/null
+}
+
+# The rules below read one table: the default build, then the build with the
+# cluster engine, whose files carry linux && dqlite and which the default
+# build never sees. A package in both has two lines and its imports are the
+# union.
+if ! import_table=$(list_imports); then
+  echo "  FAIL: go list ./... failed, so the import rules checked nothing" >&2
+  failures=$((failures + 1))
+fi
+if ! tagged_import_table=$(export GOOS=linux CGO_ENABLED=0; list_imports -tags 'dqlite,nosqlite3'); then
+  echo "  FAIL: go list -tags dqlite,nosqlite3 ./... failed, so the import rules did not read the files behind linux && dqlite" >&2
+  failures=$((failures + 1))
+fi
+import_table="$import_table
+$tagged_import_table"
+
+# import_rows prints the table's lines for ./<dir>, or for every package at or
+# under it when the argument ends in /... .
+import_rows() {
+  printf '%s\n' "$import_table" | awk -F'\t' -v arg="${1#./}" '
+    BEGIN { tree = sub(/\/\.\.\.$/, "", arg); want = "gpuworks.ai/gpuworks/" arg }
+    $1 == want || (tree && index($1, want "/") == 1)'
+}
+
+# pkg_imports prints the direct imports of one package, one per line.
 pkg_imports() {
-  go list -e -f '{{join .Imports "\n"}}' "$1" 2>/dev/null || true
+  import_rows "$1" | awk -F'\t' '{n = split($2, imports, " "); for (i = 1; i <= n; i++) print imports[i]}' | sort -u
+}
+
+# guarded fails the rule <label> when the package or tree it guards has no
+# non-test Go file: a rule on a package that moved would find no import and
+# pass. An empty import list is not the test, since a leaf may import nothing.
+guarded() {
+  # guarded <package or tree> <label>
+  if [ -n "$(import_rows "$1")" ]; then
+    return 0
+  fi
+  echo "  FAIL: $2: no non-test Go file in $1 (moved, removed or broken); move the rule with the package" >&2
+  failures=$((failures + 1))
+  return 1
 }
 
 forbid_import() {
-  # forbid_import <package pattern> <forbidden import substring> <label>
+  # forbid_import <package> <forbidden import substring> <label>
+  guarded "$1" "$3" || return 0
   hit=$(pkg_imports "$1" | grep -F "$2" || true)
   if [ -n "$hit" ]; then
     echo "  FAIL: $3" >&2
@@ -1337,15 +1533,12 @@ forbid_import() {
   echo "  ok: $3"
 }
 
-# Leaf packages named by the plan (§2.3) must not depend on store. Two of them
-# do today and are scheduled to be cut in the store-boundary phase; they are
-# waived by name so the rule still catches a *new* leaf reaching for store. A
-# waiver that no longer applies is itself a failure — delete it when the phase
-# lands, and the check becomes unconditional again.
-#
+# Leaf packages named by the plan (§2.3) must not depend on store. A leaf can
+# be waived by name while its cut is pending; a waiver that no longer applies is
+# itself a failure. None is waived today.
 # Space-delimited on both ends so a `case` glob matches whole names only; `case`
 # avoids relying on unquoted word splitting, which zsh does not do.
-LEAF_STORE_WAIVED=' inferenceapi partitioncap '
+LEAF_STORE_WAIVED=' '
 
 leaf_is_waived() {
   case "$LEAF_STORE_WAIVED" in
@@ -1354,7 +1547,8 @@ leaf_is_waived() {
   return 1
 }
 
-for leaf in inferenceapi messages placement acquisition chipmatch partitioncap netplan pdmode kvbackend nodelabel uxrecord uxstore tracecontext traceexport usagereport yieldpolicy lifecycle; do
+for leaf in inferenceapi messages placement acquisition chipmatch partitioncap netplan pdmode kvbackend nodelabel uxrecord uxstore tracecontext traceexport usagereport yieldpolicy lifecycle metering auditlog requestid logredact; do
+  guarded "./internal/server/$leaf" "leaf package $leaf does not import store" || continue
   if pkg_imports "./internal/server/$leaf" | grep -qF 'gpuworks/internal/server/store'; then
     if leaf_is_waived "$leaf"; then
       echo "  WAIVED: leaf package $leaf still imports store (planned removal)"
@@ -1419,8 +1613,50 @@ forbid_import ./internal/server/store \
 forbid_import ./internal/server/store \
   'gpuworks/internal/server/network' \
   'store does not import network'
+# The reads of the audit events (ADR 0104 decision 7) answer response types,
+# which bring deploy, placement and inferenceapi with them. The store hands
+# them a narrow reader and knows neither.
+forbid_import ./internal/server/store \
+  'gpuworks/internal/server/auditaccess' \
+  'store does not import auditaccess'
+forbid_import ./internal/server/store \
+  'gpuworks/internal/server/api/dto' \
+  'store does not import api/dto'
+forbid_import ./internal/server/auditaccess \
+  'gpuworks/internal/server/store' \
+  'auditaccess does not import store'
+# The network use cases, testing a network among them, answer with typed
+# errors that the HTTP handlers map onto a status, as deployment does.
+network_imports=$(pkg_imports ./internal/server/network)
+network_http=$(printf '%s\n' "$network_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|hub|controller|proxy)' || true)
+if [ -z "$network_imports" ]; then
+  echo "  FAIL: network has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$network_http" ]; then
+  echo "  FAIL: network imports none of net/http, api, hub, controller, proxy" >&2
+  echo "$network_http" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: network imports none of net/http, api, hub, controller, proxy"
+fi
+# The template library's use cases refuse with a Kind that the HTTP handlers
+# map onto a status, and reach the package files through an interface.
+catalog_imports=$(pkg_imports ./internal/server/inferencecatalog)
+catalog_http=$(printf '%s\n' "$catalog_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|hub|controller|proxy)' || true)
+if [ -z "$catalog_imports" ]; then
+  echo "  FAIL: inferencecatalog has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$catalog_http" ]; then
+  echo "  FAIL: inferencecatalog imports none of net/http, api, hub, controller, proxy" >&2
+  echo "$catalog_http" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: inferencecatalog imports none of net/http, api, hub, controller, proxy"
+fi
 netplan_deps=$(pkg_imports ./internal/server/netplan | grep 'gpuworks/' | grep -vx 'gpuworks.ai/gpuworks/internal/proto' || true)
-if [ -n "$netplan_deps" ]; then
+if ! guarded ./internal/server/netplan "netplan depends only on proto"; then
+  :
+elif [ -n "$netplan_deps" ]; then
   echo "  FAIL: netplan depends only on proto" >&2
   echo "$netplan_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1459,7 +1695,9 @@ else
 fi
 # Site rule grammar is a pure leaf beside pullref: store and planning share it.
 sourceurl_deps=$(pkg_imports ./internal/server/sourceurl | grep 'gpuworks/' || true)
-if [ -n "$sourceurl_deps" ]; then
+if ! guarded ./internal/server/sourceurl "sourceurl imports nothing from this repository"; then
+  :
+elif [ -n "$sourceurl_deps" ]; then
   echo "  FAIL: sourceurl imports nothing from this repository" >&2
   echo "$sourceurl_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1470,7 +1708,9 @@ fi
 # lifecycle and the registry prober stay outside it (the prober is reached
 # through modelfetch.Cooler).
 modelfetch_deps=$(pkg_imports ./internal/agent/modelfetch | grep -E 'gpuworks/internal/agent/(app|registryprobe)$' || true)
-if [ -n "$modelfetch_deps" ]; then
+if ! guarded ./internal/agent/modelfetch "modelfetch does not depend on agent/app or registryprobe"; then
+  :
+elif [ -n "$modelfetch_deps" ]; then
   echo "  FAIL: modelfetch does not depend on agent/app or registryprobe" >&2
   echo "$modelfetch_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1480,12 +1720,40 @@ fi
 # The distribution client is shared by the install/upgrade CLI and the API;
 # selfinstall must not grow a dependency on the rest of the server through it.
 distribution_deps=$(pkg_imports ./internal/server/distribution | grep 'gpuworks/' || true)
-if [ -n "$distribution_deps" ]; then
+if ! guarded ./internal/server/distribution "distribution imports nothing from this repository"; then
+  :
+elif [ -n "$distribution_deps" ]; then
   echo "  FAIL: distribution imports nothing from this repository" >&2
   echo "$distribution_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
 else
   echo "  ok: distribution imports nothing from this repository"
+fi
+# The install and upgrade CLI shares these two with the server, so neither may
+# bring the server in. installcred reads and writes one credentials file;
+# selfinstall takes the few server packages that are leaves themselves or
+# describe the installation.
+installcred_deps=$(pkg_imports ./internal/server/installcred | grep 'gpuworks/' \
+  | grep -vx 'gpuworks\.ai/gpuworks/internal/securefile' || true)
+if ! guarded ./internal/server/installcred "installcred depends only on securefile"; then
+  :
+elif [ -n "$installcred_deps" ]; then
+  echo "  FAIL: installcred depends only on securefile" >&2
+  echo "$installcred_deps" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: installcred depends only on securefile"
+fi
+selfinstall_deps=$(pkg_imports ./internal/server/selfinstall | grep 'gpuworks/internal/server/' \
+  | grep -vxE 'gpuworks\.ai/gpuworks/internal/server/(auth|distribution|installcred|messages|nodeaddr|serverconfig)' || true)
+if ! guarded ./internal/server/selfinstall "selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig"; then
+  :
+elif [ -n "$selfinstall_deps" ]; then
+  echo "  FAIL: selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig" >&2
+  echo "$selfinstall_deps" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: selfinstall imports no server package but auth, distribution, installcred, messages, nodeaddr and serverconfig"
 fi
 forbid_import ./internal/server/controller \
   'gpuworks/internal/server/api' \
@@ -1498,7 +1766,9 @@ forbid_import ./internal/server/controller \
 provider_driver_imports=$(pkg_imports ./internal/server/provider \
   | grep -F 'gpuworks/internal/server/provider/' \
   | grep -vx 'gpuworks.ai/gpuworks/internal/server/provider/testconn' || true)
-if [ -n "$provider_driver_imports" ]; then
+if ! guarded ./internal/server/provider "provider service does not import concrete drivers"; then
+  :
+elif [ -n "$provider_driver_imports" ]; then
   echo "  FAIL: provider service does not import concrete drivers" >&2
   echo "$provider_driver_imports" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1520,7 +1790,9 @@ forbid_import ./internal/server/controller \
 app_provider_deps=$(pkg_imports ./internal/server/app \
   | grep '^gpuworks.ai/gpuworks/internal/server/provider/' \
   | grep -vx 'gpuworks.ai/gpuworks/internal/server/provider/all' || true)
-if [ -n "$app_provider_deps" ]; then
+if ! guarded ./internal/server/app "app uses provider registration rather than concrete drivers"; then
+  :
+elif [ -n "$app_provider_deps" ]; then
   echo "  FAIL: app uses provider registration rather than concrete drivers" >&2
   echo "$app_provider_deps" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1532,7 +1804,8 @@ tree_forbids() {
   # tree_forbids <package tree> <forbidden import substring> <label>
   # Only the import list is matched, never the importing package's own path —
   # otherwise ./internal/proto trivially "matches" gpuworks/ via its own name.
-  hit=$(go list -e -f '{{.ImportPath}}	{{join .Imports " "}}' "$1" 2>/dev/null \
+  guarded "$1" "$3" || return 0
+  hit=$(import_rows "$1" \
     | awk -F'\t' -v needle="$2" 'index($2, needle) {print $1}' | sort -u)
   if [ -n "$hit" ]; then
     echo "  FAIL: $3" >&2
@@ -1548,10 +1821,12 @@ tree_forbids ./pkg/... 'gpuworks/internal' 'pkg does not import internal'
 # kvbackend is a pure data table (ADR 0069): its only in-repo imports are the
 # vendor, engine and PD role vocabularies it names. Rendering and gating live
 # in the engine adapter (internal/server/deploy).
-kvbackend_extra=$(go list -e -f '{{join .Imports "\n"}}' ./internal/server/kvbackend 2>/dev/null \
+kvbackend_extra=$(pkg_imports ./internal/server/kvbackend \
   | grep '^gpuworks\.ai/gpuworks/' \
   | grep -vxE 'gpuworks\.ai/gpuworks/internal/(accelerator|engines|server/pdmode)' || true)
-if [ -n "$kvbackend_extra" ]; then
+if ! guarded ./internal/server/kvbackend "kvbackend imports only accelerator, engines and pdmode"; then
+  :
+elif [ -n "$kvbackend_extra" ]; then
   echo "  FAIL: kvbackend imports only accelerator, engines and pdmode" >&2
   echo "$kvbackend_extra" | sed 's/^/    /' >&2
   failures=$((failures + 1))
@@ -1563,6 +1838,8 @@ tree_forbids ./internal/proto 'gpuworks/' 'proto has no in-repo imports'
 tree_forbids ./internal/platformmetrics 'gpuworks/' 'platformmetrics has no in-repo imports (agent and server share it)'
 tree_forbids ./internal/launchd 'gpuworks/' 'launchd has no in-repo imports (agent and server share it)'
 tree_forbids ./internal/hwident 'gpuworks/' 'hwident has no in-repo imports (agent and server share it)'
+tree_forbids ./internal/engines 'gpuworks/' 'engines imports nothing from this repository (a leaf: the server and the agent share it)'
+tree_forbids ./internal/server/imagecatalog/pullref 'gpuworks/' 'pullref imports nothing from this repository (a leaf: store and imagecatalog share the pull order)'
 tree_forbids ./internal/agent/connbudget 'gpuworks/' 'connbudget imports nothing from this repository (a leaf: image pulls and model downloads share it)'
 tree_forbids ./internal/server/mcp 'gpuworks/' 'mcp speaks the protocol only: it knows neither callers nor tools'
 tree_forbids ./internal/agent/gpu/cardsmoke 'gpuworks/' 'cardsmoke schedules attempts and knows no vendor'
@@ -1573,6 +1850,73 @@ tree_forbids ./internal/server/leaderterm 'gpuworks/' 'leaderterm imports nothin
 tree_forbids ./internal/server/benchqueue 'gpuworks/' 'benchqueue imports nothing from this repository (a leaf: the queue rule the store and the read model share, ADR 0124)'
 tree_forbids ./internal/server/requestdrain 'gpuworks/' 'requestdrain imports nothing from this repository (a leaf: the bounded drain of the requests a serving period admitted, ADR 0109 decision 9; its owner injects sessions and the refusal)'
 tree_forbids ./internal/server/tenantscope 'gpuworks/' 'tenantscope imports nothing from this repository (a leaf: the tenant scopes the store builds and the independent stores read, ADR 0099)'
+tree_forbids ./internal/server/auditlog 'gpuworks/' 'auditlog imports nothing from this repository (a leaf: the interface every audit storage implements, ADR 0104 decision 11)'
+tree_forbids ./internal/server/materialdigest 'gpuworks/' 'materialdigest imports nothing from this repository (a leaf: the trust-root digest cache the proof and the holder probe share, ADR 0109 decision 10)'
+tree_forbids ./internal/backoff 'gpuworks/' 'backoff imports nothing from this repository (a leaf: shared exponential backoff)'
+tree_forbids ./internal/server/imagetransfer/transfermodel 'gpuworks/' 'transfermodel imports nothing from this repository (a leaf: pure value projections shared between store and imagetransfer)'
+forbid_import ./internal/server/hub 'gpuworks/internal/server/recovery' 'hub does not import recovery'
+forbid_import ./internal/server/hub 'gpuworks/internal/server/imagetransfer' 'hub does not import imagetransfer'
+forbid_import ./internal/server/hub 'gpuworks/internal/server/outbound' 'hub does not import outbound'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/hub' 'imagetransfer does not import hub'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/store' 'imagetransfer does not import store'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/api' 'imagetransfer does not import api'
+forbid_import ./internal/server/imagetransfer 'gpuworks/internal/server/controller' 'imagetransfer does not import controller'
+forbid_import ./internal/server/imagecatalog 'gpuworks/internal/server/imagetransfer' 'imagecatalog does not import imagetransfer'
+forbid_import ./internal/server/transferwire 'gpuworks/internal/server/store' 'transferwire does not import store'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/store' 'opsstats does not import store'
+forbid_import ./internal/server/opsstats/opsmodel 'gpuworks/internal/server/store' 'opsstats/opsmodel does not import store'
+forbid_import ./internal/server/opsstats/opsmodel 'gpuworks/internal/server/replicated' 'opsstats/opsmodel does not import replicated'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/api' 'opsstats does not import api'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/controller' 'opsstats does not import controller'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/hub' 'opsstats does not import hub'
+forbid_import ./internal/server/opsstats 'gpuworks/internal/server/app' 'opsstats does not import app'
+# Packages that reach the database through an interface of their own, which a
+# repository in store implements. Matched whole, so the provider driver may
+# still import its own tables in store/zstack/cloud. Test files are not
+# covered: they open a real store. The dqlite build is read too, so a tagged
+# file cannot bring the import back.
+for consumer in agentupgrade agentupgrade/upgrademodel schedactivity schedactivity/activitymodel \
+  provider/zstack/cloud proxy proxy/plane; do
+  consumer_imports=$({ pkg_imports "./internal/server/$consumer"
+    go list -e -tags dqlite -f '{{join .Imports "\n"}}' "./internal/server/$consumer" 2>/dev/null; } | sort -u)
+  if [ -z "$consumer_imports" ]; then
+    echo "  FAIL: $consumer has no imports to check (package missing or broken)" >&2
+    failures=$((failures + 1))
+  elif printf '%s\n' "$consumer_imports" | grep -qx 'gpuworks.ai/gpuworks/internal/server/store'; then
+    echo "  FAIL: $consumer imports store" >&2
+    failures=$((failures + 1))
+  else
+    echo "  ok: $consumer does not import store"
+  fi
+done
+forbid_import ./internal/server/diagnostics 'gpuworks/internal/server/store' 'diagnostics does not import store'
+forbid_import ./internal/server/batch 'gpuworks/internal/server/store' 'batch does not import store'
+forbid_import ./internal/server/batch/consoleapi 'gpuworks/internal/server/store' 'batch/consoleapi does not import store'
+# Most of the material code carries the linux && dqlite build tags, so the
+# default file set alone would miss an import; each set is checked. Reading no
+# import of this module from the tagged set is a failure: the rule would be
+# checking no file.
+material_imports() {
+  # material_imports <package> <go build tags, empty for the default build>
+  GOOS=linux go list -e ${2:+-tags "$2"} -f '{{join .Imports "\n"}}' "$1" 2>/dev/null || true
+}
+for material_pkg in materials materials/materialmodel; do
+  for material_tags in '' 'dqlite,nosqlite3'; do
+    material_label="$material_pkg does not import store or app (${material_tags:-default} build)"
+    material_deps=$(material_imports "./internal/server/$material_pkg" "$material_tags")
+    material_hit=$(printf '%s\n' "$material_deps" | grep -E '^gpuworks\.ai/gpuworks/internal/server/(store|app)(/|$)' || true)
+    if [ -n "$material_hit" ]; then
+      echo "  FAIL: $material_label" >&2
+      echo "$material_hit" | sed 's/^/    /' >&2
+      failures=$((failures + 1))
+    elif [ -n "$material_tags" ] && ! printf '%s\n' "$material_deps" | grep -q '^gpuworks\.ai/gpuworks/'; then
+      echo "  FAIL: $material_label: no import read, so nothing was checked" >&2
+      failures=$((failures + 1))
+    else
+      echo "  ok: $material_label"
+    fi
+  done
+done
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

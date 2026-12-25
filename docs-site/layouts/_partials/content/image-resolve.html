@@ -1,41 +1,29 @@
-{{- /* Resolve image metadata without fetching remote sources. */ -}}
+{{- /* Resolve image metadata without fetching remote sources (synced with OINK v1.9.1,
+       plus static image dimension probing to prevent layout shifts for staged /assets/ images). */ -}}
 {{- $name := .name | default "image" -}}
 {{- $label := printf "shortcode %q" $name -}}
 {{- if eq $name "image" }}{{ $label = "image" }}{{ else if eq $name "gallery" }}{{ $label = "gallery fence" }}{{ end -}}
+{{- with .label }}{{ $label = . }}{{ end -}}
 {{- $position := .position | default "unknown position" -}}
+{{- $parameter := .parameter | default "src" -}}
 {{- $page := .page -}}
 {{- $sourceValue := .src -}}
 {{- if eq (printf "%T" $sourceValue) "string" }}{{ $sourceValue = strings.TrimSpace $sourceValue }}{{ end -}}
 {{- $validated := partial "content/url.html" (dict
-  "name" $name "label" $label "parameter" "src" "position" $position "value" $sourceValue "kind" "image"
+  "name" $name "label" $label "parameter" $parameter "position" $position "value" $sourceValue "kind" "image"
 ) -}}
 {{- $source := $validated.raw -}}
 {{- $scheme := $validated.scheme -}}
-
-{{- $kind := "static" -}}
-{{- $resource := false -}}
-{{- $lookup := strings.TrimPrefix "/" $source -}}
-{{- if not $scheme -}}
-  {{- $resource = $page.Resources.Get $lookup -}}
-  {{- if $resource -}}
-    {{- $kind = "page" -}}
-  {{- else -}}
-    {{- /* Branch-bundle resources: a regular page in a section may reference
-           files that live beside it under the section directory
-           (content/blog/pg/post/image.png → resource "post/image.png" of blog/pg). */ -}}
-    {{- with $page.CurrentSection -}}
-      {{- if ne . $page -}}
-        {{- with .Resources.Get $lookup }}{{ $resource = . }}{{ $kind = "page" }}{{ end -}}
-      {{- end -}}
-    {{- end -}}
-    {{- if not $resource -}}
-      {{- $resource = resources.Get $lookup -}}
-      {{- if $resource }}{{ $kind = "global" }}{{ end -}}
-    {{- end -}}
-  {{- end -}}
-{{- else -}}
-  {{- $kind = "remote" -}}
+{{- $suffix := "" -}}
+{{- if and $source (not $scheme) (strings.ContainsAny $source "?#") -}}
+  {{- $parsed := urls.Parse $source -}}
+  {{- with $parsed.RawQuery }}{{ $suffix = printf "?%s" . }}{{ end -}}
+  {{- with $parsed.EscapedFragment }}{{ $suffix = printf "%s#%s" $suffix . }}{{ end -}}
 {{- end -}}
+
+{{- $found := partial "content/resource-lookup.html" (dict "page" $page "source" $validated.path "scheme" $scheme) -}}
+{{- $kind := $found.kind -}}
+{{- $resource := $found.resource -}}
 
 {{- $src := $validated.href -}}
 {{- $fullSrc := $src -}}
@@ -47,33 +35,26 @@
 {{- $byline := "" -}}
 {{- if $resource -}}
   {{- if not (reflect.IsImageResource $resource) -}}
-    {{- warnf "%s: src %q resolved to a non-image %s resource at %s; dropping the image" $label $source $kind $position -}}
-    {{- /* The same drop the URL policy uses: an empty src, never a repaired
-         one -- and never a field read off the dropped resource, which is
-         what used to stop the build here instead of degrading. */ -}}
+    {{- warnf "%s: %s %q resolved to a non-image %s resource at %s; dropping the image" $label $parameter $source $kind $position -}}
     {{- $resource = false -}}
     {{- $src = "" -}}
     {{- $fullSrc = "" -}}
   {{- else -}}
-    {{- /* The mechanical half of the answer -- URL, dimensions, media type,
-         processability -- comes from the shared media-result contract, the
-         same shape the representative and Landing resolvers speak. */ -}}
     {{- $media := partial "_funcs/media-result.html" (dict "resource" $resource) -}}
-    {{- $src = $media.src -}}
-    {{- $fullSrc = $media.src -}}
+    {{- $src = print $media.src $suffix -}}
+    {{- $fullSrc = print $media.src $suffix -}}
     {{- $mediaType = $media.mediaType -}}
     {{- $processable = $media.processable -}}
     {{- $width = $media.width -}}
     {{- $height = $media.height -}}
-    {{- /* Alt validation stays here, where the warning belongs: the shared
-         contract reads metadata, this surface owns the author-facing rules. */ -}}
     {{- with $resource.Params -}}
       {{- if isset . "alt" -}}
         {{- $metadataAlt := index . "alt" -}}
         {{- if ne (printf "%T" $metadataAlt) "string" -}}
           {{- warnf "%s: image resource alt metadata must be a string at %s; ignoring it" $label $position -}}
+        {{- else -}}
+          {{- $resourceAlt = strings.TrimSpace $metadataAlt -}}
         {{- end -}}
-        {{- $resourceAlt = strings.TrimSpace $metadataAlt -}}
       {{- end -}}
       {{- with index . "byline" }}{{ $byline = strings.TrimSpace (printf "%v" .) }}{{ end -}}
     {{- end -}}
@@ -90,13 +71,15 @@
   {{- with index $mediaTypes $extension }}{{ $mediaType = . }}{{ end -}}
 {{- end -}}
 
-{{- $hasAlt := .hasAlt | default false -}}
+{{- $lookup := strings.TrimPrefix "/" $validated.path -}}
 {{- $staticPath := path.Join "static" $lookup -}}
 {{- if and (eq $kind "static") (in (slice ".png" ".jpg" ".jpeg" ".gif" ".webp") (lower (path.Ext $lookup))) (fileExists $staticPath) -}}
   {{- $dimensions := images.Config $staticPath -}}
   {{- $width = $dimensions.Width -}}
   {{- $height = $dimensions.Height -}}
 {{- end -}}
+
+{{- $hasAlt := .hasAlt | default false -}}
 {{- $alt := $resourceAlt -}}
 {{- if $hasAlt -}}
   {{- $altValue := .alt -}}
@@ -125,6 +108,7 @@
   "src" $src
   "fullSrc" $fullSrc
   "markdownSrc" (partial "content/markdown-url.html" $src)
+  "suffix" $suffix
   "source" $source
   "kind" $kind
   "mediaType" $mediaType

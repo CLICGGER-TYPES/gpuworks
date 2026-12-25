@@ -49,7 +49,7 @@ func TestReleasedProviderInstanceRowStopsRecoveryWithoutProbing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcome, err := r.recoverNode(context.Background(), node, true)
+	outcome, err := r.recoverStoreNode(context.Background(), node, true)
 	if err != nil {
 		t.Fatal(err)
 	}

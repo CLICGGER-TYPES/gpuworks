@@ -21,7 +21,8 @@ func (s *Store) WithModelLogoPublication(ctx context.Context, name, owner string
 	if b := s.businessWriteBarrier; b != nil {
 		release, err := b.acquire()
 		if err != nil {
-			return LogoReservation{}, err
+			// Refused before any work.
+			return LogoReservation{}, clusterAnswer(phaseBegin, err)
 		}
 		defer release()
 		check = func() error {

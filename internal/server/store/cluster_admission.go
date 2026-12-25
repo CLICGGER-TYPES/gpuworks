@@ -17,16 +17,17 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/materials/materialmodel"
 )
 
 const ClusterProtocolVersion = proto.ClusterProtocolVersion
 const MaxClusterInvitationTTL = time.Hour
 
 var (
-	ErrClusterNotInitialized        = errors.New("cluster identity has not been initialized")
-	ErrClusterIdentityConflict      = errors.New("cluster identity does not match")
+	ErrClusterNotInitialized        = materialmodel.ErrClusterNotInitialized
+	ErrClusterIdentityConflict      = materialmodel.ErrClusterIdentityConflict
 	ErrClusterInvitationRejected    = errors.New("cluster invitation is invalid, expired, or already consumed")
-	ErrClusterAdmissionRejected     = errors.New("cluster member identity or address is already bound or revoked")
+	ErrClusterAdmissionRejected     = materialmodel.ErrClusterAdmissionRejected
 	ErrClusterAdministratorRequired = errors.New("cluster invitation requires an existing administrator")
 )
 
@@ -268,7 +269,8 @@ func (s *Store) clusterAdmission(ctx context.Context, clusterID, keyFingerprint 
 		a.key_fingerprint AS admission_key_fingerprint, a.invitation_hash AS admission_invitation_hash,
 		a.address AS admission_address, a.enrollment_origin AS admission_enrollment_origin,
 		a.admitted_at AS admission_admitted_at, a.revoked_at AS admission_revoked_at,
-		a.material_grant_sequence AS admission_material_grant_sequence
+		a.material_grant_sequence AS admission_material_grant_sequence,
+		a.member_id AS admission_member_id
 		FROM (SELECT 1) AS singleton
 		LEFT JOIN cluster_identities AS i ON i.id = 1
 		LEFT JOIN cluster_admissions AS a ON a.key_fingerprint = ? AND a.revoked_at IS NULL`, keyFingerprint).Scan(&snapshot).Error

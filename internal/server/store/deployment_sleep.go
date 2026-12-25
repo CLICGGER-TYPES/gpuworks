@@ -28,6 +28,14 @@ import (
 // asleep while it is awake (and the reverse). The other replicas' intents
 // stay: a sleep that failed on one does not wake the rest. An order made after
 // the agent started is left untouched.
+// legacySleepRollbackWithoutGen matches a sleep failure report from an agent
+// that predates proto.CapSleepOrderGen (SleepGen == 0) by target level alone.
+//
+// compat: until v26.12
+func legacySleepRollbackWithoutGen(st proto.InstanceStatus) bool {
+	return st.SleepGen == 0
+}
+
 func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (bool, error) {
 	if st.Phase != proto.PhaseSleep || st.Message == "" || st.SleepTarget == nil || *st.SleepTarget == st.SleepLevel {
 		return false, nil
@@ -35,34 +43,44 @@ func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (
 	target := *st.SleepTarget
 	rolled := false
 	var current Instance
-	if err := acrossTenants(tx).db.First(&current, inst.ID).Error; err == nil && current.SleepIntent() == target {
-		ranks := []Instance{current}
-		if current.NNodes > 1 && current.DistGroup != "" && !current.Headless {
-			var followers []Instance
-			if err := acrossTenants(tx).db.Where("deployment_id = ? AND dist_group = ? AND dist_attempt = ? AND headless = ?",
-				current.DeploymentID, current.DistGroup, current.DistAttempt, true).Find(&followers).Error; err != nil {
-				return false, err
-			}
-			ranks = append(ranks, followers...)
+	if err := acrossTenants(tx).db.First(&current, inst.ID).Error; err == nil {
+		if !legacySleepRollbackWithoutGen(st) && current.DesiredStateJSON != "" && current.DesiredSleepGen != st.SleepGen {
+			// Failure answers a superseded sleep/wake order; ignore it.
+			return false, nil
 		}
-		for i := range ranks {
-			if ranks[i].DesiredStateJSON == "" || ranks[i].SleepIntent() != target {
-				continue
-			}
-			if err := rewriteDesiredState(tx, &ranks[i], func(spec *proto.InstanceDesiredState) bool {
-				spec.DesiredSleep = st.SleepLevel
-				return true
-			}); err != nil {
-				return false, err
-			}
-			// Rolled back awake, it is no longer asleep, held or not.
-			if st.SleepLevel == 0 && ranks[i].SleepHeld {
-				if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", ranks[i].ID).Update("sleep_held", false).Error; err != nil {
+		if current.SleepIntent() == target {
+			ranks := []Instance{current}
+			if current.NNodes > 1 && current.DistGroup != "" && !current.Headless {
+				var followers []Instance
+				if err := acrossTenants(tx).db.Where("deployment_id = ? AND dist_group = ? AND dist_attempt = ? AND headless = ?",
+					current.DeploymentID, current.DistGroup, current.DistAttempt, true).Find(&followers).Error; err != nil {
 					return false, err
 				}
+				ranks = append(ranks, followers...)
 			}
+			for i := range ranks {
+				if ranks[i].DesiredStateJSON == "" || ranks[i].SleepIntent() != target {
+					continue
+				}
+				if !legacySleepRollbackWithoutGen(st) && ranks[i].DesiredSleepGen != st.SleepGen {
+					continue
+				}
+				if err := rewriteDesiredState(tx, &ranks[i], func(spec *proto.InstanceDesiredState) bool {
+					spec.DesiredSleep = st.SleepLevel
+					spec.SleepGen = ranks[i].DesiredSleepGen
+					return true
+				}); err != nil {
+					return false, err
+				}
+				// Rolled back awake, it is no longer asleep, held or not.
+				if st.SleepLevel == 0 && ranks[i].SleepHeld {
+					if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", ranks[i].ID).Update("sleep_held", false).Error; err != nil {
+						return false, err
+					}
+				}
+			}
+			rolled = true
 		}
-		rolled = true
 	}
 	var dep Deployment
 	if err := acrossTenants(tx).db.First(&dep, inst.DeploymentID).Error; err != nil {
@@ -93,6 +111,16 @@ func HoldsSleepIntent(in *Instance) bool {
 // holds the ones it puts to sleep, and a sleep that is not held leaves each
 // instance's hold as it was (Instance.SleepHeld).
 func writeSleepIntent(tx *gorm.DB, insts []Instance, level int, mode string, held bool) error {
+	if level == proto.SleepLevelL2 {
+		for i := range insts {
+			in := &insts[i]
+			if HoldsSleepIntent(in) {
+				if err := checkSleepImage(level, in.SleepImage(), in.ImageDigestID); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if err := writeSleepHeld(tx, insts, level, held); err != nil {
 		return err
 	}
@@ -107,21 +135,62 @@ func writeSleepIntent(tx *gorm.DB, insts []Instance, level int, mode string, hel
 			return err
 		}
 	}
+	// Multi-node ranks of one replica share the same generation when ordered
+	// together so every follower's DesiredSleepGen matches its leader's
+	// ObservedSleepGen.
+	type distKey struct {
+		group   string
+		attempt int
+	}
+	groupMaxGen := map[distKey]uint64{}
+	for i := range insts {
+		if !HoldsSleepIntent(&insts[i]) || insts[i].DistGroup == "" {
+			continue
+		}
+		k := distKey{group: insts[i].DistGroup, attempt: insts[i].DistAttempt}
+		if insts[i].DesiredSleepGen > groupMaxGen[k] {
+			groupMaxGen[k] = insts[i].DesiredSleepGen
+		}
+	}
 	for i := range insts {
 		if !HoldsSleepIntent(&insts[i]) {
 			continue
 		}
-		if err := rewriteDesiredState(tx, &insts[i], func(spec *proto.InstanceDesiredState) bool {
-			if spec.DesiredSleep == level && (mode == "" || spec.SleepMode == mode) {
-				return false
-			}
-			spec.DesiredSleep = level
-			if mode != "" {
-				spec.SleepMode = mode
-			}
-			return true
-		}); err != nil {
+		spec, err := insts[i].DesiredState()
+		if err != nil {
 			return err
+		}
+		if spec.DesiredSleep == level && (mode == "" || spec.SleepMode == mode) {
+			continue
+		}
+		levelChanged := spec.DesiredSleep != level
+		spec.DesiredSleep = level
+		if mode != "" {
+			spec.SleepMode = mode
+		}
+		nextGen := insts[i].DesiredSleepGen
+		if levelChanged {
+			base := max(insts[i].DesiredSleepGen, spec.SleepGen)
+			if insts[i].DistGroup != "" {
+				base = max(base, groupMaxGen[distKey{group: insts[i].DistGroup, attempt: insts[i].DistAttempt}])
+			}
+			nextGen = base + 1
+			spec.SleepGen = nextGen
+		}
+		raw, err := json.Marshal(spec)
+		if err != nil {
+			return err
+		}
+		updates := map[string]any{"spec": string(raw)}
+		if levelChanged {
+			updates["desired_sleep_gen"] = nextGen
+		}
+		if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", insts[i].ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		insts[i].DesiredStateJSON = string(raw)
+		if levelChanged {
+			insts[i].DesiredSleepGen = nextGen
 		}
 	}
 	return nil
@@ -167,8 +236,13 @@ func stampDeploymentSleep(tx *gorm.DB, in *Instance) error {
 		}
 		return err
 	}
+	if dep.DesiredSleep == proto.SleepLevelL2 {
+		if err := checkSleepImage(dep.DesiredSleep, in.SleepImage(), in.ImageDigestID); err != nil {
+			return err
+		}
+	}
 	in.SleepHeld = dep.DesiredSleep > 0
-	if in.SleepIntent() == dep.DesiredSleep {
+	if in.SleepIntent() == dep.DesiredSleep && (dep.DesiredSleep == 0 || in.DesiredSleepGen > 0) {
 		return nil
 	}
 	spec, err := in.DesiredState()
@@ -176,6 +250,10 @@ func stampDeploymentSleep(tx *gorm.DB, in *Instance) error {
 		return err
 	}
 	spec.DesiredSleep = dep.DesiredSleep
+	if dep.DesiredSleep > 0 && in.DesiredSleepGen == 0 {
+		in.DesiredSleepGen = max(spec.SleepGen, 1)
+		spec.SleepGen = in.DesiredSleepGen
+	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return err
@@ -198,23 +276,38 @@ func (s *Store) SetDeploymentSleep(id uint, level int) error {
 // puts to sleep, and a deployment-wide wake lifts every instance's hold
 // (Instance.SleepHeld).
 func (s *Store) OrderDeploymentSleep(id uint, level int, mode string) error {
-	err := s.db.Transaction(func(tx *gorm.DB) error { return orderDeploymentSleep(tx, id, level, mode) })
+	var tenant TenantID
+	err := s.db.Transaction(func(tx *gorm.DB) (err error) {
+		tenant, err = orderDeploymentSleep(tx, id, level, mode)
+		return err
+	})
 	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "sleep")
+		s.publishDeployment(tenant, id, "sleep")
 	}
 	return err
 }
 
-// orderDeploymentSleep is OrderDeploymentSleep's write, in tx.
-func orderDeploymentSleep(tx *gorm.DB, id uint, level int, mode string) error {
-	if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("desired_sleep", level).Error; err != nil {
-		return err
+// orderDeploymentSleep is OrderDeploymentSleep's write, in tx; it answers the
+// deployment's tenant.
+func orderDeploymentSleep(tx *gorm.DB, id uint, level int, mode string) (TenantID, error) {
+	if level == proto.SleepLevelL2 {
+		var current Deployment
+		if err := acrossTenants(tx).db.Select("image").First(&current, id).Error; err != nil {
+			return 0, err
+		}
+		if err := checkSleepImage(level, current.Image, ""); err != nil {
+			return 0, err
+		}
+	}
+	tenant, result := updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{"desired_sleep": level})
+	if result.Error != nil {
+		return 0, result.Error
 	}
 	var insts []Instance
 	if err := acrossTenants(tx).db.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
-		return err
+		return 0, err
 	}
-	return writeSleepIntent(tx, insts, level, mode, true)
+	return tenant, writeSleepIntent(tx, insts, level, mode, true)
 }
 
 // OrderInstancesSleep records a sleep (level > 0) or wake (level 0) order for
@@ -233,36 +326,63 @@ func (s *Store) OrderInstancesSleep(depID uint, uuids []string, level int, mode 
 // not held leaves every hold as it was, so the platform putting a replica to
 // sleep neither lifts nor sets an operator's hold (Instance.SleepHeld).
 func (s *Store) OrderInstancesSleepHeld(depID uint, uuids []string, level int, mode string, held bool) error {
-	err := s.db.Transaction(func(tx *gorm.DB) error { return orderInstancesSleep(tx, depID, uuids, level, mode, held) })
+	var tenant TenantID
+	err := s.db.Transaction(func(tx *gorm.DB) (err error) {
+		tenant, err = orderInstancesSleep(tx, depID, uuids, level, mode, held, false)
+		return err
+	})
 	if err == nil {
-		s.publishInstancesSleep(depID, uuids)
+		s.publishInstancesSleep(tenant, depID, uuids)
 	}
 	return err
 }
 
-// orderInstancesSleep is OrderInstancesSleepHeld's write, in tx.
-func orderInstancesSleep(tx *gorm.DB, depID uint, uuids []string, level int, mode string, held bool) error {
+// orderInstancesSleep is OrderInstancesSleepHeld's write, in tx. When
+// requireSleepIntent is set (yield groups), every named recipient must still
+// hold a sleep intent: a yield that races a replica leaving cannot put the
+// other holders to sleep and leave this one awake. It answers the instances'
+// tenant, 0 when none is named.
+func orderInstancesSleep(tx *gorm.DB, depID uint, uuids []string, level int, mode string, held, requireSleepIntent bool) (TenantID, error) {
 	if level == 0 {
 		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", depID).Update("desired_sleep", 0).Error; err != nil {
-			return err
+			return 0, err
 		}
 	}
 	var insts []Instance
 	if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ?", depID, uuids).Find(&insts).Error; err != nil {
-		return err
+		return 0, err
 	}
-	if len(insts) != len(uuids) {
-		return ErrNotFound
+	if requireSleepIntent {
+		byUUID := make(map[string]Instance, len(insts))
+		for i := range insts {
+			byUUID[insts[i].UUID] = insts[i]
+		}
+		ordered := make([]Instance, 0, len(uuids))
+		for _, uuid := range uuids {
+			in, ok := byUUID[uuid]
+			if !ok || !HoldsSleepIntent(&in) {
+				return 0, ErrNotFound
+			}
+			ordered = append(ordered, in)
+		}
+		insts = ordered
+	} else if len(insts) != len(uuids) {
+		return 0, ErrNotFound
 	}
-	return writeSleepIntent(tx, insts, level, mode, held)
+	var tenant TenantID
+	if len(insts) > 0 {
+		tenant = insts[0].TenantID
+	}
+	return tenant, writeSleepIntent(tx, insts, level, mode, held)
 }
 
-// publishInstancesSleep announces an order written on the named instances.
-func (s *Store) publishInstancesSleep(depID uint, uuids []string) {
+// publishInstancesSleep announces an order written on the named instances of
+// tenant's deployment depID.
+func (s *Store) publishInstancesSleep(tenant TenantID, depID uint, uuids []string) {
 	for _, uuid := range uuids {
-		s.Bus.PublishChange("instance", uuid, "desired-state")
+		s.publishOwned(tenant, "instance", uuid, "desired-state")
 	}
-	s.Bus.PublishChange("deployment", uintKey(depID), "sleep")
+	s.publishDeployment(tenant, depID, "sleep")
 }
 
 // LatestWakeOrderAt is when the newest wake order among the deployment's
@@ -274,7 +394,7 @@ func (s *Store) publishInstancesSleep(depID uint, uuids []string) {
 // does not parse: asked only for an instance whose wake has not landed
 // (planning.WakesHeldBack).
 func (s *Store) LatestWakeOrderAt(depID uint, uuids []string, since time.Time) (time.Time, bool, error) {
-	rows, err := s.DeploymentEventsByCode(depID, []string{EventWakeOrdered, codeAutoWake}, latestWakeOrderPage)
+	rows, err := s.DeploymentEventsByCode(depID, WakeOrderEventCodes(), latestWakeOrderPage)
 	if err != nil {
 		return time.Time{}, false, err
 	}

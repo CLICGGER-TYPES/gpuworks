@@ -85,6 +85,7 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 	// One time for the write: the configuration change and the rolling
 	// restart it asks for are the same moment.
 	now := time.Now().UTC()
+	var tenant TenantID
 	var retired []Instance
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		var current Deployment
@@ -94,8 +95,14 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 			}
 			return err
 		}
+		tenant = current.TenantID
 		if !sameEditBasis(&current, read) {
 			return ErrStateChanged
+		}
+		if !edit.Wake && edit.Next.Image != current.Image {
+			if err := checkSleepImage(current.DesiredSleep, edit.Next.Image, ""); err != nil {
+				return err
+			}
 		}
 		currentReqs, err := requirementsTx(tx, id)
 		if err != nil {
@@ -158,9 +165,9 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 		}
 		switch edit.Apply {
 		case EditApplyRolling:
-			retired, err = requestRollingRestartTx(tx, id, now)
+			_, retired, err = requestRollingRestartTx(tx, id, now)
 		case EditApplyAll:
-			retired, err = restartDeploymentNowTx(tx, id)
+			_, retired, err = restartDeploymentNowTx(tx, id)
 		case EditApplyNone, "":
 		default:
 			err = errors.New("edit deployment: unknown apply " + string(edit.Apply))
@@ -177,9 +184,9 @@ func (s *Store) EditDeployment(read *Deployment, readReqs nodelabel.Requirements
 		}
 		s.observe(wake.ev, wake.cards)
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "edit")
+	s.publishDeployment(tenant, id, "edit")
 	if edit.Requirements != nil {
-		s.Bus.PublishChange("deployment", uintKey(id), DeploymentChangeRequirements)
+		s.publishDeployment(tenant, id, DeploymentChangeRequirements)
 	}
 	return len(retired), nil
 }
@@ -235,7 +242,8 @@ func (s *Store) editWakeEntry(id uint, edit DeploymentEdit) (editWake, error) {
 // GORM updates them.
 func editColumnValues(next *Deployment) map[string]any {
 	return map[string]any{
-		"quick_params": next.QuickParams, "extra_args": next.ExtraArgs, "container_overrides": next.ContainerOverrides,
+		"name":         next.Name,
+		"quick_params": next.QuickParams, "extra_args": next.ExtraArgs, "generated_task_args": next.GeneratedTaskArgs, "container_overrides": next.ContainerOverrides,
 		"image": next.Image, "template_snapshot": next.CatalogSelectionSnapshot, "template_deviated": next.TemplateDeviated,
 		"sleepable": next.Sleepable, "VRAMLimitBytes": next.VRAMLimitBytes, "partition_backend": next.PartitionBackend,
 		"placement": next.Placement, "node_id": next.NodeID,
@@ -257,7 +265,7 @@ func sameEditBasis(current, read *Deployment) bool {
 	}
 	return current.State == read.State && current.ModelID == read.ModelID && current.TemplateID == read.TemplateID &&
 		current.TemplateSpecSource == read.TemplateSpecSource && current.TemplateSpecName == read.TemplateSpecName &&
-		current.Engine == read.Engine && current.Name == read.Name && current.ServedName == read.ServedName &&
+		current.Engine == read.Engine && current.ServedName == read.ServedName &&
 		current.NNodes == read.NNodes && current.NodeIDs == read.NodeIDs && current.SaveToStorageID == read.SaveToStorageID &&
 		current.MasterAddr == read.MasterAddr && current.MasterPort == read.MasterPort
 }
@@ -297,7 +305,7 @@ func sameRequirements(a, b nodelabel.Requirements) bool {
 
 // unitsAdded reports whether next names a unit of a multi-node or PD
 // placement that current does not: a unit counts with its role and its
-// shape (placement.Unit.ShapeKey: nodes and cards, the cards in any order),
+// shape (rank nodes and effective cards, the cards in any order),
 // so a moved unit is an added one and a reordered one is not. A next
 // placement that cannot be read, and differs from current, counts as adding
 // (the tenant's state is then read, never assumed).
@@ -334,16 +342,14 @@ func unitKeys(raw string) ([]string, bool) {
 		return nil, false
 	}
 	var keys []string
-	add := func(role string, unit placement.Unit) {
-		keys = append(keys, role+"|"+unit.ShapeKey())
-	}
+	inherited := placement.StoredCardIndexes(doc.Pinned())
 	for _, unit := range doc.Units {
-		add("", unit)
+		keys = append(keys, "|"+unit.ReplicaShapeKey(inherited))
 	}
 	if doc.PD != nil {
 		for role, r := range doc.PD.Roles {
 			for _, unit := range r.Units {
-				add(role, unit)
+				keys = append(keys, role+"|"+unit.ShapeKey())
 			}
 		}
 	}

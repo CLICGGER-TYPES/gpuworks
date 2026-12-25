@@ -51,11 +51,62 @@
 | Prefill | `42 ms` | 引擎处理输入提示的时间 |
 | 正式输出 | `11595 ms` | 从首个正文 token 到最后一块文字的时间 |
 
+```echarts {height="240px"}
+title:
+  text: "请求 r23113 各阶段耗时拆解（总计 12184 ms）"
+  subtext: "首字前耗时合计 589 ms（4.8%），正式输出占 95.2%"
+  left: center
+  textStyle:
+    fontSize: 14
+  subtextStyle:
+    fontSize: 12
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  top: 64
+  left: 84
+  right: 28
+  bottom: 48
+xAxis:
+  type: value
+  name: "ms"
+  max: 12184
+yAxis:
+  type: category
+  data:
+    - "r23113"
+series:
+  - name: "引擎预处理 (547 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [547]
+  - name: "Prefill (42 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [42]
+  - name: "正式输出 (11595 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms (95.2%)"
+    data: [11595]
+```
+
 ![请求 r23113 的详情：引擎预处理 547 毫秒、Prefill 42 毫秒，正式输出与总计均取整显示为 12 秒，状态 200 且正常结束](../assets/screenshots/tutorial-trace-single-detail.png)
 
 本次输入 `76` 个 token，输出 `393` 个 token，思考 token 为 `0`。从网关收到请求开始，首个正文在 `547 + 42 = 589 ms`，即约 `0.59 s` 后到达；整条请求耗时 `12184 ms`，即约 `12.18 s`。本例没有思考输出，首个生成 token 就是首个正文 token。
 
-**这次请求主要耗时在正文输出**：正式输出约 `11.60 s`，占总耗时约 `95.2%`。首字已经在约 `0.59 s` 时到达，因此不能把整段 `12.18 s` 都解释为等待回答开始。操作时根据自己请求中最长的阶段形成结论。
+> [!TIP] 排障结论：区分“等首字慢”与“持续输出久”
+> **这次请求主要耗时在正文输出**：正式输出约 `11.60 s`，占总耗时约 `95.2%`。首字已经在约 `0.59 s` 时到达，因此不能把整段 `12.18 s` 都解释为等待回答开始。操作时应根据自己请求中最长的阶段形成结论：首字前耗时高优先排查排队、网络与提示长度，正文输出占比高则重点关注输出 token 数与单用户输出速度。
 
 如果有 **思考**阶段，首个生成 token 与首个正文之间还包含思考时间；如果引擎没有细分排队与 Prefill，页面会显示合并的 **等首字**。按实际出现的阶段读取，不将合并等待直接归因于网络。详情中的 **引擎 Decode 耗时**用于对照，不再加到色条各阶段之和中。完整定义见[请求时间线与阶段拆分](../reference/request-timeline.md#1-记录了哪些时间点)。
 

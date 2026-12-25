@@ -10,16 +10,18 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"gorm.io/gorm"
 )
 
-// Actual pinned mTLS batch bytes and durable material-grant SQL contend on the
-// same receiver. Only the first active proof's transaction release is controlled.
+// Actual pinned mTLS batch reads of an active proof and a warm hint meet on the
+// same receiver. Only the release of the active proof's batch read there is
+// controlled; the holder routes take no material grant (ADR 0148 decision 1),
+// so the proof is held in flight on its read.
 func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	st := f.store
 	items := []materialBatchItem{f.put([]byte("warm-alpha")), f.put([]byte("warm-beta"))}
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	e := newMaterialEligibility(time.Now, func(ctx context.Context) (bool, error) {
@@ -30,8 +32,8 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 		t.Fatalf("real initial material proof: %v %v", ready, err)
 	}
 	before, err := st.ClusterAdmissionForVerifiedKey(ctx, f.clusterID, f.senderKey)
-	if err != nil || before.MaterialGrantSequence != 1 {
-		t.Fatalf("initial durable grant: %d %v", before.MaterialGrantSequence, err)
+	if err != nil || before.MaterialGrantSequence != 0 {
+		t.Fatalf("the initial proof's batch read took a material grant: %d %v", before.MaterialGrantSequence, err)
 	}
 	expected, err := st.ClusterIdentity(ctx)
 	if err != nil {
@@ -40,27 +42,21 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 	held, release, proofDone, workerDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	releaseProof := func() { releaseOnce.Do(func() { close(release) }) }
-	var hold atomic.Bool
-	hold.Store(true)
-	const hook = "test:warm-proof-writer"
-	if err := st.DB().Callback().Update().After("gorm:update").Register(hook, func(tx *gorm.DB) {
-		if tx.Statement.Table == "cluster_admissions" && hold.CompareAndSwap(true, false) {
-			close(held)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				tx.AddError(ctx.Err())
-			}
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.DB().Callback().Update().Remove(hook) })
 	var arrivals atomic.Int32
 	hintArrived := make(chan struct{})
 	f.mu.Lock()
-	f.beforeServe = func(http.ResponseWriter, *http.Request) bool {
-		if arrivals.Add(1) == 2 {
+	f.beforeServe = func(_ http.ResponseWriter, r *http.Request) bool {
+		switch arrivals.Add(1) {
+		case 1:
+			// The renewal's batch read: the active proof stays in flight
+			// until the test releases it.
+			close(held)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return true
+			}
+		case 2:
 			close(hintArrived)
 		}
 		return false
@@ -72,7 +68,7 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 	case <-held:
 	case <-time.After(time.Second):
 		releaseProof()
-		t.Fatal("real proof did not hold durable grant transaction")
+		t.Fatal("real proof did not reach the receiver")
 	}
 	yielded := make(chan struct{}, 1)
 	workErr := make(chan error, 1)
@@ -112,7 +108,7 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 	t.Cleanup(func() { cancel(); releaseProof(); e.Stop(); <-proofDone; <-workerDone })
 	select {
 	case <-hintArrived:
-		t.Error("grant-bearing warm hint reached HTTP while active proof held the durable writer, before same-group yield")
+		t.Error("warm hint reached HTTP while the active proof was in flight, before same-group yield")
 	case <-yielded:
 		select {
 		case <-hintArrived:
@@ -133,8 +129,8 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 		t.Fatalf("verified file checks%d repairs%d", checks.Load(), repairs.Load())
 	}
 	after, err := st.ClusterAdmissionForVerifiedKey(ctx, f.clusterID, f.senderKey)
-	if err != nil || after.MaterialGrantSequence != 4 {
-		t.Fatalf("durable seed+proof+hint+group grants: %d %v", after.MaterialGrantSequence, err)
+	if err != nil || after.MaterialGrantSequence != 1 {
+		t.Fatalf("proof and hint reads granted nothing, the group grant once: %d %v", after.MaterialGrantSequence, err)
 	}
 	expectedReads := map[string]int{items[0].Digest: 3, items[1].Digest: 3}
 	assertCandidateRemoteSetReads(t, f.takeRequests(), expectedReads)

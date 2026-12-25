@@ -260,3 +260,96 @@ test("a refresh of the image sources names the sources before and after", async 
     }), want[lang][1]);
   }
 });
+
+// GWKS-845: English names one failed attempt in the singular ("after 1 failed
+// attempt"), in the give-up notices and the timeline entries alike; more than
+// one keeps the plural, and Chinese, which has no number forms, keeps its
+// wording for both.
+test("texts that count failed attempts take the singular for one in English only", async () => {
+  const bundle = (lang: string, ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
+  const at = "2026-12-07T00:00:00Z";
+  const want: Record<string, Record<number, string[]>> = {
+    en: {
+      1: [
+        "Gave up after 1 failed attempt (engine exited)",
+        "Rolling restart waits: replica 2 gave up after 1 failed attempt; retry it to continue",
+        "Retry requested: 1 failed attempt cleared",
+        "A replica stopped being rebuilt after 1 failed attempt: engine exited",
+        "Prefill instance 1 (node-a) failed 1 time and is no longer retried: engine exited",
+      ],
+      3: [
+        "Gave up after 3 failed attempts (engine exited)",
+        "Rolling restart waits: replica 2 gave up after 3 failed attempts; retry it to continue",
+        "Retry requested: 3 failed attempts cleared",
+        "A replica stopped being rebuilt after 3 failed attempts: engine exited",
+        "Prefill instance 1 (node-a) failed 3 times and is no longer retried: engine exited",
+      ],
+    },
+    zh: {
+      1: [
+        "已放弃重试：连续失败 1 次（engine exited）",
+        "滚动重启暂停：副本 2 连续失败 1 次已放弃，重试该副本后继续",
+        "已请求重试：清除了 1 次失败记录",
+        "有一个副本连续失败 1 次，已停止重建：engine exited",
+        "Prefill第 1 个实例（node-a）连续失败 1 次，已停止重试：engine exited",
+      ],
+      3: [
+        "已放弃重试：连续失败 3 次（engine exited）",
+        "滚动重启暂停：副本 2 连续失败 3 次已放弃，重试该副本后继续",
+        "已请求重试：清除了 3 次失败记录",
+        "有一个副本连续失败 3 次，已停止重建：engine exited",
+        "Prefill第 1 个实例（node-a）连续失败 3 次，已停止重试：engine exited",
+      ],
+    },
+  };
+  for (const lang of ["en", "zh"]) {
+    const i18n = createInstance();
+    await i18n.init({ lng: lang, resources: { [lang]: { deployments: bundle(lang, "deployments"), common: bundle(lang, "common") } }, interpolation: { escapeValue: false } });
+    const t = i18n.getFixedT(lang, "deployments");
+    const tc = i18n.getFixedT(lang, "common");
+    for (const attempts of [1, 3]) {
+      const event = (code: string, params: Record<string, unknown>) => instanceEventText(t as never, tc as never, { kind: "schedule", code, params: { attempts, ...params }, created_at: at });
+      assert.deepEqual([
+        event("UNIT_RETRY_EXHAUSTED", { reason: "engine exited" }),
+        event("DEPLOYMENT_ROLLING_STALLED", { role: "", replica: 2 }),
+        event("UNIT_RETRIED", {}),
+        // The give-up notices, with the values their components pass.
+        t("detail.retry.exhausted", { attempts, count: attempts, reason: "engine exited" }),
+        t("detail.pd.retry.exhausted", { role: "Prefill", index: 1, node: "node-a", attempts, count: attempts, reason: "engine exited" }),
+      ], want[lang][attempts], `${lang}, ${attempts}`);
+    }
+  }
+});
+
+test("a broken log collection on the timeline reads as the live log's reason does, in both languages", async () => {
+  const bundle = (lang: string, ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
+  for (const lang of ["en", "zh"]) {
+    const i18n = createInstance();
+    await i18n.init({ lng: lang, resources: { [lang]: { deployments: bundle(lang, "deployments"), common: bundle(lang, "common") } }, interpolation: { escapeValue: false } });
+    const text = instanceEventText(i18n.getFixedT(lang, "deployments") as never, i18n.getFixedT(lang, "common") as never, {
+      kind: "log",
+      code: "LOG_FOLLOW_BROKEN",
+      params: { runtime: "docker", restarts: 3 },
+      created_at: "2026-12-09T08:00:00Z",
+    });
+    assert.equal(text, i18n.t("apiError.LOG_FOLLOW_BROKEN", { ns: "common", runtime: "docker", restarts: 3 }));
+    assert.ok(text.includes("docker") && text.includes("3") && !text.includes("LOG_FOLLOW_BROKEN"), text);
+  }
+});
+
+test("the manual admission event names both the estimate and the scheduler budget", async () => {
+  const code = "PLANNING_MANUAL_GPU_STARTUP";
+  assert.ok(lifecycleEventCodes.includes(code));
+  const event = {
+    kind: "schedule", code, params: { required_gib: "38.0", available_gib: "28.8", rank: 0, node: "worker-a" },
+    created_at: "2026-12-21T00:00:00Z",
+  };
+  for (const lang of ["en", "zh"]) {
+    const i18n = createInstance();
+    const deployments = JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/deployments.json`, import.meta.url), "utf8"));
+    await i18n.init({ lng: lang, resources: { [lang]: { deployments } } });
+    const text = instanceEventText(i18n.getFixedT(lang, "deployments") as never, tCommon, event);
+    assert.match(text, /38\.0 GiB.*28\.8 GiB/);
+    assert.match(text, lang === "en" ? /selected GPUs/ : /手动选卡/);
+  }
+});

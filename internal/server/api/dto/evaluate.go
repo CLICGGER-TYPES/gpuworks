@@ -3,6 +3,7 @@ package dto
 import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -40,9 +41,38 @@ type EvictionSuggestion struct {
 	FreesGiB     float64 `json:"frees_gib"`
 }
 
+// EvaluateRequest previews the create body, optionally replacing a deployment.
+type EvaluateRequest struct {
+	DeployRequest
+	// The edit releases the GPU memory held by its existing instances.
+	DeploymentID uint `json:"deployment_id,omitempty"`
+}
+
+// EvaluateBreakdown adds what only the deploy form shows to the estimate: the
+// parallelism it was sized for and a display hint. TP and PP are the degrees;
+// the estimate's tensor_parallel is the number of weight shards, TP x PP.
+// The instance's schedule record contains only the estimate.
+type EvaluateBreakdown struct {
+	estimate.Breakdown
+	TP             int  `json:"tp"`
+	PP             int  `json:"pp"`
+	HideFitSummary bool `json:"hide_fit_summary,omitempty"`
+	// CPUOffloadBytesPerGPU is what the estimate deducted from each GPU's
+	// weights for the engine's CPU weight offload.
+	CPUOffloadBytesPerGPU int64 `json:"cpu_offload_bytes_per_gpu,omitempty"`
+	// WeightPaddingBytesPerGPU is what the engine's padding adds to each GPU's
+	// weights.
+	WeightPaddingBytesPerGPU int64 `json:"weight_padding_bytes_per_gpu,omitempty"`
+	// OffloadUncounted is set when the launch keeps weights in host memory
+	// that the estimate could not size and still counts on the GPU.
+	OffloadUncounted bool `json:"offload_uncounted,omitempty"`
+}
+
 // EvaluateResponse is the deploy-form feedback (argv preview + VRAM breakdown +
 // schedule plan).
 type EvaluateResponse struct {
+	// Only a fully resolved, successful managed create preview carries a ticket.
+	CommunityCheck *CommunityCheck `json:"community_check,omitempty"`
 	// GPUCandidates describes every card's resource availability for a manual
 	// single-node draft. Unavailability is informational, not a selection ban.
 	GPUCandidates *GPUCandidates `json:"gpu_candidates,omitempty"`
@@ -97,7 +127,7 @@ type EvaluateResponse struct {
 	RankCommands []EvaluateRankCommand `json:"rank_commands,omitempty"`
 	Image        string                `json:"image"`
 	Warnings     []messages.Warning    `json:"warnings"`
-	Breakdown    any                   `json:"breakdown,omitempty"` // estimate.Breakdown
+	Breakdown    *EvaluateBreakdown    `json:"breakdown,omitempty"`
 	Eviction     []EvictionSuggestion  `json:"eviction,omitempty"`
 	Plan         any                   `json:"plan,omitempty"` // scheduler.Result (chosen GPUs + explain)
 	SelectedNode *PlacementNode        `json:"selected_node,omitempty"`
@@ -144,15 +174,27 @@ type EvaluateResponse struct {
 	// may refuse the flag - so the form shows them as automatic until the
 	// deployer turns them on or off.
 	EngineDecidesParamKeys []string `json:"engine_decides_param_keys,omitempty"`
+	// CompositeFlagParams lists dictionary keys governed by composite flags
+	// kept verbatim in extra_args or template_args (such as vLLM's
+	// --speculative-config). Omitted when no composite flag is active.
+	CompositeFlagParams []deploy.CompositeFlagParam `json:"composite_flag_params,omitempty"`
 	// PD previews a PD disaggregated draft instance by instance; the command
 	// fields above then describe the first decode instance.
 	PD *EvaluatePD `json:"pd,omitempty"`
-	// ManualCommandDraft is the script a multi-node or PD draft's manual
-	// command starts from: one shell script for every rank, written with the
-	// platform variables the server expands per rank. Absent for a single
-	// launch (the form starts from that launch's own command) and when no
-	// faithful script exists (a MANUAL_DRAFT_UNAVAILABLE warning says so).
+	// ManualCommandDraft is the script the draft's manual command starts
+	// from. For a multi-node or PD draft it is one shell script for every
+	// rank, written with the platform variables the server expands per rank;
+	// absent when no faithful script exists (a MANUAL_DRAFT_UNAVAILABLE
+	// warning says so). For a single launch it is that launch's environment,
+	// preparation and command, with the API port the platform assigns written
+	// as ${GPUWORKS_API_PORT}: a port number in a manual command is the port
+	// the deployment asks for.
 	ManualCommandDraft string `json:"manual_command_draft,omitempty"`
+	// RequestedAPIPort is the API port the draft's own command states
+	// (deploy.RequestedAPIPort): every instance listens on it, so the preview
+	// shows the port it will have. Absent when the platform assigns each
+	// instance its port.
+	RequestedAPIPort int `json:"requested_api_port,omitempty"`
 	// ManualCommandVariables are the prefixed variable names this draft's
 	// launches state, sorted: what a manual command may reference.
 	ManualCommandVariables []string `json:"manual_command_variables,omitempty"`
@@ -216,20 +258,20 @@ type EvaluatePDRole struct {
 // EvaluatePDUnit is one instance's preview: whether it fits its node, the
 // GPUs the schedule chose, the side channel address, and its command.
 type EvaluatePDUnit struct {
-	NodeUUID   string            `json:"node_uuid"`
-	NodeName   string            `json:"node_name,omitempty"`
-	Address    string            `json:"address,omitempty"`
-	GPUs       []int             `json:"gpus,omitempty"`
-	Fits       bool              `json:"fits"`
-	Reason     any               `json:"reason,omitempty"`
-	Breakdown  any               `json:"breakdown,omitempty"`
-	Entrypoint []string          `json:"entrypoint,omitempty"`
-	Argv       []string          `json:"argv"`
-	Command    []string          `json:"command,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
-	DockerArgs []string          `json:"docker_args,omitempty"`
-	ShmBytes   int64             `json:"shm_bytes,omitempty"`
-	Mounts     []EvaluateMount   `json:"mounts,omitempty"`
+	NodeUUID   string             `json:"node_uuid"`
+	NodeName   string             `json:"node_name,omitempty"`
+	Address    string             `json:"address,omitempty"`
+	GPUs       []int              `json:"gpus,omitempty"`
+	Fits       bool               `json:"fits"`
+	Reason     any                `json:"reason,omitempty"`
+	Breakdown  *EvaluateBreakdown `json:"breakdown,omitempty"`
+	Entrypoint []string           `json:"entrypoint,omitempty"`
+	Argv       []string           `json:"argv"`
+	Command    []string           `json:"command,omitempty"`
+	Env        map[string]string  `json:"env,omitempty"`
+	DockerArgs []string           `json:"docker_args,omitempty"`
+	ShmBytes   int64              `json:"shm_bytes,omitempty"`
+	Mounts     []EvaluateMount    `json:"mounts,omitempty"`
 	// Followers previews the follower ranks of a multi-node instance, in
 	// rank order; each is headless and has no followers of its own.
 	Followers []EvaluatePDUnit `json:"followers,omitempty"`
@@ -300,6 +342,13 @@ type PreflightSummary struct {
 // same schedule-reason vocabulary the plan explains itself with. The node
 // dropdown renders this list instead of running predicates of its own.
 type EligibleNode struct {
+	// Selectable controls the picker and the count for this draft's mode.
+	Selectable bool `json:"selectable"`
+	// ManualGPUCount is the size of the group the operator must select.
+	ManualGPUCount int `json:"manual_gpu_count,omitempty"`
+	// ManualGPUSelection lets the operator reach the card picker on a node
+	// that would refuse the draft without an explicit selection.
+	ManualGPUSelection bool `json:"manual_gpu_selection,omitempty"`
 	// RequirementsMatch is the independent result of explicit node conditions
 	// (labels, networks and node selections), before vendor/chip/state checks.
 	// Omitted when none were stated or the requirements could not be decoded.
@@ -476,6 +525,10 @@ type EvaluateMount struct {
 // EvaluateRankCommand is the exact engine launch contract for one ordered
 // node in a distributed deployment preview.
 type EvaluateRankCommand struct {
+	GPUIndexes       []int    `json:"gpu_indexes,omitempty"`
+	NetworkInterface string   `json:"network_interface,omitempty"`
+	RDMARails        []string `json:"rdma_rails,omitempty"`
+
 	PreStartArgv   []string          `json:"pre_start_argv,omitempty"`
 	PreStartScript string            `json:"pre_start_script,omitempty"`
 	NodeUUID       string            `json:"node_uuid"`

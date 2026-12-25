@@ -3,6 +3,8 @@ package app
 import (
 	"path/filepath"
 	"sync"
+
+	"gpuworks.ai/gpuworks/internal/agent/engine"
 )
 
 // pathUses counts the directories something is working in right now. The
@@ -84,12 +86,13 @@ func (s *storageRuntime) holdRead(path string) (release func()) {
 //     the agent has no record of any more) every directory counts as used;
 //   - model downloads and storage copies in flight;
 //   - peer transfers receiving into it.
-func storageUsers(n *NodeRuntime) []func(dir string) bool {
+func storageUsers(eng func() *engine.Engine, models func() *nodeModels) []func(dir string) bool {
 	instances := func(dir string) bool {
-		if n.engine == nil {
+		e := eng()
+		if e == nil {
 			return false
 		}
-		specs, settled := n.engine.StorageUsers()
+		specs, settled := e.StorageUsers()
 		if !settled {
 			return true
 		}
@@ -105,25 +108,7 @@ func storageUsers(n *NodeRuntime) []func(dir string) bool {
 		}
 		return false
 	}
-	downloads := func(dir string) bool {
-		n.dlMu.Lock()
-		defer n.dlMu.Unlock()
-		for _, transfer := range n.downloading {
-			if transfer.target != "" && pathWithin(dir, filepath.Clean(transfer.target)) {
-				return true
-			}
-		}
-		return false
-	}
-	receiving := func(dir string) bool {
-		n.syncMu.Lock()
-		defer n.syncMu.Unlock()
-		for _, sync := range n.modelSyncs {
-			if sync.target != "" && pathWithin(dir, filepath.Clean(sync.target)) {
-				return true
-			}
-		}
-		return false
-	}
+	downloads := func(dir string) bool { return models().hasDownloadUnder(dir) }
+	receiving := func(dir string) bool { return models().hasSyncUnder(dir) }
 	return []func(dir string) bool{instances, downloads, receiving}
 }

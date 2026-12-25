@@ -24,7 +24,7 @@ func TestDiagnosticsSnapshotNamesTheEdition(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	now := time.Now()
-	docs, err := diagnosticsSources{st: st}.Snapshot(context.Background(), diagnostics.SnapshotScope{From: now.Add(-time.Hour), To: now})
+	docs, err := diagnostics.ServerSources{Store: st.DiagnosticsRepo()}.Snapshot(context.Background(), diagnostics.SnapshotScope{From: now.Add(-time.Hour), To: now})
 	if err != nil {
 		t.Fatal(err)
 	}

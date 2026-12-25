@@ -219,7 +219,7 @@ func waitEngineIdle(t *testing.T, e *Engine) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		e.mu.Lock()
-		busy := len(e.inFlight) > 0
+		busy := e.hasInFlightLocked()
 		e.mu.Unlock()
 		if !busy {
 			return
@@ -278,7 +278,7 @@ func TestCanceledContextPreventsRuntimeObservationPublication(t *testing.T) {
 	e := newHermeticEngine(driver, func(st proto.InstanceStatus) { reported <- st }, nil, t.TempDir())
 	spec := proto.InstanceDesiredState{UUID: "canceled-observation", DesiredState: "running"}
 	e.mu.Lock()
-	e.desired[spec.UUID] = spec
+	e.setDesiredLocked(spec)
 	e.runtimeEpoch[spec.UUID] = 1
 	e.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())

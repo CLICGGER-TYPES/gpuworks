@@ -29,3 +29,52 @@ func TestGrantedEnvWritesOffValuesTheWorkloadDoesNotState(t *testing.T) {
 		t.Fatal("a cloned grant shares its off values")
 	}
 }
+
+// With no safe off value the grant carries an empty OffEnv; no empty
+// platform-owned key is added, and an empty or whitespace-only key the workload
+// states is dropped from the effective copy while the workload's own map stays
+// intact (GWKS-965). An explicit non-empty value keeps its value.
+func TestGrantedEnvDoesNotInventEmptyPlatformOffValues(t *testing.T) {
+	own := map[string]string{
+		"ASCEND_VISIBLE_DEVICES": "3,7",
+		"ASCEND_VNPU_SPECS":      "",
+		"ASCEND_RUNTIME_OPTIONS": " \t ",
+		"HF_HOME":                "/cache",
+		"UNRELATED_EMPTY":        "",
+	}
+	before := maps.Clone(own)
+	spec := WorkloadSpec{Env: own, Grant: DeviceGrant{
+		Vendor:       "ascend",
+		RuntimeClass: "ascend",
+		OffEnv:       map[string]string{},
+	}}
+	got := spec.GrantedEnv()
+	want := map[string]string{
+		"ASCEND_VISIBLE_DEVICES": "3,7",
+		"HF_HOME":                "/cache",
+		"UNRELATED_EMPTY":        "",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("granted env = %v, want %v", got, want)
+	}
+	if !maps.Equal(own, before) {
+		t.Fatalf("the workload's own env was edited: %v", own)
+	}
+	if _, ok := got["ASCEND_VNPU_SPECS"]; ok {
+		t.Fatalf("an empty off value was invented: %v", got)
+	}
+
+	withoutKey := WorkloadSpec{Env: map[string]string{"ASCEND_VISIBLE_DEVICES": "3,7"}, Grant: DeviceGrant{Vendor: "ascend", RuntimeClass: "ascend"}}
+	if got := withoutKey.GrantedEnv(); !maps.Equal(got, withoutKey.Env) {
+		t.Fatalf("ordinary Ascend env = %v, want %v", got, withoutKey.Env)
+	}
+
+	explicit := WorkloadSpec{Env: map[string]string{
+		"ASCEND_VNPU_SPECS":      "vir02",
+		"ASCEND_RUNTIME_OPTIONS": "NODRV",
+		"UNRELATED_EMPTY":        "",
+	}, Grant: DeviceGrant{Vendor: "ascend", RuntimeClass: "ascend", OffEnv: map[string]string{}}}
+	if got, want := explicit.GrantedEnv(), explicit.Env; !maps.Equal(got, want) {
+		t.Fatalf("explicit platform env = %v, want %v", got, want)
+	}
+}

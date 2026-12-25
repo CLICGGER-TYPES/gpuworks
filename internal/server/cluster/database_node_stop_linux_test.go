@@ -115,3 +115,38 @@ func TestStopDatabaseNodeRecordsAKill(t *testing.T) {
 		t.Fatalf("duration_ms = %v, want the wait before the kill", records[0]["duration_ms"])
 	}
 }
+
+// Closing a started node waits for its helper as long as the node's tier
+// gives it (DatabaseConfig.stopWait): a helper that ignores the interrupt on
+// slow-storage@100ms is killed after 30 s, not the standard tier's 15 s
+// (ADR 0112, decision 10).
+//
+//	GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 go test -tags dqlite,nosqlite3 -run TestClosingADatabaseOnASlowTierWaitsItsStretchedHelperStop ./internal/server/cluster/
+func TestClosingADatabaseOnASlowTierWaitsItsStretchedHelperStop(t *testing.T) {
+	died := expectHelperDeath(t)
+	logs := captureDefaultLog(t)
+	fakeHelper(t, `trap '' INT; `+fakeReady+`exec sleep 120`)
+	cfg := DatabaseConfig{Dir: filepath.Join(t.TempDir(), "raft"), Address: "127.0.0.1:9001", Name: "gpuworks.db", StorageTier: "slow-storage@100ms"}
+	if want := 30 * time.Second; cfg.stopWait() != want {
+		t.Fatalf("stop wait on %s = %s, want %s", cfg.StorageTier, cfg.stopWait(), want)
+	}
+	db, err := StartDatabase(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err == nil || !strings.Contains(err.Error(), "was killed") {
+		t.Fatalf("Close = %v, want the helper killed after its wait", err)
+	}
+	records := nodeStoppedRecords(t, logs.String())
+	if len(records) != 1 || records[0]["exit"] != "killed" {
+		t.Fatalf("records = %v", records)
+	}
+	if ms, ok := records[0]["duration_ms"].(float64); !ok || ms < 29900 {
+		t.Fatalf("duration_ms = %v, want the 30 s wait of the node's tier before the kill", records[0]["duration_ms"])
+	}
+	select {
+	case err := <-died:
+		t.Fatalf("the requested stop was reported as a death: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

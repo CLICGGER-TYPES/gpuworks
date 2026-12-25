@@ -110,7 +110,7 @@ func latestPlatformVersions(versions []manifest.ManifestVersion, pins map[string
 	for i, v := range versions {
 		switch {
 		case len(arches[i]) == 0:
-			if v.AutoSelect != "manual" && !pins[v.Name] && v.Capabilities.DGPU == nil {
+			if v.AutoSelect != "manual" && !pins[v.Name] && v.Capabilities == (manifest.ImageCapabilities{}) {
 				continue
 			}
 			v.AutoSelect = "manual"

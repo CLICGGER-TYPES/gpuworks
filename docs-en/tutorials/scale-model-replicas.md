@@ -4,6 +4,13 @@
 
 **Goal**: Create `tutorial-replicas-qwen3`, scale from one replica to two, confirm that both nodes receive successful requests, then scale back to one replica and complete a conversation.
 
+```mermaid
+flowchart LR
+  client["Client / Benchmark (Server)"] --> gw["OpenAI Gateway (Load Balance)"]
+  gw --> r1["Replica 1 · host2 GPU 0<br/>Qwen3-1.7B"]
+  gw --> r2["Replica 2 · host3 GPU 0<br/>Qwen3-1.7B"]
+```
+
 The screenshots in this tutorial show the English UI. The recorded evaluation uses the [original Chinese prompts](../assets/examples/benchmark-prompts.jsonl); the downloadable English instructions preserve the tasks and request settings but change the input token counts. Names, request IDs, and timings are examples; your run may differ.
 
 ## Before You Begin
@@ -73,6 +80,9 @@ If the status remains **1 of 2 running**, first check that the second node is on
 
 ## 3. Send Concurrent Requests and Check Both Replicas
 
+> [!TIP] Why not just send two sequential messages in Playground?
+> Load balancing prefers whichever replica has the lightest current load. Sequential requests finish quickly enough that the same replica can handle all of them; sending **concurrent** requests (via an evaluation or parallel `curl` calls) reliably exercises both replicas.
+
 1. Open **Inference → Evaluations**, click **New Evaluation**, and select **Parameter Sweep** under **Choose Question**.
 2. Under **Set Target**, enter:
 
@@ -134,7 +144,7 @@ During scale-down, the platform chooses which replica to remove and lets it fini
 3. Find `tutorial-replicas-distribution-en` in **Evaluations**. Export its report first if needed, then click **Delete**. Deletion removes the run's point results and per-request details.
 4. If you stopped other experimental deployments before starting, click **Start** in their deployment details. Wait for their original replicas to return and verify inference.
 
-<!-- translation-source-sha256: 18064d51379310e5e089405ff10f4d8427e01a86d32717782b005a3235a3b28d # Scale a Model Service from One Replica to Two -->
+<!-- translation-source-sha256: c532105bfa66c88da3c243acfdbecc5282dfa6692fba0661957d882981837871 # Scale a Model Service from One Replica to Two -->
 
 <!-- translation-source-sha256: ab5e7f3db33c733ce83bb5c1f1f778d11e483d7dddd68e4d807dd48335646cb9 ## Before You Begin -->
 
@@ -142,8 +152,10 @@ During scale-down, the platform chooses which replica to remove and lets it fini
 
 <!-- translation-source-sha256: 8edfb542105f8317558a408ef76ea97d7d8e39f9f14d2975adcf475ea9cc8d6c ## 2. Scale to Two Replicas -->
 
-<!-- translation-source-sha256: a75db13032ee92c31af1515b2e5f0bb16f4015606b318c4147802f4d16cabf3e ## 3. Send Concurrent Requests and Check Both Replicas -->
+<!-- translation-source-sha256: 26337f5991f1e994a13c0a7c872e1417491c407b5177308fabbf3e7c10dec47b ## 3. Send Concurrent Requests and Check Both Replicas -->
 
 <!-- translation-source-sha256: 4c2cff8891d32e6d0950e0b1ccdfc17d0577ad59d7769d2a5f780a9cff7445df ## 4. Scale Back to One Replica and Call It Again -->
 
 <!-- translation-source-sha256: 0d9b7fbf1d90ccb1b49130dfbb356a7033643afaed742d37cf2bb2e89b3bae0b ## 5. Clean Up Experimental Resources -->
+
+<!-- translation-localized-code-block: 82215f90cf070be07ebc9b1be6ddf2574f49d1d0f3f7c7b4ceb460e5ab3a371c 41157479f8de25258e839ad2b78a093148b5c4313fe452d9a3afe0b61abba20a -->

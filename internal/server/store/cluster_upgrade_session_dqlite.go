@@ -42,10 +42,20 @@ func (s *LegacyJoinedRaftSession) SetClusterUpgradeExtensions(sets []MigrationSe
 	return nil
 }
 
+// SetClusterUpgradePostMigrate registers the idempotent leader-only rewrite
+// run right after schema migrations in the upgrading window and the read-only
+// check Finish verifies before reopening serving (ADR 0151 decision 6).
+func (s *LegacyJoinedRaftSession) SetClusterUpgradePostMigrate(apply, check func(context.Context, *Store) error) {
+	s.upgradeMu.Lock()
+	s.upgradePostMigrate = apply
+	s.upgradePostMigrateCheck = check
+	s.upgradeMu.Unlock()
+}
+
 func (s *LegacyJoinedRaftSession) clusterUpgradeSteps(st *Store) ClusterUpgradeSteps {
 	s.upgradeMu.Lock()
 	defer s.upgradeMu.Unlock()
-	return st.ClusterUpgradeFor(s.upgradeSets)
+	return st.ClusterUpgradeFor(s.upgradeSets).WithPostMigrate(s.upgradePostMigrate, s.upgradePostMigrateCheck)
 }
 
 // ReportClusterUpgradeCapability records this member's executable for the
@@ -203,6 +213,10 @@ func (s *LegacyJoinedRaftSession) clusterUpgradeStore(ctx context.Context) (*Sto
 	if err != nil {
 		return nil, "", false, err
 	}
+	st.SetLocalSchedulingLeader(func(ctx context.Context) (bool, error) {
+		leader, err := db.Leader(ctx)
+		return err == nil && db.ID != 0 && leader.ID == db.ID, err
+	})
 	current, err := db.Leader(ctx)
 	if err != nil {
 		return nil, "", false, err

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
@@ -36,7 +35,7 @@ func (s *serverSettings) installLayout() (selfinstall.Layout, string) {
 	if s.restart == nil {
 		return selfinstall.Layout{}, "no_service_manager"
 	}
-	layout, reason := configuredInstallLayout(s.cfg, s.executable())
+	layout, reason := selfinstall.LayoutOfRunning(s.cfg.ConfigPath, s.cfg.DataDir, s.executable())
 	if reason != "" {
 		return selfinstall.Layout{}, reason
 	}
@@ -66,15 +65,6 @@ func (s *serverSettings) executable() string {
 	return path
 }
 
-func sameFile(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	resolvedA, errA := filepath.EvalSymlinks(a)
-	resolvedB, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && resolvedA == resolvedB
-}
-
 func (s *serverSettings) InstallDir() string {
 	if s.cfg.ConfigPath == "" {
 		return ""
@@ -95,7 +85,7 @@ func (s *serverSettings) SelfUpgradeBlocker() string {
 
 func (s *serverSettings) RollbackResult(attempt, backup string) (dto.ServerUpgradeProgress, error) {
 	unknown := dto.ServerUpgradeProgress{Phase: "unknown"}
-	layout, blocker := configuredInstallLayout(s.cfg, s.executable())
+	layout, blocker := selfinstall.LayoutOfRunning(s.cfg.ConfigPath, s.cfg.DataDir, s.executable())
 	if blocker != "" || (attempt == "" && backup == "") {
 		return unknown, nil
 	}

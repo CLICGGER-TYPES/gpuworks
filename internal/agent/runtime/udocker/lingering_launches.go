@@ -56,6 +56,9 @@ func (d *Driver) stopLingeringLaunches(ctx context.Context, id string) error {
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, ctx.Err())...)
 		}
+		if !procgroup.Alive(pid) {
+			continue
+		}
 		group, err := syscall.Getpgid(pid)
 		switch {
 		case errors.Is(err, syscall.ESRCH):
@@ -92,10 +95,17 @@ func (d *Driver) containerRootPaths(id string) []string {
 	return paths
 }
 
-// lingeringLaunchPIDs are the processes whose argv names one of roots, this
-// process excluded. The match is on a whole argument: a path that merely
-// starts with a container's root - another container under the same
-// directory, or a renamed leftover of this one - belongs to something else.
+// lingeringLaunchPIDs are the processes belonging to this container's root
+// filesystem, this process excluded:
+//  1. A launcher (PRoot / udocker) whose argv carries one of roots as a whole
+//     argument.
+//  2. A guest workload or orphaned descendant whose environ carries
+//     container_root=<root>, which both runveil and the udocker CLI set.
+//  3. A guest binary whose /proc/<pid>/exe resolves inside <root>/.
+//
+// All three checks respect path boundaries so a path that merely starts with a
+// container's root (another container or a renamed leftover like ROOT.old) is
+// never matched.
 func lingeringLaunchPIDs(procDir string, roots []string, self int) []int {
 	entries, err := os.ReadDir(procDir)
 	if err != nil {
@@ -104,19 +114,35 @@ func lingeringLaunchPIDs(procDir string, roots []string, self int) []int {
 	var pids []int
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid == self {
+		if err != nil || pid <= 1 || pid == self {
 			continue
 		}
-		argv, err := os.ReadFile(filepath.Join(procDir, entry.Name(), "cmdline"))
-		if err != nil || len(argv) == 0 {
-			continue
-		}
-		if argvNamesPath(argv, roots) {
+		dir := filepath.Join(procDir, entry.Name())
+		if processMatchesContainerRoots(dir, roots) {
 			pids = append(pids, pid)
 		}
 	}
 	sort.Ints(pids)
 	return pids
+}
+
+func processMatchesContainerRoots(procEntryDir string, roots []string) bool {
+	if argv, err := os.ReadFile(filepath.Join(procEntryDir, "cmdline")); err == nil && len(argv) > 0 {
+		if argvNamesPath(argv, roots) {
+			return true
+		}
+	}
+	if environ, err := os.ReadFile(filepath.Join(procEntryDir, "environ")); err == nil && len(environ) > 0 {
+		if environNamesContainerRoot(environ, roots) {
+			return true
+		}
+	}
+	if exe, err := os.Readlink(filepath.Join(procEntryDir, "exe")); err == nil && exe != "" {
+		if exeUnderRoots(exe, roots) {
+			return true
+		}
+	}
+	return false
 }
 
 // argvNamesPath reports whether the NUL-separated argv holds one of paths as
@@ -127,6 +153,39 @@ func argvNamesPath(argv []byte, paths []string) bool {
 			if arg == path {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// environNamesContainerRoot reports whether the NUL-separated environ holds
+// container_root=<path> for one of paths.
+func environNamesContainerRoot(environ []byte, paths []string) bool {
+	for _, entry := range strings.Split(strings.TrimSuffix(string(environ), "\x00"), "\x00") {
+		val, ok := strings.CutPrefix(entry, "container_root=")
+		if !ok {
+			continue
+		}
+		for _, path := range paths {
+			if val == path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// exeUnderRoots reports whether a process executable path resides inside one
+// of the container root filesystems (stripping Linux's " (deleted)" suffix).
+func exeUnderRoots(exe string, roots []string) bool {
+	cleaned := strings.TrimSuffix(exe, " (deleted)")
+	for _, root := range roots {
+		root = strings.TrimRight(root, "/")
+		if root == "" {
+			continue
+		}
+		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
+			return true
 		}
 	}
 	return false

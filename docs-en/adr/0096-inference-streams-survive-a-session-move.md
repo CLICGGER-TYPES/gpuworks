@@ -74,7 +74,7 @@ The requirements the product owner set on 2026-11-13: only inference forwarding 
 - **In-flight counts across processes (known gap).** Streams on a retired lane are counted in the old leader process's gateway counts (`Accountant.InFlight`, `InstancesInFlight`), which the new leader cannot see. Consequences:
   - The residency arbiter's idle yield: idle time counts from when the evaluator starts on the new leader (the start of Run in `automation/automation.go`; `residency_restart.go` explains that idle time is not read back after a restart), so a stream is mistaken for idleness only if it runs longer than the idle limit;
   - A time-slice yield, an agent upgrade drain started on the new leader, and the controller's removal of draining instances (`controller/drain.go` reads `px.InFlight`) may act before the stream ends and cut it.
-  This is the same kind of problem as scheduling state living only in memory across a server restart (ADRs 0058, 0059) and is not solved here; the product owner decided on 2026-12-02 to give it its own ADR. Filling the count with the engine's own `gpuworks_infer_requests_running` first needs answers for three problems: no sample yet right after a takeover, a wedged engine whose sample stays above 0, and traffic that does not go through the gateway being counted; that is to be decided separately.
+  This is the same kind of problem as scheduling state living only in memory across a server restart (ADRs 0058, 0059) and is not solved here; the product owner decided on 2026-12-02 to give it its own ADR. Filling the count with the engine's own `gpuworks_infer_requests_running` first needs answers for three problems: no sample yet right after a takeover, a wedged engine whose sample stays above 0, and traffic that does not go through the gateway being counted; that is to be decided separately. (Follow-up decision of 2026-12-07, GWKS-833: see [ADR 0109](0109-member-serving-state.md) decision 2, "Each term waits one full self-observed idle window before acting on idleness for yield, rotation, or drain" — rather than counting across processes, each new leadership term waits one full self-observed idle window before treating an instance as idle for yield, rotation, or drain; streams still running on a retired lane past that window may be cut.)
 
 ## Trade-offs
 
@@ -113,7 +113,7 @@ The requirements the product owner set on 2026-11-13: only inference forwarding 
 
 <!-- translation-source-sha256: a4397a73bcd6628ec03f9c0e989e2361d34a3fe194e0161bffa1dfef6373eecd ## Decision -->
 
-<!-- translation-source-sha256: fb461dce0b5dcc038b264333b9a40feed847f845bddff19fe9a696b28770caf1 ## Not in scope -->
+<!-- translation-source-sha256: 3466c26b9603d8dbb12a9144d63a60bab73d040ef2d815439fd495f425d3b793 ## Not in scope -->
 
 <!-- translation-source-sha256: d7c2980aa7fb6316ddd89dd591dfe6e7a151241c4e3bdc6221215414679816b7 ## Trade-offs -->
 

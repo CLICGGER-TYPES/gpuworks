@@ -1,0 +1,57 @@
+model_id: qwen/qwen3-0.6b
+source: user
+display_title: Qwen3-0.6B · MetaX MXC550
+model_config:
+  model_type: qwen3
+  num_hidden_layers: 28
+  hidden_size: 1024
+  num_attention_heads: 16
+  num_key_value_heads: 8
+  head_dim: 128
+  max_position_embeddings: 40960
+kv_bytes_per_token:
+  vllm: 114688
+  sglang: 114688
+input_modalities:
+- text
+specs:
+- name: bf16-vllm-metax-mxc550
+  display_name_zh_cn: MXC550 · BF16 · 1 卡
+  display_name_en: MXC550 · BF16 · 1 GPU
+  scenario: balanced
+  engine: vllm
+  image: harbor.baai.ac.cn/flagrelease-public/qwen4-35b-metax001-gems0.0-tree0.7.0-cxnone-plugin0.3.0-vllm0.32.0-sglangnone-sglangflnone-cp312-pt210-maca39-x64-3.8.1@sha256:ed38012129a7dd777d010e3eed647d2c83ed58792a31e807faea21c950d4616b
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-0.6B
+        revision: c1899de289a04d12100db370d81485cdf75e47ca
+    - modelscope:
+        repo_id: Qwen/Qwen3-0.6B
+        revision: d033240f3f8fbdda767f6c43ba6d856b6871eaa6
+  weight_bytes: 1519209873
+  gpus:
+    vendor: metax
+    name: ^(MetaX )?MXC550$
+  entrypoint:
+  - /opt/conda/bin/vllm
+  - serve
+  args:
+  - --trust-remote-code
+  - --enforce-eager
+  env:
+    USE_FLAGGEMS: '0'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 60: return reject("requires 64 GiB MXC550 cards")
+          if gpu.count != 1 or gpu.nnodes != 1: return reject("this profile requires one whole MXC550 GPU on one node")
+          return {}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream

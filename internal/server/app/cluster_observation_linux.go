@@ -58,9 +58,13 @@ func (s clusterStatus) observation() ClusterObservation {
 		if m.Self {
 			m.Database, m.Listener = localListener(s.database), localListener(strings.TrimPrefix(s.enrollment, s.enrollmentListen+": "))
 			m.StorageStalls, m.Stalls = stallsOf(s.stalls)
+			m.StorageHeadroom = headroomOf(member.id, s.headroom)
+			m.Materials = materialsOf(s.materialGaps)
 		} else if peer, ok := peers[member.id]; ok {
 			m.Database, m.Listener = peer.database, peer.enrollment
 			m.StorageStalls, m.Stalls = stallsOf(peer.stalls)
+			m.StorageHeadroom = headroomOf(member.id, peer.headroom)
+			m.Materials = materialsOf(peer.materialGaps)
 		}
 		m.RaftProgress, m.RaftProgressUnknown = s.progressOf(member.id)
 		o.Members = append(o.Members, m)

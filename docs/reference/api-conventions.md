@@ -3,6 +3,25 @@
 `/api/v1` 下的接口都遵守本文的约定。新增或修改接口时照此执行，`make check-api-conventions`
 （`scripts/apiconv`）会对能从类型上读出来的部分做检查。逐个接口的说明见 [api.md](api.md)。
 
+```mermaid
+flowchart LR
+    subgraph Mgmt["管理控制面 API (/api/v1/*)"]
+        M1["Web 控制台会话 Cookie"]
+        M2["登录 JWT (/api/v1/auth/login)"]
+        M3["平台 API 令牌 gwp_...（按 read / recoverable / write 限权）"]
+        M1 --> MAPI["节点 / 存储 / 模型 / 部署 / 评测管理"]
+        M2 --> MAPI
+        M3 --> MAPI
+    end
+    subgraph Infer["OpenAI 兼容推理网关 (/v1/* 与 /serve/<名称>/*)"]
+        I1["推理服务令牌 gw-...（绑定租户 / 部署范围 / 优先级类）"]
+        I1 --> IAPI["Chat / Embeddings / Rerank / Batch / Tokenize"]
+    end
+```
+
+> [!WARNING]
+> **两套凭据不可混用**：管理面 JWT 与平台令牌（`gwp_...`）仅用于 `/api/v1/*`，不能调用 `/v1/*` 推理网关；推理令牌（`gw-...`）仅用于 `/v1/*` 与 `/serve/*`，不能调用管理 API。
+
 ## 示例：登录并查询推理服务列表
 
 GPUWorks 把推理服务的配置和运行实例归在“部署”下。查询部署列表使用 `GET /api/v1/deployments`，
@@ -142,8 +161,12 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
   任意层级都查。接口声明的字段按解码时的大小写不敏感规则比较（`tp` 与 `TP` 是同一个字段）；map 的键（如
   `container_overrides.env` 的变量名）与开放字段里的键按原样比较。agent 发来的请求体（见下）不查。
 - 有具名类型的子对象逐层按同样的规则读，例如部署的 `placement`：`placement.nnodes` 报 `REQUEST_FIELD_UNKNOWN`，
-  `placement.pd.roles.decode.replicas` 同样带完整路径。
-- 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`、`container_overrides`），
+  `placement.pd.roles.decode.replicas` 同样带完整路径。部署的 `container_overrides` 也是这样：
+  `container_overrides.extra_mounts[0].readonly` 报 `REQUEST_FIELD_UNKNOWN`（应写 `read_only`），
+  `container_overrides.env.FLAG` 的值不是字符串时报 `REQUEST_FIELD_TYPE`；编辑请求里路径以 `deployment.` 开头。
+  评估把这些问题作为字段错误返回（`ok: false`），创建与编辑回 400，码与路径相同。已存的部署按原样读，
+  草稿只回显这些字段的含义，原样写回仍被接受。
+- 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`），
   里面的键由接口按自己的规则判断。放错地方的键回 400 `REQUEST_FIELD_MISPLACED`，`params.field` 是它在请求里的路径，
   `params.use` 指出应使用的字段，例如 `quick_params.tensor_parallel_size` 应写成 `placement.tp`，`quick_params.served_model_name` 应写成 `served_name`。
   如果该操作有专用接口，`params.use` 可以给出 HTTP 方法和路径，例如 `PUT /api/v1/deployments/{id}/yield-policy`。
@@ -236,9 +259,49 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
 上述约定针对管理 API，推理网关的错误格式见 [OpenAI 兼容网关](openai-gateway.md)。错误码定义见
 `internal/server/api/errors.go`、`errors_<领域>.go`（如镜像目录与更新来源的 `errors_images.go`）与 `internal/server/messages`（通用码在 `messages/http.go`），具体接口还可能返回业务错误码。
 
-集群注册监听器另用这些码：`CLUSTER_TLS_REQUIRED`（426，注册必须走已完成握手的 HTTPS）、`CLUSTER_REQUEST_INVALID`（400）、`CLUSTER_INVITATION_REQUIRED`（401，注册要用邀请 bearer）、`CLUSTER_IDENTITY_MISMATCH`（409）、`CLUSTER_ADMISSION_REJECTED`（403）、`CLUSTER_UNAVAILABLE`（503）。成员续期证书的成员路由被拒绝时回 `CLUSTER_CERTIFICATE_RENEWAL_REFUSED`（403，成员已被吊销或接纳记录与出示的证书不符，重试无用，见 [ADR 0119](../adr/0119-member-certificate-renewal.md)）。邀请签发走现有管理会话，角色不足时仍是 `ADMINISTRATOR_REQUIRED`。控制面集群升级表结构期间，每个成员对业务请求（包括 `/api/v1/readyz`）回 503 `CLUSTER_UPGRADE_IN_PROGRESS`，带 `Retry-After`；请求没有被处理，升级结束后成员自行恢复。不是 leader 的成员时钟与 leader 相差超过 30 秒时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_CLOCK_SKEW`，带 `Retry-After`，参数 `offset_ms`、`limit_ms`；请求没有被处理，偏差回到 5 秒以内后成员自行恢复（见 [ADR 0109](../adr/0109-member-serving-state.md) 决策 12）。成员的数据被集群恢复取代（看到同一集群更高的代际）时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_DATA_SUPERSEDED`，不带 `Retry-After`，参数 `generation`、`superseding_generation`、`peer`；成员不会自行恢复，要停掉它、删除旧数据目录后重新加入（见 [ADR 0137](../adr/0137-membership-and-cluster-generation.md)）。
+平台访问地址校验与收敛使用以下错误与告警码（见 [ADR 0153](../adr/0153-access-address-is-a-replicated-setting.md)）：`ENTRY_PROOF_NONCE_INVALID`（400，`/api/v1/entry-proof` 的 `nonce` 不合法）；七步核对失败码 `ACCESS_ADDRESS_INVALID`、`ACCESS_ADDRESS_LOOKUP_FAILED`、`ACCESS_ADDRESS_IS_MEMBER`、`ACCESS_ADDRESS_MEMBERS_MIXED`、`ACCESS_ADDRESS_UNREACHABLE`、`ACCESS_ADDRESS_NOT_THIS_PLATFORM`、`ACCESS_ADDRESS_HOLDER_NOT_READY`、`ACCESS_ADDRESS_VIP_NOT_HELD`、`ACCESS_ADDRESS_VIP_HELD_BY_SEVERAL`、`ACCESS_ADDRESS_HOLDER_UNSTABLE`、`ACCESS_ADDRESS_CHECK_INCOMPLETE`（`PUT /api/v1/access-address` 核对未通过时回 409），告警码 `ACCESS_ADDRESS_SEVERAL_KEYS`、`ACCESS_ADDRESS_HTTPS_NODES_STAY`；agent 收敛与诊断码 `AGENT_ACCESS_ADDRESS_NOT_PERSISTABLE`、`AGENT_ACCESS_ADDRESS_DOWNGRADE_REFUSED`、`AGENT_ACCESS_ADDRESS_PROBE_FAILED`、`AGENT_ACCESS_ADDRESS_REVERTED`、`AGENT_ACCESS_ADDRESS_STRANDED`（定义于 `internal/proto/access_address.go`）。
 
-控制面集群的成员在不能提交写入时返回 503（代码 `SERVICE_UNAVAILABLE`）：写入只有持有数据库 leader 的成员能提交而本成员不是，或本成员的业务写入已关闭。此时没有任何内容被提交，集群入口可以把请求改发给别的成员。尚未开放业务的成员对业务路径返回 503，正文是纯文本 `member business service is not ready`，不是 JSON。
+集群注册监听器另用这些码：`CLUSTER_TLS_REQUIRED`（426，注册必须走已完成握手的 HTTPS）、`CLUSTER_REQUEST_INVALID`（400）、`CLUSTER_INVITATION_REQUIRED`（401，注册要用邀请 bearer）、`CLUSTER_IDENTITY_MISMATCH`（409）、`CLUSTER_ADMISSION_REJECTED`（403）、`CLUSTER_UNAVAILABLE`（503：注册身份暂不可用，请求没有运行；500：集群操作因无法归类的原因失败，可能已经运行，重试之前先查询已有的准入）。成员续期证书的成员路由被拒绝时回 `CLUSTER_CERTIFICATE_RENEWAL_REFUSED`（403，成员已被吊销或接纳记录与出示的证书不符，重试无用，见 [ADR 0119](../adr/0119-member-certificate-renewal.md)）。邀请签发走现有管理会话，角色不足时仍是 `ADMINISTRATOR_REQUIRED`。控制面集群升级表结构期间，每个成员对业务请求（包括 `/api/v1/readyz`）回 503 `CLUSTER_UPGRADE_IN_PROGRESS`，带 `Retry-After`；请求没有被处理，升级结束后成员自行恢复。不是 leader 的成员时钟与 leader 相差超过 30 秒时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_CLOCK_SKEW`，带 `Retry-After`，参数 `offset_ms`、`limit_ms`；请求没有被处理，偏差回到 5 秒以内后成员自行恢复（见 [ADR 0109](../adr/0109-member-serving-state.md) 决策 12）。成员的数据被集群恢复取代（看到同一集群更高的代际）时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_DATA_SUPERSEDED`，不带 `Retry-After`，参数 `generation`、`superseding_generation`、`peer`；成员不会自行恢复，要停掉它、删除旧数据目录后重新加入（见 [ADR 0137](../adr/0137-membership-and-cluster-generation.md)）。
+
+控制面集群的成员回 503，当且仅当这个请求没有运行：没有提交任何写，也没有发出任何会改变东西的节点 RPC 或出站调用。集群入口可以把它改发给别的成员，客户端可以按 `Retry-After` 重发。可能已经运行的失败不是 503（见 [ADR 0147](../adr/0147-one-cluster-refusal-and-console-reconnect.md) 决策 2）。已知的例外只有一处：OpenAI 兼容的上传 `POST /v1/files` 达不到多数成员时回 503 `BATCH_FILE_NOT_REPLICATED`，回答之前文件已写在本成员、字节已送到其他成员（产品负责人的决定，见 [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)）。网关原样转回的推理引擎自己的 503 不在此列，见 [OpenAI 兼容网关](openai-gateway.md)。
+
+成员的拒绝是这样的 503：`Content-Type: application/json`，正文 `{"code":…,"error":…,"params":{…},"retry":true|false}`（没有参数时省略 `params`）；`retry` 为 `true` 表示状况会自己结束，此时带 `Retry-After`（整秒，至少 1），为 `false` 表示要有人处理，不带 `Retry-After`，客户端不要自动重发；`X-Gpuworks-Refusal` 头给出诊断用的拒绝代码（可能随版本变化，不进正文），另带 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`。尚未开放业务的成员对业务路径（包括 `/api/v1/readyz`）这样回 `CLUSTER_MEMBER_NOT_READY`，例如：
+
+```json
+{"code": "CLUSTER_MEMBER_NOT_READY", "error": "member business service is not ready", "retry": true}
+```
+
+会自己结束的状态带 `Retry-After: 2`；要运维处理的状态（如拒绝代码 `member_revoked`、`cluster_identity_conflict`、`target_not_current`）`retry` 为 `false`。写入只有持有调度 leader 的成员能提交而本成员不是，或集群数据库正在换主（拨号时没有 leader，或连接在一个读、`BEGIN` 或 `COMMIT` 还没发出的事务内语句上断开）时，语句没有运行，成员回 503 `CLUSTER_LEADER_CHANGING`，带 `Retry-After: 1`；开始之前的等待（写入准入排队、从池里取连接、找 leader 或 `BEGIN`）超过上限时，什么也没有写入，成员回 503 `CLUSTER_DATABASE_BUSY`，带 `Retry-After: 2`、`retry: true` 与参数 `waited_ms`；本成员的业务写入已关闭时回 503 `CLUSTER_MEMBER_NOT_READY`，带 `Retry-After: 2` 与拒绝代码 `business_writes_closed`；数据库 leader 因检查点拒绝语句超过等待上限时回 503 `CLUSTER_DATABASE_CHECKPOINT_BUSY`，参数 `statement`、`attempts`、`waited_ms`，`retry` 为 `false`。这些码只由带集群运行时的服务器给出，单机服务器的数据库错误照旧（见 [ADR 0147](../adr/0147-one-cluster-refusal-and-console-reconnect.md) 决策 3、4）。
+
+一个写在可能已经生效之后失败时回 500 `CLUSTER_WRITE_OUTCOME_UNKNOWN`，不带 `Retry-After` 与拒绝头：入口不改发，客户端先读回结果，再决定是否重做。`COMMIT` 已经发出、答复丢失时是这样；请求在路由处理器里已经提交过写、发出过会改变东西的节点 RPC 或出站调用，之后才被拒绝时也是这样，原来的码放在参数 `refused_code` 里。只有读路由、能证明处理器的每一次发出都记了账的路由，以及登记为「开始之前就拒绝」的（路由, 码），在处理器里什么也没发出时仍回 503。客户端自己断开的请求不回任何正文，访问日志记为 `client_closed`。
+
+当控制面成员本机尚未持有请求所需的数据档文件（目录包、运行时资产、离线镜像、评测明细、模型图标）且当前没有可达持有者应答时，只让用到该文件的请求回 503 `MATERIAL_NOT_ON_THIS_MEMBER`（带 `Retry-After`、`retry: true`，参数 `class`、`digest`），成员本身照常保持就绪；由 server 发压的评测在开始前最多等待两个完整同步间隔仍取不到托管分词器时，在发出请求前持久失败为 `BENCHMARK_TOKENIZER_UNAVAILABLE`（参数 `tokenizer_ref`），见 [ADR 0148](../adr/0148-data-materials-degrade-trust-roots-close.md) 决策 5。
+
+## /api/v1 兼容与弃用策略
+
+`/api/v1` 是管理控制面的稳定外部契约（供控制台、平台 API 令牌、脚本与 MCP 客户端调用）。在 `/api/v1` 主版本线内遵循**只增不破（additive-only）**原则：
+
+- **非破坏性变更（允许直接演进）**：
+  - 新增路由或允许新的 HTTP 方法；
+  - 新增可选查询参数或可选请求体字段（带明确向后兼容的默认值）；
+  - 响应对象新增字段（客户端须忽略自己不认识的响应字段）；
+  - 新增业务错误码、告警码或检查状态外的枚举值（客户端须按[错误](#错误)对未知码回退展示 `error`）；
+  - 放宽输入校验或扩大参数允许范围。
+- **破坏性变更（禁止在 `/api/v1` 内未经弃用窗口直接实施）**：
+  - 删除或重命名现有路由、查询参数、请求字段或响应字段；
+  - 更改现有请求/响应字段的 JSON 类型、单位或既有语义；
+  - 将原先可选的请求字段改为必填，或在未提前弃用的情况下收紧现有字段校验导致原本合法的请求被拒；
+  - 更改现有稳定错误码的触发语义或移除既有错误码（仅通用码细化为更具体的稳定码且保持同一 HTTP 状态类别的除外）。
+  - 注意：写接口请求体默认严格拒绝未知字段、且响应中的只读字段不可原样回写（见[请求体](#请求体)与 [ADR 0114](../adr/0114-management-request-body-contract.md)）；因此「向写请求发送未声明的字段」不属于兼容承诺范围。
+
+### 弃用通告与移除窗口
+
+需要替换或移除 `/api/v1` 接口、字段或参数时，兼容生命周期与 [ADR 0122](../adr/0122-compat-code-support-window.md) 的 **N-2 发布线支持窗口**对齐：
+
+1. **提前通告与替代方案**：在 [API 参考](api.md) 与对应版本的发布说明中明确标注「已弃用」、替代接口/字段以及仍依赖旧形态的最新发布线；必要时在响应中附带 `Deprecation` / `Sunset` 头提示调用方迁移。
+2. **N-2 兼容保留与代码标记**：在旧形态完全退出支持窗口前，服务端保留旧字段或旧路由的兼容处理，并在承载兼容逻辑的 Go 声明文档注释中标注 `compat: until vYY.M`、登记到 `scripts/compat-sites.txt`（其中 `vYY.M` 为 `scripts/release-lines.txt` 中已登记且仍依赖该旧形态的最新发布线）。
+3. **到期移除**：当 `vYY.M` 早于当前构建线的 N-2 窗口最老线时，在登记新发布线的变更中随 `make check-compat-markers` 一并删除兼容代码并更新文档，不在代码里保留无期限的永久兼容分支。
+4. **不可兼容的协议升级**：若某项改动无法在 `/api/v1` 内通过增量字段或新路由表达，须先经 ADR 确立方案并引入新版本路径前缀（如 `/api/v2`），或按明确迁移步骤在发布说明中提前声明。
 
 ## 检查
 

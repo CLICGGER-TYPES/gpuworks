@@ -3,17 +3,17 @@ package app
 import "gpuworks.ai/gpuworks/internal/proto"
 
 // A full replay is authoritative even for transfers started before disconnect.
-func (n *NodeRuntime) withdrawUnlistedDownloads(tasks []proto.ModelFileTask) {
+func (m *nodeModels) withdrawUnlistedDownloads(tasks []proto.ModelFileTask) {
 	wanted := make(map[string]bool, len(tasks))
 	for _, task := range tasks {
 		wanted[task.Key] = true
 	}
-	n.dlMu.Lock()
-	defer n.dlMu.Unlock()
-	for key, active := range n.downloading {
+	m.dlMu.Lock()
+	defer m.dlMu.Unlock()
+	for key, active := range m.downloading {
 		if !wanted[key] {
 			if active.transferID != "" {
-				n.fenceDownloadLocked(key, active.transferID)
+				m.fenceDownloadLocked(key, active.transferID)
 			}
 			active.cancel()
 		}
@@ -23,18 +23,18 @@ func (n *NodeRuntime) withdrawUnlistedDownloads(tasks []proto.ModelFileTask) {
 // Cancellation is an attempt-level tombstone, not the newest task's state.
 // A newer retry must not erase it: an older snapshot can arrive after that retry.
 // The caller holds dlMu.
-func (n *NodeRuntime) fenceDownloadLocked(key, transferID string) {
-	if n.stoppedDownloads == nil {
-		n.stoppedDownloads = map[string]map[string]bool{}
+func (m *nodeModels) fenceDownloadLocked(key, transferID string) {
+	if m.stoppedDownloads == nil {
+		m.stoppedDownloads = map[string]map[string]bool{}
 	}
-	if n.stoppedDownloads[key] == nil {
-		n.stoppedDownloads[key] = map[string]bool{}
+	if m.stoppedDownloads[key] == nil {
+		m.stoppedDownloads[key] = map[string]bool{}
 	}
-	n.stoppedDownloads[key][transferID] = true
+	m.stoppedDownloads[key][transferID] = true
 }
 
-func (n *NodeRuntime) downloadTaskStopped(task proto.ModelFileTask) bool {
-	n.dlMu.Lock()
-	defer n.dlMu.Unlock()
-	return n.stoppedDownloads[task.Key][task.TransferID]
+func (m *nodeModels) downloadTaskStopped(task proto.ModelFileTask) bool {
+	m.dlMu.Lock()
+	defer m.dlMu.Unlock()
+	return m.stoppedDownloads[task.Key][task.TransferID]
 }

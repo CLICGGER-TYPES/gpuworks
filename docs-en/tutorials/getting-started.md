@@ -8,6 +8,21 @@
 
 Screenshots in this tutorial show the English UI.
 
+```infographic {height="220px"}
+infographic list-row-simple-horizontal-arrow
+data
+  title Deploy Your First Model From Scratch
+  items
+    - label 1. Install Control Plane
+      desc Start the server and web console
+    - label 2. Connect a Node
+      desc Run the command to install the agent
+    - label 3. Deploy a Model
+      desc Register, download, and launch service
+    - label 4. Call the Model
+      desc Create a token and verify /v1 response
+```
+
 ## Before You Begin
 
 If these hosts already run another inference platform, or you plan to reuse its GPUs, first follow [Replace an Existing Inference Platform](../how-to/install-server.md#替换已有推理平台) to back up the environment, stop the old services, and check port and GPU occupancy. Then begin this tutorial. The installation command does not automatically take over the old platform.
@@ -20,6 +35,9 @@ If these hosts already run another inference platform, or you plan to reuse its 
 | Runtime environment | Use Docker when available; otherwise, the agent uses built-in runveil. The driver, GPU, and inference image must be compatible. Check the configuration evaluation before deploying |
 | Network | The control plane host can download GPUWorks release packages. Both the control plane and the node can access ModelScope, and the node can access the inference image registry. For offline environments, use [Offline Deployment](../how-to/deploy-offline.md) instead |
 
+> [!TIP] GPU Memory Capacity
+> The demo machine in this tutorial uses a 48 GiB RTX 4090. Standard 24 GiB GPUs (such as a standard RTX 4090, RTX 3090, or L4) can also run `Qwen3-1.7B` smoothly without changing the context length or GPU memory settings in this tutorial.
+
 The control plane and GPU node can share a host; still run each command in the location specified below. Model and image download times depend on network and disk speeds.
 For a local Mac trial, see [Run Your First Local Model on a Mac](mac-local-model.md). For Linux environments without sudo or systemd, see [Install and Upgrade the Control Plane](../how-to/install-server.md).
 
@@ -27,19 +45,21 @@ This tutorial uses `host3` as the node display name; you do not need to change t
 
 ## 1. Start the Server
 
-For a permanent deployment, use the install command (it writes a systemd unit, runs persistently in the background, and uses `/opt/gpuworks/server` as the default directory):
+Choose one method to start the control plane. A permanent deployment writes a systemd unit, runs persistently in the background, and uses `/opt/gpuworks/server` as the default directory. The one-line installer automatically selects the fastest source, downloads, and verifies the package; for manual download and verification steps, see [Install and Upgrade the Control Plane](../how-to/install-server.md).
 
-```bash
+```bash {tab="One-Line Install (Recommended)" group="install" value="script"}
+bash <(curl -fsSL https://dl.gpuworks.ai/get.sh) --addr 192.0.2.10:8800
+```
+
+```bash {tab="Manual Install" value="manual"}
 ./gpuworks install --addr 192.0.2.10:8800
 ```
 
-This tutorial uses `192.0.2.10` to represent the server host address (an example address reserved for documentation). Replace it with your host's IP address when running the commands.
-
-For release package download and verification steps, see [Install and Upgrade the Control Plane](../how-to/install-server.md). To take a quick look first, you can also run a temporary instance in the foreground:
-
-```bash
+```bash {tab="Foreground Trial" value="foreground"}
 ./gpuworks serve --addr :8800 --data ./data
 ```
+
+This tutorial uses `192.0.2.10` to represent the server host address (an example address reserved for documentation). Replace it with your host's IP address when running the commands.
 
 **Expected result**: The install command prints an installation summary at the end, including the access URL and initial admin password. For either startup method, `curl http://192.0.2.10:8800/healthz` returns `{"status":"ok",...}`.
 
@@ -74,6 +94,9 @@ If the node stays offline, see “Node Stays Offline” in the [Troubleshooting 
 
 ## 3. Register and Download a Model
 
+> [!TIP] Register-First vs. One-Click Deploy From Inference Templates
+> You can also deploy in one click directly from **Inference Templates** and let the platform download model weights automatically when starting the instance, which works well for a quick single-node trial. This tutorial registers and downloads the model to the node first so you can verify network and disk readiness up front and reuse the cached weights in later co-located, multi-node, or redeployed setups.
+
 ### Register the Model
 
 1. Open **Models** in the left menu and click **Register model**.
@@ -106,7 +129,9 @@ Figure: Confirm that the model files on host3 are “Available”.
 3. In the **Save this API token now** page, click **Copy API token**, save the full value securely, then click **I have saved it**.
 
 **Completion criteria**: `tutorial-qwen3-17b` appears in the list, and you have saved the full token beginning with `gw-`. The list only shows a prefix, which cannot be used for requests.
-A fresh server ships with no token at all, so you have to create one here: `/v1` requires a key by default and refuses every inference request until the first token exists. Tokens beginning with `gwp_` are **Platform API tokens** for management APIs and are not used in this tutorial.
+
+> [!IMPORTANT] `/v1` Requests Are Rejected Without a Token
+> A fresh server ships with no tokens, and the `/v1` inference gateway requires an inference token beginning with `gw-` by default; until you create your first token, it refuses every inference request. Tokens beginning with `gwp_` are **Platform API tokens** for management APIs and are not used in this tutorial.
 
 ## 5. Deploy the Model
 
@@ -138,9 +163,9 @@ Figure: Confirm that the deployment is “Running”, the health check is health
 
 ## 6. Call the Model and Verify the Response
 
-Open a **Bash terminal** on a machine that can reach the control plane. Replace the URL and run the following command. When prompted, paste the full inference token from step 4 (input is hidden).
+Open a terminal on a machine that can reach the control plane. Choose either method below, replace the URL, and run it. When prompted, paste the full inference token from step 4 (input is hidden).
 
-```bash
+```bash {tab="curl" group="client" value="curl"}
 GPUWORKS_URL=http://192.0.2.10:8800
 read -r -s -p 'Paste your inference token: ' GPUWORKS_API_KEY
 printf '\n'
@@ -151,10 +176,28 @@ curl -sS -w '\nHTTP %{http_code}\n' "$GPUWORKS_URL/v1/chat/completions" \
 unset GPUWORKS_API_KEY
 ```
 
+```python {tab="Python (OpenAI SDK)" value="python"}
+# pip install openai
+from getpass import getpass
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://192.0.2.10:8800/v1",
+    api_key=getpass("Paste your inference token: "),
+)
+resp = client.chat.completions.create(
+    model="tutorial-qwen3-17b",
+    messages=[{"role": "user", "content": "Please introduce yourself in one sentence."}],
+    max_tokens=256,
+    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+)
+print(resp.choices[0].message.content)
+```
+
 The example request asks the model to introduce itself in one sentence and disables Qwen3 thinking mode to make a short response easier to check. **Final verification** requires both of the following:
 
-- The command ends with `HTTP 200`.
-- `choices[0].message.content` in the returned JSON contains a response; its content does not have to match the example.
+- The request succeeds (`curl` ends with `HTTP 200`; the Python script returns without error).
+- `choices[0].message.content` in the returned response contains an answer; its content does not have to match the example.
 
 A “Running” status alone, or an HTTP error response, does not count as completion.
 
@@ -172,26 +215,36 @@ Figure: The model name matches the public model name entered during deployment, 
 - Choose the right combination of features: [Choosing Features: dGPU, Sleep/Wake, Multiple Nodes, Replicas, and PD](../explanation/choosing-features.md)
 - Before going into production: [Production Deployment](../how-to/deploy-production.md)
 
-<!-- translation-source-sha256: 36a9b2e33e70134844b67aca88a40d796fe7274b8b53f8baea87efd40e7600ee # Install GPUWorks and Deploy Your First Model -->
+<!-- translation-source-sha256: 809835708077193f0805914da1d3aa61ca2f3c79f3e42623d7baf6b78b141efa # Install GPUWorks and Deploy Your First Model -->
 
-<!-- translation-source-sha256: 2fc1438f63119b2a5e897abcc522ebd97704d7bb03ba6d6e89e3ef582bd959f8 ## Before You Begin -->
+<!-- translation-source-sha256: 4113723554aded2ea5d7462c39f108e00303b8d227d9139056a893a6da78f65f ## Before You Begin -->
 
-<!-- translation-source-sha256: d112febb0614b9998c6664c9db90c0a65ed93e53e7b65f8e2f9805d3ae1dd4d1 ## 1. Start the Server -->
+<!-- translation-source-sha256: ba5d9a16412d3a0688db968383228f681d8edafffb334577b6d3322e80fefb2d ## 1. Start the Server -->
 
 <!-- translation-source-sha256: c28b173dafab9b83847d1b2b3b9dd263a4c82643f34212ee1a24f88e853f7869 ## 2. Connect a Node -->
 
-<!-- translation-source-sha256: b087f45ca6074d57f64685dbdc7f299d40cb2c1185393bb80c807c943bd13711 ## 3. Register and Download a Model -->
+<!-- translation-source-sha256: f21ce6d327c382774bb751983f6fc070395e70aa41c9e5a8e4a599b191588e97 ## 3. Register and Download a Model -->
 
 <!-- translation-source-sha256: 883b48ca84fc3533ce5ddf8e6f7df3fdf68d79ac9bab87f107e4b8d337c64e4a ### Register the Model -->
 
 <!-- translation-source-sha256: 5b113bb77054fcf5c0fe7697207604810e0f946ebdf93aca9f371c15b811a267 ### Download to the Node -->
 
-<!-- translation-source-sha256: 0e9b8e43ddcf6eb029a082a22e66b88356dc361f95f9a2f147a9722a6ec49ff2 ## 4. Create an Inference Token -->
+<!-- translation-source-sha256: 0b86a1f8c3ee55d4ee3e24e28d45407ebd064efb003ec0035fc21cbac889d911 ## 4. Create an Inference Token -->
 
 <!-- translation-source-sha256: 481a689060b21382ad63259425df5cbbb43edaf67c2600d2ff2cf06898a973be ## 5. Deploy the Model -->
 
-<!-- translation-source-sha256: 46e4c3014b794d764bba72063b8b13add840501b0bd89362d6fc96d1d2726dfa ## 6. Call the Model and Verify the Response -->
+<!-- translation-source-sha256: 3edb415ab38886dfeee7553224ec62292ebdddc53e60039e3389aaa108350b16 ## 6. Call the Model and Verify the Response -->
 
 <!-- translation-source-sha256: b91e4a2f03ec21487cfaa1e9610b1a52e4df922fb1be928ed11d29f3c340de06 ## Next Steps -->
 
-<!-- translation-localized-code-block: 92de4e9dc6768c428e4169ddf38a580c56c86fdccac17a2ce195663d84814fc3 5af048f45b826b7e5cd0307d6e4379c537072ab53d769faa741ecb002b326f38 Translate the interactive inference token prompt and illustrative request text; shell syntax, model, endpoint, JSON keys and limits remain unchanged. -->
+<!-- translation-localized-code-block: 67a909cee93b54be65825f9c5da0b6b4eafd15081144a904900a85136e7db1fc 27799eb2a181dff558873570dde36d49edb833ce2812daafbb1800de330d2c5d -->
+
+<!-- translation-localized-code-block: 78b2f97d3caa8a77f95998c8aa0dbd2d0d224e79b2c070872b86fd8b92938b4b d51788efe5f2cba97ac25784bf7b815dc34d18e30b31026345e1fccabc167514 -->
+
+<!-- translation-localized-code-block: a402767a4453bdb9c224145b27c239d04599e6975c36499662839757292bb4e4 e764873ab2c969bc73fc6078a4e712973ab17ab4c51a83826501e3388dfa3694 -->
+
+<!-- translation-localized-code-block: f93c64a19e36b4aecc30f28fa70193f5819a290c58747957c9e2991d5011e2a4 93aa815826ac83d31f104ee64148b1aee788ef3b4ef0665c89b0509ca4f01105 -->
+
+<!-- translation-localized-code-block: 76d7aa64cb05f818fc4317e2d5dc58180c460d08a8abb11aafc8fb9039e32a43 fb1d3bb043e8483a5da8b6be8f4234bf17f36b43734b240277a9fde18a04c98a -->
+
+<!-- translation-localized-code-block: 40f6d1a9650c594efedf0dbb614839f94a43f4abbdeea94626803b0b9b7985ff 0afbd4fb0cac8c5c51aac981cb9af03d8b953f155e68799e3e80229913c69bfe -->

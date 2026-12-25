@@ -39,8 +39,9 @@ func userDTO(u store.User, v store.AccountView) dto.User {
 		State: string(v.State), APIKeysActive: v.APIKeysActive, APIKeysUsable: v.APIKeysUsable,
 		Actions: dto.UserActions{CanLock: v.Actions.Lock, CanUnlock: v.Actions.Unlock, CanDisable: v.Actions.Disable,
 			CanEnable: v.Actions.Enable, CanRevokeAPIKeys: v.Actions.RevokeAPIKeys,
-			CanGrantAdmin: v.Actions.GrantAdmin, CanRevokeAdmin: v.Actions.RevokeAdmin},
-		CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
+			CanGrantAdmin: v.Actions.GrantAdmin, CanRevokeAdmin: v.Actions.RevokeAdmin, CanResetMFA: v.Actions.ResetMFA},
+		MFAMethods: mfaMethodNames(v.MFAMethods),
+		CreatedAt:  u.CreatedAt, UpdatedAt: u.UpdatedAt,
 	}
 	if v.Lock != nil {
 		out.Lock = &dto.UserLock{Reason: v.Lock.Reason, LockedAt: v.Lock.Since, Until: v.Lock.Until}
@@ -98,7 +99,7 @@ func externalIdentityDTO(i store.UserIdentity) dto.ExternalIdentity {
 // taken, so q and state are refused rather than ignored.
 func (a *apiHandlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	if a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
 	tenant, ok := a.accountTenant(w, r, auth.ActionUsersRead)
@@ -304,7 +305,7 @@ func (a *apiHandlers) unlinkUserIdentity(w http.ResponseWriter, r *http.Request)
 
 func (a *apiHandlers) userIDFromPath(w http.ResponseWriter, r *http.Request) (uint, bool) {
 	if a.d.Store == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
+		writeUnavailable(w, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return 0, false
 	}
 	return pathID(w, r, "id", ErrorUserNotFound)

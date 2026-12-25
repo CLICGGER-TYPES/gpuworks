@@ -23,6 +23,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -162,21 +163,33 @@ type Store struct {
 }
 
 // ctlReq asks the writer goroutine to flush now (and optionally run
-// retention); done is closed once it has.
+// retention or a serialized writer callback); done is closed once it has.
 type ctlReq struct {
 	retain bool
+	fn     func() error
 	done   chan error
 }
 
 // Open opens (creating if necessary) the store at path and starts its writer.
-func Open(path string, opts Options) (result *Store, err error) {
+func Open(path string, opts Options) (*Store, error) {
+	return openStore(path, opts, false)
+}
+
+// OpenReplica opens a shadow replica ux.db with PRAGMA auto_vacuum = INCREMENTAL
+// enabled on newly created files so headroom eviction can reclaim disk pages
+// without a blocking VACUUM (ADR 0155).
+func OpenReplica(path string, opts Options) (*Store, error) {
+	return openStore(path, opts, true)
+}
+
+func openStore(path string, opts Options, incrementalVacuum bool) (result *Store, err error) {
 	defer func() { err = sqliteutil.WrapOpenError(path, err) }()
 	opts = opts.withDefaults()
-	writer, err := openPooled(path, 1)
+	writer, err := openPooled(path, 1, incrementalVacuum)
 	if err != nil {
 		return nil, err
 	}
-	reader, err := openPooled(path, 4)
+	reader, err := openPooled(path, 4, false)
 	if err != nil {
 		writer.Close()
 		return nil, err
@@ -206,12 +219,24 @@ func Open(path string, opts Options) (result *Store, err error) {
 	return s, nil
 }
 
-func openPooled(path string, conns int) (*sql.DB, error) {
+func openPooled(path string, conns int, incrementalVacuum bool) (*sql.DB, error) {
+	isNew := false
+	if incrementalVacuum && path != "" && path != ":memory:" {
+		if info, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) || (statErr == nil && info.Size() == 0) {
+			isNew = true
+		}
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(conns)
+	if isNew {
+		if _, err := db.Exec("PRAGMA auto_vacuum=INCREMENTAL;"); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("pragma auto_vacuum: %w", err)
+		}
+	}
 	// WAL keeps readers and the single writer from blocking each other.
 	// synchronous=NORMAL may lose the last transactions on an OS crash, which
 	// is acceptable for request observations.
@@ -304,6 +329,9 @@ func (s *Store) sync(retain bool) error {
 // Sync waits until every record observed so far is written: the history
 // fill reads the log right after, and tests in place of the flush ticker.
 func (s *Store) Sync() error { return s.sync(false) }
+
+// RetainNow drains pending writes and runs a retention pass synchronously.
+func (s *Store) RetainNow() error { return s.sync(true) }
 
 // Tenancy is the main database's highest tenancy version this file has been
 // written under, 0 before a server recorded one (RaiseTenancy).

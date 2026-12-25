@@ -3,9 +3,12 @@ package api
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,27 +19,61 @@ import (
 
 // Run with the tag the server's tests take, as make test does:
 //
-//	CGO_ENABLED=0 go test -tags tenantguard -run 'TestEventStream(OutsideTheDefaultTenantNamesNoRow|InTheDefaultTenantKeepsItsKeys)' ./internal/server/api/
+//	CGO_ENABLED=0 go test -tags tenantguard -run 'TestEventStream' ./internal/server/api/
 
-// openTenantEventStream opens /api/v1/events as claims, as the router's
-// authentication leaves the request, and returns its frames after the
-// initial one. The stream also re-checks its login on its own clock, which
-// needs a real session: the admin's. Until sessions carry a tenant (ADR 0094
-// step 3) no account outside the default tenant can sign in, so the claims
-// in the request are what places the stream in a tenant, as they will be.
-func openTenantEventStream(t *testing.T, claims auth.Claims) (*store.Store, <-chan sseFrame) {
+// eventStreamRig is a server whose accounts open event streams with their
+// own sign-ins, as clients do.
+type eventStreamRig struct {
+	st           *store.Store
+	signer       *auth.TokenSigner
+	restrictions atomic.Pointer[auth.ActionRestrictions]
+	url          string
+}
+
+func newEventStreamRig(t *testing.T) *eventStreamRig {
 	t.Helper()
-	st, signer, router := newSessionRouter(t)
-	cookie, _ := sessionLogin(t, router, "gpuworks-test-password-2026")
-	h := &apiHandlers{d: Deps{Store: st, Bus: st.Bus, AuthSigner: signer}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.events(w, as(r, claims))
-	}))
+	st, signer, _ := newSessionRouter(t)
+	rig := &eventStreamRig{st: st, signer: signer}
+	d := Deps{Store: st, Bus: st.Bus, AuthSigner: signer}
+	d.Extensions.Restrictions = rig.restrictions.Load
+	server := httptest.NewServer(Router(d))
 	t.Cleanup(server.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	rig.url = server.URL
+	return rig
+}
+
+// signIn makes an account of tenant with role and signs it in.
+func (r *eventStreamRig) signIn(t *testing.T, tenant store.TenantID, username, role string) (store.User, string) {
+	t.Helper()
+	if tenant != store.DefaultTenantID {
+		row := store.Tenant{ID: tenant, Slug: fmt.Sprintf("t%d", tenant), Name: fmt.Sprintf("Tenant %d", tenant)}
+		if err := r.st.DB().FirstOrCreate(&row, "id = ?", tenant).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := store.User{TenantID: tenant, Username: username, Role: role}
+	if err := r.st.DB().Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, session, err := r.st.CreateManagementSession(&user, time.Hour, 24*time.Hour)
+	if err != nil || session.TenantID != tenant {
+		t.Fatalf("session for %s = %+v, %v", username, session, err)
+	}
+	bearer, err := r.signer.Sign(auth.Claims{UserID: user.ID, Username: username, Role: role, SessionID: session.TokenHash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return user, bearer
+}
+
+// open opens the event stream with bearer and returns its frames after the
+// initial one.
+func (r *eventStreamRig) open(t *testing.T, bearer string) <-chan sseFrame {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events", nil)
-	req.AddCookie(cookie)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, r.url+"/api/v1/events", nil)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	response, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +86,18 @@ func openTenantEventStream(t *testing.T, claims auth.Claims) (*store.Store, <-ch
 	if first := <-frames; first.topic != "node" || first.reason != "connected" {
 		t.Fatalf("initial frame = %+v", first)
 	}
-	return st, frames
+	return frames
+}
+
+// withoutFleetRead takes auth.ActionFleetRead from tenant's accounts.
+func withoutFleetRead(tenant store.TenantID) *auth.ActionRestrictions {
+	var allow []string
+	for _, a := range auth.AllActions() {
+		if a != auth.ActionFleetRead {
+			allow = append(allow, a.Name())
+		}
+	}
+	return auth.NewActionRestrictions([]auth.RestrictionRow{{TenantID: uint(tenant), Allow: allow}})
 }
 
 // streamFrame is what a caller receives for a probe: its key and reason,
@@ -59,11 +107,12 @@ type streamFrame struct {
 	dropped     bool
 }
 
-// streamProbe is an event the stream is sent, and the frame a caller of
-// the default tenant and one of tenant 2 receive.
+// streamProbe is an event the stream is sent, and the frame each caller
+// receives: a member of the default tenant, one of it without fleet.read,
+// a platform administrator, and a member of tenant 2.
 type streamProbe struct {
-	ev                   bus.Event
-	inDefault, inTenant2 streamFrame
+	ev                                   bus.Event
+	member, restricted, admin, inTenant2 streamFrame
 }
 
 // whole is the frame of ev as it was published.
@@ -71,27 +120,62 @@ func whole(ev bus.Event) streamFrame { return streamFrame{key: ev.Key, reason: e
 
 var streamProbes = func() []streamProbe {
 	var probes []streamProbe
+	// add is for an event every caller of the default tenant gets alike.
 	add := func(ev bus.Event, inDefault, inTenant2 streamFrame) {
-		probes = append(probes, streamProbe{ev, inDefault, inTenant2})
+		probes = append(probes, streamProbe{ev, inDefault, inDefault, inDefault, inTenant2})
 	}
-	// Tenant data: the reason is a word, the key a row.
-	for _, ev := range []bus.Event{
-		{Topic: "deployment", Key: "41", Reason: "state:active"},
-		{Topic: "instance", Key: "their-instance-uuid", Reason: "running"},
-		{Topic: "batch", Key: "batch_their", Reason: "in_progress"},
-		{Topic: "benchmark", Key: "42", Reason: "status"},
-		{Topic: "apikey", Key: "gw-their", Reason: "created"},
-		{Topic: "modelfile", Key: "9", Reason: "progress"},
+	// Tenant-owned rows: the reason is a word, the key the row's, and only
+	// a caller who may read the row gets it. fleet.read reads every
+	// tenant's deployments and instances; nothing reads another tenant's
+	// batches, runs and keys, not even as a platform administrator.
+	for _, row := range []struct {
+		topic, key, reason string
+		fleet              bool
+	}{
+		{"deployment", "41", "state:active", true},
+		{"instance", "an-instance-uuid", "running", true},
+		{"batch", "batch_one", "in_progress", false},
+		{"benchmark", "42", "status", false},
+		{"apikey", "gw-prefix", "created", false},
 	} {
-		add(ev, whole(ev), streamFrame{reason: ev.Reason})
+		bare := streamFrame{reason: row.reason}
+		for tenant := uint(0); tenant <= 3; tenant++ {
+			ev := bus.Event{Topic: row.topic, Key: row.key, Reason: row.reason, Tenant: tenant}
+			p := streamProbe{ev, bare, bare, bare, bare}
+			if tenant == 1 {
+				p.member, p.restricted, p.admin = whole(ev), whole(ev), whole(ev)
+			}
+			if tenant == 2 {
+				p.inTenant2 = whole(ev)
+			}
+			if tenant != 0 && row.fleet {
+				p.member, p.admin = whole(ev), whole(ev)
+			}
+			probes = append(probes, p)
+		}
 	}
+	// A topic the stream does not know that names a tenant is a
+	// tenant-owned row's as well.
+	for tenant := uint(1); tenant <= 3; tenant++ {
+		ev := bus.Event{Topic: "a-tenant-topic-added-later", Key: "a-row", Reason: "created", Tenant: tenant}
+		inDefault, inTenant2 := streamFrame{}, streamFrame{}
+		if tenant == 1 {
+			inDefault = whole(ev)
+		}
+		if tenant == 2 {
+			inTenant2 = whole(ev)
+		}
+		add(ev, inDefault, inTenant2)
+	}
+	copies := bus.Event{Topic: "modelfile", Key: "9", Reason: "progress"}
+	add(copies, whole(copies), streamFrame{reason: copies.Reason})
 	// A reason on those topics that is not a short lower-case word may
 	// carry an id or an agent's text.
 	for _, reason := range []string{"failed on 10.0.0.7", "Running", "retry3", strings.Repeat("a", maxStreamWord+1)} {
-		odd := bus.Event{Topic: "instance", Key: "their-instance-uuid", Reason: reason}
+		odd := bus.Event{Topic: "instance", Key: "their-instance-uuid", Reason: reason, Tenant: 1}
 		add(odd, whole(odd), streamFrame{})
 	}
-	longest := bus.Event{Topic: "instance", Key: "their-instance-uuid", Reason: strings.Repeat("a", maxStreamWord)}
+	longest := bus.Event{Topic: "instance", Key: "their-instance-uuid", Reason: strings.Repeat("a", maxStreamWord), Tenant: 1}
 	add(longest, whole(longest), streamFrame{reason: longest.Reason})
 	// Platform data the role ceiling keeps from other tenants (ADR 0101):
 	// a node's state changes and status reports keep their reason, any
@@ -141,45 +225,180 @@ var streamProbes = func() []streamProbe {
 	return probes
 }()
 
-// assertStreamFrames publishes every probe on a stream opened as claims and
-// checks the frames that arrive, in order.
-func assertStreamFrames(t *testing.T, claims auth.Claims, want func(streamProbe) streamFrame) {
-	t.Helper()
-	st, frames := openTenantEventStream(t, claims)
-	var expected []sseFrame
-	for _, p := range streamProbes {
-		st.Bus.Publish(p.ev)
-		if f := want(p); !f.dropped {
-			expected = append(expected, sseFrame{topic: p.ev.Topic, key: f.key, reason: f.reason})
+// Each caller gets the key of a tenant-owned row's event only when it may
+// read the row: the row is its tenant's, or its views name that kind of row
+// in every tenant (auth.ActionFleetRead, ADR 0101). An event that names no
+// tenant gives nobody its key. Outside the default tenant nothing of
+// platform data but a node's state words goes out, an account event only to
+// its own tenant, and nothing of a topic the stream does not know.
+func TestEventStreamNamesOnlyRowsTheCallerMayRead(t *testing.T) {
+	for _, caller := range []struct {
+		name       string
+		tenant     store.TenantID
+		role       string
+		restricted bool
+		want       func(streamProbe) streamFrame
+	}{
+		{"default tenant member", store.DefaultTenantID, "user", false, func(p streamProbe) streamFrame { return p.member }},
+		{"default tenant member without fleet.read", store.DefaultTenantID, "user", true, func(p streamProbe) streamFrame { return p.restricted }},
+		{"platform administrator", store.DefaultTenantID, auth.RoleAdmin, false, func(p streamProbe) streamFrame { return p.admin }},
+		{"tenant 2 member", 2, "user", false, func(p streamProbe) streamFrame { return p.inTenant2 }},
+		{"tenant 2 administrator", 2, auth.RoleAdmin, false, func(p streamProbe) streamFrame { return p.inTenant2 }},
+	} {
+		t.Run(caller.name, func(t *testing.T) {
+			rig := newEventStreamRig(t)
+			if caller.restricted {
+				rig.restrictions.Store(withoutFleetRead(caller.tenant))
+			}
+			_, bearer := rig.signIn(t, caller.tenant, "carol", caller.role)
+			frames := rig.open(t, bearer)
+			var expected []sseFrame
+			for _, p := range streamProbes {
+				rig.st.Bus.Publish(p.ev)
+				if f := caller.want(p); !f.dropped {
+					expected = append(expected, sseFrame{topic: p.ev.Topic, key: f.key, reason: f.reason})
+				}
+			}
+			got := collectSSE(frames, 500*time.Millisecond)
+			if len(got) != len(expected) {
+				t.Fatalf("%d frames %+v, want %d %+v", len(got), got, len(expected), expected)
+			}
+			for i, f := range got {
+				if w := expected[i]; f.topic != w.topic || f.key != w.key || f.reason != w.reason {
+					t.Errorf("frame %d = %+v, want topic %q, key %q and reason %q", i, f, w.topic, w.key, w.reason)
+				}
+			}
+		})
+	}
+}
+
+// Another tenant's API key prefix stays there: tenant 2 creates, re-scopes
+// and revokes a key, and of the default tenant neither a member nor a
+// platform administrator is told which, only that a key changed; tenant 2's
+// own accounts are.
+func TestEventStreamKeepsAnotherTenantsKeyPrefix(t *testing.T) {
+	rig := newEventStreamRig(t)
+	owner, theirs := rig.signIn(t, 2, "carol", "user")
+	_, member := rig.signIn(t, store.DefaultTenantID, "dave", "user")
+	_, admin := rig.signIn(t, store.DefaultTenantID, "erin", auth.RoleAdmin)
+	streams := map[string]<-chan sseFrame{"owner": rig.open(t, theirs), "member": rig.open(t, member), "administrator": rig.open(t, admin)}
+
+	second := rig.st.InTenant(2)
+	if _, err := second.CreateScopedAPIKey("ci", owner.ID, store.APIKeyScope{}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := second.ListAPIKeys()
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys = %+v, %v", keys, err)
+	}
+	prefix := keys[0].Prefix
+	if err := second.SetAPIKeyScope(prefix, store.APIKeyScope{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.RevokeAPIKey(prefix); err != nil {
+		t.Fatal(err)
+	}
+	for who, frames := range streams {
+		want := ""
+		if who == "owner" {
+			want = prefix
 		}
-	}
-	got := collectSSE(frames, 500*time.Millisecond)
-	if len(got) != len(expected) {
-		t.Fatalf("frames = %+v, want %+v", got, expected)
-	}
-	for i, f := range got {
-		if w := expected[i]; f.topic != w.topic || f.key != w.key || f.reason != w.reason {
-			t.Errorf("frame %d = %+v, want topic %q, key %q and reason %q", i, f, w.topic, w.key, w.reason)
+		var got []string
+		for _, f := range collectSSE(frames, 500*time.Millisecond) {
+			if f.topic != "apikey" {
+				continue
+			}
+			got = append(got, f.reason)
+			if f.key != want {
+				t.Errorf("%s: key %q on %s, want %q", who, f.key, f.reason, want)
+			}
+		}
+		if !slices.Equal(got, []string{"created", "updated", "revoked"}) {
+			t.Errorf("%s: apikey events %v", who, got)
 		}
 	}
 }
 
-// The event stream carries no action, so every account opens it (ADR 0099
-// 实施状态). Outside the default tenant it keeps a key only for the shared
-// catalog, a reason only where it is a word on the topics a tenant's lists
-// follow, and an account event only for the caller's own tenant: no
-// deployment, instance, batch, run, key or account of another tenant, no
-// platform data the role ceiling keeps from it, and nothing of a topic the
-// stream does not know.
-func TestEventStreamOutsideTheDefaultTenantNamesNoRow(t *testing.T) {
-	assertStreamFrames(t, auth.Claims{UserID: 9, Username: "carol", Role: "user", TenantID: 2},
-		func(p streamProbe) streamFrame { return p.inTenant2 })
+// A restriction written while a stream is open counts from the stream's next
+// check of its login: the caller stops being told which of another tenant's
+// instances changed.
+func TestEventStreamFollowsTheCallersActionsWhileOpen(t *testing.T) {
+	rig := newEventStreamRig(t)
+	_, bearer := rig.signIn(t, store.DefaultTenantID, "dave", "user")
+	frames := rig.open(t, bearer)
+	next := func() sseFrame {
+		t.Helper()
+		rig.st.Bus.PublishTenantChange(2, "instance", "their-instance", "running")
+		select {
+		case f := <-frames:
+			return f
+		case <-time.After(5 * time.Second):
+			t.Fatal("no frame")
+			return sseFrame{}
+		}
+	}
+	if f := next(); f.key != "their-instance" {
+		t.Fatalf("with fleet.read: %+v", f)
+	}
+	rig.restrictions.Store(withoutFleetRead(store.DefaultTenantID))
+	deadline := time.Now().Add(10 * streamAuthRecheck)
+	for next().key != "" {
+		if time.Now().After(deadline) {
+			t.Fatal("the stream still names another tenant's instance after its login was checked again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
-// The default tenant's accounts get every event whole but another tenant's
-// account events: their platform-scope views name every tenant's
-// deployments by design (ADR 0101 decisions 1 and 3).
-func TestEventStreamInTheDefaultTenantKeepsItsKeys(t *testing.T) {
-	assertStreamFrames(t, auth.Claims{UserID: 2, Username: "member", Role: "user", TenantID: auth.DefaultTenantID},
-		func(p streamProbe) streamFrame { return p.inDefault })
+// A private copy of a template is its tenant's: making, editing, copying and
+// deleting one tells the callers of every other tenant, a platform
+// administrator's included, only that a template changed. The market's own
+// copy stays the shared catalog's.
+func TestEventStreamKeepsAnotherTenantsPrivateTemplate(t *testing.T) {
+	rig := newEventStreamRig(t)
+	owner, theirs := rig.signIn(t, 2, "carol", "user")
+	_, neighbour := rig.signIn(t, 3, "dave", "user")
+	_, admin := rig.signIn(t, store.DefaultTenantID, "erin", auth.RoleAdmin)
+	streams := map[string]<-chan sseFrame{"owner": rig.open(t, theirs), "neighbour": rig.open(t, neighbour), "administrator": rig.open(t, admin)}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, _, err := rig.st.StoreCommunitySpec(store.VerifiedCommunitySpec{
+		HubID: "hub", PlanID: "plan", ReleaseID: "release", Version: "v1", PublisherID: "author", PublisherKind: "individual",
+		ManifestSHA: "manifest", Manifest: []byte("signed"), ReceivedFileSHA: "file", Model: flatAPIFixture("acme/market", "signed-spec"),
+	})
+	check(err)
+	second := rig.st.InTenant(2)
+	private := flatAPIFixture("carol/first", release.OriginalSpecName)
+	first, err := second.CommitCommunityMutation(t.Context(), store.CopyMutation{Account: owner.ID, CopyID: release.CopyID, Key: "clone", Revision: 1}, &private)
+	check(err)
+	edited, err := rig.st.InferenceModelByID(first.TemplateID)
+	check(err)
+	parent := store.PrivateParent{PrivateID: edited.Specs[0].ID}
+	edited.Specs[0].Args = `["--max-num-seqs","8"]`
+	check(second.ImportUserCatalog(owner.ID, []store.InferenceModel{*edited}, true))
+	copied, err := second.DerivePrivate(t.Context(), owner.ID, flatAPIFixture("carol/second", "signed-spec"), parent)
+	check(err)
+	check(second.DeleteUserTemplate(owner.ID, "carol/second"))
+
+	key := func(id uint) string { return fmt.Sprint(id) }
+	shared := key(release.TemplateID)
+	for who, frames := range streams {
+		want := []string{shared, "", "", "", ""}
+		if who == "owner" {
+			want = []string{shared, key(first.TemplateID), key(first.TemplateID), key(copied.TemplateID), key(copied.TemplateID)}
+		}
+		var got []string
+		for _, f := range collectSSE(frames, 500*time.Millisecond) {
+			if f.topic == store.InferenceTemplateTopic {
+				got = append(got, f.key)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: template events %q, want %q", who, got, want)
+		}
+	}
 }

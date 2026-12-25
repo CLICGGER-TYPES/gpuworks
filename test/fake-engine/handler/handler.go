@@ -225,6 +225,10 @@ func New(opts Options) *Engine {
 	registerCompletions(mux, opts, &stats, sleep, logf)
 	mux.HandleFunc("/v1/embeddings", embeddingsHandler(opts))
 	mux.HandleFunc("/v1/rerank", rerankHandler(opts))
+	// vLLM 0.18.1 registers both paths in entrypoints/pooling/score/api_router.py.
+	if opts.Dialect != "sglang" {
+		mux.HandleFunc("/rerank", rerankHandler(opts))
+	}
 	mux.HandleFunc("/v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
 			return

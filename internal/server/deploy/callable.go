@@ -30,7 +30,9 @@ func (callableEngine) Profile() Profile {
 		// measurement of its utilization of its own. It is sized with the
 		// measured default engine assumption rather than with nothing: an
 		// unstated utilization has to reach the estimator as a number, and the
-		// scheduler rejects a plan made with zero.
+		// scheduler rejects a plan made with zero. When a template's placement
+		// resolver explicitly declares gpu_memory_mib_per_device, planning
+		// compares that contract against the full card instead of this default.
 		GPUMemUtilDefault: 0.9,
 	}
 }

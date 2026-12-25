@@ -6,52 +6,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
-func candidateInstalledPackageFixture(t *testing.T) (string, *materialReceiver, map[uint64]materialManifest) {
+// candidateInstalledTrustRootFixture installs one source's trust roots and
+// gives a second source the same files with its own member identity. A
+// manifest lists only trust-root classes (ADR 0148 decision 2).
+func candidateInstalledTrustRootFixture(t *testing.T) (string, *materialReceiver, map[uint64]materialManifest) {
 	t.Helper()
-	dir, receiver, _, files, _ := receivedPackageRootFixture(t)
-	pkg, err := inferencecatalog.LoadPackage(fsFixture(files))
-	if err != nil {
-		t.Fatal(err)
-	}
-	asset := []byte("print('shared installed asset')\n")
-	model := pkg.Catalog.Models[0]
-	model.Specs[0].Assets = []inferencecatalog.Asset{{File: "assets/serve.py", SHA256: materialTestDigest(asset), UnpackTo: "/opt/gpuworks/serve.py"}}
-	files["models/"+model.ModelID+"/model.yaml"], err = inferencecatalog.MarshalModelYAML(model)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files["models/"+model.ModelID+"/assets/serve.py"] = asset
-	digest, err := inferencecatalog.PackageDigest(fsFixture(files))
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := materialManifest{SourceMemberID: 1}
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		file := manifestFile(MaterialCatalogPackage, "catalog-packages/"+digest+"/"+name, files[name])
-		if _, err := receiver.receive(t.Context(), file.SHA256, bytes.NewReader(files[name])); err != nil {
-			t.Fatal(err)
-		}
-		manifest.Files = append(manifest.Files, file)
-		if strings.Contains(name, "/assets/") {
-			file.Class = MaterialRuntimeAsset
-			manifest.Files = append(manifest.Files, file)
-		}
-	}
-	master := []byte("shared master remains a consumer requirement")
-	if err := os.WriteFile(filepath.Join(dir, "master.key"), master, 0600); err != nil {
-		t.Fatal(err)
-	}
-	manifest.Files = append(manifest.Files, manifestFile(MaterialMasterSecret, "master.key", master), manifestFile(MaterialMemberIdentity, "gpuworks.db.join/member.key", []byte("first source member key")))
+	dir, receiver, manifest, _, _ := receivedTrustRootFixture(t)
+	manifest.Files = append(manifest.Files, manifestFile(MaterialMemberIdentity, "gpuworks.db.join/member.key", []byte("first source member key")))
 	if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +31,7 @@ func candidateInstalledPackageFixture(t *testing.T) (string, *materialReceiver, 
 }
 
 func TestCandidateInstalledMaterialSetsShareConsumerProof(t *testing.T) {
-	dir, receiver, manifests := candidateInstalledPackageFixture(t)
+	dir, receiver, manifests := candidateInstalledTrustRootFixture(t)
 	recorder := &candidateProofRecorder{}
 	ctx := context.WithValue(t.Context(), candidateProofMetricsKey{}, recorder)
 	if err := checkCandidateInstalledMaterialSets(ctx, receiver, manifests); err != nil {
@@ -76,7 +44,7 @@ func TestCandidateInstalledMaterialSetsShareConsumerProof(t *testing.T) {
 			size += file.Bytes
 		}
 	}
-	if got := recorder.snapshot().LocalHash; got.Calls != count || got.VerifiedBytes != size {
+	if got := recorder.Snapshot().LocalHash; got.Calls != count || got.VerifiedBytes != size {
 		t.Fatalf("shared consumer bytes checked repeatedly: got=%+v want calls=%d bytes=%d", got, count, size)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "gpuworks.db.join/member.key")); !errors.Is(err, os.ErrNotExist) {
@@ -93,7 +61,7 @@ func TestCandidateInstalledMaterialSetsShareConsumerProof(t *testing.T) {
 func TestCandidateInstalledMaterialSetsKeepUniqueConsumerPaths(t *testing.T) {
 	for _, sameDigest := range []bool{false, true} {
 		t.Run(map[bool]string{false: "second-source-file", true: "same-digest-two-paths"}[sameDigest], func(t *testing.T) {
-			dir, receiver, manifests := candidateInstalledPackageFixture(t)
+			dir, receiver, manifests := candidateInstalledTrustRootFixture(t)
 			body := []byte("unique second consumer")
 			file := manifestFile(MaterialAgentOverride, "dl/second-agent", body)
 			if sameDigest {
@@ -129,7 +97,7 @@ func TestCandidateInstalledMaterialSetsKeepUniqueConsumerPaths(t *testing.T) {
 func TestCandidateInstalledMaterialSetsRejectConflictsBeforeConsumerRead(t *testing.T) {
 	for _, changeSize := range []bool{false, true} {
 		t.Run(map[bool]string{false: "digest", true: "bytes"}[changeSize], func(t *testing.T) {
-			_, receiver, manifests := candidateInstalledPackageFixture(t)
+			_, receiver, manifests := candidateInstalledTrustRootFixture(t)
 			second := manifests[3]
 			if changeSize {
 				second.Files[0].Bytes++
@@ -142,7 +110,7 @@ func TestCandidateInstalledMaterialSetsRejectConflictsBeforeConsumerRead(t *test
 			if err := checkCandidateInstalledMaterialSets(ctx, receiver, manifests); err == nil {
 				t.Fatal("source consumer path conflict was accepted")
 			}
-			if got := recorder.snapshot().LocalHash.Calls; got != 0 {
+			if got := recorder.Snapshot().LocalHash.Calls; got != 0 {
 				t.Fatalf("conflicting source union read %d consumer files before rejection", got)
 			}
 		})
@@ -152,7 +120,7 @@ func TestCandidateInstalledMaterialSetsRejectConflictsBeforeConsumerRead(t *test
 func TestCandidateInstalledMaterialSetsValidateIdentityMetadata(t *testing.T) {
 	for _, mode := range []string{"path", "digest", "size", "limit"} {
 		t.Run(mode, func(t *testing.T) {
-			_, receiver, manifests := candidateInstalledPackageFixture(t)
+			_, receiver, manifests := candidateInstalledTrustRootFixture(t)
 			second := manifests[3]
 			identity := &second.Files[len(second.Files)-1]
 			switch mode {
@@ -176,7 +144,7 @@ func TestCandidateInstalledMaterialSetsValidateIdentityMetadata(t *testing.T) {
 func TestCandidateInstalledMaterialSetsFailClosedDuringRealConsumerProof(t *testing.T) {
 	for _, mode := range []string{"corrupt", "cancel", "replace-root"} {
 		t.Run(mode, func(t *testing.T) {
-			dir, receiver, manifests := candidateInstalledPackageFixture(t)
+			dir, receiver, manifests := candidateInstalledTrustRootFixture(t)
 			recorder := &candidateProofRecorder{}
 			base, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -206,7 +174,7 @@ func TestCandidateInstalledMaterialSetsFailClosedDuringRealConsumerProof(t *test
 						swapped = true
 					}
 				}
-				ctx = &observedMaterialContext{Context: ctx, cancel: mutate, trigger: 1, ready: func() bool { return recorder.snapshot().LocalHash.Calls > 0 }}
+				ctx = &observedMaterialContext{Context: ctx, cancel: mutate, trigger: 1, ready: func() bool { return recorder.Snapshot().LocalHash.Calls > 0 }}
 			}
 			err := checkCandidateInstalledMaterialSets(ctx, receiver, manifests)
 			if err == nil {

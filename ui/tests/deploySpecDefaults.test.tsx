@@ -228,18 +228,19 @@ const pdShape = {
 };
 const specBase = { id: 1, source: "upstream", engine: "vllm", image: "runner:vllm", weight_sources: [], gpus: { vendor: "nvidia" } };
 const specs = [
-  { ...specBase, id: 1, name: "pd-spec", pd_mode: "vllm-nixl", pd_roles: pdShape, manual_command: script },
-  { ...specBase, id: 2, name: "pd-no-shape", pd_mode: "vllm-nixl" },
+  { ...specBase, id: 1, name: "pd-spec", pd_mode: "vllm-nixl-ucx", pd_policy: { fallback: "fail", kv_load_failure: "fail" }, pd_roles: pdShape, manual_command: script },
+  { ...specBase, id: 2, name: "pd-no-shape", pd_mode: "vllm-nixl-ucx" },
   { ...specBase, id: 3, name: "script-only", manual_command: script },
   { ...specBase, id: 4, name: "plain" },
+  { ...specBase, id: 5, name: "multi", multi_node: { nodes: 2, tp: 2, pp: 2, replicas: 2 } },
 ];
-const profiles = specs.map((spec) => ({ name: spec.name, source: "upstream", engine: "vllm", image: "runner:vllm", gpus: { vendor: "nvidia" } }));
+const profiles = specs.map((spec) => ({ detected_compatible: true, name: spec.name, source: "upstream", engine: "vllm", image: "runner:vllm", gpus: { vendor: "nvidia" } }));
 
 async function openSpec(name: string) {
   stub("inferenceTemplateIndex", async () => ({
-    items: [{ id: 7, model_id: "org/pd-model", source: "upstream", engines: ["vllm"], scenarios: [], profiles }],
+    items: [{ id: 7, model_id: "qwen/qwen3-0.6b", source: "upstream", engines: ["vllm"], scenarios: [], profiles }],
   }));
-  stub("inferenceTemplate", async () => ({ id: 7, model_id: "org/pd-model", source: "upstream", specs }));
+  stub("inferenceTemplate", async () => ({ id: 7, model_id: "qwen/qwen3-0.6b", source: "upstream", specs }));
   const payloads: Array<Record<string, unknown>> = [];
   stub("evaluate", async (payload: Record<string, unknown>) => {
     payloads.push(payload);
@@ -259,6 +260,46 @@ const label = (key: "tpAria" | "ppAria", role: "decode" | "prefill") =>
   deployLocale.pd[key].replace("{{role}}", deployLocale.pd.role[role]);
 const nodeBox = (role: "decode" | "prefill", index: number, follower?: number) =>
   new RegExp(`^${deployLocale.pd.role[role]} instance ${index} node${follower ? ` ${follower}` : ""}$`);
+
+test("a saved multi-node spec evaluates new placements with the saved parallelism and replica count", async () => {
+  const payloads = await openSpec("multi");
+  await waitFor(() => {
+    const request = payloads.at(-1);
+    assert.equal(request?.nnodes, 2);
+    assert.equal(request?.replicas, 2);
+    assert.equal(request?.placement_mode, "auto");
+    const parallel = request?.placement as { tp?: number; pp?: number } | undefined;
+    assert.equal(parallel?.tp, 2);
+    assert.equal(parallel?.pp, 2);
+    assert.equal(request?.node_uuids, undefined);
+  });
+});
+
+// The recommendation buttons and the evaluate request are the real page's.
+// Only model, catalog and hardware responses come from the test fixtures.
+for (const edited of [false, true]) {
+  test(`switching to a plain spec ${edited ? "keeps a manually changed" : "withdraws the untouched"} multi-node layout`, async () => {
+    const payloads = await openSpec("multi");
+    await waitFor(() => { assert.equal(payloads.at(-1)?.nnodes, 2); });
+    if (edited) {
+      const nodes = screen.getByRole("spinbutton", { name: deployLocale.workbench.node.nodeCount });
+      fireEvent.change(nodes, { target: { value: "3" } });
+      fireEvent.blur(nodes);
+      await waitFor(() => { assert.equal(payloads.at(-1)?.nnodes, 3); });
+    }
+    const plain = await screen.findByRole("button", { name: /qwen.*plain/i });
+    await userEvent.setup().click(plain);
+    await waitFor(() => {
+      const request = payloads.at(-1);
+      assert.equal(request?.template_spec_name, "plain");
+      assert.equal(request?.nnodes, edited ? 3 : 1);
+      assert.equal(request?.replicas, edited ? 2 : 1);
+      const placement = request?.placement as { tp?: number; pp?: number } | undefined;
+      assert.equal(placement?.tp, edited ? 2 : undefined);
+      assert.equal(placement?.pp, edited ? 2 : undefined);
+    });
+  });
+}
 
 test("selecting a PD spec with a layout opens the PD form with its roles, TP/PP, instances and follower slots", async () => {
   const payloads = await openSpec("pd-spec");
@@ -286,8 +327,8 @@ test("selecting a PD spec with a layout opens the PD form with its roles, TP/PP,
     // Manual placement is the absence of placement_mode on the wire.
     assert.equal(last.placement_mode, undefined);
     assert.deepEqual(last.placement?.pd, {
-      mode: "vllm-nixl",
-      fallback: "decode",
+      mode: "vllm-nixl-ucx",
+      fallback: "fail",
       kv_load_failure: "fail",
       roles: {
         decode: { tp: 4, pp: 1, units: [{ node_uuid: "node-1", followers: [{ node_uuid: "node-2" }] }] },
@@ -321,7 +362,7 @@ test("a PD spec without a layout switches to PD with its mode and keeps the empt
   await waitFor(() => {
     const last = payloads.at(-1) as { placement_mode?: string; placement?: { pd?: { mode: string; roles: Record<string, { units: unknown[] }> } } };
     assert.equal(last.placement_mode, "auto");
-    assert.equal(last.placement?.pd?.mode, "vllm-nixl");
+    assert.equal(last.placement?.pd?.mode, "vllm-nixl-ucx");
     assert.equal(last.placement?.pd?.roles.decode.units.length, 1);
   });
   assert.equal(document.querySelector("textarea.deploy-command-editor"), null);
@@ -386,4 +427,20 @@ test("changing the spec swaps an untouched script and drops it for a spec withou
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(form().getFieldValue("command_mode"), "manual");
   assert.equal(form().getFieldValue("container_cmd"), `${script}# edited`);
+});
+
+test("PD defaults restore the prior placement but a manually edited PD role stays", async () => {
+  const pd = { id: 20, source: "user", name: "two-stages", pd_mode: "vllm-nixl", pd_roles: pdShape };
+  const { form, rerender } = mountHook({ node_selection_mode: "manual", node_uuid: "previous", nnodes: 1, replicas: 3 }, pd);
+  await waitFor(() => { assert.equal(form().getFieldValue("node_selection_mode"), "pd"); });
+  rerender(plainSpec);
+  assert.equal(form().getFieldValue("node_selection_mode"), "manual");
+  assert.equal(form().getFieldValue("node_uuid"), "previous");
+  assert.equal(form().getFieldValue("replicas"), 3);
+  assert.equal(form().getFieldValue("pd_roles"), undefined);
+  rerender(pd);
+  form().setFieldValue(["pd_roles", "decode", "tp"], 8);
+  rerender(plainSpec);
+  assert.equal(form().getFieldValue("node_selection_mode"), "pd");
+  assert.equal(form().getFieldValue(["pd_roles", "decode", "tp"]), 8);
 });

@@ -413,16 +413,25 @@ func stopLeaderWithoutAMajority(t *testing.T, tier storagetier.Tier, members []*
 	// What the stop gives up is the calls of the workers every member runs
 	// that wait for a leader when the stop begins: the scheduling activity's
 	// last flush and the gateway's route table read the replicated database
-	// as they stop. Since the leader-only workers end with the leadership
-	// term (GWKS-784), the step-down ends the term, and the term's last
-	// writes end within its final-write limit. This fixture has no agent, and
-	// no worker every member runs makes a replicated write at stop, so every
-	// write in the stop window would be a term write (decision 9 of ADR 0112
+	// as they stop, and the metering writer's final flushes try its final
+	// token write, which marks it done (ADR 0103). Since the leader-only
+	// workers end with the leadership term (GWKS-784), the step-down ends the
+	// term, and the term's last writes end within its final-write limit. This
+	// fixture has no agent, and no other worker every member runs makes a
+	// replicated write at stop, so every write in the stop window other than
+	// the final token write would be a term write (decision 9 of ADR 0112
 	// gives up the every-member workers' stop writes too, and a fixture with
-	// an agent or such a write would have some). On a tier where the term's
-	// limit is shorter than the stop's deadline, then, no write is left for
-	// the stop to give up, and none may be; on a tier where it is longer, a
-	// term write may still wait when the deadline comes and is given up there.
+	// an agent would have more). The stop's summary counts the final token
+	// writes apart, so the rest are the term's. On a tier where the term's
+	// limit is shorter than the stop's deadline, then, no term write is left
+	// for the stop to give up, and none may be; on a tier where it is longer,
+	// a term write may still wait when the deadline comes and is given up
+	// there. The final token write is given up at most once, on every tier,
+	// because no leader exists at the stop: its BEGIN is never sent, so every
+	// final flush that tries it fails as not sent, and once the stop gave it
+	// up as not sent the writer makes no further final write in that stop.
+	// That holds only for a not-sent write: after an unknown outcome or an
+	// ordinary rollback the next final flush writes again.
 	stopDeadline, termFinalWrite := app.MemberStopTiming(tier)
 	last, followers := leaderWithTermRunning(t, members, 2*time.Minute)
 	second, third := followers[0], followers[1]
@@ -493,14 +502,23 @@ func stopLeaderWithoutAMajority(t *testing.T, tier storagetier.Tier, members []*
 		t.Fatalf("the stop gave its first call up %s after it began, want within [%s, %s]:\n%s",
 			first.Sub(stopAt), stopDeadline, stopDeadline+cluster.StopCutLateness+stopCutMargin, logged)
 	}
-	// Writes: every write in this fixture's stop window is a term write (no
-	// agent, and no every-member worker writes the replicated database at
-	// stop). Where the term's final-write limit ends before the stop's
-	// deadline, the term's writes were over before the deadline and none is
-	// left to give up; where it does not, one may be, and is allowed.
-	if termFinalWrite < stopDeadline && summary.writesNotSent+summary.writesOutcomeUnknown != 0 {
-		t.Fatalf("the stop gave writes up (%+v) although the term's final writes (%s) end before the stop's deadline (%s):\n%s",
+	// Writes: every write in this fixture's stop window other than the
+	// final token write is a term write (no agent, and no other
+	// every-member worker writes the replicated database at stop). Where
+	// the term's final-write limit ends before the stop's deadline, the
+	// term's writes were over before the deadline and none is left to give
+	// up; where it does not, one may be, and is allowed. At most one final
+	// token write is given up because no leader exists at this stop: BEGIN
+	// is never sent, every final flush is not sent, and the writer makes no
+	// further final write once one was not sent. After an unknown outcome or
+	// an ordinary rollback the next final flush would write again.
+	if termFinalWrite < stopDeadline && summary.otherWrites() != 0 {
+		t.Fatalf("the stop gave term writes up (%+v) although the term's final writes (%s) end before the stop's deadline (%s):\n%s",
 			summary, termFinalWrite, stopDeadline, logged)
+	}
+	if summary.finalUsageWrites() > 1 {
+		t.Fatalf("the stop gave the final token write up %d times (%+v), want at most once:\n%s",
+			summary.finalUsageWrites(), summary, logged)
 	}
 	t.Logf("the stop gave its first call up %s after it began; summary %+v", first.Sub(stopAt), summary)
 	// Exit 0 already means the business generation drained in time; say so

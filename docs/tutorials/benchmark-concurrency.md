@@ -59,7 +59,8 @@
 
 3. 点击 **开始评测**，进入详情页，在 **被测对象**中核对服务名和发压点 `server`。
 
-如果提示与尚未结束的评测冲突，点击 **排队** 按钮（按钮上写着排第几位、最多等多久）：这次评测在前面的评测结束后自动开始，列表里显示它排第几位、在等哪个评测，详情页的 **运行经过**记下它排队等了多久。不要点 **仍然立即开始**，两个评测同时发压会互相干扰测量。若服务因不支持 `ignore_eos` 返回错误，关闭固定输出长度再跑，并按报告中的实际 OSL 解释结果，不能假定每条都生成了 128 个 token。
+> [!TIP] 遇到运行中的评测时选择排队，避免并发干扰
+> 如果提示与尚未结束的评测冲突，点击 **排队** 按钮（按钮上写着排第几位、最多等多久）：这次评测在前面的评测结束后自动开始，列表里显示它排第几位、在等哪个评测，详情页的 **运行经过**记下它排队等了多久。不要点 **仍然立即开始**，两个评测同时发压会互相干扰测量。若服务因不支持 `ignore_eos` 返回错误，关闭固定输出长度再跑，并按报告中的实际 OSL 解释结果，不能假定每条都生成了 128 个 token。
 
 ## 3. 从四个维度读报告
 
@@ -83,6 +84,67 @@
 | `1` | `10 / 10` | `1561.21` | `31.38` | `20.04` |
 | `2` | `20 / 20` | `1638.67` | `21.51` | `32.80` |
 | `4` | `40 / 40` | `4878.68` | `16.59` | `41.07` |
+
+```echarts {height="340px"}
+title:
+  text: "并发 1 / 2 / 4 实测：整体吞吐与单用户速度 / 首字延迟"
+  left: center
+  textStyle:
+    fontSize: 14
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: cross
+legend:
+  bottom: 0
+grid:
+  top: 56
+  left: 56
+  right: 68
+  bottom: 48
+xAxis:
+  type: category
+  data:
+    - "并发 1"
+    - "并发 2"
+    - "并发 4"
+yAxis:
+  - type: value
+    name: "tok/s"
+    min: 0
+    max: 60
+  - type: value
+    name: "TTFT P50 (ms)"
+    min: 0
+    max: 6000
+series:
+  - name: "平均输出吞吐 (tok/s)"
+    type: bar
+    yAxisIndex: 0
+    barMaxWidth: 44
+    label:
+      show: true
+      position: top
+    data: [20.04, 32.80, 41.07]
+  - name: "单用户输出速度 (tok/s/user)"
+    type: line
+    yAxisIndex: 0
+    symbolSize: 8
+    label:
+      show: true
+      position: top
+    data: [31.38, 21.51, 16.59]
+  - name: "TTFT P50 (ms)"
+    type: line
+    yAxisIndex: 1
+    symbolSize: 8
+    lineStyle:
+      type: dashed
+    label:
+      show: true
+      position: top
+    data: [1561.21, 1638.67, 4878.68]
+```
 
 ![完成报告：三个并发点位的成功率、首 token 等待、单用户输出速度和整体吞吐](../assets/screenshots/tutorial-benchmark-random-results.png)
 

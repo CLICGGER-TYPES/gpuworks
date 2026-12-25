@@ -67,3 +67,26 @@ test("a stream that is down and opens again within a second never shows the noti
   await wait(1200);
   assert.equal(screen.queryByRole("status"), null);
 });
+
+for (const { name, i18n, locale } of [{ name: "en", ...en }, { name: "zh", ...zh }]) {
+  const copy = locale.consoleBanners as Record<string, string>;
+  test(`(${name}) the disconnected warning says nothing of a leader change, and still works after one`, async () => {
+    render(<Page i18n={i18n} />);
+    const worker = WorkerFixture.all.at(-1)!;
+    for (const since of ["2026-12-18T10:15:00Z", "2026-12-19T08:30:00Z"]) {
+      act(() => worker.say({ origin: { since, since_reason: "leader_change" } }));
+      await wait(1100);
+      assert.equal(screen.queryByRole("status"), null, "the stream is open");
+      assert.equal(screen.queryByRole("button"), null, "nothing to reconnect");
+    }
+
+    act(() => worker.say({ stream: "down" }));
+    await wait(1100);
+    assert.ok(screen.getByRole("status").textContent?.includes(copy.liveUpdatesDown));
+    assert.ok(screen.getByRole("button", { name: copy.reconnectNow }));
+
+    act(() => worker.say({ stream: "open" }));
+    act(() => worker.say({ origin: { since: "2026-12-20T09:00:00Z", since_reason: "leader_change" } }));
+    assert.equal(screen.queryByRole("status"), null, "the warning goes with the reconnect and leaves no other notice");
+  });
+}

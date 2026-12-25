@@ -88,6 +88,14 @@ func (b *Batch) Empty() bool {
 // 2).
 var ErrTermEnded = errors.New("the leadership term that made this write has ended")
 
+// ErrMemberStopping is wrapped by the store's write of a batch that a
+// stopping member gave up: it found no database leader before its stop
+// deadline, so the batch was not sent, or the batch's commit lost the leader
+// on the round trip and its outcome is unknown. Both are what a stop without
+// a majority is expected to do to its last writes (ADR 0112 decision 9), and
+// the store has logged which; the next start reads pushed state again.
+var ErrMemberStopping = errors.New("the member is stopping and gave this write up")
+
 // Result is what a committed batch did.
 type Result struct {
 	// Stale are the table writes skipped because the stored generation was

@@ -24,11 +24,18 @@ func ChargedAwake(in *store.Instance) bool {
 // (GPUAllocation.Overcommitted): deployments that fit together may all be
 // awake. So only these cards' nodes need the ledger read.
 func AwakeTogether(insts []store.Instance) map[Card][]store.Instance {
+	return awakeTogether(insts, func(i int) bool { return ChargedAwake(&insts[i]) })
+}
+
+// awakeTogether is AwakeTogether with charged answering ChargedAwake for
+// insts[i].
+func awakeTogether(insts []store.Instance, charged func(i int) bool) map[Card][]store.Instance {
 	onCard := map[Card][]store.Instance{}
-	for _, in := range insts {
-		if !ChargedAwake(&in) {
+	for i := range insts {
+		if !charged(i) {
 			continue
 		}
+		in := insts[i]
 		for _, gpu := range parseInts(in.GPUIndexes) {
 			card := Card{NodeID: in.NodeID, Index: gpu}
 			onCard[card] = append(onCard[card], in)
@@ -48,6 +55,39 @@ func AwakeTogether(insts []store.Instance) map[Card][]store.Instance {
 		}
 	}
 	return onCard
+}
+
+// AwakeMemo is AwakeTogether for a caller that asks about the same instances
+// round after round and knows which rows it read again since the last one
+// (the residency arbiter's tick, store.SharingInstancesKept): whether an
+// instance is ChargedAwake is in its desired state, a JSON document decoded
+// to find out, and is worked out again only for a row read again or not
+// seen before. The value is its caller's, who serializes its use; the zero
+// value knows nothing.
+type AwakeMemo struct {
+	charged map[uint]bool
+}
+
+// Together is AwakeTogether(insts), given the ids of the rows among insts
+// that were read again since the last call.
+func (m *AwakeMemo) Together(insts []store.Instance, readAgain []uint) map[Card][]store.Instance {
+	again := make(map[uint]bool, len(readAgain))
+	for _, id := range readAgain {
+		again[id] = true
+	}
+	// A new map each call: what is no longer among insts is forgotten.
+	next := make(map[uint]bool, len(insts))
+	together := awakeTogether(insts, func(i int) bool {
+		in := &insts[i]
+		charged, known := m.charged[in.ID]
+		if !known || again[in.ID] {
+			charged = ChargedAwake(in)
+		}
+		next[in.ID] = charged
+		return charged
+	})
+	m.charged = next
+	return together
 }
 
 // OverlapMember is one deployment's instances charged awake on a card
@@ -77,7 +117,14 @@ type CardOverlap struct {
 // instance whose wake is in flight; sightings is the server's
 // (lifecycle.Orders.Sightings).
 func Overcommitted(st wakeOrderReads, sightings WakeSightings, deps map[uint]*store.Deployment, insts []store.Instance, ledger func(nodeID uint) (map[int]GPUAllocation, error), only map[Card]bool, now time.Time) ([]CardOverlap, error) {
-	together := AwakeTogether(insts)
+	return OvercommittedAmong(st, sightings, deps, insts, AwakeTogether(insts), ledger, only, now)
+}
+
+// OvercommittedAmong is Overcommitted with together, AwakeTogether(insts),
+// given: a caller that looks every round keeps it while no instance row
+// changes (it depends on nothing else), and so decodes no instance on a
+// round in which none did. together is only read.
+func OvercommittedAmong(st wakeOrderReads, sightings WakeSightings, deps map[uint]*store.Deployment, insts []store.Instance, together map[Card][]store.Instance, ledger func(nodeID uint) (map[int]GPUAllocation, error), only map[Card]bool, now time.Time) ([]CardOverlap, error) {
 	cards := make([]Card, 0, len(together))
 	for card := range together {
 		if only == nil || only[card] {

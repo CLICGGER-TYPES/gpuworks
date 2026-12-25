@@ -30,11 +30,11 @@ func createdUser(t *testing.T, body []byte, username, displayName string, tenant
 	}
 	want := map[string]any{
 		"username": username, "display_name": displayName, "role": "user", "local_admin": false, "disabled": false, "disabled_at": nil,
-		"state": "enabled", "lock": nil, "api_keys_active": float64(0), "api_keys_usable": true,
+		"state": "enabled", "lock": nil, "api_keys_active": float64(0), "api_keys_usable": true, "mfa_methods": []any{},
 		"actions": map[string]any{"can_lock": true, "can_unlock": false, "can_disable": true, "can_enable": false, "can_revoke_api_keys": false,
-			"can_grant_admin": tenant != store.DefaultTenantID, "can_revoke_admin": false},
+			"can_grant_admin": tenant != store.DefaultTenantID, "can_revoke_admin": false, "can_reset_mfa": false},
 	}
-	if len(got) != 14 {
+	if len(got) != 15 {
 		t.Fatalf("created account has %d keys: %s", len(got), body)
 	}
 	for k, v := range want {
@@ -188,7 +188,7 @@ func TestResetUserPasswordWireJSON(t *testing.T) {
 	pinTimes(t, rig.st, rig.worker.ID)
 	rec := tenantRequest(rig.router, http.MethodPost, path, rig.bossC, `{"password":"reset-by-boss-2026"}`)
 	var got map[string]any
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got["username"] != "worker" || got["updated_at"] == "2026-12-02T09:00:00Z" || len(got) != 14 {
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got["username"] != "worker" || got["updated_at"] == "2026-12-02T09:00:00Z" || len(got) != 15 {
 		t.Fatalf("boss resetting worker's password = %d %s", rec.Code, rec.Body)
 	}
 	assertNoSecret(t, rec.Body.String())

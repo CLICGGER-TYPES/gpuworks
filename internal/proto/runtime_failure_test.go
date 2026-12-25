@@ -16,6 +16,7 @@ func TestRuntimeFailureWireJSON(t *testing.T) {
 		Causes: []FailureCause{
 			{Code: "CUDA_OOM", Evidence: []string{"torch.OutOfMemoryError: CUDA out of memory"}},
 			{Code: "DGPU_MEMORY_LIMIT_EXCEEDED", Device: &device, NeededBytes: 9, LimitBytes: 8},
+			{Code: "DGPU_MEMORY_LIMIT_EXCEEDED", NeededBytes: 13, LimitBytes: 10, RequestedBytes: 5},
 		},
 		Evidence: []string{"torch.OutOfMemoryError: CUDA out of memory"},
 	}
@@ -25,7 +26,8 @@ func TestRuntimeFailureWireJSON(t *testing.T) {
 	}
 	want := `{"code":"CONTAINER_EXITED","phase":"health_check","exit_code":137,"oom_killed":true,` +
 		`"causes":[{"code":"CUDA_OOM","evidence":["torch.OutOfMemoryError: CUDA out of memory"]},` +
-		`{"code":"DGPU_MEMORY_LIMIT_EXCEEDED","device":1,"needed_bytes":9,"limit_bytes":8}],` +
+		`{"code":"DGPU_MEMORY_LIMIT_EXCEEDED","device":1,"needed_bytes":9,"limit_bytes":8},` +
+		`{"code":"DGPU_MEMORY_LIMIT_EXCEEDED","needed_bytes":13,"limit_bytes":10,"requested_bytes":5}],` +
 		`"evidence":["torch.OutOfMemoryError: CUDA out of memory"]}`
 	if string(raw) != want {
 		t.Fatalf("wire = %s\nwant  %s", raw, want)

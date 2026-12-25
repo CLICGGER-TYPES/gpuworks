@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/netinfo"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
@@ -68,4 +69,39 @@ func proxiedServer(serverURL string) bool {
 	}
 	proxy, err := http.ProxyFromEnvironment(&http.Request{URL: u})
 	return err == nil && proxy != nil
+}
+
+func (c *Conn) statusNetwork(ctx context.Context, cliAnswered bool) proto.NetInventory {
+	// Hermetic agents simulate node addresses, so they may supply their own
+	// network inventory instead of the test host's.
+	var network proto.NetInventory
+	if h, ok := c.handlers.(interface{ NetworkInventory() proto.NetInventory }); ok {
+		network = h.NetworkInventory()
+		if c.creds.Simulated.Simulated() {
+			network.EnginePortListeners = c.enginePortListeners()
+		}
+		// The range is the agent's own configuration (--engine-ports), not a
+		// fact of the host, so a supplied inventory carries it too.
+		network.EnginePortRange = c.creds.EnginePorts
+	} else {
+		network = netinfo.Collect()
+		if report, ok := c.prober.(gpu.CrossHostDeviceProber); ok {
+			network.CrossHostDevices = report.CrossHostDevices()
+		}
+		// A simulated inventory brings its own management address; the
+		// test host's route must not leak into it.
+		network.Management = c.management(network)
+		// The runtime knows about the ib_write_bw embedded in the agent,
+		// which a PATH lookup cannot see. Only a node with RDMA ports needs
+		// it, so others never extract or probe it.
+		if h, ok := c.handlers.(interface{ NetworkTools() []string }); ok && len(network.RDMAPorts) > 0 {
+			network.Tools = h.NetworkTools()
+		}
+		network.EnginePortListeners = c.enginePortListeners()
+		network.EnginePortRange = c.creds.EnginePorts
+		if p, ok := c.prober.(gpu.AcceleratorPortProber); ok && cliAnswered {
+			network.AcceleratorPorts = p.AcceleratorPorts(ctx)
+		}
+	}
+	return network
 }

@@ -1,4 +1,58 @@
 {
+  "accessAddress": {
+    "title": "访问地址",
+    "url": "访问地址",
+    "placeholder": "https://gpu.example.com",
+    "unset": "未设置",
+    "check": "检查",
+    "save": "保存",
+    "clear": "清除",
+    "saved": "访问地址已保存",
+    "cleared": "访问地址已清除",
+    "holder": "持有者",
+    "pins": "钉扎 TLS 公钥",
+    "pinsCount": "{{count}} 把",
+    "pinsChanged": "最近变化 {{time}}",
+    "checks": "核对结果",
+    "checkSteps": {
+      "format": "格式",
+      "lookup": "地址解析",
+      "members": "成员版本",
+      "not_member_listener": "非成员监听",
+      "entry_proof": "入口证明",
+      "tls_keys": "TLS 公钥",
+      "holder_ready": "答者就绪",
+      "holder": "地址持有者",
+      "https_nodes_stay": "HTTPS 节点"
+    },
+    "httpsStayFix": "保留 https 访问地址；确实要改，就在这些节点上执行 configure。",
+    "httpsStayAction": "查看这些节点",
+    "convergence": "Agent 收敛进度",
+    "counting": "统计中",
+    "retryReverted": "重试",
+    "retryDone": "已重试 {{succeeded}}/{{total}} 个节点",
+    "states": {
+      "converged": "已收敛",
+      "switching": "切换中",
+      "probe_failed": "试拨失败",
+      "reverted": "已退回",
+      "not_persistable": "无法写入配置",
+      "entry_reapply": "待重新应用",
+      "offline": "离线",
+      "agent_upgrade_needed": "需要升级 agent",
+      "downgrade_refused": "拒绝降级",
+      "not_applicable": "不适用"
+    },
+    "entries": "集群条目",
+    "entryStatus": {
+      "converged": "已收敛",
+      "pending": "等待中",
+      "reapply_needed": "需要重新应用",
+      "downgrade_refused": "拒绝降级",
+      "failed": "失败",
+      "manual_notice": "需手动执行"
+    }
+  },
   "outboundPolicy": {
     "title": "出站访问策略",
     "description": "普通内网主机默认允许访问。开启严格模式后，管理节点的私网 HTTP 访问仅允许白名单内目标。",
@@ -66,13 +120,13 @@
   },
   "updates": {
     "updateGroup": "更新版本",
-    "buildFields": {"channel": "构建渠道", "builtAt": "构建时间", "matched": "匹配发布版本"},
+    "buildFields": {"channel": "构建渠道", "builtAt": "构建时间", "matched": "匹配发布版本", "leaderSince": "当前 leader 接管时间", "leaderSinceHelp": "控制面集群由一个成员担任 leader，其他成员随时可以接替。这里显示当前 leader 从什么时候开始担任，以及换主的原因。"},
     "updateItem": "更新项目",
     "channelLatest": "渠道最新",
     "title": "版本与更新",
     "check": "检查更新",
     "unavailable": "暂时无法检查更新",
-    "unavailableHelp": "请确认服务端能访问外网（需要代理时在服务端主机上设置 HTTPS_PROXY）。不能联网时，系统镜像目录与推理模板目录可以在这里上传文件更新，服务端可以上传升级包或用 gpuworks upgrade --archive 升级。", "checking": "正在检查…", "unpublished": "{{channel}}渠道还没有发布任何版本", "unpublishedHelp": "发布源都能访问，只是这个渠道里还没有内容。可以切回另一个渠道，或等正式版本发布后再检查；系统镜像目录与推理模板目录仍可以在这里上传文件更新。", "invalidIndex": "发布源返回的内容没有通过签名校验", "invalidIndexHelp": "服务端连上了发布源，但收到的不是有效的发布索引：常见于需要登录认证的网关或代理拦截了请求。请检查服务端主机的出网代理与网关设置，稍后再检查；期间可以在这里上传文件更新。", "noChannel": "当前版本类型没有在线更新渠道", "noChannelFix": "服务端用升级包升级，系统镜像目录与推理模板目录在下面上传文件更新。",
+    "unavailableHelp": "请确认服务端能访问外网（需要代理时在服务端主机上设置 HTTPS_PROXY）。不能联网时，系统镜像目录与推理模板目录可以在这里上传文件更新，服务端可以上传升级包或用 gpuworks upgrade --archive 升级。", "checking": "正在检查…", "unpublished": "{{channel}}渠道还没有发布任何版本", "unpublishedHelp": "发布源都能访问，只是这个渠道里还没有内容。可以切回另一个渠道，或等正式版本发布后再检查；系统镜像目录与推理模板目录仍可以在这里上传文件更新。", "invalidIndex": "发布源返回的内容没有通过签名校验", "invalidIndexHelp": "服务端连上了发布源，但收到的不是有效的发布索引：常见于需要登录认证的网关或代理拦截了请求。请检查服务端主机的出网代理与网关设置，稍后再检查；期间可以在这里上传文件更新。", "noChannelFix": "此版本不支持在线更新。用升级包升级服务端，上传文件更新系统镜像和推理模板目录。",
     "item": "项目",
     "current": "当前",
     "latest": "最新",
@@ -151,7 +205,62 @@
     "readOnly": "请在 server.yaml 中修改 usage_report。",
     "saved": "已保存"
   },
-  "page": { "title": "设置", "description": "管理品牌外观、版本更新、镜像和模型从哪里拉取、节点与部署策略、安全与访问，以及 AI 服务等外部集成", "breadcrumb": { "platform": "平台", "settings": "设置" }, "tabs": { "general": "通用", "pull": "镜像与模型拉取", "nodes": "节点与部署", "access": "安全与访问", "integrations": "集成", "data": "数据保留", "diagnostics": "诊断" } },
+  "page": {
+    "title": "设置",
+    "breadcrumb": {
+      "platform": "平台",
+      "settings": "设置"
+    },
+    "tabs": {
+      "general": "通用",
+      "access": "网络与安全",
+      "inference": "推理服务",
+      "integrations": "集成",
+      "pull": "在线拉取",
+      "marketplace": "模板市场",
+      "sync": "节点间同步",
+      "updates": "版本与更新",
+      "data": "数据保留",
+      "diagnostics": "诊断"
+    },
+    "groups": {
+      "sources": "镜像与模型来源",
+      "system": "系统"
+    },
+    "nav": "设置类目",
+    "category": "类目",
+    "search": {
+      "label": "搜索设置",
+      "placeholder": "搜索",
+      "empty": "没有匹配的设置",
+      "has": "含「{{term}}」",
+      "words": {
+        "branding": "logo|品牌",
+        "experience": "demo|sandbox|体验",
+        "updates": "upgrade|升级|版本",
+        "listen": "port|端口|IP|bind|listen",
+        "security": "token|令牌|anonymous",
+        "outbound-policy": "allowlist|白名单|outbound",
+        "access-address": "vip|入口|访问地址|收敛",
+        "terminal": "shell|终端",
+        "ai-services": "AI|LLM|assistant|助手",
+        "mcp": "MCP|Claude Code|Cursor",
+        "telemetry": "OTLP|OpenTelemetry|trace|Collector",
+        "pull-rules": "mirror|镜像站|registry|ModelScope|Hugging Face|来源|回源",
+        "pull-proxies": "proxy|代理|NO_PROXY",
+        "pull-credentials": "token|令牌|password|密码|login|登录|凭据",
+        "template-repository": "模板市场|仓库|私有|离线|FlitAI|repo|Hub",
+        "sync-groups": "sync|同步|P2P|节点间",
+        "ssh-key": "SSH|公钥|私钥",
+        "orphan-cleanup": "orphan|孤儿|容器",
+        "deployment": "timeout|超时|显存",
+        "request-priority": "priority|优先级|level",
+        "data-retention": "retention|保留|时区",
+        "diagnostics-bundle": "bundle|诊断包",
+        "diagnostics": "debug|调试"
+      }
+    }
+  },
   "branding": {
     "title": "品牌外观",
     "adminOnly": "只有管理员可以修改品牌外观。",
@@ -185,11 +294,30 @@
     }
   },
   "common": { "save": "保存", "saved": "已保存", "delete": "删除", "add": "添加", "edit": "编辑", "cancel": "取消" },
-  "error": { "save": "保存失败：{{detail}}", "update": "更新失败：{{detail}}", "import": "导入失败：{{detail}}", "delete": "删除失败：{{detail}}", "add": "添加失败：{{detail}}" },
+  "error": { "save": "保存失败：{{detail}}", "update": "更新失败：{{detail}}", "import": "导入失败：{{detail}}", "delete": "删除失败：{{detail}}", "add": "添加失败：{{detail}}", "releaseTooOldForAudit": "{{release}} 早于此服务端数据所需的版本：数据中保留审计事件，而该版本不会记录。请选择 {{needs}} 或更新的版本。" },
+  "repository": {
+    "title": "模板市场仓库",
+    "source": "模板市场来源",
+    "flitai": "使用 FlitAI",
+    "custom": "自定义",
+    "endpoint": "仓库地址",
+    "placeholder": "请输入内网仓库地址（HTTPS）",
+    "offlineHint": "留空时仅使用离线包。",
+    "save": "保存",
+    "saving": "保存中…",
+    "saved": "已保存",
+    "connectionFailed": "无法连接或验证仓库，请检查地址、证书和签名目录。原设置未更改。",
+    "loading": "正在读取仓库设置…",
+    "loadFailed": "无法读取仓库设置。",
+    "reload": "重新加载",
+    "conflict": "仓库设置已变更，请重新加载。",
+    "invalid": "请输入有效的内网 HTTPS 仓库地址。",
+    "unconfigured": "此部署尚未预置 FlitAI 仓库。",
+    "failed": "保存失败，请重试。",
+    "adminOnly": "仅管理员可修改模板市场仓库。",
+    "readOnly": "当前部署仅支持查看。"
+  },
   "pull": {
-    "title": "拉取设置",
-    "description": "节点从哪里获取镜像和模型、经过哪个代理出网；节点拉取时统一读取这里的设置。",
-    "descriptionHelp": "来源规则决定镜像仓库和模型站点先试哪些替代地址；代理为符合条件的节点指定出网代理；同步组（镜像和模型共用）决定哪些节点之间互相复制；凭据用于登录私有仓库和访问需要令牌的模型站点。部署本身不带来源。",
     "loadFailed": "加载失败：{{detail}}",
     "invalidField": "“{{field}}”设置无效：{{detail}}",
     "tabs": {
@@ -441,7 +569,7 @@
       "gateway": "推理 API"
     }
   },
-  "ai": { "empty": "尚未配置 AI 服务", "service": "AI 服务", "notice": "不配置 AI 也能 100% 使用平台；配置后解锁部署建议、错误诊断和模型问答。", "egressNotice": "AI 助手会读取提问用户能看到的平台数据（节点、部署、模型、日志与指标），并把读到的内容发送给当前使用的 AI 服务（{{host}}）。如需数据不出平台，请改用本平台部署的模型。", "name": "名称", "preset": "预设", "model": "模型", "default": "默认", "deleteConfirm": "删除“{{name}}”？助手将不再使用该配置。", "deleted": "已删除", "deletedPromoted": "已删除。助手现在使用“{{name}}”。", "addService": "添加 AI 服务", "added": "已添加", "baseUrl": "Base URL", "upstreamKey": "上游 API 密钥", "setDefault": "设为默认", "defaultLocked": "这是助手正在使用的服务。要把默认改到别的服务，请在那边打开“设为默认”。", "nameRequired": "请输入名称", "namePlaceholder": "例如 deepseek-primary", "baseUrlRequired": "请输入 Base URL", "modelRequired": "请输入模型名", "keyRequired": "请输入上游 API 密钥", "editService": "编辑 AI 服务", "updated": "已更新", "baseUrlHint": "地址填到 /v1 为止，不要带 /chat/completions（平台会自动补上）。", "keyKeep": "留空表示不修改", "test": "测试连接", "testOk": "服务正常应答", "testConnection": "连不上该地址：请检查主机、端口与网络", "testBlocked": "平台的出站策略拒绝了该地址，需要管理员放行该主机", "testAuth": "API 密钥未通过：请检查上游密钥", "testPath": "地址返回 404 且未提到模型，说明路径不对：请填到 /v1 为止，不要带 /chat/completions", "testModel": "服务端没有该模型：请检查模型名", "testHttp": "服务返回了预期之外的状态", "testAddress": "测试地址：{{url}}", "testLatency": "{{ms}} 毫秒", "proxy": "出站代理", "proxyMode": {"management": "管理节点出站代理", "direct": "直连", "custom": "自定义代理"}, "proxyModeHint": {"management": "使用「拉取设置 → 代理」中勾选了「用于管理节点出站访问」的代理，与镜像目录、模型元数据请求相同；没有这样的代理时，使用服务端进程的代理环境变量。", "direct": "不经过任何代理直接访问该服务，服务端进程的代理环境变量也不使用。", "custom": "只为这个 AI 服务指定一个代理。"}, "proxyUrl": "代理地址", "proxyUrlHint": "支持 http、https、socks5、socks5h，可带登录信息，如 http://user:password@proxy.example.com:3128；加密保存。", "proxyUrlStored": "已保存：{{url}}。留空则保留。", "proxyUrlRequired": "请输入代理地址", "imageInput": "支持图片输入", "imageInputHint": "模型能看图时打开，助手才允许贴图。上游模型会更新，可以点「检测」按当前的地址、模型和代理实际发一张小图来判断。", "imageCheck": "检测", "imageAccepted": "模型接受了图片，已打开「支持图片输入」", "imageIgnored": "模型应答了，但没有看到图片（上游可能静默丢弃了图片），已关闭「支持图片输入」", "imageRejected": "模型拒绝了图片，已关闭「支持图片输入」", "imageUnknown": "无法判断模型是否接受图片，开关未改动", "presetsLoading": "正在加载预设", "presetsFailed": "预设加载失败：{{detail}}", "retry": "重试", "presetName": { "deepseek": "DeepSeek（默认）", "bailian": "百炼", "siliconflow": "硅基流动", "openrouter": "OpenRouter", "poe": "Poe", "custom": "自定义" } },
+  "ai": { "empty": "尚未配置 AI 服务", "service": "AI 服务", "notice": "不配置 AI 也能 100% 使用平台；配置后解锁部署建议、错误诊断和模型问答。", "egressNotice": "AI 助手会读取提问用户能看到的平台数据（节点、部署、模型、日志与指标），并把读到的内容发送给当前使用的 AI 服务（{{host}}）。如需数据不出平台，请改用本平台部署的模型。", "name": "名称", "preset": "预设", "model": "模型", "default": "默认", "deleteConfirm": "删除“{{name}}”？助手将不再使用该配置。", "deleted": "已删除", "deletedPromoted": "已删除。助手现在使用“{{name}}”。", "addService": "添加 AI 服务", "added": "已添加", "baseUrl": "Base URL", "upstreamKey": "上游 API 密钥", "setDefault": "设为默认", "defaultLocked": "这是助手正在使用的服务。要把默认改到别的服务，请在那边打开“设为默认”。", "nameRequired": "请输入名称", "namePlaceholder": "例如 deepseek-primary", "baseUrlRequired": "请输入 Base URL", "modelRequired": "请输入模型名", "keyRequired": "请输入上游 API 密钥", "editService": "编辑 AI 服务", "updated": "已更新", "baseUrlHint": "地址填到 /v1 为止，不要带 /chat/completions（平台会自动补上）。", "keyKeep": "留空表示不修改", "test": "测试连接", "testOk": "服务正常应答", "testConnection": "连不上该地址：请检查主机、端口与网络", "testBlocked": "平台的出站策略拒绝了该地址，需要管理员放行该主机", "testAuth": "API 密钥未通过：请检查上游密钥", "testPath": "地址返回 404 且未提到模型，说明路径不对：请填到 /v1 为止，不要带 /chat/completions", "testModel": "服务端没有该模型：请检查模型名", "testHttp": "服务返回了预期之外的状态", "testAddress": "测试地址：{{url}}", "testLatency": "{{ms}} 毫秒", "proxy": "出站代理", "proxyMode": {"management": "管理节点出站代理", "direct": "直连", "custom": "自定义代理"}, "proxyModeHint": {"management": "使用「在线拉取 → 代理」中勾选了「用于管理节点出站访问」的代理，与镜像目录、模型元数据请求相同；没有这样的代理时，使用服务端进程的代理环境变量。", "direct": "不经过任何代理直接访问该服务，服务端进程的代理环境变量也不使用。", "custom": "只为这个 AI 服务指定一个代理。"}, "proxyUrl": "代理地址", "proxyUrlHint": "支持 http、https、socks5、socks5h，可带登录信息，如 http://user:password@proxy.example.com:3128；加密保存。", "proxyUrlStored": "已保存：{{url}}。留空则保留。", "proxyUrlRequired": "请输入代理地址", "imageInput": "支持图片输入", "imageInputHint": "模型能看图时打开，助手才允许贴图。上游模型会更新，可以点「检测」按当前的地址、模型和代理实际发一张小图来判断。", "imageCheck": "检测", "imageAccepted": "模型接受了图片，已打开「支持图片输入」", "imageIgnored": "模型应答了，但没有看到图片（上游可能静默丢弃了图片），已关闭「支持图片输入」", "imageRejected": "模型拒绝了图片，已关闭「支持图片输入」", "imageUnknown": "无法判断模型是否接受图片，开关未改动", "presetsLoading": "正在加载预设", "presetsFailed": "预设加载失败：{{detail}}", "retry": "重试", "presetName": { "deepseek": "DeepSeek（默认）", "bailian": "百炼", "siliconflow": "硅基流动", "openrouter": "OpenRouter", "poe": "Poe", "custom": "自定义" } },
   "dataRetention": {
     "title": "数据保留",
     "description": "每类数据保留多久、最多占多少空间，以及按天统计用哪个时区。保存后立即生效；改短的部分会在后台分批删除。",
@@ -533,7 +661,7 @@
     "bundle": {
       "title": "收集诊断信息",
       "description": "把一段时间内的日志和相关记录打成压缩包，下载后发给技术支持；压缩包保留 {{days}} 天。",
-      "descriptionHelp": "包含 server 日志、相关节点的 agent 日志与诊断报告、实例日志、调试采集的记录，以及相关的节点、部署、事件、镜像、存储、设置和请求记录。凭据只保留前 8 个字符；不含提示词与回复（调试采集记录的请求除外）。",
+      "descriptionHelp": "包含 server 日志、相关节点的 agent 日志与诊断报告、实例日志、调试采集的记录，以及相关的节点、部署、事件、镜像、模型文件、存储、设置和请求记录。凭据只保留前 8 个字符；不含提示词与回复（调试采集记录的请求除外）。",
       "window": "时间范围",
       "lastHours_one": "最近 {{count}} 小时",
       "lastHours_other": "最近 {{count}} 小时",

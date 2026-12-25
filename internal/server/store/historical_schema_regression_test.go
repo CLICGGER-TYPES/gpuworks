@@ -5,21 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
 func historicalSchemaDB(t *testing.T, statements ...string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "historical.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	db := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "historical.db"), nil)
 	for _, statement := range statements {
 		if err := db.Exec(statement).Error; err != nil {
 			t.Fatal(err)

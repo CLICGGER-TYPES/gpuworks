@@ -12,7 +12,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
-	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 func TestBenchmarkCurveAPIAndHistoricalRunFallback(t *testing.T) {
@@ -26,7 +25,7 @@ func TestBenchmarkCurveAPIAndHistoricalRunFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 8, 28, 10, 0, 0, 0, time.UTC)
-	if err := st.AppendBenchmarkCurveSample(withCurve.ID, 1, at, metrics.ProcessSample{OutputTput: 12.5, TTFTP50: 42}); err != nil {
+	if err := st.AppendBenchmarkCurveSample(withCurve.ID, 1, at, store.BenchmarkCurveSample{OutputTput: 12.5, TTFTP50: 42}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: withCurve.ID, Seq: 1, State: "done", Concurrency: 8}); err != nil {

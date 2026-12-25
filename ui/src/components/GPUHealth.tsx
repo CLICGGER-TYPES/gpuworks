@@ -3,7 +3,8 @@ import { Button, Popover, Space, Tag, Tooltip, Typography } from "antd";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { GPU, GPUHealthField, GPUHealthGuide } from "../api";
+import type { GPU, GPUHealthField, GPUHealthGuide, ScheduleMessage } from "../api";
+import { hostRequirement } from "../acceleratorMessages";
 import CopyButton from "./CopyButton";
 
 /**
@@ -13,7 +14,7 @@ import CopyButton from "./CopyButton";
  */
 export type GPUHealthFacts = Pick<
   GPU,
-  "schedulable" | "foreign_processes" | "ownership" | "health_status" | "health_code" | "health_message" | "health_evidence" | "health_guide"
+  "schedulable" | "foreign_processes" | "ownership" | "runtime_refusal" | "health_status" | "health_code" | "health_message" | "health_evidence" | "health_guide"
 >;
 
 const knownCodes = new Set([
@@ -75,11 +76,20 @@ export function gpuHealthStatus(gpu: Pick<GPUHealthFacts, "health_status" | "own
 }
 
 /**
- * Why a card is not what its level alone would suggest — the label of its
- * finding if it has one, else whoever holds it — or "" when there is
- * nothing to say. The one wording a card that cannot be picked shows, in
- * the deploy selectors and wherever else the same question is asked.
+ * Render the host facts behind a runtime admission refusal. The server's
+ * structured params stay intact for future translations.
  */
+export function gpuRuntimeRefusalText(t: TFunction, refusal?: ScheduleMessage): string {
+  if (!refusal) return "";
+  const params = refusal.params ?? {};
+  const os = typeof params.os === "string" ? params.os : "";
+  const arch = typeof params.arch === "string" ? params.arch : "";
+  const runtime = typeof params.runtime === "string" ? params.runtime : "";
+  const actual = [os && arch ? `${os}/${arch}` : os || arch, runtime].filter(Boolean).join(" · ");
+  const key = refusal.code === "runtime_unreported" ? "runtimeRefusal.unreported" : "runtimeRefusal.unsupported";
+  return t(key, { ns: "gpuHealth", ...params, required: hostRequirement(params), actual: actual || "—" });
+}
+
 export function gpuStateReason(t: TFunction, gpu: GPUHealthFacts & Partial<Pick<GPU, "index">>): string {
   const status = gpuHealthStatus(gpu);
   if (status !== "OK") return gpuHealthLabel(t, status, gpu.health_code);
@@ -87,6 +97,7 @@ export function gpuStateReason(t: TFunction, gpu: GPUHealthFacts & Partial<Pick<
   if (gpu.foreign_processes?.length) return t("gpuHealth.foreignUse.label");
   // Nothing wrong with the card, and still nothing to put on it.
   if ((gpu.index ?? 0) < 0) return t("gpuHealth.noDeviceIndex");
+  if (gpu.runtime_refusal) return gpuRuntimeRefusalText(t, gpu.runtime_refusal);
   if (gpu.schedulable === false) return t("gpuHealth.schedulable.stopped");
   return "";
 }
@@ -188,15 +199,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * what to do, where the evidence came from and how to recheck it. Shared by
  * the GPU list popover and the diagnostic report.
  */
-export function GPUHealthDetail({ status, code, takesWork, evidence, guide, extraAction, commandsOnly = false }: {
+export function GPUHealthDetail({ status, code, takesWork, runtimeRefusal, evidence, guide, extraAction, commandsOnly = false }: {
   status: "OK" | "Warning" | "Error";
   code?: string;
-  /** The server's verdict on whether the card takes work, when known. */
   takesWork?: boolean;
+  runtimeRefusal?: ScheduleMessage;
   evidence?: GPUHealthField[];
   guide?: GPUHealthGuide;
   extraAction?: ReactNode;
-  /** Leave out the explanation, for a card listed under a finding that already gives it. */
   commandsOnly?: boolean;
 }) {
   const { t } = useTranslation("common");
@@ -204,7 +214,7 @@ export function GPUHealthDetail({ status, code, takesWork, evidence, guide, extr
   const action = known ? findingText(t, code, "action") : "";
   return (
     <Space direction="vertical" size={8} style={{ maxWidth: commandsOnly ? undefined : 520 }}>
-      {!commandsOnly && <GPUHealthSummary status={status} code={code} takesWork={takesWork} />}
+      {!commandsOnly && <GPUHealthSummary status={status} code={code} takesWork={takesWork} runtimeRefusal={runtimeRefusal} />}
       {((action && !commandsOnly) || !!guide?.actions?.length || !!extraAction) && (
         <Section title={t("gpuHealth.action")}>
           {action && !commandsOnly && <Typography.Text>{action}</Typography.Text>}
@@ -228,18 +238,31 @@ export function GPUHealthDetail({ status, code, takesWork, evidence, guide, extr
 }
 
 /** The explanation of a finding and what it does to scheduling. */
-export function GPUHealthSummary({ status, code, takesWork, withAction = false }: { status: "OK" | "Warning" | "Error"; code?: string; takesWork?: boolean; withAction?: boolean }) {
+export function GPUHealthSummary({ status, code, takesWork, runtimeRefusal, withAction = false }: { status: "OK" | "Warning" | "Error"; code?: string; takesWork?: boolean; runtimeRefusal?: ScheduleMessage; withAction?: boolean }) {
   const { t } = useTranslation("common");
   const known = !!code && knownCodes.has(code);
-  // The server decided whether the card takes work; the level only says
-  // how it is preferred among the cards that do. Undefined means there is
-  // no card to ask — a doctor finding, not a stored card — and the level
-  // is then all there is to go on.
   const impact = takesWork === false || status === "Error" ? "stopped" : status === "Warning" ? "degraded" : "ok";
   const action = known ? findingText(t, code, "action") : "";
+  const refusal = runtimeRefusal ? gpuRuntimeRefusalText(t, runtimeRefusal) : "";
+  // A card's own fault explains its level; a runtime refusal is about the
+  // host's admission contract. When both are present, keep the fault as the
+  // summary and state the refusal as a supplementary fact, as gpuStateReason
+  // already prioritizes health over runtime refusal.
+  const summary = status === "OK" && refusal && !known
+    ? refusal
+    : known ? findingText(t, code, "summary") : t("gpuHealth.unknownSummary");
+  const supplement = refusal && summary !== refusal ? refusal : "";
   return (
     <>
-      <Typography.Text>{known ? findingText(t, code, "summary") : t("gpuHealth.unknownSummary")}</Typography.Text>
+      <Typography.Text>
+        <span>{summary}</span>
+        {supplement && (
+          <>
+            <br />
+            <span>{supplement}</span>
+          </>
+        )}
+      </Typography.Text>
       <Section title={t("gpuHealth.impact")}>
         <Typography.Text>{t(`gpuHealth.schedulable.${impact}`)}</Typography.Text>
       </Section>
@@ -284,7 +307,7 @@ export default function GPUHealthTag({ gpu }: { gpu: GPUHealthFacts }) {
   const status = gpuHealthStatus(gpu);
   const label = gpuHealthLabel(t, status, gpu.health_code);
   const evidence = gpu.health_evidence ?? (gpu.health_message ? [{ name: "", value: gpu.health_message }] : undefined);
-  const hasDetail = status !== "OK" || !!gpu.health_code;
+  const hasDetail = status !== "OK" || !!gpu.health_code || !!gpu.runtime_refusal;
   return (
     <Space size={4}>
       {/* A long label (English especially) stops at the tag's maximum width; its colour carries the level. */}
@@ -292,8 +315,8 @@ export default function GPUHealthTag({ gpu }: { gpu: GPUHealthFacts }) {
       {hasDetail && (
         <Popover
           trigger={["hover", "click"]}
-          title={label}
-          content={<GPUHealthDetail status={status} code={gpu.health_code} takesWork={gpu.schedulable} evidence={evidence} guide={gpu.health_guide} />}
+          title={gpuStateReason(t, gpu) || label}
+          content={<GPUHealthDetail status={status} code={gpu.health_code} takesWork={gpu.schedulable} runtimeRefusal={gpu.runtime_refusal} evidence={evidence} guide={gpu.health_guide} />}
         >
           <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label={t("gpuHealth.detailsLabel")} />
         </Popover>

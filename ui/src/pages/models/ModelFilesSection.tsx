@@ -144,6 +144,9 @@ function NodeFileActions({ model, row, isAdmin, onChanged }: { model: Model; row
       </Tooltip>
     </Popconfirm>}
     {isAdmin && <ModelNodeFileDelete
+      fileId={row.file_id}
+      deleteRoot={row.delete_root}
+      path={row.path}
       modelId={model.id}
       nodeUuid={row.node_uuid}
       nodeName={row.node_name}
@@ -231,7 +234,7 @@ export function ModelFilesSection({ model, onChanged }: { model: Model; onChange
     { key: "location", title: tStorage("files.column.place"), width: 132, render: (_, row) => <FileLocation row={row} /> },
     { key: "state", title: t("detail.status"), width: 88, ellipsis: false, render: (_, row) => <StateTag state={row.state} /> },
     { key: "progress", title: t("detail.progress"), width: 344, minWidth: 344, ellipsis: false, render: (_, row) => <TransferProgress row={row} /> },
-    { key: "size", title: t("detail.size"), width: 78, align: "right", render: (_, row) => row.size_bytes ? formatBytes(row.size_bytes) : "—" },
+    { key: "size", title: t("detail.size"), width: 78, render: (_, row) => row.size_bytes ? formatBytes(row.size_bytes) : "—" },
     { key: "actions", role: "actions", title: t("column.actions"), width: 100, render: (_, row) => (
       <div onClick={(event) => event.stopPropagation()}>
         {"node_uuid" in row ? <NodeFileActions model={model} row={row} isAdmin={isAdmin} onChanged={onChanged} /> : <Space size={4} wrap>

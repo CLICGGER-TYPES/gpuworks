@@ -49,7 +49,7 @@ func newHarness(t *testing.T) (*terminalHarness, *httptest.Server, string) {
 		t.Fatal(err)
 	}
 	h := &terminalHarness{store: st, online: true, caps: []string{proto.CapWebterm}, agentDone: make(chan struct{})}
-	mgr := webterm.New(st)
+	mgr := webterm.New(st.WebTermRepo())
 	handler := api.Router(api.Deps{
 		Store: st, Bus: st.Bus, AuthSigner: signer,
 		Online:   func(string) bool { return h.online },
@@ -166,7 +166,7 @@ func TestTerminalAdmissionRejectsMissingCapability(t *testing.T) {
 	}
 	signer, _ := auth.NewTokenSigner("terminal-admission", time.Hour)
 	token := terminalSessionTestToken(t, st, signer, "admin")
-	h := api.Router(api.Deps{Store: st, Bus: st.Bus, AuthSigner: signer, Online: func(string) bool { return true }, NodeCaps: func(string) []string { return nil }, Terminal: webterm.New(st), OpenTerminal: func(string, string, string, uint16, uint16, int) (net.Conn, error) { return nil, context.Canceled }})
+	h := api.Router(api.Deps{Store: st, Bus: st.Bus, AuthSigner: signer, Online: func(string) bool { return true }, NodeCaps: func(string) []string { return nil }, Terminal: webterm.New(st.WebTermRepo()), OpenTerminal: func(string, string, string, uint16, uint16, int) (net.Conn, error) { return nil, context.Canceled }})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/nodes/"+node.UUID+"/terminal", nil)

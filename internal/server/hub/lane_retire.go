@@ -25,11 +25,12 @@ import (
 //   - it closes once no stream is left, looked at once a second. There is no
 //     time limit and no GoAway: go-yamux closes a whole session on receiving
 //     a normal GoAway, which would end the streams being kept;
-//   - a lane another member forwarded closes, too, once it stops answering
-//     pings (relay_liveness.go): the streams it is kept for cannot finish on
-//     a member route that no longer carries, such as one cut after the agent
-//     reconnected elsewhere (ADR 0110 decision 10). A lane that reached this
-//     member directly, over the agent's own network, is left to the yamux
+//   - a lane another member forwarded, or a direct lane on a cluster member
+//     (directLaneChecked), closes too once it stops answering pings (and, for
+//     a direct lane, stops delivering bytes; relay_liveness.go): the streams
+//     it is kept for cannot finish on a path that no longer carries, such as
+//     one cut after a VIP move or reconnect elsewhere (ADR 0110 decision 10,
+//     GWKS-885). A direct lane on a single server is left to the yamux
 //     keepalive: a slow uplink would pass for a dead path.
 //
 // A lane retires when its session ends for a reason whose policy retires
@@ -78,9 +79,15 @@ type laneRecord struct {
 	open map[laneStreamResetter]struct{}
 	// viaMemberRoute: another member forwarded the lane, so it is pinged
 	// while current (watchCurrentLane) and while it retires
-	// (drainRetiredLane). A lane that reached this member over the agent's
-	// own network retires without a time limit (ADR 0096).
+	// (drainRetiredLane).
 	viaMemberRoute bool
+	// checkedDirect: a direct lane on a cluster member (directLaneChecked),
+	// judged on pongs and bytes delivered (activity, with no leg reading)
+	// both while current and while retiring (GWKS-885). A direct lane on a
+	// single server leaves both flags false and retires without a time limit
+	// (ADR 0096).
+	checkedDirect bool
+	activity      *laneActivity
 	// current is open while a checked lane (a forwarded one, or a direct one
 	// on a cluster member, directLaneChecked) is the session's data lane and
 	// closed when it stops being so (takeOffLocked), which ends the check of
@@ -201,7 +208,14 @@ func (s *Session) retireLane(lane *yamux.Session, reason string) {
 		open = append(open, stream)
 	}
 	rec.open = map[laneStreamResetter]struct{}{}
-	checked := rec.viaMemberRoute
+	checked := rec.viaMemberRoute || rec.checkedDirect
+	var activity *laneActivity
+	if rec.checkedDirect {
+		// Direct lanes count pongs and bytes delivered above WebSocket (no leg
+		// reading); forwarded retiring lanes count pongs only so a live
+		// follower-to-leader leg cannot mask a dead agent-to-follower path.
+		activity = rec.activity
+	}
 	s.dataMu.Unlock()
 	tunnels := max(lane.NumStreams()-len(open), 0)
 	// Counted like the session's other work, through begin rather than
@@ -217,16 +231,17 @@ func (s *Session) retireLane(lane *yamux.Session, reason string) {
 	go func() {
 		defer done()
 		defer s.hub.retiring.remove(s.NodeUUID, s.nodeID, lane)
-		s.drainRetiredLane(ctx, lane, open, tunnels, reason, checked)
+		s.drainRetiredLane(ctx, lane, open, tunnels, reason, checked, activity)
 	}()
 }
 
 // drainRetiredLane notifies the agent, resets the lane's non-tunnel streams,
 // and closes the lane once it carries no stream. It returns when the lane
 // closes, by itself or because the agent or the session work closed it. A
-// lane another member forwards (checked) is also closed once it stops
-// answering pings.
-func (s *Session) drainRetiredLane(sessions context.Context, lane *yamux.Session, open []laneStreamResetter, tunnels int, reason string, checked bool) {
+// checked lane (forwarded over the member route, or direct on a cluster
+// member) is also closed once it stops answering pings (and, when activity is
+// non-nil, delivering bytes).
+func (s *Session) drainRetiredLane(sessions context.Context, lane *yamux.Session, open []laneStreamResetter, tunnels int, reason string, checked bool, activity *laneActivity) {
 	defer s.forgetLane(lane)
 	started := s.hub.now()
 	ctx, cancel := context.WithTimeout(sessions, time.Duration(laneRetireNoticeTimeout.Load()))
@@ -260,7 +275,7 @@ func (s *Session) drainRetiredLane(sessions context.Context, lane *yamux.Session
 		defer func() { <-stopped }()
 		go func() {
 			defer close(stopped)
-			if s.awaitSilence(lane, checkRetiringLane, nil, sessions.Done()) {
+			if s.awaitSilence(lane, checkRetiringLane, activity, sessions.Done()) {
 				// notice repeats what "data lane retiring" said: a notice
 				// that was sent and is followed by this line may never have
 				// reached the agent. streams counts every stream left on the

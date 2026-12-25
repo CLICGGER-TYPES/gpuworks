@@ -46,18 +46,41 @@ export async function terminalPreflight(nodeUUID: string): Promise<TerminalPrefl
   return res.json();
 }
 
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
+const WS_CLOSING = 2;
+
+/**
+ * The terminal WebSocket's keepalive. Once connected, the client sends
+ * `{"type":"ping"}` immediately and every TERMINAL_KEEPALIVE_INTERVAL_MS; a
+ * server that supports it answers `{"type":"pong"}`. Once a pong has arrived
+ * (proving the server supports keepalive), each transmitted ping arms a
+ * TERMINAL_KEEPALIVE_PONG_MS reply deadline (cleared on any incoming frame),
+ * so a connection that hangs without a reset (leader kill, VIP failover, proxy
+ * stall) is ended within TERMINAL_KEEPALIVE_IDLE_MS (interval + pong wait,
+ * <= 3 s) without false disconnects during background-tab throttling or
+ * foreground main-thread stalls. An older server that never answers `pong` is
+ * not watched for silence, though a socket entering CLOSING/CLOSED is still
+ * caught on the next ping tick or input.
+ */
+export const TERMINAL_KEEPALIVE_INTERVAL_MS = 1_000;
+export const TERMINAL_KEEPALIVE_PONG_MS = 1_500;
+export const TERMINAL_KEEPALIVE_IDLE_MS = TERMINAL_KEEPALIVE_INTERVAL_MS + TERMINAL_KEEPALIVE_PONG_MS;
+
 export interface TerminalSocketOptions {
   nodeUUID: string;
   target?: TerminalTarget;
   ref?: string;
   rows: number;
   cols: number;
+  onOpen?: () => void;
   onData: (bytes: Uint8Array) => void;
   onInfo?: (info: TerminalInfo) => void;
   /** cause: why a session the shell did not end was ended, as the server's product message. */
   onExit?: (code: number, reason: string, cause?: ProductMessage) => void;
   onError?: (message: string) => void;
   onClose?: (wasClean: boolean) => void;
+  keepalive?: { intervalMs: number; pongMs?: number; idleMs?: number };
 }
 
 export interface TerminalSocket {
@@ -86,19 +109,148 @@ export function openTerminalSocket(o: TerminalSocketOptions): TerminalSocket {
   ws.binaryType = "arraybuffer";
 
   const encoder = new TextEncoder();
+  const intervalMs = o.keepalive?.intervalMs ?? TERMINAL_KEEPALIVE_INTERVAL_MS;
+  const pongMs = o.keepalive?.pongMs
+    ?? (o.keepalive?.idleMs !== undefined ? Math.max(1, o.keepalive.idleMs - intervalMs) : TERMINAL_KEEPALIVE_PONG_MS);
   let open = false;
-  let exited = false;
+  let closeNotified = false;
+  let keepaliveStopped = false;
+  let watched = false;
+  let messageSeq = 0;
+  let pingTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let visibilityBound = false;
+
+  const isHidden = () => typeof document !== "undefined" && document.hidden === true;
+
+  const stopIdle = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+
+  const stopPing = () => {
+    if (pingTimer !== undefined) {
+      clearTimeout(pingTimer);
+      pingTimer = undefined;
+    }
+  };
+
+  const schedulePing = () => {
+    if (keepaliveStopped || closeNotified || intervalMs <= 0) return;
+    stopPing();
+    pingTimer = setTimeout(() => {
+      pingTimer = undefined;
+      sendPing();
+      schedulePing();
+    }, intervalMs);
+  };
+
+  const onVisibilityChange = () => {
+    if (keepaliveStopped || closeNotified) return;
+    if (isHidden()) {
+      stopIdle();
+      return;
+    }
+    if (open) {
+      sendPing();
+      schedulePing();
+    }
+  };
+
+  const clearTimers = () => {
+    stopPing();
+    stopIdle();
+    if (visibilityBound && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      visibilityBound = false;
+    }
+  };
+
+  const notifyClosed = (wasClean: boolean) => {
+    if (closeNotified) return;
+    closeNotified = true;
+    keepaliveStopped = true;
+    open = false;
+    clearTimers();
+    void fetch("/api/v1/auth/me", { credentials: "include" })
+      .then(async (response) => { if (!response.ok) await apiResponseError(response, ""); })
+      .catch(() => { /* A closed terminal does not establish that authentication expired. */ });
+    o.onClose?.(wasClean);
+  };
+
+  const dropDead = () => {
+    if (closeNotified) return;
+    notifyClosed(false);
+    if (ws.readyState === WS_OPEN || ws.readyState === WS_CONNECTING) {
+      try {
+        ws.close();
+      } catch {
+        // Already closing or closed.
+      }
+    }
+  };
+
+  const armIdle = () => {
+    if (!watched || keepaliveStopped || closeNotified || isHidden() || idleTimer !== undefined) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (keepaliveStopped || closeNotified || isHidden()) return;
+      dropDead();
+    }, pongMs);
+  };
+
+  const sendPing = () => {
+    if (keepaliveStopped || closeNotified) return;
+    if (ws.readyState >= WS_CLOSING) {
+      dropDead();
+      return;
+    }
+    if (ws.readyState === WS_OPEN) {
+      if (isHidden()) {
+        stopIdle();
+        return;
+      }
+      const seqBefore = messageSeq;
+      try {
+        ws.send(JSON.stringify({ type: "ping" }));
+      } catch {
+        dropDead();
+        return;
+      }
+      if (messageSeq === seqBefore) {
+        armIdle();
+      }
+    }
+  };
 
   ws.onopen = () => {
+    if (keepaliveStopped || closeNotified) return;
     open = true;
+    o.onOpen?.();
+    if (keepaliveStopped || closeNotified) return;
+    if (!visibilityBound && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      visibilityBound = true;
+    }
+    sendPing();
+    schedulePing();
   };
 
   ws.onmessage = (ev: MessageEvent) => {
+    if (closeNotified) return;
+    messageSeq++;
+    stopIdle();
     if (typeof ev.data === "string") {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(ev.data);
       } catch {
+        return;
+      }
+      if (msg.type === "pong") {
+        watched = true;
         return;
       }
       if (msg.type === "info") {
@@ -110,10 +262,13 @@ export function openTerminalSocket(o: TerminalSocketOptions): TerminalSocket {
           host: msg.host ? String(msg.host) : undefined,
         });
       } else if (msg.type === "exit") {
-        exited = true;
+        keepaliveStopped = true;
+        clearTimers();
         const cause = msg.cause as ProductMessage | undefined;
         o.onExit?.(Number(msg.code ?? 0), String(msg.reason ?? ""), cause && typeof cause.code === "string" ? cause : undefined);
       } else if (msg.type === "error") {
+        keepaliveStopped = true;
+        clearTimers();
         o.onError?.(String(msg.message ?? "Terminal error"));
       }
       return;
@@ -122,36 +277,52 @@ export function openTerminalSocket(o: TerminalSocketOptions): TerminalSocket {
   };
 
   ws.onerror = () => {
-    // The event carries no detail by design; the preflight is what explains why
-    // a terminal could not be opened. Once the session was open, the close
-    // that follows says what happened (onClose).
-    if (!exited && !open) o.onError?.("Connection interrupted");
+    // The event carries no detail by design and is always followed by close;
+    // letting onclose report the loss keeps the notice localized with Reconnect.
   };
 
   ws.onclose = (ev: CloseEvent) => {
-    open = false;
-    void fetch("/api/v1/auth/me", { credentials: "include" })
-      .then(async (response) => { if (!response.ok) await apiResponseError(response, ""); })
-      .catch(() => { /* A closed terminal does not establish that authentication expired. */ });
-    o.onClose?.(ev.wasClean);
+    notifyClosed(ev.wasClean);
   };
 
   return {
     send(data: string) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+      if (closeNotified) return;
+      if (ws.readyState >= WS_CLOSING) {
+        dropDead();
+        return;
+      }
+      if (ws.readyState === WS_OPEN) {
+        try {
+          ws.send(encoder.encode(data));
+        } catch {
+          dropDead();
+        }
+      }
     },
     resize(rows: number, cols: number) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "resize", rows, cols }));
+      if (closeNotified) return;
+      if (ws.readyState >= WS_CLOSING) {
+        dropDead();
+        return;
+      }
+      if (ws.readyState === WS_OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: "resize", rows, cols }));
+        } catch {
+          dropDead();
+        }
       }
     },
     close() {
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      keepaliveStopped = true;
+      clearTimers();
+      if (ws.readyState === WS_OPEN || ws.readyState === WS_CONNECTING) {
         ws.close();
       }
     },
     get connected() {
-      return open;
+      return open && !closeNotified && !keepaliveStopped && ws.readyState === WS_OPEN;
     },
   };
 }

@@ -64,6 +64,7 @@ func requirementRows(deploymentID uint, reqs nodelabel.Requirements) []Deploymen
 // initialize on its model. It is not a new persisted fact: the two strings go
 // to the existing model columns under the same conditions as a template init.
 type templateInferenceConfig struct {
+	review          *ReviewedLaunch
 	modelID         uint
 	operations      string
 	inputModalities string
@@ -99,8 +100,10 @@ func (s *Store) SetDeploymentRequirements(id uint, reqs nodelabel.Requirements, 
 	if strategy == "" {
 		strategy = PlacementSpread
 	}
+	var tenant TenantID
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("placement_strategy", strategy)
+		var result *gorm.DB
+		tenant, result = updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id), map[string]any{"placement_strategy": strategy})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -114,16 +117,12 @@ func (s *Store) SetDeploymentRequirements(id uint, reqs nodelabel.Requirements, 
 		if len(rows) == 0 {
 			return nil
 		}
-		tenant, err := deploymentTenant(tx, id)
-		if err != nil {
-			return err
-		}
 		return markTenant(tx, tenant).Create(&rows).Error
 	})
 	if err != nil {
 		return err
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), DeploymentChangeRequirements)
+	s.publishDeployment(tenant, id, DeploymentChangeRequirements)
 	return nil
 }
 

@@ -3,12 +3,10 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/nettest"
 	"gpuworks.ai/gpuworks/internal/server/network"
@@ -63,8 +61,8 @@ func (c *Controller) runNetworkTest(parent context.Context, id uint) {
 	ctx, cancel := context.WithTimeout(parent, time.Hour)
 	defer cancel()
 	protocol := ""
-	if tested, getErr := c.store.GetNetwork(run.NetworkID); getErr == nil && tested.Type == netplan.TypeAcceleratorHCCS {
-		protocol = proto.AcceleratorPingProtocolHCCS
+	if tested, getErr := c.store.GetNetwork(run.NetworkID); getErr == nil {
+		protocol = netplan.CardProtocol(tested.Type)
 	}
 	mode := nettest.ModeTCP
 	if run.Kind == nettest.ModeRDMATool || nettest.CardMode(run.Kind) {
@@ -118,12 +116,13 @@ func (c *Controller) networkTestEndpoints(run *store.NetworkTestRun) ([]nettest.
 	for _, n := range nodes {
 		byUUID[n.UUID] = n
 	}
+	if run.Pattern == nettest.PatternRing {
+		network.OrderRing(uuids, byUUID)
+	}
 	out := make([]nettest.Endpoint, 0, len(uuids))
-	names := map[string]string{}
 	for _, uuid := range uuids {
 		ep := nettest.Endpoint{NodeUUID: uuid}
 		node, ok := byUUID[uuid]
-		names[uuid] = node.DisplayName()
 		switch {
 		case !ok:
 			ep.Unavailable = nettest.CodeDeleted
@@ -133,21 +132,13 @@ func (c *Controller) networkTestEndpoints(run *store.NetworkTestRun) ([]nettest.
 			r := resolved[node.ID]
 			ep.IP = r.IP
 			for _, rail := range netplan.Rails(network.Inventory(node), r.Network.Type, r.HCAs) {
-				ep.Rails = append(ep.Rails, nettest.Rail{Name: rail.Name, Addr: rail.Addr})
+				ep.AddRail(rail)
 			}
 			if run.Kind == nettest.ModeRDMATool {
 				ep.RDMAUnavailable = rdmaToolGap(node, ep.Rails)
 			}
 		}
 		out = append(out, ep)
-	}
-	if run.Pattern == nettest.PatternRing {
-		sort.SliceStable(out, func(i, j int) bool {
-			if names[out[i].NodeUUID] != names[out[j].NodeUUID] {
-				return names[out[i].NodeUUID] < names[out[j].NodeUUID]
-			}
-			return out[i].NodeUUID < out[j].NodeUUID
-		})
 	}
 	return out, nil
 }

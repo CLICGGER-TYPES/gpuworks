@@ -65,9 +65,7 @@ func TestWorkerProofWaitYieldsWithZeroOrExpiredResult(t *testing.T) {
 			if e.Eligible() != expired || e.EligibleFor(store.ClusterMembershipGrantTimeout) {
 				t.Fatal("pending proof changed ordinary admission or granted fresh headroom")
 			}
-			e.mu.Lock()
-			deadline, epoch := e.deadline, e.epoch
-			e.mu.Unlock()
+			deadline, epoch := e.Deadline(), e.Epoch()
 			done := make(chan error, 1)
 			go func() { done <- a.yieldWarmMaterialBatch(t.Context()) }()
 			select {
@@ -75,9 +73,7 @@ func TestWorkerProofWaitYieldsWithZeroOrExpiredResult(t *testing.T) {
 				t.Fatalf("worker bypassed the current proof with no live old result: %v", err)
 			case <-time.After(30 * time.Millisecond):
 			}
-			e.mu.Lock()
-			unchanged := e.deadline.Equal(deadline) && e.epoch == epoch
-			e.mu.Unlock()
+			unchanged := e.Deadline().Equal(deadline) && e.Epoch() == epoch
 			if !unchanged || e.Eligible() != expired || e.EligibleFor(store.ClusterMembershipGrantTimeout) {
 				t.Fatal("worker scheduling changed the proof deadline, epoch or grant headroom")
 			}
@@ -93,14 +89,14 @@ func TestWorkerProofWaitYieldsWithZeroOrExpiredResult(t *testing.T) {
 func TestWorkerProofWaitBoundedWithoutChangingReadiness(t *testing.T) {
 	e, _, _ := pendingWorkerProof(t, false, true)
 	started := time.Now()
-	if err := e.waitForWorkerProof(t.Context(), 45*time.Millisecond); err != nil || time.Since(started) < 45*time.Millisecond {
+	if err := e.WaitForWorkerProof(t.Context(), 45*time.Millisecond); err != nil || time.Since(started) < 45*time.Millisecond {
 		t.Fatalf("worker scheduling cutoff was skipped: elapsed=%v err=%v", time.Since(started), err)
 	}
 	if e.Eligible() {
 		t.Fatal("worker cutoff opened authority")
 	}
 	done := make(chan error, 1)
-	go func() { done <- e.waitForActiveProof(t.Context(), time.Second) }()
+	go func() { done <- e.WaitForActiveProof(t.Context(), time.Second) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -115,12 +111,10 @@ func TestWorkerProofWaitCancellationDoesNotCancelCurrentProof(t *testing.T) {
 	for _, expired := range []bool{false, true} {
 		t.Run(map[bool]string{false: "zero", true: "expired"}[expired], func(t *testing.T) {
 			e, _, _ := pendingWorkerProof(t, expired, true)
-			e.mu.Lock()
-			originalDeadline, originalEpoch := e.deadline, e.epoch
-			e.mu.Unlock()
+			originalDeadline, originalEpoch := e.Deadline(), e.Epoch()
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
-			go func() { done <- e.waitForWorkerProof(ctx, time.Second) }()
+			go func() { done <- e.WaitForWorkerProof(ctx, time.Second) }()
 			select {
 			case err := <-done:
 				t.Fatalf("worker skipped its pending wait before cancellation: %v", err)
@@ -135,10 +129,8 @@ func TestWorkerProofWaitCancellationDoesNotCancelCurrentProof(t *testing.T) {
 			case <-time.After(200 * time.Millisecond):
 				t.Fatal("active worker wait did not immediately honor cancellation")
 			}
-			e.mu.Lock()
-			proofCtx := e.proofCtx
-			unchanged := e.deadline.Equal(originalDeadline) && e.epoch == originalEpoch
-			e.mu.Unlock()
+			proofCtx := e.ProofCtx()
+			unchanged := e.Deadline().Equal(originalDeadline) && e.Epoch() == originalEpoch
 			if proofCtx == nil || proofCtx.Err() != nil || !unchanged || e.Eligible() != expired || e.EligibleFor(store.ClusterMembershipGrantTimeout) {
 				t.Fatal("worker cancellation canceled, refreshed or authorized the genuine proof")
 			}
@@ -161,18 +153,13 @@ func TestWorkerProofWaitSkipsUnavailableOwners(t *testing.T) {
 				case "run-canceled":
 					owner, cancel := context.WithCancel(t.Context())
 					cancel()
-					e.mu.Lock()
-					e.runCtx = owner
-					e.mu.Unlock()
+					e.SetRunCtx(owner)
 				case "proof-canceled":
-					e.mu.Lock()
-					cancel := e.cancel
-					e.mu.Unlock()
-					cancel()
+					e.CancelProof()
 				}
 			}
 			done := make(chan error, 1)
-			go func() { done <- e.waitForWorkerProof(t.Context(), time.Second) }()
+			go func() { done <- e.WaitForWorkerProof(t.Context(), time.Second) }()
 			select {
 			case err := <-done:
 				if err != nil {
@@ -188,6 +175,9 @@ func TestWorkerProofWaitSkipsUnavailableOwners(t *testing.T) {
 func TestWarmFailedBatchYieldsEveryFallbackWithinSharedBudget(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 3)
+	// Published, so only the corrupt copy fails the batch (ADR 0148
+	// decision 1).
+	f.publish(items)
 	path := filepath.Join(f.root, items[1].Digest[:2], items[1].Digest)
 	original, err := os.ReadFile(path)
 	if err != nil {
@@ -208,7 +198,7 @@ func TestWarmFailedBatchYieldsEveryFallbackWithinSharedBudget(t *testing.T) {
 			return verifyRemoteMaterialReplica(ctx, f.client, f.server.URL, file.Digest, file.Bytes, f.memberID)
 		}, func(child context.Context) error {
 			hooks++
-			waitErr := e.waitForWorkerProof(child, 5*time.Second)
+			waitErr := e.WaitForWorkerProof(child, 5*time.Second)
 			if child.Err() == context.DeadlineExceeded {
 				expiredChildren++
 			}
@@ -287,15 +277,11 @@ func TestWorkerProofWaitCannotResurrectIdleExpiredResult(t *testing.T) {
 		t.Fatalf("initial proof: %t %v", ready, err)
 	}
 	now = now.Add(materialEligibilityWindow)
-	e.mu.Lock()
-	deadline, epoch := e.deadline, e.epoch
-	e.mu.Unlock()
-	if err := e.waitForWorkerProof(t.Context(), 40*time.Millisecond); err != nil {
+	deadline, epoch := e.Deadline(), e.Epoch()
+	if err := e.WaitForWorkerProof(t.Context(), 40*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	e.mu.Lock()
-	unchanged := e.deadline.Equal(deadline) && e.epoch == epoch
-	e.mu.Unlock()
+	unchanged := e.Deadline().Equal(deadline) && e.Epoch() == epoch
 	if !unchanged || calls != 1 || e.Eligible() || e.EligibleFor(store.ClusterMembershipGrantTimeout) {
 		t.Fatal("idle worker wait changed or revived the expired proof")
 	}
@@ -309,7 +295,7 @@ func TestWorkerProofWaitRetainsExpiredRenewalRejectionFences(t *testing.T) {
 				t.Fatal("invalid initial ordinary/grant boundary")
 			}
 			waiter := make(chan error, 1)
-			go func() { waiter <- e.waitForWorkerProof(t.Context(), time.Second) }()
+			go func() { waiter <- e.WaitForWorkerProof(t.Context(), time.Second) }()
 			select {
 			case err := <-waiter:
 				t.Fatalf("worker bypassed the still-pending renewal: %v", err)
@@ -321,10 +307,7 @@ func TestWorkerProofWaitRetainsExpiredRenewalRejectionFences(t *testing.T) {
 			case "invalidate":
 				e.Invalidate(closeMaterialPass)
 			case "cancel":
-				e.mu.Lock()
-				cancel := e.cancel
-				e.mu.Unlock()
-				cancel()
+				e.CancelProof()
 			}
 			if event != "false-nil" && (e.Eligible() || e.EligibleFor(store.ClusterMembershipGrantTimeout)) {
 				t.Fatal("explicit loss retained ordinary or fresh authority")
@@ -341,15 +324,11 @@ func TestWorkerProofWaitRetainsExpiredRenewalRejectionFences(t *testing.T) {
 			if e.Eligible() || e.EligibleFor(store.ClusterMembershipGrantTimeout) {
 				t.Fatal("rejected renewal retained authority")
 			}
-			e.mu.Lock()
-			deadline, epoch := e.deadline, e.epoch
-			e.mu.Unlock()
-			if err := e.waitForWorkerProof(t.Context(), 40*time.Millisecond); err != nil {
+			deadline, epoch := e.Deadline(), e.Epoch()
+			if err := e.WaitForWorkerProof(t.Context(), 40*time.Millisecond); err != nil {
 				t.Fatal(err)
 			}
-			e.mu.Lock()
-			unchanged := e.deadline.Equal(deadline) && e.epoch == epoch
-			e.mu.Unlock()
+			unchanged := e.Deadline().Equal(deadline) && e.Epoch() == epoch
 			if !unchanged || e.Eligible() || e.EligibleFor(store.ClusterMembershipGrantTimeout) {
 				t.Fatal("worker wait rescued a failed, invalidated or canceled proof")
 			}

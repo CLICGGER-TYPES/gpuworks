@@ -57,6 +57,12 @@ def generate_key(directory: Path, comment: str):
     return key.read_text(), {"type": public[0], "blob": public[1], "fingerprint": fingerprint}
 
 
+def settings_section(page, title):
+    """The settings card titled title: its section, found by its heading."""
+    return page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=title, exact=True))
+
+
 def exercise_import_dialog(page, card, ssh, ui, mutations, report):
     """Import dialog identity, layout, focus, and dismissals. No key PUT."""
     title = ssh["importTitle"]
@@ -137,7 +143,10 @@ def test_platform_ssh_key(page, context, server, artifacts, report, locale,
     expect(page.get_by_role("heading", name=ui["page"]["title"], exact=True)).to_be_visible()
     authenticated = True
     report["preflight"] = "PASS"
-    nodes_tab = page.get_by_role("tab", name=ui["page"]["tabs"]["nodes"], exact=True)
+    # The key card lives in the Network & security category; entering through the real menu
+    # entry puts its key in the URL fragment, so every reload below reopens that category.
+    menu = page.get_by_role("navigation", name=ui["page"]["nav"], exact=True)
+    access = menu.get_by_role("link", name=ui["page"]["tabs"]["access"], exact=True)
     held_load = []
 
     def hold_get(route):
@@ -147,11 +156,12 @@ def test_platform_ssh_key(page, context, server, artifacts, report, locale,
         held_load.append(route)
 
     page.route("**" + KEY_PATH, hold_get)
-    nodes_tab.click()
-    expect(nodes_tab).to_have_attribute("aria-selected", "true")
-    report["last_step"] = "nodes-tab-selected"
-    card = page.locator(".ant-card").filter(has_text=ssh["title"]).first
-    expect(card.get_by_text(ssh["title"], exact=True)).to_be_visible()
+    access.click()
+    expect(access).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#access$"))
+    report["last_step"] = "access-category-current"
+    card = settings_section(page, ssh["title"])
+    expect(card.get_by_role("heading", name=ssh["title"], exact=True)).to_be_visible()
     for _ in range(50):
         if held_load:
             break
@@ -180,13 +190,13 @@ def test_platform_ssh_key(page, context, server, artifacts, report, locale,
     check(initial.get("authorize_command")
           and initial["public_key"] in initial["authorize_command"],
           "the authorize command does not embed the current public key")
-    card = page.locator(".ant-card").filter(has_text=ssh["title"]).first
+    card = settings_section(page, ssh["title"])
     expect(card.get_by_text(initial["fingerprint"], exact=True)).to_be_visible()
     expect(card.get_by_text(initial["authorize_command"], exact=True)).to_be_visible()
 
     rotated, report["rotate_minimum"] = exercise_ssh_rotate_minimum(
-        page, card, ssh, initial, ui["page"]["tabs"]["nodes"], server.base, KEY_PATH, ROTATE_PATH)
-    card = page.locator(".ant-card").filter(has_text=ssh["title"]).first
+        page, card, ssh, initial, access, server.base, KEY_PATH, ROTATE_PATH)
+    card = settings_section(page, ssh["title"])
     report["last_step"] = "rotation-persisted"
     report["step"] = "import dialog over the settings card"
     exercise_import_dialog(page, card, ssh, ui, mutations, report)
@@ -283,9 +293,9 @@ def test_platform_ssh_key(page, context, server, artifacts, report, locale,
     report.pop("sensitive_phase", None)
 
     page.reload()
-    expect(page.get_by_role("tab", name=ui["page"]["tabs"]["nodes"], exact=True)
-           ).to_have_attribute("aria-selected", "true")
-    card = page.locator(".ant-card").filter(has_text=ssh["title"]).first
+    expect(page).to_have_url(re.compile(r"/settings#access$"))
+    expect(access).to_have_attribute("aria-current", "page")
+    card = settings_section(page, ssh["title"])
     expect(card.get_by_text(public["fingerprint"], exact=True)).to_be_visible()
     expect(card.get_by_text(imported["authorize_command"], exact=True)).to_be_visible()
     report["last_step"] = "import-persisted"
@@ -313,7 +323,7 @@ def test_platform_ssh_key(page, context, server, artifacts, report, locale,
     report["last_step"] = "browser-errors-clear"
 
     report["evidence"].extend([
-        {"layer": "ui", "page": "/settings", "tab": ui["page"]["tabs"]["nodes"],
+        {"layer": "ui", "page": "/settings#access", "category": ui["page"]["tabs"]["access"],
          "card": ssh["title"],
          "initial_fingerprint": initial["fingerprint"],
          "rotated_fingerprint": rotated["fingerprint"],

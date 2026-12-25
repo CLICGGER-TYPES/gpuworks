@@ -147,7 +147,9 @@ func TestRuntimeSocketCommandFollowsWhatTheAgentFound(t *testing.T) {
 // TestMain lets this test binary be the nohup agent the restart command
 // looks for: nohupHost starts it through a link named gpuworks-agent, so
 // its command line reads `.../gpuworks-agent run --state <dir>`, and it
-// sleeps instead of running the tests ("deaf" also ignores SIGTERM).
+// sleeps instead of running the tests ("deaf" also ignores SIGTERM). The
+// tests themselves run with the public sources refused and recorded
+// (runWithoutPublicSources).
 func TestMain(m *testing.M) {
 	if mode := os.Getenv("GPUWORKS_FAKE_NOHUP_AGENT"); mode != "" {
 		if mode == "deaf" {
@@ -158,7 +160,7 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(runWithoutPublicSources(m))
 }
 
 // nohupHost is a host with a nohup install in a state directory whose path

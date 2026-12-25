@@ -375,3 +375,30 @@ func TestOnlyAClusterMemberChecksDirectDataLanes(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyAClusterMemberExposesLeaderTermSince(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ha      haRuntime
+		wantNil bool
+	}{
+		{name: "no member runtime", ha: nil, wantNil: true},
+		{name: "member runtime of a single server", ha: &recordingRuntime{}, wantNil: true},
+		{name: "cluster member", ha: &recordingRuntime{member: true}, wantNil: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newMemberApp(t, tc.ha)
+			t.Cleanup(func() { _ = a.Close() })
+			fn := a.leaderTermSince()
+			if (fn == nil) != tc.wantNil {
+				t.Fatalf("leaderTermSince() nil = %v, want %v", fn == nil, tc.wantNil)
+			}
+			if fn == nil {
+				return
+			}
+			if !fn().IsZero() {
+				t.Fatalf("before any term, leaderTermSince() = %v, want zero", fn())
+			}
+		})
+	}
+}

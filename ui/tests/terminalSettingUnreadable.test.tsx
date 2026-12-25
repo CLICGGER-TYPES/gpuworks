@@ -91,7 +91,7 @@ function renderPage() {
 
 async function terminalCard() {
   const title = await screen.findByText(settingsLocale.terminal.title as string);
-  return title.closest("div.ant-card") as HTMLElement;
+  return title.closest("section") as HTMLElement;
 }
 
 async function saveTerminalCard() {
@@ -143,7 +143,7 @@ test("a readable terminal setting is shown and saved as stored", async () => {
   try {
     renderPage();
     const title = await screen.findByText(settingsLocale.terminal.title as string);
-    const card = title.closest("div.ant-card") as HTMLElement;
+    const card = title.closest("section") as HTMLElement;
     await waitFor(() => assert.equal(within(card).getByRole("switch").getAttribute("aria-checked"), "false"));
     await saveTerminalCard();
     await waitFor(() => assert.equal(stub.puts.length, 1));

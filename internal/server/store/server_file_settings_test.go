@@ -61,10 +61,13 @@ func TestReplicatedSettingRowPrimitives(t *testing.T) {
 	}
 }
 
-// The four server.yaml settings a cluster replicates are refused by the
-// generic settings routes (IsServerFileSetting); nothing else is.
+// The server.yaml settings a cluster replicates are tracked by
+// IsServerFileSetting; nothing else is.
 func TestServerFileSettingKeys(t *testing.T) {
-	for _, key := range []SettingKey{SettingUpdateChannel, SettingAutoCheckUpdates, SettingUsageReport, SettingOutboundPolicy} {
+	for _, key := range []SettingKey{
+		SettingUpdateChannel, SettingAutoCheckUpdates, SettingUsageReport,
+		SettingOutboundPolicy, SettingAuthPolicy, SettingSessionPolicy,
+	} {
 		if !IsServerFileSetting(key) {
 			t.Errorf("%s is not a server file setting", key)
 		}

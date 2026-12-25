@@ -132,4 +132,11 @@ func startFailure(out string, err error) error {
 // hostKeyMismatchError is a target whose host key differs from the recorded one.
 type hostKeyMismatchError struct{ endpoint string }
 
-func (e *hostKeyMismatchError) Error() string { return "ssh host key mismatch for " + e.endpoint }
+func (e *hostKeyMismatchError) Error() string       { return "ssh host key mismatch for " + e.endpoint }
+func (e *hostKeyMismatchError) FailureCode() string { return messages.ErrorSSHHostKeyMismatch }
+
+// HostKeyMismatchError constructs the typed host-key mismatch error that
+// FailureCode classifies as messages.ErrorSSHHostKeyMismatch.
+func HostKeyMismatchError(endpoint string) error {
+	return &hostKeyMismatchError{endpoint: endpoint}
+}

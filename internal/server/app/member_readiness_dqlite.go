@@ -43,7 +43,7 @@ func newMemberReadiness(st *store.Store, log *slog.Logger) *memberReadiness {
 	return &memberReadiness{
 		node:  st.DatabaseNodeLeader,
 		hold:  cluster.NodeLeaderHold(tier),
-		reads: newBusinessReadsProbe(st.CheckBusinessReads, materialProofTimingFor(tier).readBound()),
+		reads: newBusinessReadsProbe(st.CheckBusinessReads, materialProofTimingFor(tier).ReadBound()),
 		now:   time.Now,
 		log:   log,
 	}
@@ -98,6 +98,35 @@ func (m *memberReadiness) readsVerdict() businessReadsVerdict {
 		return businessReadsFailed
 	}
 	return m.reads.state()
+}
+
+// readinessVerdict returns whether this member's forward path and background
+// business read are ready, and the refusal code when not ready. Both readyz
+// and GET /api/v1/entry-proof use this verdict (ADR 0153 decision 4).
+func (f *memberForward) readinessVerdict() (bool, string) {
+	if f == nil {
+		return true, ""
+	}
+	if f.readiness.nodeLost() {
+		return false, refusalNoKnownLeader
+	}
+	if f.routeDown() {
+		return false, refusalLeaderUnreachable
+	}
+	if f.closedClock() != nil {
+		return false, refusalClockSkew
+	}
+	if f.readiness == nil || f.readiness.reads == nil {
+		return true, ""
+	}
+	switch f.readiness.readsVerdict() {
+	case businessReadsLate:
+		return false, refusalRequestDeadline
+	case businessReadsFailed:
+		return false, refusalBusinessReadsUnavailable
+	default:
+		return true, ""
+	}
 }
 
 // readsReady reports whether the member's answers may say ready on the

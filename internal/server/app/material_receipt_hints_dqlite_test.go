@@ -135,10 +135,11 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 			if err := f.stores[0].SetClusterEnrollmentOriginForVerifiedKey(ctx, expected, f.keys[1], f.bundles[1].info.PublicURL); err != nil {
 				t.Fatal(err)
 			}
-			_, members, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
+			_, grant, err := f.stores[0].GrantClusterMembership(ctx, expected, f.keys[0])
 			if err != nil {
 				t.Fatal(err)
 			}
+			members := grant.Authorized()
 			var target store.ClusterTransportMember
 			for _, member := range members {
 				if member.ID == f.databases[1].ID {
@@ -156,6 +157,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				count = 3
 			}
 			var files []MaterialFile
+			var items []materialBatchItem
 			local := map[string]string{}
 			for i := range count {
 				body := []byte(fmt.Sprintf("%s complete canonical receipt material %d", shape, i))
@@ -171,10 +173,11 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 					t.Fatal(err)
 				}
 				files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: source, SHA256: digest})
+				items = append(items, materialBatchItem{Digest: digest, Bytes: int64(len(body))})
 				local[digest] = source
 				old := shape != "mixed" || i != 1
 				if old {
-					if _, err := f.receivers[1].receive(ctx, digest, bytes.NewReader(body)); err != nil {
+					if _, err := f.receivers[1].Receive(ctx, digest, bytes.NewReader(body)); err != nil {
 						t.Fatal(err)
 					}
 					if err := f.stores[0].RecordMaterialRemoteReceipt(ctx, digest, target.ID, int64(len(body))); err != nil {
@@ -182,12 +185,20 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 					}
 				}
 			}
+			// The sender pushes its manifest of the files first, as a pass
+			// does, so the receiver serves and takes them (ADR 0148
+			// decision 1); only the transfer after it is counted.
+			pushMaterialManifestForTest(t, client, f.bundles[1].info.PublicURL, expected.ClusterID, f.databases[0].ID, f.keys[0], items, target.ID)
+			mu.Lock()
+			batches = nil
+			heads, uploads, gets = 0, 0, 0
+			mu.Unlock()
 			if shape == "warm33" || shape == "mixed" {
 				files = append(files, files[0])
 			}
 			if shape == "missing" {
 				digest := files[2].SHA256
-				if err := os.Remove(filepath.Join(f.receivers[1].root, digest[:2], digest)); err != nil {
+				if err := os.Remove(filepath.Join(f.receivers[1].Root(), digest[:2], digest)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -197,7 +208,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(f.receivers[1].root, digest[:2], digest), bytes.Repeat([]byte("x"), int(info.Size())), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(f.receivers[1].Root(), digest[:2], digest), bytes.Repeat([]byte("x"), int(info.Size())), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -219,7 +230,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 			before := admission()
 			notices := 0
 			changed, err := replicateMaterialInventoryToPeer(workCtx, f.stores[0], client, target, expected, f.keys[0], files, local, func() { notices++ })
-			success := shape != "corrupt" && shape != "cancel" && shape != "deadline" && shape != "membership"
+			success := shape != "cancel" && shape != "deadline" && shape != "membership"
 			if (err == nil) != success {
 				t.Fatalf("changed=%v notices=%d success=%v err=%v", changed, notices, success, err)
 			}
@@ -239,10 +250,10 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if !slices.Equal(gotBatches, []int{32, 1}) || gotHeads != 0 || gotUploads != 0 || gotGets != 0 || changed || notices != 0 {
 					t.Errorf("warm counts batches=%v HEAD/POST/GET=%d/%d/%d notices=%d changed=%v", gotBatches, gotHeads, gotUploads, gotGets, notices, changed)
 				}
-				// Two batch reads, each one receiver grant, and one sender
-				// grant per group of 32 and 1 (ADR 0115).
-				if delta := after.MaterialGrantSequence - before.MaterialGrantSequence; delta != 4 {
-					t.Errorf("warm native grants=%d want 2 receiver + 2 sender group grants", delta)
+				// One sender grant per group of 32 and 1 (ADR 0115); the two
+				// batch reads take none (ADR 0148 decision 1).
+				if delta := after.MaterialGrantSequence - before.MaterialGrantSequence; delta != 2 {
+					t.Errorf("warm native grants=%d want 2 sender group grants", delta)
 				}
 			case "mixed":
 				if !slices.Equal(gotBatches, []int{1, 2}) || gotHeads != 0 || gotUploads != 1 || gotGets != 1 || !changed || notices != 1 {
@@ -256,13 +267,9 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if !slices.Equal(gotBatches, []int{2, 1}) || gotHeads != 0 || gotUploads != 0 || changed {
 					t.Fatalf("byte-boundary batches=%v HEAD/POST=%d/%d", gotBatches, gotHeads, gotUploads)
 				}
-			case "missing":
+			case "missing", "corrupt":
 				if !slices.Equal(gotBatches, []int{4}) || gotHeads != 4 || gotUploads != 1 || gotGets != 1 || !changed || notices != 1 {
-					t.Fatalf("missing counts batches=%v HEAD/POST/GET=%d/%d/%d changed=%v", gotBatches, gotHeads, gotUploads, gotGets, changed)
-				}
-			case "corrupt":
-				if gotHeads != 3 || gotUploads != 1 {
-					t.Fatalf("corruption didn't use fail-closed canonical repair: HEAD=%d POST=%d", gotHeads, gotUploads)
+					t.Fatalf("%s counts batches=%v HEAD/POST/GET=%d/%d/%d notices=%d changed=%v", shape, gotBatches, gotHeads, gotUploads, gotGets, notices, changed)
 				}
 			case "partial", "badmeta", "unavailable":
 				if !slices.Equal(gotBatches, []int{4}) || gotHeads != 4 || gotUploads != 0 || changed || notices != 0 {
@@ -286,7 +293,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 					if err != nil || !receipt {
 						t.Fatalf("receipt=%v err=%v", receipt, err)
 					}
-					remote, err := os.ReadFile(filepath.Join(f.receivers[1].root, file.SHA256[:2], file.SHA256))
+					remote, err := os.ReadFile(filepath.Join(f.receivers[1].Root(), file.SHA256[:2], file.SHA256))
 					if err != nil || materialTestDigest(remote) != file.SHA256 {
 						t.Fatalf("canonical receiver differs: %v", err)
 					}

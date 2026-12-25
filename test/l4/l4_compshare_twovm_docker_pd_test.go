@@ -41,7 +41,7 @@ func runPDDeployChatTwoVMDocker(t *testing.T, b *vmBackend) {
 		"model_id": model.ID, "served_name": b.servedName("pd"),
 		"engine": "vllm", "image": b.DistributedImage,
 		"quick_params": map[string]any{"max_model_len": 4096},
-		"placement": map[string]any{"pd": map[string]any{"mode": "vllm-nixl", "roles": map[string]any{
+		"placement": map[string]any{"pd": map[string]any{"mode": "vllm-nixl-ucx", "roles": map[string]any{
 			"prefill": map[string]any{"tp": 1, "units": []any{map[string]any{"node_uuid": prefillNode.UUID, "gpus": []int{0}}}},
 			"decode":  map[string]any{"tp": 1, "units": []any{map[string]any{"node_uuid": decodeNode.UUID, "gpus": []int{0}}}},
 		}}},

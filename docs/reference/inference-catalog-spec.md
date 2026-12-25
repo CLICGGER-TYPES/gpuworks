@@ -11,13 +11,41 @@
 
 解析器（`ParseYAML`）的行为约定适用于全文档：
 
-- **未知键直接拒绝**（`KnownFields(true)`），退役字段不可能静默存活于导入；
+> [!IMPORTANT]
+> **严格模式与小写归一**：`ParseYAML` 启用 `KnownFields(true)`，任何拼错或已退役的未知键都会直接拒绝导入（`model_config` 内的除外，见下）；`model_id`、`source`、`engine`、`quantization`、`vendor` 等大小写不敏感字段统一转小写存储并在各自作用域内唯一。
+
+- **未知键直接拒绝**（`KnownFields(true)`），退役字段不可能静默存活于导入；唯一例外是 `model_config`，其中不认识的字段会被忽略并给出警告；
 - 一个文件恰好一个 YAML 文档；
 - 导出（`MarshalYAML`）同样先过校验，写出的文档一定能再导入；
 - 大小写不敏感的字段（model_id、source、engine、quantization、vendor 等）一律
   小写归一后存储，model_id、spec 名要求在各自范围内唯一。
 
 ## 总览
+
+```markmap
+# model.yaml (models[])
+## 模型级元数据
+- model_id (org/repo 唯一标识)
+- display_title / parameter_count / architecture
+- input_modalities (text / image / audio / video)
+- context_length / kv_bytes_per_token / model_config
+- readme_zh_cn / readme_en
+- unsupported[] (显式不可用声明与原因)
+## 档位规格 (specs[])
+- 基本信息: name / scenario / engine / image / image_sources
+- 权重与多组件
+  - weights (quantization + sources[])
+  - weight_bytes / components[] / assets[]
+- 硬件匹配 (gpus)
+  - vendor / cc / name 正则
+- 容器与启动控制
+  - args / env / entrypoint / pre_start_script
+  - shm_bytes / memlock_unlimited / start_timeout_sec
+  - cpu_limit_millis / memory_limit_bytes / docker_args
+- 可执行契约
+  - placement (Starlark resolver)
+  - api (health_endpoint / operations[] / routes[])
+```
 
 ```yaml
 models:                       # FlatCatalog：顶层只有一个 models 列表
@@ -95,7 +123,7 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `source` | `upstream` \| `user`，默认 `upstream` | 来源分类 |
 | `display_title` / `parameter_count` / `architecture` | 自由文本，trim | 展示用 |
 | `input_modalities` | 每项 ∈ `text/image/audio/video` | 去重后保序；驱动 UI 输入模态展示 |
-| `model_config` | `modelconfig.Config` 形状 | config.json 估算子集 + 目录专属 `kv_cache: false`，详见包文档 |
+| `model_config` | `modelconfig.Config` 形状 | config.json 估算子集 + 目录专属 `kv_cache: false`，详见包文档；不认识的字段被忽略，导入时给出警告 |
 | `readme_zh_cn` / `readme_en` | 只允许 `README.zh-CN.md` / `README.en.md` | 声明"包内携带该 README" |
 | `kv_bytes_per_token` | map：engine 名 → 非负整数 | **引擎自己的实测数**，不是推导值；键缺失表示该引擎无值，部署表单显示"无 token 容量"而不是错值 |
 | `context_length` | 非负 | 模型声明上下文长度 |
@@ -119,13 +147,15 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `memlock_unlimited` | 可选布尔，缺省 `false`；写成非布尔值（数字、字符串等）会被拒绝 | 为 `true` 时该部署的容器带 `--ulimit memlock=-1:-1`（只对这个容器取消锁定内存上限），给要锁页大块主机内存的引擎用（例如 DeepInfer 用 `cudaHostRegister` 锁住约 197 GB）。部署自己的 `docker_args` 已写 `memlock` 时以部署为准，不重复追加；与主机 RDMA 网络注入的 `memlock` 合并为一条。详见 [锁定内存](deployment-launch-sources.md#锁定内存memlock) |
 | `cpu_limit_millis` / `memory_limit_bytes` | 可选整数，毫核 / 字节；`0` 或不写表示沿用站点默认，`-1` 表示不限，小于 `-1` 报稳定错误码 `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID` | 容器 CPU 上限（CFS 配额，不是绑核）与内存硬上限的模板层；部署自己的值优先。内存上限须容纳引擎整块写入的 CPU 内存层与 CPU 卸载。详见 [容器 CPU 与内存上限](deployment-launch-sources.md#容器-cpu-与内存上限) |
 | `start_timeout_sec` | 可选整数，秒；60–86400（与部署自己的 `start_timeout_sec` 同界），否则报稳定错误码 `CATALOG_START_TIMEOUT_INVALID`；显式写 `0` 等同于不写 | 该档位实例的启动健康检查预算，给首次启动要转换权重、预热缓存、耗时数十分钟的配方用。它是启动等待上限的模板一步（来源 `template`）：集群默认 → 模板 → 引擎等待上限抬高 → 部署的 `start_timeout_sec`，顺序与规则见 [启动等待上限](deployment-launch-sources.md#启动等待上限)。随档位快照保存，之后改模板不影响已有部署 |
-| `docker_args` | 可选字符串数组；每项 trim 后非空；校验与部署自己的 `container_overrides.docker_args` 完全一致（`deploy.ValidateDockerArgs`）：拒绝 `--name、`--network`、`--gpus`、`--shm-size`、`-e`、`-v`、`--mount`、`--entrypoint` 等平台已管的选项与 `--cpus`、`-m`/`--memory` 等 CPU 与内存上限选项（改写 `cpu_limit_millis`、`memory_limit_bytes`），`--ipc=host` 与本 spec 自己的 `shm_bytes` 同时出现也拒绝；取得宿主访问的项（`--privileged`、`--pid`、`--cap-add=SYS_PTRACE` 等，见[取得宿主访问的项](deployment-launch-sources.md#取得宿主访问的项)）在模板层不拒绝（模板只有平台管理员能写），部署评估时逐项警告 | 引擎需要的额外 `docker run` 选项（例如 `--cap-add=SYS_PTRACE`），是部署 `docker_args` 的模板层：先套用模板的，再套用部署自己的，最后是平台追加的（RDMA、memlock）。部署自己若没写 `--ipc=host` 但模板写了，部署自己的 `shm_bytes` 会被拒绝而不是静默失效，因为那个大小不会生效。详见 [docker run 参数的三层顺序](deployment-launch-sources.md#docker-run-参数的三层顺序) |
+| `docker_args` | 可选字符串数组；每项 trim 后非空；校验与部署自己的 `container_overrides.docker_args` 完全一致（`deploy.ValidateDockerArgs`）：拒绝 `--name、`--network`、`--gpus`、`--shm-size`、`-e`、`-v`、`--mount`、`--entrypoint` 等平台已管的选项与 `--cpus`、`-m`/`--memory` 等 CPU 与内存上限选项（改写 `cpu_limit_millis`、`memory_limit_bytes`），`--ipc=host` 与本 spec 自己的 `shm_bytes` 同时出现也拒绝，既不是选项、也不是选项的值的参数（多出来的一个词或 `--`）也拒绝，写在最后、缺了值的取值选项（如 `["--hostname"]`）也拒绝；取得宿主访问的项（`--privileged`、`--pid`、`--cap-add=SYS_PTRACE` 等，见[取得宿主访问的项](deployment-launch-sources.md#取得宿主访问的项)）在模板层不拒绝（模板只有平台管理员能写），部署评估时逐项警告 | 引擎需要的额外 `docker run` 选项（例如 `--cap-add=SYS_PTRACE`），是部署 `docker_args` 的模板层：先套用模板的，再套用部署自己的，最后是平台追加的（RDMA、memlock）。部署自己若没写 `--ipc=host` 但模板写了，部署自己的 `shm_bytes` 会被拒绝而不是静默失效，因为那个大小不会生效。详见 [docker run 参数的三层顺序](deployment-launch-sources.md#docker-run-参数的三层顺序) |
 | `dirs[]` | 可选，至多 8 项；`name` 为 1–32 个小写字母、数字或 `-`（首尾不为 `-`），spec 内唯一；`mount_path` 为容器绝对路径、规整、不是 `/`，与 spec 的其他容器路径不重叠（[一个容器路径空间](#模板与平台的分工)）；`limit_bytes` 为字节数，> 0 且 ≤ 64 TiB（`1<<46`）；`retain` 只能是 `deployment`，缺省时导入写回 | 平台为部署在它运行的每个节点上保留的可写主机目录，见 [dirs：托管的可写目录](#dirs托管的可写目录) |
 | `gpus` | 必填 | 见下 |
 | `args` | 字符串数组 | 进入引擎命令行，支持 `${VAR}` [变量展开](#变量展开)；部署时按参数字典拆分（见下） |
 | `env` | 键非空 | 容器环境变量，值支持 `${VAR}` 展开 |
-| `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-mooncake`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md) |
+| `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-hygon-mooncake-rdma`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md)。导入时兼容旧模式名。 |
 | `pd_roles` | 可选，按角色写版式；必须同时写 `pd_mode`。每个角色：`tp`（必填，≥ 1）、`pp`、`nodes`（一个实例跨几台节点）、`units`（初始实例数），后三项缺省为 1 | PD 部署表单据此预填角色与实例。见 [PD 版式与手工命令](#pd-版式与手工命令) |
+| `multi_node` | 可选对象，`nodes` 和 `tp` 必填，`pp` 和 `replicas` 默认取 1 | 普通多机档位的初始布局，例如 `{nodes: 2, tp: 1, pp: 2, replicas: 1}`。部署时选择节点和主节点地址。 |
+| `pd_policy` | 可选对象，支持 `fallback` 和 `kv_load_failure` | 为 PD 部署预填当前模式支持的故障处理策略。 |
 | `manual_command` | 可选字符串，shell 脚本（不是 JSON argv），≤ 64 KiB | 部署默认使用的手工命令。PD spec 的脚本必须引用 `${GPUWORKS_PD_ROLE}`。见 [PD 版式与手工命令](#pd-版式与手工命令) |
 | `pre_start_argv` / `pre_start_script` | **二选一**；argv 项非空；script ≤ 64 KiB | 在**容器内**（不是宿主机）执行，**每次容器启动**都跑一遍，跑完才启动引擎：agent 把它写进 `/gpuworks/pre-start.sh`（`/bin/sh`、`set -eu`，最后 `exec` 引擎命令）并设为 entrypoint。能用容器的全部环境变量：spec 与部署的 `env`，以及 agent 注入的加速卡变量；`${GPUWORKS_*}` 变量由服务端在部署时[展开](#变量展开)。任何一步失败（非零退出、未定义变量）都让容器在引擎启动前退出，实例以容器退出失败，输出作为证据；包装脚本本身写不出时实例以 `PRE_START_PREPARE_FAILED` 失败 |
 | `assets[]` | 见下 | 随包分发的小文件 |
@@ -321,7 +351,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 
 - 每个角色一项：`tp`、`pp`（流水线并行度）、`nodes`（一个实例占几台节点，即 leader 加 follower 的总数）、`units`（初始实例数，≤ 32）。
 - 校验：模式的每个角色都要写，不能写模式没有的角色；`tp` ≥ 1；`tp × pp` 必须能被 `nodes` 整除；还要满足模式的 TP 与 PP 规则。
-  `sglang-mooncake` 不比较两个角色的 TP（SGLang 按注意力 TP 配对，平台看不到它，宽度不等的配对由引擎处理，配不上时 decode 实例启动失败），
+  `sglang-hygon-mooncake-rdma` 不比较两个角色的 TP（SGLang 按注意力 TP 配对，平台看不到它，宽度不等的配对由引擎处理，配不上时 decode 实例启动失败），
   只要求 decode 的 PP 等于 prefill 的 PP 或为 1（`PD_PP_DECODE_MISMATCH`）。
 - 推理模板列表接口（`GET /api/v1/inference-templates`）在 spec 上返回 `pd_roles`，缺省值已补全：每个角色给出 `tp`、`pp`、`nodes`、`gpus_per_node`、`units`。
 - 部署表单切到 PD 分离并选该 spec 的模式，按版式填各角色的 TP、PP 与实例行。自动放置不接受跨节点的实例，所以实例行是手动放置、follower 槽位留空，由你选节点。
@@ -344,7 +374,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 ```yaml
 - name: pd-mooncake
   engine: sglang
-  pd_mode: sglang-mooncake
+  pd_mode: sglang-hygon-mooncake-rdma
   pd_roles:
     prefill: {tp: 8, nodes: 2, units: 1}
     decode:  {tp: 16, nodes: 2, units: 2}
@@ -455,12 +485,16 @@ placement:
                       variables={"GPU_COUNT": gpu.count, "SP_DEGREE": 1})
 ```
 
+- `require_spec_name: true` 表示部署请求须用 `template_spec_name` 指定该档位。档位仍按原有硬件规则出现在模板列表中，具名请求照常校验芯片和拓扑。省略此字段或设为 `false` 时，档位参与自动芯片匹配。显式 `false` 会保留在存储和导出中。目录格式仍为 3，尚不识别该字段的服务端同步官方目录时会跳过带该字段的更新，并保留已安装的同名档位。升级一个仍应参与自动匹配的档位时，可显式写 `false`，让旧服务端继续运行此前兼容的 resolver。
 - 必须定义 `resolve(gpu)`。`gpu` 是结构体：`count`、`vendor`、`names`、
-  `memories_gib`、`min_memory_gib`、`indexes`、`automatic`、`nnodes`。
+  `memories_gib`、`min_memory_gib`、`indexes`、`automatic`、`nnodes`、`tensor_parallel`、`pipeline_parallel`、`data_parallel`。
 - `gpu` 描述的是**一个节点**分给本实例的卡。多机实例按 rank 逐节点调用 resolver，每次只看到
   该节点的卡：两个节点各出一张卡时，每个 rank 的 `gpu.count` 都是 1。`gpu.nnodes` 是整个实例
   跨的节点数（单机为 1）。约束针对整个实例的档位要一并判断它，例如只能单卡运行的档位写
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`，只写 `gpu.count != 1` 拦不住跨节点的多卡。
+  `gpu.automatic` 表示当前卡组由平台选择。仅运维手选的 `placement.gpus` 代表对该节点的选卡确认；回传预览的 `gpu_indexes` 和自动模式均按自动选卡处理。故障转移后，留在原节点的卡组保留确认，替换节点重新选卡。规则可读取 `gpu.tensor_parallel`、`gpu.pipeline_parallel` 和 `gpu.data_parallel`；使用这些属性时，平台按合并后的启动参数复核拓扑。`gpu.data_parallel` 表示独立占用卡组的数据并行倍数。SGLang 启用 DP attention 时，注意力副本共享 TP 卡组，该值为 1。目录仍使用格式 3，旧版服务端只能执行使用其已知属性的档位。
+- `placement.max_nodes` 是单次引擎启动允许使用的最大节点数。省略或设为 0 时由部署决定。
+- 可选的 `placement.docker_bridge: true` 仅用于单节点 Docker 部署。GPUWorks 使用 Docker 默认网桥，将分配的端口发布到宿主回环地址。容器须监听容器内可达地址（例如 `0.0.0.0`）。同网桥容器可以直接访问服务，须通过专用节点或适当的网络策略隔离。省略时使用原有网络模式。
 - 预声明内建只有两个：`accept(gpu_memory_mib_per_device, variables?, prefer?)` 与
   `reject(reason)`。`gpu_memory_mib_per_device` 是**准入要求**（1..16777216 MiB，
   上限只为防 int64 溢出），不是分配请求。
@@ -492,8 +526,8 @@ placement:
 |---|---|---|
 | resolver 返回的任意变量 | placement 结果（resolver 返回 `SP_DEGREE`，引用写 `${GPUWORKS_SP_DEGREE}`） | 有 resolver 时 |
 | `GPUWORKS_GPU_COUNT` | 本节点分配到的 GPU 数（resolver 返回的同名值会被覆盖） | 放置已确定 |
-| `GPUWORKS_TP_SIZE` | 整个部署的张量并行度；resolver 返回则以它为准 | 放置已确定 |
-| `GPUWORKS_PP_SIZE` | **故意无默认**：多机流水线并行已有唯一 owner（引擎按节点数注入），只能由 resolver 返回 | 仅 resolver 返回时 |
+| `GPUWORKS_TP_SIZE` | resolver 返回的启动变量；未返回时使用部署的张量并行度 | 放置已确定 |
+| `GPUWORKS_PP_SIZE` | 此模板变量仅由 resolver 返回。引擎的 PP 参数按部署求解结果注入 | 仅 resolver 返回时 |
 | `GPUWORKS_MODEL_PATH` | 主权重在容器里的挂载路径（含 primary 组件或部署覆盖） | 总是 |
 | `GPUWORKS_SERVED_MODEL_NAME` | 部署的服务名，即网关与健康检查发给引擎的 `model` | 总是 |
 | `GPUWORKS_API_HOST` | 服务应绑定的地址：callable 为 `0.0.0.0`，其他引擎 `127.0.0.1` | 总是 |
@@ -513,6 +547,9 @@ placement:
 
 - **平台事实不能由 resolver 返回**：`MODEL_PATH`、`SERVED_MODEL_NAME`、`API_*`、`METRICS_PORT`、`NNODES`、`NODE_RANK`、`HEADLESS`、`NODE_ADDR`、`MASTER_*`、`PEERS_FILE`、`PD_*`
   出现在 resolver 结果里直接报错——resolver 运行时还没有节点、端口和 rank。
+- **多机张量并行**。新的普通多机 vLLM 和 SGLang 模板用 resolver 返回的正整数 `DISTRIBUTED_TP_SIZE` 声明全局 TP。为兼容旧配方，只返回 `TP_SIZE` 时，只有其值大于本 rank 分配的卡数才视为全局 TP。同样的 `TP_SIZE: 8` 在每 rank 四卡时指定全局 TP8，在每 rank 八卡时作为本地变量。
+  能在本节点容纳的旧变量（包括 `TP_SIZE = gpu.count`）按原值展开，部署可以另行指定跨机 TP 与 DP。指定卡号时每个节点必须恰好使用所有指定卡。
+  预览、创建和多机编辑校验各 rank 展开后的命令。编辑预览、保存和重新启动读取部署快照，重新启动按实际卡组校验。vLLM 的 `-tp` 与 `-pp` 也参与参数注入和校验。
 - **缺变量即失败**：args / env / entrypoint / `pre_start_argv` 里未解析的名字在部署时报错；没有 resolver 的
   spec 引用词表外的名字（如拼错的 `${NODE_RNAK}`、无 resolver 的 `${PP_SIZE}`）在导入时就被拒绝。单机部署
   引用 `${MASTER_ADDR}` 同样失败，而不是拿到空串。
@@ -558,9 +595,13 @@ grammar/多模态 warmup，余量不足即 OOM。因此显存分档优先用 arg
 
 ### 引擎实际显存低于估算时（offload、加载时量化）
 
-每卡准入要求默认按已登记模型的**磁盘权重大小**估算。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
+每卡准入要求默认按已登记模型的**磁盘权重大小**估算，vLLM 的 `--cpu-offload-gb`，以及启动参数写明放在主机内存的 DeepSeek V4.1 Engram 表，会自动扣除（见[显存估算](../explanation/scheduling-and-estimation.md)），不需要在模板里另行声明。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
 
-这时模板可以用 `placement` 声明引擎的**实测每卡峰值**。`accept(gpu_memory_mib_per_device=...)` 返回的值取代按权重得出的估算，作为调度的准入要求；放不下这个值的卡仍被 `reject` 拒绝：
+**能确定主机常驻的权重时**，保留完整的 `weight_bytes` 供存储规划使用，在档位里用 `runtime_weight_bytes` 声明设备侧权重总字节数。普通单份检查点填写并行切分前的数值，分 rank 发布的检查点遵循上文的单 rank 约定。调度器会继续计算并行分片、编码器和运行开销。
+
+例如 DeepSeek V4.1 Flash 1017 的 910C W8A8 档位将两层 Engram 嵌入表及其缩放因子放在主机。按固定版本的张量索引和文件清单，设备侧计入 `781477421602 - 101377628608 - 101380404312 = 578719388682` 字节。两个 `engram-extra` 分片包含投影权重，仍计入设备侧。其他放在主机的权重，仅凭文件名或启动参数无法确定可扣除的字节数。
+
+**卸载比例动态变化、分片不均匀或存在临时加载峰值时**，按引擎版本和硬件拓扑验证最吃显存的设备。用 `placement` 限定验证过的组合并声明**实测每卡峰值**。`accept(gpu_memory_mib_per_device=...)` 给出调度直接比较的每设备总需求，单位为 MiB。调度器不再对它做并行切分，仍会检查每个设备的可用预算。
 
 ```python
 def resolve(gpu):
@@ -569,7 +610,7 @@ def resolve(gpu):
     return accept(gpu_memory_mib_per_device=22528)
 ```
 
-- 在 spec 里改 `weight_bytes` 没有用：已登记模型的权重大小优先，声明每卡显存只能经 `placement`。
+- 调整权重版本、镜像、卸载参数或并行布局时，重新核对估算依据、主机内存、共享内存和锁页要求。缺少依据时保留默认估算。用真实档位验证目标拓扑能通过评估、创建和保存后再调度，同时验证估算超预算时自动选卡被拒绝、手选整卡收到警告。
 - 数值取实测的总峰值（权重 + 激活 + CUDA graph 等），不是权重大小；偏低会让部署放进放不下的卡后在引擎启动时 OOM。
 - 因估算被拒绝时，服务端在拒绝原因上带参数 `memory_contract_hint: true`（`DEPLOYMENT_NEVER_FITS` 的参数和它的 `reason_params` 里各一份，评测的节点原因里也有），界面据此在原因后补一句提示。只有同时满足三条才带：原因是 `no_fit`；每卡需求是权重估算（模板没有用 `placement` 声明显存）；这个估算连一张空卡也放不下。卡数不够、数据类型不支持、resolver 自己 `reject`，以及卡只是暂时被占，都不带。
 
@@ -624,11 +665,22 @@ api:
 
 `request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
 
+`openai.chat` 的 `user_turn_kwargs` 声明哪些 `chat_template_kwargs` 需要按用户轮次保留。`fields` 是具有字符串默认值的字段名，`list` 是请求中存放历史记录的参数名。Playground 从所选操作的默认值与本轮额外参数生成快照，每条实际发出的用户消息对应一条记录。旧会话缺少快照的轮次使用操作默认值。
+
+TranslateGemma 4B 和 27B 的 PPU 规格接受 `chat_template_kwargs.source_lang_code` 和 `target_lang_code`，缺省为英译西（`en`、`es`）。在 Playground 的额外参数 JSON 中修改这两个值即可切换本轮语言。直接调用聊天接口时，如需保留各轮语言，传入 `chat_template_kwargs.translation_languages`。例如先英译西、再英译法的两轮请求使用下列参数。
+
+```json
+{"chat_template_kwargs":{"translation_languages":[{"source_lang_code":"en","target_lang_code":"es"},{"source_lang_code":"en","target_lang_code":"fr"}]}}
+```
+
+数组按请求中 `user` 消息的顺序排列，每项必须包含两个字符串，长度必须与用户消息数相同。省略数组时，请求级语言参数适用于各轮。升级前创建的部署需要用更新的规格重新部署，以加载启动时生成的模板。Playground 和部署调用示例使用部署时所选规格的逐轮声明及对应默认值。同一份权重可以由多个规格部署，模型上自定义的操作和其他默认值继续生效。`user_turn_kwargs` 只能在规格的 `api.operations` 上声明。
+
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
 
+可选的 `api.chat_continuous_usage_stats` 声明当前规格的聊天端点是否接受 `stream_options.continuous_usage_stats`。试验场按部署保存的规格决定是否逐块请求用量。未声明该字段或更换了镜像时，试验场沿用原有的流式请求选项。
+
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
-`input_modalities`）写入该模型，作为它的初始操作；部署页、Playground 及其代理只读模型上的
-操作。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。
+`input_modalities`）写入该模型。部署页、Playground 及其代理从模型读取操作定义。Playground 目录还会根据当前可用的副本限制附件输入，例如 vLLM 的纯文本模式或图像数量限制为零。多个可用部署共享服务名时，目录公布它们都支持的输入模态。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。
 预览（evaluate）不写模型。
 
 ### api.routes：callable 引擎的自带接口
@@ -859,6 +911,7 @@ performance_tradeoffs:
 | `CATALOG_HEALTH_ENDPOINT_UNDECLARED` | `engine: callable` 且既没有 `api.health_endpoint` 也没有 `api.health_probe` | 就绪探测用默认的 `/health`；`vllm` / `sglang` 的 `/health` 是引擎自带的，不提示 |
 | `CATALOG_ARG_PASSED_THROUGH` | `args` 里某个字典参数的值字典读不出来（`params.flag` / `value` / `key`） | 原样传给引擎；部署表单和显存估算看不到这个值 |
 | `CATALOG_DISPLAY_PROFILE_RETIRED` | spec 还写着 `display_profile` 或 `gpus.display_target` | 这两个字段已被忽略，界面显示的是 `display_name_zh_cn` / `display_name_en`（都没有时显示 `name`） |
+| `CATALOG_MODEL_CONFIG_KEYS_IGNORED` | `model_config` 里有当前版本不使用的字段（`params.keys`，逗号分隔）；它属于模型，`params` 没有 `spec` | 这些字段被忽略，显存估算可能不够准确 |
 | `CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT` | spec 写了 `performance_tradeoffs` | 已校验但不保留：平台只读取内置目录里的理由（见 [performance_tradeoffs](#performance_tradeoffs降速参数的理由)） |
 | `CATALOG_CALLABLE_SERVED_NAME_FIXED` | `engine: callable` 的 `args` / `entrypoint` 里 `--served-model-name` 的值没有用 `${SERVED_MODEL_NAME}`（`params.name` 是写死的值） | 会校验模型名的引擎只认这个写死的名字，部署的服务名与它不同时请求和健康检查都会 404；adapter 不看模型名或作者有意固定时可以忽略 |
 

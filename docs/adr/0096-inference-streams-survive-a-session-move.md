@@ -74,7 +74,7 @@ leader 一换，旧 leader 的 `observeLeaderOnce` 调用 `hub.DropSessions`，`
 - **跨进程的在途计数（已知缺口）。** 退役通道上的流计在旧 leader 进程的网关计数里（`Accountant.InFlight`、`InstancesInFlight`），新 leader 看不到。后果：
   - 驻留仲裁的空闲出让：空闲时间从新 leader 上的评估器开始运行时算起（`automation/automation.go` 的 Run 起点；`residency_restart.go` 说明重启后不回读空闲时间），只有流比空闲时限还长才会被误判为空闲；
   - 分时轮转的让出、新 leader 上发起的 agent 升级排空、控制器对排空中实例的移除（`controller/drain.go` 读 `px.InFlight`）可能在流还没结束时动手，把它切断。
-  这与 server 重启后调度状态只在内存里是同一类问题（ADR 0058、0059），本 ADR 不解决，产品负责人 2026-12-02 决定另立 ADR。用引擎自报的 `gpuworks_infer_requests_running` 补这个计数需要先解决接管后没有采样的窗口、引擎卡死时采样一直大于 0、以及它计入不经网关的流量三个问题，另行决定。
+  这与 server 重启后调度状态只在内存里是同一类问题（ADR 0058、0059），本 ADR 不解决，产品负责人 2026-12-02 决定另立 ADR。用引擎自报的 `gpuworks_infer_requests_running` 补这个计数需要先解决接管后没有采样的窗口、引擎卡死时采样一直大于 0、以及它计入不经网关的流量三个问题，另行决定。（2026-12-07 后续决定，GWKS-833：见 [ADR 0109](0109-member-serving-state.md) 决策 2「每个任期开始后先等一个完整空闲窗口，再按空闲做出让、轮转与排空」——新 leader 不跨进程计数，而是在每个任期开始后先等一个由自己观察的完整空闲窗口，再按空闲做出让、轮转与排空；超过该窗口仍在退役通道上运行的流可能被切。）
 
 ## 取舍
 

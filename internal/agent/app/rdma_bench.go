@@ -40,7 +40,7 @@ func parseRDMABench(params json.RawMessage) (proto.RDMABenchParams, []perftest.R
 	return p, rails, nil
 }
 
-func (n *NodeRuntime) rpcRDMABenchServe(params json.RawMessage) (any, error) {
+func (w *nodeNetwork) rpcRDMABenchServe(_ context.Context, params json.RawMessage) (any, error) {
 	p, rails, err := parseRDMABench(params)
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func (n *NodeRuntime) rpcRDMABenchServe(params json.RawMessage) (any, error) {
 	// The servers outlive this RPC: they wait for the peer's clients and
 	// exit after one test, or when this bound expires.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Seconds+60)*time.Second)
-	failed := n.perftest.Serve(ctx, rails, p.BasePort, p.Seconds)
+	failed := w.perftest.Serve(ctx, rails, p.BasePort, p.Seconds)
 	if len(failed) == len(rails) {
 		cancel()
 	} else {
@@ -60,7 +60,7 @@ func (n *NodeRuntime) rpcRDMABenchServe(params json.RawMessage) (any, error) {
 	return proto.RDMABenchServed{Failed: failed}, nil
 }
 
-func (n *NodeRuntime) rpcRDMABenchRun(ctx context.Context, params json.RawMessage) (any, error) {
+func (w *nodeNetwork) rpcRDMABenchRun(ctx context.Context, params json.RawMessage) (any, error) {
 	p, rails, err := parseRDMABench(params)
 	if err != nil {
 		return nil, err
@@ -70,14 +70,16 @@ func (n *NodeRuntime) rpcRDMABenchRun(ctx context.Context, params json.RawMessag
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.Seconds+30)*time.Second)
 	defer cancel()
-	return n.perftest.Run(ctx, p.Target, rails, p.BasePort, p.Seconds), nil
+	return w.perftest.Run(ctx, p.Target, rails, p.BasePort, p.Seconds), nil
 }
 
 // NetworkTools names the network test tools this node can run, for the
 // network inventory: ib_write_bw counts when the host's or the embedded one
 // starts.
-func (n *NodeRuntime) NetworkTools() []string {
-	if n.perftest.Locate != nil && n.perftest.Available() {
+func (n *NodeRuntime) NetworkTools() []string { return n.networkWork().networkTools() }
+
+func (w *nodeNetwork) networkTools() []string {
+	if w.perftest.Locate != nil && w.perftest.Available() {
 		return []string{perftest.Tool}
 	}
 	return nil

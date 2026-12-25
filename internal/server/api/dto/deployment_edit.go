@@ -1,16 +1,28 @@
 package dto
 
+import "gpuworks.ai/gpuworks/internal/server/deploy"
+
+// GPUSelection describes configured cards independently of running instances.
+// Editable allows opening the card picker. Only explicit choices can be cloned.
+type GPUSelection struct {
+	Indexes   []int `json:"indexes,omitempty"`
+	Editable  bool  `json:"editable"`
+	Cloneable bool  `json:"cloneable"`
+}
+
 // DeploymentDraft is GET /deployments/{id}/draft: the deployment read back
 // as the create request that would make it, which the deploy form fills
 // itself from to edit the deployment or to clone it.
 type DeploymentDraft struct {
+	GPUSelection *GPUSelection `json:"gpu_selection,omitempty"`
+
 	Deployment DeployRequest `json:"deployment"`
 	// Revision identifies the configuration the draft was read from. An edit
 	// sends it back as base_revision; the edit is refused when the
 	// deployment's configuration has changed since.
 	Revision string `json:"revision"`
 	// Locked are the request fields an edit cannot change, for this
-	// deployment's shape: what it is (model, template, engine, name) and, for
+	// deployment's shape: what it is (model, template, engine, served name) and, for
 	// a multi-node or PD deployment, the nodes it names rank by rank. Cloning
 	// changes them.
 	Locked []string `json:"locked"`
@@ -23,6 +35,14 @@ type DeploymentDraft struct {
 	TemplateParamKeys []string `json:"template_param_keys,omitempty"`
 	// ExtraArgParamKeys lists the corresponding keys for deployment.extra_args.
 	ExtraArgParamKeys []string `json:"extra_arg_param_keys,omitempty"`
+	// CompositeFlagParams describes each dictionary key currently governed by
+	// an active composite flag kept verbatim in deployment.extra_args or the
+	// deployment's template snapshot (extra_args wins when both set the same
+	// flag). Omitted when no composite flag is active.
+	CompositeFlagParams []deploy.CompositeFlagParam `json:"composite_flag_params,omitempty"`
+	// CloneEligible is Deployment.CloneEligible: whether the draft
+	// may also start a new deployment.
+	CloneEligible Eligibility `json:"clone_eligible"`
 }
 
 // DeploymentEditRequest is PUT /deployments/{id}: the draft with the edit
@@ -30,6 +50,9 @@ type DeploymentDraft struct {
 type DeploymentEditRequest struct {
 	Deployment   DeployRequest `json:"deployment"`
 	BaseRevision string        `json:"base_revision"`
+	// ExpectedGeneratedTaskArgs echoes the dry run, including an empty
+	// selection. Omit it for an edit made without a preview.
+	ExpectedGeneratedTaskArgs *string `json:"expected_generated_task_args,omitempty"`
 	// Apply is rolling, all or none; empty takes the plan's default_apply.
 	// An edit that changes nothing a launch reads applies at once and takes
 	// none.
@@ -94,6 +117,8 @@ type DeploymentEditPlan struct {
 	ApplyNote string `json:"apply_note,omitempty"`
 	// Revision is the configuration the plan was judged against.
 	Revision string `json:"revision"`
+	// GeneratedTaskArgs is the task selected for the edited launch.
+	GeneratedTaskArgs string `json:"generated_task_args"`
 }
 
 // DeploymentEditResult answers an edit that was written (or found nothing to

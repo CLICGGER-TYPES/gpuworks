@@ -133,6 +133,8 @@ func TestReadsThatActAndReadsThatReachOutside(t *testing.T) {
 		{"GET /api/v1/providers/{id}/clusters", platformRead, "lists a cloud account's clusters"},
 		{"GET /api/v1/providers/{id}/hpc-clusters", platformRead, "lists a cloud account's clusters"},
 		{"GET /api/v1/images/community/browse", platformRead, "lists a registry's tags"},
+		{"GET /api/v1/community/plans", platformRead, "verifies the configured Hub catalog without installing a template"},
+		{"GET /api/v1/community/plans/{plan_id}", platformRead, "reads one release without acquiring an artifact"},
 		{"GET /api/v1/ssh-key", platformRead, "shows the server's public key"},
 		{"GET /api/v1/nodes/{uuid}/ssh", platformRead, "shows a node's SSH settings without secrets"},
 	} {
@@ -147,8 +149,8 @@ func TestReadsThatActAndReadsThatReachOutside(t *testing.T) {
 			}
 		}
 	}
-	if n := len(platformChangingReads) + len(platformReachingReads); n != 20 {
-		t.Errorf("platform_limit.go names %d reads that act or reach outside; this table has 20: add the new one here", n)
+	if n := len(platformChangingReads) + len(platformReachingReads); n != 22 {
+		t.Errorf("platform_limit.go names %d reads that act or reach outside; this table has 22: add the new one here", n)
 	}
 }
 

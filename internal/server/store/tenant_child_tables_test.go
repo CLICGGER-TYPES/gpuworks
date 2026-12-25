@@ -34,6 +34,7 @@ var childEntities = map[string]any{
 	"InstanceModelFile":         InstanceModelFile{},
 	"BenchmarkPoint":            BenchmarkPoint{},
 	"BatchMetadata":             BatchMetadata{},
+	"BatchResultSegment":        BatchResultSegment{},
 	"APIKeyDeployment":          APIKeyDeployment{},
 	"NoticeRead":                NoticeRead{},
 	// Their parents.

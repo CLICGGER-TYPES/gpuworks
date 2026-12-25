@@ -424,9 +424,10 @@ func TestAPartialSuccessCountsTheRejected(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		e.Observe(record(t, id, true))
 	}
-	waitFor(t, "accounting", func() bool { st := e.Status(); return st.Exported+st.Failed == 3 })
-	st := e.Status()
-	if st.Exported != 1 || st.Failed != 2 || !strings.Contains(st.LastError, "span too old") {
+	// The first snapshot with the counts must already include the rejection.
+	var st Status
+	waitFor(t, "accounting", func() bool { st = e.Status(); return st.Exported+st.Failed == 3 })
+	if st.Exported != 1 || st.Failed != 2 || !strings.Contains(st.LastError, "span too old") || st.LastErrorAt.IsZero() || st.LastExportAt.IsZero() {
 		t.Fatalf("status = %+v", st)
 	}
 }

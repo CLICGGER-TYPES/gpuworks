@@ -30,12 +30,23 @@ def context_for(owner, parent, locale, authenticated=True):
     return result
 
 
+def terminal_card(page, text, timeout=None):
+    """Open Network & security through the settings menu; return the terminal settings section."""
+    menu = page.get_by_role('navigation', name=text['page']['nav'], exact=True)
+    access = menu.get_by_role('link', name=text['page']['tabs']['access'], exact=True)
+    expect(access).to_be_visible(**({'timeout': timeout} if timeout else {}))
+    access.click()
+    expect(access).to_have_attribute('aria-current', 'page')
+    expect(page).to_have_url(re.compile(r'/settings#access$'))
+    return page.locator('section.settings-section').filter(
+        has=page.get_by_role('heading', name=text['terminal']['title'], exact=True))
+
+
 def set_policy(owner, page, locale, value):
     policy_contract(value)
     text = labels(locale, 'settings')
     page.goto(owner.server.base + '/settings')
-    page.get_by_role('tab', name=text['page']['tabs']['access'], exact=True).click()
-    card = page.locator('.ant-card').filter(has_text=text['terminal']['title']).first
+    card = terminal_card(page, text)
     expect(card.get_by_role('switch')).to_be_checked()
     for key, title in [('idle_timeout_min', 'idle'), ('grace_sec', 'grace'),
                        ('max_per_node', 'nodeLimit'), ('max_global', 'globalLimit')]:
@@ -241,10 +252,7 @@ def session_expiry(owner, page, locale, result):
     settings_text = labels(locale, 'settings')
     auth_text = labels(locale, 'auth')
     page.goto(owner.server.base + '/settings')
-    access_tab = page.get_by_role('tab', name=settings_text['page']['tabs']['access'], exact=True)
-    expect(access_tab).to_be_visible(timeout=30000)
-    access_tab.click()
-    card = page.locator('.ant-card').filter(has_text=settings_text['terminal']['title']).first
+    card = terminal_card(page, settings_text, timeout=30000)
     grace = card.locator('.ant-form-item').filter(
         has=page.get_by_text(settings_text['terminal']['grace'], exact=True)).get_by_role('spinbutton')
     expect(grace).to_be_visible(timeout=30000)

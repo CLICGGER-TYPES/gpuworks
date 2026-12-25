@@ -56,7 +56,7 @@ func TestTemplateCreateHealthRefusalLeavesModelContractUntouched(t *testing.T) {
 	st, h, templateID := templateOperationsFixture(t, "template_ops_health_atomic")
 	if err := st.DB().Model(&store.InferenceSpecRow{}).
 		Where("model_id = ? AND name = ?", templateID, "embed").
-		Update("api_contract", `{"health_endpoint":"/health","operations":[{"type":"openai.rerank","endpoint":"/v1/rerank"}]}`).Error; err != nil {
+		Update("api_contract", `{"health_endpoint":"/health","operations":[{"type":"openai.image.generate","endpoint":"/v1/images/generations"}]}`).Error; err != nil {
 		t.Fatal(err)
 	}
 	model, err := st.UpsertModel(&store.Model{
@@ -70,12 +70,12 @@ func TestTemplateCreateHealthRefusalLeavesModelContractUntouched(t *testing.T) {
 	sub := st.Bus.Subscribe(8, "model", "deployment")
 	defer sub.Close()
 	rec := postTemplateDeployment(t, h, map[string]any{
-		"name": "rerank-health", "served_name": "rerank-health", "health_check": true,
+		"name": "image-health", "served_name": "image-health", "health_check": true,
 		"template_id": templateID, "template_spec_name": "embed", "model_id": model.ID,
 		"node_uuid": "template_ops_health_atomic-node",
 	})
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), ErrorFieldInvalid) || !strings.Contains(rec.Body.String(), "health_check") {
-		t.Fatalf("uncheckable rerank create = %d %s", rec.Code, rec.Body)
+		t.Fatalf("uncheckable image create = %d %s", rec.Code, rec.Body)
 	}
 	stored, err := st.GetModel(model.ID)
 	if err != nil || stored.Operations != model.Operations || stored.InputModalities != model.InputModalities {

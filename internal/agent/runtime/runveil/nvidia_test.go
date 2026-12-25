@@ -112,6 +112,46 @@ func TestSetupNVIDIASkipsLikeUdocker(t *testing.T) {
 	}
 }
 
+func TestSetupNVIDIAInjectsDriverBesidesGuestOpenCL(t *testing.T) {
+	libs := fakeDriverHost(t)
+	if err := os.WriteFile(filepath.Join(libs, "libOpenCL.so.1.0.0"), []byte("host-opencl"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("libOpenCL.so.1.0.0", filepath.Join(libs, "libOpenCL.so.1")); err != nil {
+		t.Fatal(err)
+	}
+	dir := container(t, nil)
+	libDir := filepath.Join(dir, "ROOT", multiarchDir())
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Debian and Ubuntu base images ship the Khronos ICD loader; that file
+	// does not mean the guest has NVIDIA's driver.
+	guestOpenCL := filepath.Join(libDir, "libOpenCL.so.1.0.0")
+	if err := os.WriteFile(guestOpenCL, []byte("distro-opencl"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("libOpenCL.so.1.0.0", filepath.Join(libDir, "libOpenCL.so.1")); err != nil {
+		t.Fatal(err)
+	}
+	note, err := SetupNVIDIA(dir, []string{libs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(note, "installed 5 nvidia driver files") {
+		t.Fatalf("note %q, want the five NVIDIA files installed and the two guest OpenCL files skipped", note)
+	}
+	if data, _ := os.ReadFile(guestOpenCL); string(data) != "distro-opencl" {
+		t.Fatalf("guest OpenCL loader was overwritten: %q", data)
+	}
+	if _, err := os.Lstat(filepath.Join(libDir, "libcuda.so.1")); err != nil {
+		t.Fatalf("NVIDIA driver library was not injected: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, nvidiaMarker)); err != nil {
+		t.Fatalf("marker missing after injection: %v", err)
+	}
+}
+
 func TestSetupNVIDIAReportsCopyFailure(t *testing.T) {
 	libs := fakeDriverHost(t)
 	dir := container(t, nil)

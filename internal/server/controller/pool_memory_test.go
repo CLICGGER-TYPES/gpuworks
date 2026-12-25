@@ -35,8 +35,19 @@ func TestPoolMemoryWindows(t *testing.T) {
 	if m.waitingRecently(1, start) || !m.waitingRecently(2, start) {
 		t.Fatal("settling deployment 1 did not end its wait alone")
 	}
+	// The newest instance is kept by deployment, never moves back, and a
+	// zero time (no instance) is not one.
+	m.notePlaced(2, time.Time{})
+	if m.placedAfter(2, time.Time{}) {
+		t.Fatal("a deployment with no instance has a newest one")
+	}
+	m.notePlaced(2, start)
+	m.notePlaced(2, start.Add(-time.Hour))
+	if !m.placedAfter(2, start.Add(-time.Nanosecond)) || m.placedAfter(2, start) || m.placedAfter(1, time.Time{}) {
+		t.Fatal("the newest instance is not remembered for its deployment as the latest noted")
+	}
 	m.forget(2)
-	if m.refusals(2) != 0 || m.waitingRecently(2, start) {
+	if m.refusals(2) != 0 || m.waitingRecently(2, start) || m.placedAfter(2, time.Time{}) {
 		t.Fatal("a forgotten deployment is still remembered")
 	}
 }

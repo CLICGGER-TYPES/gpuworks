@@ -150,7 +150,7 @@ func TestAPrefillClientErrorLeavesNoLiveEntry(t *testing.T) {
 func TestAPDProbeIsNotLive(t *testing.T) {
 	h := newPDHarness(t, 1, "")
 	reply := h.proxy.Probe(context.Background(), h.dep.ID, chatPath, map[string]any{"messages": []map[string]any{{"role": "user", "content": "1"}}, "max_tokens": 1})
-	if reply.HTTPStatus != http.StatusOK {
+	if reply.HTTPStatus != http.StatusOK || reply.InstanceUUID != "decode-0" || reply.PrefillUUID != "prefill-0" {
 		t.Fatalf("probe = %+v", reply)
 	}
 	if live := h.proxy.LiveRequests(h.dep.ID, 10); len(live.Requests) != 0 {

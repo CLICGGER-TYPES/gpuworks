@@ -15,7 +15,13 @@ for (const name of ["window", "document", "navigator", "HTMLElement", "SVGElemen
 }
 Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
 Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
-class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
+const resized = new Map<Element, () => void>();
+class ResizeObserverStub {
+  constructor(private readonly notify: () => void) {}
+  observe(element: Element) { resized.set(element, this.notify); }
+  unobserve() {}
+  disconnect() {}
+}
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 
 // The live tail is read with fetch, like the server answers it (helpers/sseServer.ts).
@@ -36,7 +42,7 @@ await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { LogStream } = await import("../src/pages/InstanceLogStream.tsx");
 
@@ -174,6 +180,52 @@ test("live: a line from the stream appends, and a dropped stream keeps what is s
   assert.equal(screen.queryByRole("button", { name: i18n.t("instance.log.retry") }), null, "a stream that reconnects by itself offers no Retry");
   await waitFor(() => assert.equal(server.connections.length, 2), { timeout: 4000 });
   await waitFor(() => assert.equal(screen.queryByText(i18n.t("instance.log.streamRetrying")), null));
+});
+
+test("live: a new line leaves a reader who does not follow where they are", async () => {
+  const server = serveLive();
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={false} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  server.latest().send("line 1");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["line 1"]));
+  const pre = container.querySelector("pre")!;
+  let height = 1000;
+  Object.defineProperty(pre, "scrollHeight", { configurable: true, get: () => height });
+  pre.scrollTop = 1000;
+  fireEvent.scroll(pre);
+
+  height = 1024;
+  server.latest().send("line 2");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["line 1", "line 2"]));
+  resized.get(pre)!();
+  assert.equal(pre.scrollTop, 1000, "the end they were at is no longer the end");
+});
+
+test("live: a line that leaves a full log does not rewrite the others", async () => {
+  let live!: ReadableStreamDefaultController<Uint8Array>;
+  globalThis.fetch = (async () => new Response(
+    new ReadableStream<Uint8Array>({ start(controller) { live = controller; } }),
+    { status: 200, headers: { "Content-Type": "text/event-stream" } },
+  )) as typeof fetch;
+  const send = (first: number, last: number) => live.enqueue(new TextEncoder().encode(
+    Array.from({ length: last - first + 1 }, (_, i) => `data: line ${first + i}\n\n`).join(""),
+  ));
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.ok(live));
+  send(1, 2000);
+  await waitFor(() => assert.equal(linesOf(container).length, 2000));
+  const line = container.querySelector("pre")!.children[499];
+  assert.equal(line.textContent, "line 500");
+
+  send(2001, 2001);
+  await waitFor(() => assert.equal(linesOf(container)[1999], "line 2001"));
+  assert.equal(linesOf(container)[0], "line 2");
+  assert.ok(container.querySelector("pre")!.children[498] === line, "the line keeps its element");
+  assert.equal(line.textContent, "line 500");
 });
 
 test("live: a backlog of lines plus pre-stream milestones render as one history block, then the backlog", async () => {
@@ -318,6 +370,157 @@ test("live: a refusal without Retry-After ends the stream, and Retry by keyboard
   await userEvent.keyboard("{Enter}");
   await waitFor(() => assert.equal(server.connections.length, 1));
   await waitFor(() => assert.equal(screen.queryByText(i18n.t("instance.log.streamFailed"), { exact: false }), null));
+});
+
+// The console's change stream, as the page's EventSource sees the server's
+// /api/v1/events: opening it gets the priming node event the server sends
+// first, then whatever the test emits.
+class ChangeStreamFixture extends EventTarget {
+  static sources: ChangeStreamFixture[] = [];
+  static OPEN = 1;
+  static CLOSED = 2;
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  closed = false;
+  constructor(readonly url: string) {
+    super();
+    ChangeStreamFixture.sources.push(this);
+    queueMicrotask(() => { this.onopen?.(); this.emit("node", { reason: "connected" }); });
+  }
+  close() { this.closed = true; }
+  emit(topic: string, payload: unknown) {
+    if (!this.closed) this.dispatchEvent(new MessageEvent(topic, { data: JSON.stringify(payload) }));
+  }
+}
+
+const nodeOfflineRefusal: SSEAnswer = {
+  kind: "refuse", status: 409, headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ error: "node gpu1 is offline", code: "NODE_OFFLINE", params: { node: "gpu1" } }),
+};
+
+function useChangeStreamFixture(t: { after: (fn: () => void) => void }) {
+  ChangeStreamFixture.sources = [];
+  const hadEventSource = Object.getOwnPropertyDescriptor(globalThis, "EventSource");
+  Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: ChangeStreamFixture });
+  t.after(() => { if (hadEventSource) Object.defineProperty(globalThis, "EventSource", hadEventSource); else delete (globalThis as { EventSource?: unknown }).EventSource; });
+}
+
+// settled lets what an event set off (a coalesced request, its answer) run.
+const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+test("live: a node offline for long stops the stream with the server's reason, and it resumes by itself when a node comes back", async (t) => {
+  withCommonMessages(t);
+  useChangeStreamFixture(t);
+  const server = serveLive(nodeOfflineRefusal);
+  const { container } = render(<I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>);
+  const stopped = i18n.t("instance.log.streamEnded", { reason: i18n.t("apiError.NODE_OFFLINE", { ns: "common" }) });
+  assert.ok(await screen.findByText(stopped, { exact: false }));
+  assert.equal(screen.queryByText(i18n.t("instance.log.streamRetrying")), null, "a node that is not coming back is not shown as reconnecting");
+  assert.ok(screen.getByRole("button", { name: i18n.t("instance.log.retry") }));
+  await waitFor(() => assert.equal(ChangeStreamFixture.sources.length, 1));
+  const changes = ChangeStreamFixture.sources[0];
+
+  // Only a node's change of state asks again: not the stream's priming
+  // event, a status report, a change of scheduling or labels, an event
+  // without a reason (what other tenants get), or another topic.
+  for (const event of [{ key: "", reason: "status" }, { reason: "scheduling" }, { reason: "labels" }, { reason: "recovery:started" }, {}]) {
+    act(() => changes.emit("node", event));
+  }
+  act(() => changes.emit("deployment", { key: "7" }));
+  await settled();
+  assert.equal(server.requests.length, 1, "only a node's change of state asks for the log again");
+
+  // The node is back: the stream resumes without a click.
+  act(() => changes.emit("node", { reason: "state:online" }));
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  assert.equal(server.requests.length, 2);
+  server.latest().send("back again");
+  await waitFor(() => assert.equal(linesOf(container).join("\n"), "back again"));
+  assert.equal(screen.queryByText(stopped, { exact: false }), null);
+  await waitFor(() => assert.equal(changes.closed, true, "the page stops listening once the log is back"));
+});
+
+test("live: signing back in asks for the stopped log once, without waiting for a node to change state", async (t) => {
+  withCommonMessages(t);
+  useChangeStreamFixture(t);
+  const { notifySessionExpired, notifySessionAuthenticated } = await import("../src/session.ts");
+  t.after(() => notifySessionAuthenticated());
+  const server = serveLive(nodeOfflineRefusal);
+  const { container } = render(<I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>);
+  assert.ok(await screen.findByText(i18n.t("instance.log.streamEnded", { reason: i18n.t("apiError.NODE_OFFLINE", { ns: "common" }) }), { exact: false }));
+  await waitFor(() => assert.equal(ChangeStreamFixture.sources.length, 1));
+
+  // The sign-in lapses: the change stream is closed, and whatever the node
+  // did meanwhile is not heard.
+  act(() => notifySessionExpired());
+  await waitFor(() => assert.equal(ChangeStreamFixture.sources[0].closed, true));
+  await settled();
+  assert.equal(server.requests.length, 1);
+
+  // Signed in again: the log is asked for, once.
+  act(() => notifySessionAuthenticated());
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  assert.equal(server.requests.length, 2);
+  server.latest().send("back again");
+  await waitFor(() => assert.equal(linesOf(container).join("\n"), "back again"));
+});
+
+test("live: a burst of node state changes asks for the stopped log once, and never cuts the attempt in flight", async (t) => {
+  withCommonMessages(t);
+  useChangeStreamFixture(t);
+  // Still offline at the first re-ask, whose answer is held back; then online.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const server = serveLive(nodeOfflineRefusal);
+  const answer = server.fetch;
+  let asked = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith(LIVE) && ++asked === 2) {
+      await held;
+      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+      server.requests.push({ url: String(input), at: Date.now(), accept: null });
+      return new Response(nodeOfflineRefusal.kind === "refuse" ? nodeOfflineRefusal.body : "", { status: 409, headers: { "Content-Type": "application/json" } });
+    }
+    return answer(input, init);
+  }) as typeof fetch;
+  render(<I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>);
+  const stopped = i18n.t("instance.log.streamEnded", { reason: i18n.t("apiError.NODE_OFFLINE", { ns: "common" }) });
+  assert.ok(await screen.findByText(stopped, { exact: false }));
+  await waitFor(() => assert.equal(ChangeStreamFixture.sources.length, 1));
+  const changes = ChangeStreamFixture.sources[0];
+
+  // A leader change: every node of the fleet changes state within seconds.
+  for (let i = 0; i < 50; i++) act(() => changes.emit("node", { key: `n${i}`, reason: i % 2 ? "state:online" : "state:offline" }));
+  await waitFor(() => assert.equal(asked, 2));
+  for (let i = 0; i < 50; i++) act(() => changes.emit("node", { key: `m${i}`, reason: "state:online" }));
+  await settled();
+  assert.equal(asked, 2, "100 node events while one attempt is in flight ask nothing more");
+  release();
+  // The held attempt was not cut: its answer arrives (recorded on arrival).
+  await waitFor(() => assert.equal(server.requests.length, 2));
+  // The events that came meanwhile are one more request, a quiet interval later.
+  await waitFor(() => assert.equal(server.connections.length, 1), { timeout: 4000 });
+  assert.equal(asked, 3, "the whole burst cost two requests");
+});
+
+test("live: once the stopped log is refused for another reason, node events ask nothing more", async (t) => {
+  withCommonMessages(t);
+  useChangeStreamFixture(t);
+  // The node is deleted while the panel is stopped: the instance is gone.
+  const gone: SSEAnswer = { kind: "refuse", status: 404, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: "record not found", code: "NOT_FOUND" }) };
+  const server = serveLive(nodeOfflineRefusal, gone, gone, gone);
+  render(<I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>);
+  assert.ok(await screen.findByText(i18n.t("instance.log.streamEnded", { reason: i18n.t("apiError.NODE_OFFLINE", { ns: "common" }) }), { exact: false }));
+  await waitFor(() => assert.equal(ChangeStreamFixture.sources.length, 1));
+  const changes = ChangeStreamFixture.sources[0];
+  act(() => changes.emit("node", { key: "gpu1", reason: "state:offline" }));
+  await waitFor(() => assert.equal(server.requests.length, 2));
+  assert.ok(await screen.findByText(i18n.t("instance.log.streamFailed"), { exact: false }));
+  await waitFor(() => assert.equal(changes.closed, true, "the page stops listening to node changes"));
+  for (let i = 0; i < 4; i++) act(() => changes.emit("node", { key: `other-${i}`, reason: "state:online" }));
+  await new Promise((resolve) => setTimeout(resolve, 1200)); // past the coalescer's quiet interval
+  assert.equal(server.requests.length, 2, "node events after another refusal ask nothing");
 });
 
 // The reasons of an ended stream are product codes in the common namespace;

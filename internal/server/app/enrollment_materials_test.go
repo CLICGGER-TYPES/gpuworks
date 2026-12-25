@@ -126,7 +126,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(routes)
-	wantRoutes := []string{"POST /_cluster/bootstrap-secrets", "POST /_cluster/catalog-packages", "POST /_cluster/catalog-packages/{digest}", "POST /_cluster/certificate-renewal", "POST /_cluster/enrollment-origin", "POST /_cluster/members", "POST /_cluster/transport-authorization", "POST /_cluster/transport-policy", "POST /api/v1/cluster/enrollment/certificate", "POST /api/v1/cluster/enrollment/certificate/recover", "POST /api/v1/cluster/invitations"}
+	wantRoutes := []string{"POST /_cluster/admission/member-id", "POST /_cluster/baseline", "POST /_cluster/bootstrap-secrets", "POST /_cluster/catalog-packages", "POST /_cluster/catalog-packages/{digest}", "POST /_cluster/certificate-renewal", "POST /_cluster/enrollment-origin", "POST /_cluster/members", "POST /_cluster/transport-authorization", "POST /_cluster/transport-policy", "POST /api/v1/cluster/enrollment/certificate", "POST /api/v1/cluster/enrollment/certificate/recover", "POST /api/v1/cluster/invitations"}
 	if !slices.Equal(routes, wantRoutes) {
 		t.Fatalf("enrollment route inventory changed: %v", routes)
 	}
@@ -142,7 +142,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(materialRoutes)
-	wantMaterialRoutes := append(slices.Clone(wantRoutes), "GET "+materialReplicaPath+"/{digest}", "HEAD "+materialReplicaPath+"/{digest}", "POST "+materialReplicaPath+"/{digest}", "POST "+materialBatchPath, "POST "+materialManifestPath+"/{digest}/verify", "POST "+materialManifestPath+"/{digest}/materialize", "POST "+materialManifestPath+"/{digest}/installed")
+	wantMaterialRoutes := append(slices.Clone(wantRoutes), "GET "+materialReplicaPath+"/{digest}", "GET "+materialPackagePath+"/{digest}", "HEAD "+materialReplicaPath+"/{digest}", "POST "+materialReplicaPath+"/{digest}", "POST "+materialBatchPath, "POST "+materialManifestPath+"/{digest}/verify", "POST "+materialManifestPath+"/{digest}/materialize", "POST "+materialManifestPath+"/{digest}/installed")
 	sort.Strings(wantMaterialRoutes)
 	if !slices.Equal(materialRoutes, wantMaterialRoutes) {
 		t.Fatalf("material receiver route inventory changed: %v", materialRoutes)
@@ -264,6 +264,18 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 	request(admitted, http.MethodPost, enrollment.ClusterMembershipPath, "{}", http.StatusBadRequest)
 	// An admissions-only SQL fixture must not invent live Raft membership.
 	request(admitted, http.MethodPost, enrollment.ClusterMembershipPath, "", http.StatusServiceUnavailable)
+	request(anonymous, http.MethodPost, enrollment.AdmissionMemberIDPath, `{"member_id":"11"}`, http.StatusForbidden)
+	request(unknown, http.MethodPost, enrollment.AdmissionMemberIDPath, `{"member_id":"11"}`, http.StatusForbidden)
+	request(admitted, http.MethodGet, enrollment.AdmissionMemberIDPath, "", http.StatusMethodNotAllowed)
+	request(admitted, http.MethodPost, enrollment.AdmissionMemberIDPath+"?x=1", `{"member_id":"11"}`, http.StatusBadRequest)
+	request(admitted, http.MethodPost, enrollment.AdmissionMemberIDPath, `{"member_id":"0"}`, http.StatusBadRequest)
+	request(admitted, http.MethodPost, enrollment.AdmissionMemberIDPath, `{"member_id":"11"}`, http.StatusOK)
+	request(anonymous, http.MethodPost, enrollment.BaselinePath, `{}`, http.StatusForbidden)
+	request(unknown, http.MethodPost, enrollment.BaselinePath, `{}`, http.StatusForbidden)
+	request(admitted, http.MethodGet, enrollment.BaselinePath, "", http.StatusMethodNotAllowed)
+	request(admitted, http.MethodPost, enrollment.BaselinePath+"?x=1", `{}`, http.StatusBadRequest)
+	// Holders are not opened on this SQL-only fixture, so an admitted caller gets 503.
+	request(admitted, http.MethodPost, enrollment.BaselinePath, `{}`, http.StatusServiceUnavailable)
 	request(anonymous, http.MethodPost, enrollment.ClusterEnrollmentOriginPath, `{"origin":"https://127.0.0.1:9443"}`, http.StatusUnauthorized)
 	request(unknown, http.MethodPost, enrollment.ClusterEnrollmentOriginPath, `{"origin":"https://127.0.0.1:9443"}`, http.StatusForbidden)
 	request(admitted, http.MethodGet, enrollment.ClusterEnrollmentOriginPath, "", http.StatusMethodNotAllowed)
@@ -297,7 +309,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 		t.Fatalf("initial material proof: ready=%v err=%v", ready, err)
 	}
 	originRouter := chi.NewRouter()
-	registerEnrollmentOriginWithChange(originRouter, bundle, st, func() { closed.invalidateCandidateMaterialEligibility(closeOriginRegistered) })
+	registerEnrollmentOriginWithChange(originRouter, bundle, st, func(context.Context, string) { closed.invalidateCandidateMaterialEligibility(closeOriginRegistered) })
 	originServer := httptest.NewUnstartedServer(originRouter)
 	originServer.TLS = config
 	originServer.StartTLS()
@@ -338,6 +350,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 	request(admitted, http.MethodPost, enrollment.TransportPolicyPath, "", http.StatusForbidden)
 	request(admitted, http.MethodPost, enrollment.ClusterMembershipPath, "", http.StatusForbidden)
 	request(admitted, http.MethodPost, enrollment.TransportAuthorizationPath, "", http.StatusForbidden)
+	request(admitted, http.MethodPost, enrollment.BaselinePath, `{}`, http.StatusForbidden)
 	if err := st.DB().Model(&store.ClusterAdmission{}).Where("key_fingerprint = ?", fp).Update("address", "127.0.0.1:9911").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -360,4 +373,6 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 	request(admitted, http.MethodPost, enrollment.TransportPolicyPath, "", http.StatusForbidden)
 	request(admitted, http.MethodPost, enrollment.ClusterMembershipPath, "", http.StatusForbidden)
 	request(admitted, http.MethodPost, enrollment.TransportAuthorizationPath, "", http.StatusForbidden)
+	request(admitted, http.MethodPost, enrollment.AdmissionMemberIDPath, `{"member_id":"11"}`, http.StatusForbidden)
+	request(admitted, http.MethodPost, enrollment.BaselinePath, `{}`, http.StatusForbidden)
 }

@@ -38,15 +38,15 @@ func TestAStaleSessionOnTheDataLaneEndsTheAgentsControlConnection(t *testing.T) 
 		t.Fatal("the agent's control connection did not reach the leader over the member route")
 	}
 
-	c.f.hole.cut.Store(true)
+	c.f.hole.setCut(true)
 	c.via.Store(c.g)
-	ctrlTick := func(d int64) func(*livenessTick) bool {
+	ctrlTick := func(wait livenessWait, d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
-			return k.s == old && k.checked == old.ysess && k.check == checkRelayedSession && k.d == time.Duration(d)
+			return k.s == old && k.checked == old.ysess && k.check == checkRelayedSession && k.wait == wait && k.d == time.Duration(d)
 		}
 	}
-	c.clock.await(t, ctrlTick(livenessPingInterval.Load()), "the next ping after the cut").fire()
-	c.clock.await(t, ctrlTick(livenessPingTimeout.Load()), "the unanswered ping's deadline").fire()
+	c.clock.await(t, ctrlTick(livenessWaitPing, livenessPingInterval.Load()), "the next ping after the cut").fire()
+	c.clock.await(t, ctrlTick(livenessWaitAnswer, livenessPingTimeout.Load()), "the unanswered ping's deadline").fire()
 	waitFor(t, sessionEndWait, old.isClosed, "the leader to end the relayed session")
 	ended := time.Now()
 	if got := old.endedFor(); got != endRelayLost {

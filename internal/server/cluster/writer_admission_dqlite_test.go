@@ -46,18 +46,33 @@ func TestNativeWriterAdmissionCancellationAndBeginFailure(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	// The scheduling pool does not queue on the admission. A read-only
-	// transaction holds the admission without the database writer, which an
-	// ordinary admitted transaction now owns from its begin.
-	holder, err := BeginWriterTransaction(ctx, db.SQL, &sql.TxOptions{ReadOnly: true})
+	// Neither the scheduling pool nor a read-only transaction queues on the
+	// writer admission: both begin immediately while a writer holds it
+	// (ADR 0147 decision 10.1).
+	holder, err := BeginWriterTransaction(ctx, db.SQL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	roCtx, stopRO := context.WithTimeout(ctx, 2*time.Second)
+	readOnly, err := BeginWriterTransaction(roCtx, db.SQL, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		stopRO()
+		_ = holder.Rollback()
+		t.Fatalf("read-only transaction queued on writer admission: %v", err)
+	}
+	if err := readOnly.Rollback(); err != nil {
+		stopRO()
+		_ = holder.Rollback()
+		t.Fatal(err)
+	}
+	stopRO()
 	local, err := BeginWriterTransaction(ctx, db.Scheduling, nil)
 	if err != nil {
+		_ = holder.Rollback()
 		t.Fatalf("nonparticipating scheduling pool became blocked: %v", err)
 	}
 	if err := local.Rollback(); err != nil {
+		_ = holder.Rollback()
 		t.Fatal(err)
 	}
 	if err := holder.Rollback(); err != nil {

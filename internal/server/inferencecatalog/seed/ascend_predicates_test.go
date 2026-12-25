@@ -34,10 +34,10 @@ var chipSegment = map[string]struct{ runs, refuses []string }{
 // runnerChipSegment reads the accelerator segment from a runner tag and
 // reports whether the image is a chip-specific runner.
 func runnerChipSegment(image string) (string, bool) {
-	if !strings.HasPrefix(image, systemImageRepository) {
+	tag, runner := runnerTag(image)
+	if !runner {
 		return "", false
 	}
-	tag := image[strings.LastIndex(image, ":")+1:]
 	for segment := range chipSegment {
 		if strings.Contains(tag, "-"+segment+"-") {
 			return segment, true

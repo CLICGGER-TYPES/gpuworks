@@ -76,7 +76,7 @@ export default function AppSidebar() {
           iconOnly={collapsed}
           leadingIcon={collapsed ? undefined : ToggleIcon}
           contentClassName="w-full justify-start gap-2 group-data-[state=collapsed]/sidebar:justify-center"
-          className="w-full px-2.5 text-fg-muted [&_svg]:size-4! group-data-[state=collapsed]/sidebar:px-0"
+          className="w-full px-2.5 text-fg-muted [&_svg]:size-4! group-data-[state=collapsed]/sidebar:px-0 group-data-[state=collapsed]/sidebar:[&_svg]:size-5!"
           aria-label={toggleLabel}
           aria-expanded={!collapsed}
           onClick={toggle}

@@ -1,0 +1,49 @@
+sections: [hero, cards, cta]
+
+hero:
+  align: center
+  eyebrow: GPUWorks · Docs synced with code
+  title_lines:
+    - words: [{ text: From your first GPU }]
+    - words: [{ text: to a working inference service. }]
+  lead: Install the control plane, connect nodes, deploy models, and understand scheduling decisions. Everything here comes directly from docs/ in the repository.
+  actions:
+    - { label: Get Started, url: docs/tutorials/getting-started/, icon: fa-solid fa-rocket, style: primary }
+    - { label: Browse All Docs, url: docs/, icon: fa-solid fa-book-open, style: ghost }
+
+cards:
+  eyebrow: Find Your Path
+  title: Complete one working path first
+  columns: 3
+  items:
+    - title: Tutorials
+      desc: Start the control plane from scratch, join a node, and deploy your first model.
+      icon: fa-solid fa-rocket
+      url: docs/tutorials/
+    - title: How-to Guides
+      desc: Installation, model sync, monitoring, cloud GPUs, offline environments, and production setup.
+      icon: fa-solid fa-sliders
+      url: docs/how-to/
+    - title: Reference
+      desc: REST API, CLI, configuration, hardware support matrix, images, and security defaults.
+      icon: fa-solid fa-table-list
+      url: docs/reference/
+    - title: Architecture
+      desc: Design rationale behind server, agent, yamux, scheduling, memory estimation, and dGPU.
+      icon: fa-solid fa-diagram-project
+      url: docs/explanation/
+    - title: Developer Docs
+      desc: Local setup, testing tiers, code map, releases, and contribution rules.
+      icon: fa-solid fa-code
+      url: docs/dev/
+    - title: ADRs
+      desc: Long-lived architectural trade-offs across protocols, deployments, networking, and security.
+      icon: fa-solid fa-compass-drafting
+      url: docs/adr/
+
+cta:
+  title: Documentation and code share one source of truth.
+  text: Every build records its source commit so you can trace any page back to the exact repository state.
+  label: View on GitHub
+  url: https://github.com/flitai-io/gpuworks
+  style: primary

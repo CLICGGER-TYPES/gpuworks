@@ -22,7 +22,7 @@ specs:
         repo_id: nv-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
         revision: c455ed7d1d86bbaa3f6ce4327620773286919ccc
   weight_bytes: 65827374264
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code]
   api:
     health_endpoint: /health

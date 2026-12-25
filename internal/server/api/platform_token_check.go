@@ -1,15 +1,30 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
+
+// healthAuthWait bounds store-backed credential verification on
+// GET /api/v1/healthz so a partitioned or minority cluster member answers
+// promptly with 503 + Retry-After instead of hanging past a probe's deadline
+// when a platform token cache entry expires (GWKS-963).
+var healthAuthWait = time.Second
+
+func withHealthAuthBound(r *http.Request) (*http.Request, context.CancelFunc) {
+	if r.Method != http.MethodGet || r.URL.Path != "/api/v1/healthz" {
+		return r, func() {}
+	}
+	authCtx, cancel := context.WithTimeout(r.Context(), healthAuthWait)
+	return r.WithContext(rpccontext.WithAdmissionWait(authCtx, healthAuthWait)), cancel
+}
 
 // A presented platform token the store could not check (a read failed, as it
 // does while the control plane's database changes leader) is not an invalid
@@ -77,7 +92,7 @@ func (a *apiHandlers) writePlatformTokenUnchecked(w http.ResponseWriter, err err
 		return false
 	}
 	a.platformTokenCheckLog.failed(a.d.Log, unchecked.err)
-	w.Header().Set("Retry-After", strconv.Itoa(platformTokenCheckRetryAfterSeconds))
-	writeProductError(w, http.StatusServiceUnavailable, messages.ErrorServiceUnavailable, platformTokenUncheckedFallback, nil)
+	// Nothing ran: the check is before the handler (ADR 0147 decision 2).
+	writeErr(w, http.StatusServiceUnavailable, messages.Retryable(messages.ErrorServiceUnavailable, platformTokenCheckRetryAfterSeconds*time.Second, nil, platformTokenUncheckedFallback))
 	return true
 }

@@ -82,9 +82,8 @@ func TestRPCFSStatReportsFileType(t *testing.T) {
 	if err := os.WriteFile(file, []byte("0123456789"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	n := &NodeRuntime{}
 
-	raw, err := n.rpcFSStat(json.RawMessage(`{"path":"` + file + `"}`))
+	raw, err := (&nodePaths{}).rpcFSStat(t.Context(), json.RawMessage(`{"path":"`+file+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +95,7 @@ func TestRPCFSStatReportsFileType(t *testing.T) {
 		t.Fatalf("stat = %+v", stat)
 	}
 
-	raw, err = n.rpcFSStat(json.RawMessage(`{"path":"` + dir + `"}`))
+	raw, err = (&nodePaths{}).rpcFSStat(t.Context(), json.RawMessage(`{"path":"`+dir+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,10 +103,10 @@ func TestRPCFSStatReportsFileType(t *testing.T) {
 		t.Fatalf("directory stat = %+v", stat)
 	}
 
-	if _, err := n.rpcFSStat(json.RawMessage(`{"path":"` + filepath.Join(dir, "absent") + `"}`)); err == nil {
+	if _, err := (&nodePaths{}).rpcFSStat(t.Context(), json.RawMessage(`{"path":"`+filepath.Join(dir, "absent")+`"}`)); err == nil {
 		t.Fatal("a missing path must be an error, not an empty answer")
 	}
-	if _, err := n.rpcFSStat(json.RawMessage(`{"path":"  "}`)); err == nil {
+	if _, err := (&nodePaths{}).rpcFSStat(t.Context(), json.RawMessage(`{"path":"  "}`)); err == nil {
 		t.Fatal("an empty path must be refused")
 	}
 }

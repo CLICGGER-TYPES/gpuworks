@@ -151,7 +151,13 @@ def check_narrow_detail(page: Page, capture) -> None:
         assert clearance >= 15, f"Data table touches the scrollbar ({clearance}px clearance)"
         assert pane.evaluate("e => e.scrollWidth <= e.clientWidth + 1"), "Drawer requires horizontal scrolling"
         if not overview:
-            log = pane.get_by_role("region", name="Logs", exact=True).locator("pre")
+            logs = pane.get_by_role("region", name="Logs", exact=True)
+            log = logs.locator("pre")
+            expect(log).to_have_css("white-space", "pre-wrap")
+            assert log.evaluate("e => e.scrollWidth <= e.clientWidth"), "Long log lines must wrap"
+            logs.scroll_into_view_if_needed()
+            capture("narrow-instance-log-wrapped")
+            logs.get_by_role("switch", name="Wrap lines", exact=True).uncheck()
             expect(log).to_have_css("white-space", "pre")
             expect(log).to_have_css("overflow-x", "auto")
             if log.evaluate("e => e.scrollWidth > e.clientWidth"):

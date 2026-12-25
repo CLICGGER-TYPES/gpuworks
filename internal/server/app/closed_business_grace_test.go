@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -64,8 +67,8 @@ func newGraceMember(t *testing.T) *graceMember {
 		return a.ready, a.err
 	}, time.Hour)
 	t.Cleanup(m.proof.Stop)
-	m.proof.setOnInvalidated(m.app.closeBusinessAdmission)
-	m.proof.setOnOutcome(m.app.proofOutcome)
+	m.proof.SetOnInvalidated(m.app.closeBusinessAdmission)
+	m.proof.SetOnOutcome(m.app.proofOutcome)
 	m.app.materialEligibility = m.proof
 	if err := st.InstallBusinessWriteBarrier(func(context.Context) error {
 		if !m.proof.Eligible() {
@@ -105,7 +108,7 @@ func (m *graceMember) renew(t *testing.T, answer proofAnswer) {
 
 func (m *graceMember) write(t *testing.T) error {
 	t.Helper()
-	return m.app.store.SetBusinessSetting(t.Context(), m.key, `"x"`)
+	return m.app.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), m.key, `"x"`)
 }
 
 // leads is what the controller supervisor of the member's generation sees:
@@ -230,7 +233,7 @@ func TestGraceEndsOnAnyOtherClose(t *testing.T) {
 // An expiry after a verdict is not bare: the proof's owner has a refusal.
 func TestExpiryAfterAVerdictWithdrawsTheGeneration(t *testing.T) {
 	m := newGraceMember(t)
-	m.app.materialEligibility = &materialEligibility{refusal: refusalMemberRevoked}
+	m.app.materialEligibility = materials.NewEligibilityRefusal(refusalMemberRevoked, nil)
 	m.app.closeBusinessAdmission(closeProofExpired)
 	if !m.generation.Stopping() || m.app.proofGrace.Active() {
 		t.Fatal("an expiry after a verdict kept the generation")
@@ -421,7 +424,7 @@ func TestTheRenewalAfterABareExpiryDecidesTheGraceWindow(t *testing.T) {
 			if !m.generation.Stopping() {
 				t.Fatal("a verdict in the grace window kept the generation")
 			}
-			if got := m.proof.refusedAs(); got != tc.refusal {
+			if got := m.proof.RefusedAs(); got != tc.refusal {
 				t.Fatalf("the proof's refusal = %q, want %q", got, tc.refusal)
 			}
 			if !loggedClose(m.log.String(), closeProofFailed) {
@@ -429,4 +432,113 @@ func TestTheRenewalAfterABareExpiryDecidesTheGraceWindow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// GWKS-1117: when a renewal inside a live proof window gets a negative verdict
+// (not ready or an unclassified error, not a database refusal), admission stays
+// open until the earlier deadline, and when that deadline runs out the member
+// closes with closeProofFailed, opens no grace window, withdraws the
+// generation, and answers readyz and business requests with proof_missing.
+// Only an expiry without any negative verdict inside the window opens the grace
+// window and answers proof_expired (ADR 0109 decision 9).
+func TestExpiryAfterNegativeVerdictInWindowSkipsGraceAndAnswersProofMissing(t *testing.T) {
+	gateFor := func(m *graceMember) *businessHandlerGate {
+		gate := newBusinessHandlerGate()
+		gate.requireMaterialEligibility()
+		gate.setMaterialEligibility(m.proof)
+		gate.grace = &m.app.proofGrace
+		gate.setBusinessHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		return gate
+	}
+	checkRefusal := func(t *testing.T, gate *businessHandlerGate, want string) {
+		t.Helper()
+		for _, path := range []string{"/api/v1/readyz", "/api/v1/nodes"} {
+			rec := httptest.NewRecorder()
+			gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("%s: status = %d, want 503", path, rec.Code)
+			}
+			if got := rec.Header().Get(businessRefusalHeader); got != want {
+				t.Fatalf("%s: refusal = %q, want %q", path, got, want)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name   string
+		answer proofAnswer
+	}{
+		{name: "not ready", answer: proofAnswer{ready: false}},
+		{name: "unclassified error", answer: proofAnswer{err: errors.New("peer digest mismatch")}},
+	} {
+		t.Run("negative verdict/"+tc.name, func(t *testing.T) {
+			m := newGraceMember(t)
+			gate := gateFor(m)
+			// Negative verdict inside the live window keeps the earlier deadline.
+			m.renew(t, tc.answer)
+			if !m.proof.Eligible() || m.generation.Stopping() || m.app.proofGrace.Active() {
+				t.Fatal("a negative verdict inside the live window closed admission early")
+			}
+			// When the earlier deadline expires, close as closeProofFailed with
+			// no grace window and answer readyz and business with proof_missing.
+			m.clock.advance(materialEligibilityWindow)
+			checkRefusal(t, gate, refusalProofMissing)
+			if m.app.proofGrace.Active() {
+				t.Fatal("expiry after a negative verdict opened the grace window")
+			}
+			if !m.generation.Stopping() {
+				t.Fatal("expiry after a negative verdict kept the generation")
+			}
+			if !loggedClose(m.log.String(), closeProofFailed) {
+				t.Fatalf("expiry after a negative verdict did not close as %s:\n%s", closeProofFailed, m.log)
+			}
+			if loggedClose(m.log.String(), closeProofExpired) {
+				t.Fatalf("expiry after a negative verdict closed as %s:\n%s", closeProofExpired, m.log)
+			}
+			// A subsequent renewal without an answer cannot open grace either.
+			m.renew(t, proofAnswer{err: fmt.Errorf("grant: %w", context.DeadlineExceeded)})
+			if m.app.proofGrace.Active() {
+				t.Fatal("a later unanswered renewal opened the grace window after a negative verdict")
+			}
+			if m.app.enterProofGrace() {
+				t.Fatal("enterProofGrace accepted a member whose proof saw a negative verdict")
+			}
+			checkRefusal(t, gate, refusalProofMissing)
+		})
+	}
+
+	t.Run("no answer in window enters grace and answers proof_expired", func(t *testing.T) {
+		m := newGraceMember(t)
+		gate := gateFor(m)
+		// Renewal with no answer inside the live window records no verdict.
+		m.renew(t, proofAnswer{err: fmt.Errorf("grant: %w", context.DeadlineExceeded)})
+		if !m.proof.Eligible() || m.generation.Stopping() || m.app.proofGrace.Active() {
+			t.Fatal("an unanswered renewal inside the live window closed admission early")
+		}
+		m.clock.advance(materialEligibilityWindow)
+		checkRefusal(t, gate, refusalProofExpired)
+		if !m.app.proofGrace.Active() {
+			t.Fatal("bare expiry after no-answer renewal did not open the grace window")
+		}
+		if m.generation.Stopping() {
+			t.Fatal("bare expiry after no-answer renewal withdrew the generation")
+		}
+		if loggedClose(m.log.String(), closeProofFailed) {
+			t.Fatalf("bare expiry closed as %s:\n%s", closeProofFailed, m.log)
+		}
+	})
+
+	t.Run("successful renewal clears an earlier negative verdict", func(t *testing.T) {
+		m := newGraceMember(t)
+		gate := gateFor(m)
+		m.renew(t, proofAnswer{ready: false})
+		m.renew(t, proofAnswer{ready: true})
+		m.clock.advance(materialEligibilityWindow)
+		checkRefusal(t, gate, refusalProofExpired)
+		if !m.app.proofGrace.Active() || m.generation.Stopping() {
+			t.Fatal("a successful renewal did not clear the earlier negative verdict before a bare expiry")
+		}
+	})
 }

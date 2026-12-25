@@ -168,7 +168,7 @@ export function accountMenuItems(
   return entries;
 }
 
-/** ResolvedSettingsTab is an extension's settings tab with its availability. */
+/** ResolvedSettingsTab is an extension's settings entry with its availability. */
 export interface ResolvedSettingsTab {
   key: string;
   anchors: string[];
@@ -177,32 +177,67 @@ export interface ResolvedSettingsTab {
   availability: Availability;
 }
 
+/** SettingsShape is what merging needs of a built-in category: its fragments, group and tabs. */
+export interface SettingsShape {
+  key: string;
+  anchors: string[];
+  /** Its menu group; categories without one form a single unnamed group. */
+  group?: string;
+  tabs?: readonly { key: string; anchors: string[] }[];
+}
+
+/** MergedSettingsCategory is a built-in category with the extensions' tabs added, or an extension's own category. */
+export type MergedSettingsCategory<C extends SettingsShape> =
+  | (Omit<C, "tabs"> & { tabs?: (NonNullable<C["tabs"]>[number] | ResolvedSettingsTab)[] })
+  | (ResolvedSettingsTab & { group?: string });
+
 /**
- * mergeSettingsTabs appends the extensions' settings tabs after the built-in
- * ones, leaving out the ones the server hides or has not answered for yet, and
- * admin-only ones when isAdmin is false. With no extension tabs it returns
- * base itself.
+ * mergeSettingsTabs places the extensions' settings entries among the
+ * built-in categories (see ExtensionSettingsTab for group, before, after and parent),
+ * leaving out the ones the server hides or has not answered for yet, and
+ * admin-only ones when isAdmin is false. The result is in the order of
+ * groups (by default the order the built-in categories first name them); an
+ * entry without a known group goes to the last one. An entry that reuses a
+ * built-in fragment, or names a parent that is not a built-in category with
+ * tabs, is a programming error and throws.
  */
-export function mergeSettingsTabs<T extends { key: string; anchors: string[] }>(
-  base: readonly T[],
+export function mergeSettingsTabs<C extends SettingsShape>(
+  base: readonly C[],
   extensions: readonly ConsoleExtension[],
   availabilityOf: (feature?: string) => Availability,
   isAdmin = false,
-): readonly (T | ResolvedSettingsTab)[] {
-  if (!extensions.some((extension) => extension.settingsTabs?.length)) return base;
-  const builtIn = new Set(base.flatMap((tab) => [tab.key, ...tab.anchors]));
-  const merged: (T | ResolvedSettingsTab)[] = [...base];
+  groups: readonly (string | undefined)[] = [...new Set(base.map((category) => category.group))],
+): MergedSettingsCategory<C>[] {
+  // With nothing to place (the community build) the categories are the built-in list itself.
+  if (!extensions.some((extension) => extension.settingsTabs?.length)) return base as readonly MergedSettingsCategory<C>[] as MergedSettingsCategory<C>[];
+  const builtIn = new Set(base.flatMap((category) => [category.key, ...category.anchors, ...(category.tabs ?? []).flatMap((tab) => [tab.key, ...tab.anchors])]));
+  type BuiltIn = Omit<C, "tabs"> & { tabs?: (NonNullable<C["tabs"]>[number] | ResolvedSettingsTab)[] };
+  const builtIns: BuiltIn[] = base.map((category) => (category.tabs ? { ...category, tabs: [...category.tabs] } : { ...category }) as BuiltIn);
+  const merged: MergedSettingsCategory<C>[] = [...builtIns];
+  const last = groups[groups.length - 1];
   for (const extension of extensions) {
     for (const tab of extension.settingsTabs ?? []) {
       for (const name of [tab.key, ...(tab.anchors ?? [])]) {
         if (builtIn.has(name)) throw new Error(`console extension ${extension.id}: settings fragment ${name} is built in`);
       }
+      const parent = tab.parent === undefined ? undefined : builtIns.find((category) => category.key === tab.parent);
+      if (tab.parent !== undefined && !parent?.tabs) throw new Error(`console extension ${extension.id}: settings tab ${tab.key} names ${tab.parent}, which is not a built-in category with tabs`);
       const availability = entryAvailability(tab, availabilityOf, isAdmin);
       if (absent(availability)) continue;
-      merged.push({ key: tab.key, anchors: tab.anchors ?? [], labelKey: tab.labelKey, extension: tab, availability });
+      const resolved: ResolvedSettingsTab = { key: tab.key, anchors: tab.anchors ?? [], labelKey: tab.labelKey, extension: tab, availability };
+      if (parent?.tabs) {
+        parent.tabs.push(resolved);
+        continue;
+      }
+      const group = tab.group !== undefined && groups.includes(tab.group) ? tab.group : last;
+      const before = tab.before === undefined ? -1 : merged.findIndex((category) => category.key === tab.before && category.group === group);
+      const after = tab.after === undefined ? -1 : merged.findIndex((category) => category.key === tab.after && category.group === group);
+      const end = merged.reduce((at, category, index) => (category.group === group ? index : at), -1);
+      const at = before >= 0 ? before : after >= 0 ? after + 1 : end >= 0 ? end + 1 : merged.length;
+      merged.splice(at, 0, { ...resolved, group });
     }
   }
-  return merged;
+  return groups.flatMap((group) => merged.filter((category) => category.group === group));
 }
 
 /** ResolvedSettingsCard is an extension's card on a built-in tab, shown full or read-only. */
@@ -213,8 +248,10 @@ export interface ResolvedSettingsCard {
 }
 
 /**
- * mergeSettingsCards places the extensions' cards on the built-in tabs they
- * name, by tab key, in extension order. Only full and read-only cards are
+ * mergeSettingsCards places the extensions' cards on the built-in places they
+ * name (base: the settings page passes each tab, and each category without
+ * tabs), by key, in extension order. reserved adds built-in fragments that
+ * hold no cards themselves (a category with tabs). Only full and read-only cards are
  * placed: a tab has no room for a locked card, so it is left out like a
  * hidden, not-yet-answered or (for a viewer who is not an administrator)
  * admin-only one. A card naming a tab that is not built in, or a fragment a
@@ -225,10 +262,11 @@ export function mergeSettingsCards(
   extensions: readonly ConsoleExtension[],
   availabilityOf: (feature?: string) => Availability,
   isAdmin = false,
+  reserved: readonly string[] = [],
 ): ReadonlyMap<string, readonly ResolvedSettingsCard[]> {
   const placed = new Map<string, ResolvedSettingsCard[]>();
   const tabs = new Set(base.map((tab) => tab.key));
-  const builtIn = new Set(base.flatMap((tab) => [tab.key, ...tab.anchors]));
+  const builtIn = new Set([...reserved, ...base.flatMap((tab) => [tab.key, ...tab.anchors])]);
   for (const extension of extensions) {
     for (const card of extension.settingsCards ?? []) {
       if (!tabs.has(card.tab)) throw new Error(`console extension ${extension.id}: settings card ${card.key} names unknown tab ${card.tab}`);

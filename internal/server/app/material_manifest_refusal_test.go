@@ -41,7 +41,6 @@ func TestManifestReceiverLabelsOnlyChecksThatReachedNoVerdict(t *testing.T) {
 		{"not current: a material file cannot be read", manifestNotCurrent, &fs.PathError{Op: "open", Path: "material/blob", Err: syscall.EACCES}, "material manifest is not current or complete\n", ""},
 		{"not current: dropped connection", manifestNotCurrent, driver.ErrBadConn, "material manifest is not current or complete\n", ""},
 		{"changed: a file went missing", manifestChangedInstalled, &fs.PathError{Op: "open", Path: "material/blob", Err: syscall.ENOENT}, "material manifest changed during installed check\n", ""},
-		{"references not portable", manifestReferencesNotPortable, mismatch, "material consumer references are not portable\n", ""},
 		{"install failed", manifestInstallFailed, mismatch, "material consumer paths could not be installed\n", ""},
 		{"not installed", manifestNotInstalled, mismatch, "material consumer paths are not installed\n", ""},
 		{"interrupted stream", manifestInterrupted, context.Canceled, "material verification was interrupted\n", materialRefusalInterrupted},
@@ -122,7 +121,7 @@ func TestManifestReceiptLabelsAnInterruptedConfirmationOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := newMaterialRequestTracker()
-			t.Cleanup(requests.closeAdmissions)
+			t.Cleanup(requests.CloseAdmissions)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			r := httptest.NewRequest(http.MethodPost, "/installed", nil).WithContext(ctx)
@@ -173,7 +172,7 @@ func TestRestartCheckDoesNotCloseOnAnInterruptedPeerCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invalidated := 0
 			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
-			gate.setOnInvalidated(func(admissionCloseCause) { invalidated++ })
+			gate.SetOnInvalidated(func(admissionCloseCause) { invalidated++ })
 			if ready, err := gate.Reprove(t.Context()); !ready || err != nil {
 				t.Fatal(ready, err)
 			}

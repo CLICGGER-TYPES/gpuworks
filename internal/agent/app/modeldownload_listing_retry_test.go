@@ -34,7 +34,7 @@ func TestDownloadRepoRetriesListingBeforeReportingTerminalFailure(t *testing.T) 
 	}))
 	defer server.Close()
 	n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, config, weights)
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 	if got := lastModelFileStatus(t, statuses); got.State != proto.MFPresent || listings.Load() != 2 {
 		t.Fatalf("listing did not recover: status=%+v attempts=%d", got, listings.Load())
 	}
@@ -70,7 +70,7 @@ func TestDownloadRepoReportsFinalListingCode(t *testing.T) {
 			defer server.Close()
 			n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, []byte(`{"model_type":"test"}`), []byte("weights"))
 			task.TransferID = "listing-error-transfer"
-			n.downloadRepo(context.Background(), task, target, target)
+			n.modelWork().downloadRepo(context.Background(), task, target, target)
 			got := lastModelFileStatus(t, statuses)
 			if got.State != proto.MFFailed || got.TransferErrorCode != tc.code || got.TransferID != task.TransferID || listings.Load() != 1 {
 				t.Fatalf("terminal report=%+v listings=%d", got, listings.Load())

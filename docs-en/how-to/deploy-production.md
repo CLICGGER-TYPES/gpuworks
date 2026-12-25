@@ -24,6 +24,56 @@ HTTPS responses include HSTS, and login and logout cookies use `Secure`; local H
 Both deployment types return headers that prevent framing and MIME sniffing and set referrer and permissions policies. The global CSP restricts `frame-ancestors`, `base-uri`, and
 `object-src`; Playground sandbox previews retain their own script and network policies so that inherited global script restrictions do not break them.
 
+Here is a quick-reference comparison of the two common production entry topologies (Layer-7 Nginx reverse proxy vs. Layer-4 HAProxy TCP passthrough); see the subsections below for full explanations:
+
+```nginx {tab="Nginx (Layer-7 Reverse Proxy)" group="proxy" value="nginx"}
+upstream gpuworks {
+    server 192.0.2.10:8800;
+}
+
+server {
+    listen 443 ssl;
+    server_name gpuworks.example.com;                  # Replace with the actual domain
+    ssl_certificate /etc/gpuworks/fullchain.pem;
+    ssl_certificate_key /etc/gpuworks/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location / {
+        proxy_pass http://gpuworks;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;              # Includes the port; $host does not
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;        # Agent connections and web terminals use WebSocket
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location /v1/ {
+        proxy_pass http://gpuworks;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";                # Reuse persistent connections to the upstream
+        proxy_buffering off;                           # Disable SSE buffering so TTFT does not degrade
+        proxy_request_buffering off;                   # Forward large request bodies directly without buffering to disk
+        client_max_body_size 256m;                     # Match --proxy-max-body-bytes
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+```
+
+```text {tab="HAProxy (Layer-4 Passthrough)" value="haproxy"}
+backend gpuworks
+    mode tcp
+    option httpchk GET /healthz
+    # When the server enables native TLS, also add check-ssl verify none (or verify with ca-file)
+    server s1 192.0.2.10:8800 check send-proxy-v2 check-send-proxy
+```
+
 ### Native HTTPS
 
 Before configuring native HTTPS, check the following:
@@ -157,13 +207,27 @@ The login throttle counts per client address (and separately per account name): 
 - A layer-7 entry (Nginx, a layer-7 load balancer) carries the client in `X-Forwarded-For` (`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` in the Nginx configuration above), and the source address the entry connects to the server from is listed in `trusted_proxies` (`--trusted-proxies`).
 - A layer-4 entry sends the PROXY protocol header, and the entry's source address is listed in `proxy_protocol_from` (`--proxy-protocol-from`); see the previous section.
 
+Corresponding `server.yaml` trust settings:
+
+```yaml {tab="Nginx (Layer-7 Reverse Proxy)" group="proxy" value="nginx"}
+# List the source address or controlled CIDR Nginx uses to connect to the server (never 0.0.0.0/0)
+trusted_proxies:
+  - 192.0.2.20
+```
+
+```yaml {tab="HAProxy (Layer-4 Passthrough)" value="haproxy"}
+# List the source addresses HAProxy uses to connect to the server (not the VIP or loopback)
+proxy_protocol_from:
+  - 192.0.2.21
+  - 192.0.2.22
+```
+
 With neither, the server takes the entry for the client: everyone behind that entry shares one throttle count: failures from anyone add up and do not clear while someone logs in within 30 minutes, and after 5 in all everyone's logins are refused, for 1 second at first and doubling with each failure up to 15 minutes, and every `client_addr` in the access log is the entry. This is a deployment requirement, not an optional improvement. A VIP that only moves an address and does not forward connections, such as keepalived, and a load balancer that keeps the client's source address (for example LVS in direct-routing mode) do not change the source address and need no configuration; the `gpuworks expose` connector runs on the server's host and is covered by same-host trust, so it needs none either. In a control-plane cluster the member that accepts a connection resolves the client and carries it to the leader, so every member's `server.yaml` needs the same `trusted_proxies` or `proxy_protocol_from` ([ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md) decisions 7 and 11).
 
 ## Gateway Capacity and Host Tuning
 
 All `/v1` data-plane traffic passes through the server process: authentication, replica selection, and forwarding request bodies and streaming responses through agent tunnels.
-Estimate capacity using the following three factors (data from the [400-Instance Load Test](../../artifacts/archive/2026-09-24-gateway-load-acceptance/gateway-load-gpu2-2026-09-24/README.md),
-with a fake engine and same-host loopback; measure again in your actual environment):
+Estimate capacity using the following three factors (data from a 400-instance gateway load test with a fake engine over same-host loopback; measure again in your actual environment):
 
 | Load characteristic | Server CPU | Reference point |
 |---|---|---|
@@ -173,6 +237,51 @@ with a fake engine and same-host loopback; measure again in your actual environm
 
 Example: 400 instances, 16 concurrent streams per instance, and 50 tokens/s per stream produce about 320,000 tokens/s and need about 11 cores;
 add more cores for request body bandwidth. The network interface must carry **twice** the request body traffic (incoming from clients and outgoing to nodes).
+
+The chart below plots estimated gateway CPU and in-flight stream memory across concurrency levels using the empirical rates above (50 tokens/s per stream, ~35 µs/token CPU, and ~0.2 MB/stream in-flight memory):
+
+```echarts {height="320px"}
+title:
+  text: "Estimated Gateway Resources by Concurrent Streams (50 tok/s/stream, 35 µs/tok, 0.2 MB/stream)"
+  left: center
+  textStyle:
+    fontSize: 13
+tooltip:
+  trigger: axis
+legend:
+  bottom: 0
+  data:
+    - "Estimated CPU (cores)"
+    - "In-flight Memory Increment (MB)"
+grid:
+  left: 60
+  right: 70
+  top: 50
+  bottom: 45
+xAxis:
+  type: category
+  name: "Concurrent streams"
+  data: ["500", "1000", "2000", "4000", "6400"]
+yAxis:
+  - type: value
+    name: "CPU (cores)"
+    min: 0
+    max: 14
+  - type: value
+    name: "Memory (MB)"
+    min: 0
+    max: 1500
+series:
+  - name: "Estimated CPU (cores)"
+    type: bar
+    yAxisIndex: 0
+    data: [0.9, 1.8, 3.5, 7.0, 11.2]
+  - name: "In-flight Memory Increment (MB)"
+    type: line
+    yAxisIndex: 1
+    smooth: true
+    data: [100, 200, 400, 800, 1280]
+```
 
 First decide whether to tune based on current concurrency and observations; you do not need to copy every setting. Run the following commands on the **Linux server host**. The example systemd unit name is `gpuworks`; replace it if you use a custom name.
 
@@ -231,7 +340,7 @@ and within 5 seconds on other server processes (the other members of a control-p
 (at minute granularity).
 
 `/v1` requires an API key by default, and production should keep that default. Keyless access is an exception an administrator turns on explicitly:
-"Accept /v1 inference requests without a token" (`inference_open_access`, off by default) under **Settings → Security**. With it on, anyone who can
+"Accept /v1 inference requests without a token" (`inference_open_access`, off by default) under **Settings → Network & security → Security**. With it on, anyone who can
 reach the inference listener can call the deployed models anonymously and consume their GPUs, so turn it on only when you really need it (a fully
 controlled intranet trial, say) and review what `listen.gateway` exposes in the same change. Do not add a "pass requests without a key" rule in a
 reverse proxy or firewall instead of this switch. For the rule and the 401 shapes see [Gateway Authentication](../reference/openai-gateway.md#认证).
@@ -273,7 +382,7 @@ If verification fails, first check the server and reverse proxy logs. Check trus
 
 <!-- translation-source-sha256: b5efd595f4e6db32a000756c62c9efd4e4c58c3c2db52b387e33938f8b7054ab # Deploy in Production -->
 
-<!-- translation-source-sha256: f83675d1797d796e99bff14fe666a5488559e93a8ba516ddd8bcf7265dc330fd ## Reverse Proxy and TLS -->
+<!-- translation-source-sha256: a2ba59441f268ae64ad802b006c9746aa31950ea3e3a1992ee4ee9a3e3d32373 ## Reverse Proxy and TLS -->
 
 <!-- translation-source-sha256: 49d448e1b11f585bd14259753dfa3117298c110a5b483fe2d51f6cb9b1141645 ### Native HTTPS -->
 
@@ -283,15 +392,15 @@ If verification fails, first check the server and reverse proxy logs. Check trus
 
 <!-- translation-source-sha256: 9158a1925942c1f405d56136a523969834a06a0546213ae7011af2aea959eff3 ### Layer-4 Entry (HAProxy TCP Mode) -->
 
-<!-- translation-source-sha256: 23e26ce9686f5072e8a58be309b841834ea6bf671a31206f2d1796af71ab73b9 ### The Entry Must Pass the Client Address -->
+<!-- translation-source-sha256: 14339a923edb1951a18613156892a628cb782d5f18181c8c2f3d559d80dfd2dd ### The Entry Must Pass the Client Address -->
 
-<!-- translation-source-sha256: 0a60dc338ef02b0fafac6d0e24ec2489ee2c6c8f95d465c76469798668e9284a ## Gateway Capacity and Host Tuning -->
+<!-- translation-source-sha256: cc5ab212ea1425f6a39317c473835f9ea12b534cd367ae1cbb252b52e274111a ## Gateway Capacity and Host Tuning -->
 
 <!-- translation-source-sha256: 4d69d1d973719f6d91cb02314f3d91590793c01de843ca82b35fdd1feb0497b8 ### Read the Current Configuration -->
 
 <!-- translation-source-sha256: 434ca176ac1bd3ffdbf0ef18ec39e36857610ce725594c333537996a529711b2 ### Select Changes Based on Load -->
 
-<!-- translation-source-sha256: 3b00700e6d934522b65960beb70a96720bccd5e1665c78c318c458b8fa4e3c4c ### Apply Changes and Retest -->
+<!-- translation-source-sha256: e343d39f43ee9839326670af9c71145d66832f1b38b0541e36e1c8bbf63b4c0c ### Apply Changes and Retest -->
 
 <!-- translation-source-sha256: 408608807f3943735d745698f7891db5eb2de06cba6b88349cef76bfd1dccb83 ## Credentials and Backups -->
 
@@ -299,8 +408,18 @@ If verification fails, first check the server and reverse proxy logs. Check trus
 
 <!-- translation-source-sha256: 11e71812cfb7e4cda4dfffa9d2b6ba55ea172b68153d80db49d53ae76f82ce4c ## Verify the Entry Points -->
 
+<!-- translation-localized-code-block: 07816755217c6031b7ef3145a5cbd6e36559e4880d0c34afc5bac83a4297ed72 36e23727c515ae16984606dd5c2b473e2f18c8ec81374083d1057b70a3b3500c -->
+
+<!-- translation-localized-code-block: 0d29ff3426a18bc309d69d4c8ccfa8ea843ba767cfbc889e3d7f8674be6e0635 052d86a42805c974e77c614584551c8608ab5e9f59b73a6877cac0849252ddc4 -->
+
 <!-- translation-localized-code-block: b9f0ff7e24801b61361f174f58cb4bf4e0289d4ac22ee08fe498f0700e7e3332 ebf9b53f86336622e196e80e77241ebedc8e44b4c9b7d406d7458163d1d55406 Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
 
 <!-- translation-localized-code-block: fd7ea10d8cc1f307458fbadfea50f2e737556c5911abe820ea3bea73c5bea8e7 79eb89d2bfd4c89f0cb2c677658b50d4e0ab41fddb57f1547a31530c06570133 Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
 
 <!-- translation-localized-code-block: 0175e6cb54fd74da958ba053ae4fda8a38db6cab82cf94c2f859f4a443dbfd63 9cf026a019796cac04e148e868f41bf926be178c46cda3e8335d0ea1d77732e1 Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->
+
+<!-- translation-localized-code-block: 1a8dcbed22ac8c4b54919945198744b8a68e36afd0a35403f6ddc7fdea2e92fe a55ecd0053760d6646d5eb1fa3c5402ef846b2e85301c6a26e74a0708cd8df30 -->
+
+<!-- translation-localized-code-block: 0a5a77d5cd8a7f82b44c05a3afd7603f692d3740d0f9a13ba89614f2d42cbd5f e8c799f1343ed91c000de5e2ba2ccd8394f0f8370472f6d35192bb927b3ef7d5 -->
+
+<!-- translation-localized-code-block: b53bfec30c398bcaa9c6c49c6f131d6f2a96004cf6bd7200fefbb9f0a837db43 790f3987af90db27eac85013956374b18c336970da5e4e80e7c0487df2b8ded3 -->

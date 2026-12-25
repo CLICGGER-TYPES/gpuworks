@@ -9,6 +9,8 @@ For external endpoints, prepare the address, model name, and required API key. S
 
 ## Create and Complete an Evaluation Run
 
+![Evaluation report view showing throughput and latency curves, Pareto plot, and request/session evidence](../assets/screenshots/readme/benchmark.webp)
+
 1. On the **Evaluations** page, click **New Evaluation**. In **Choose Question**, select parameter scan, saturation exploration, or SLA search.
    Parameter scan compares a specified set of concurrency levels or arrival rates; the other two progressively search concurrency levels according to the objective.
 2. In **Set Target**, select the target under test and the **Load Origin**. The load origin changes the request path, so select it before comparing results:
@@ -19,7 +21,7 @@ For external endpoints, prepare the address, model name, and required API key. S
    | **Managed Instance**: select a node as the **Load Origin** | Direct access to an instance on that node; PD selects decode, so this is not an end-to-end PD result | The node must have a running, awake rank 0 for that deployment that can serve requests, and its agent must support evaluations |
    | **External Endpoint**: enter the address and API key, select the **Load Origin**, click **Probe**, and select a model | Access to the external endpoint from the selected load origin | Load originates from `Server` by default; you can also select an online node that supports evaluations. Network access and authentication must work from the selected location |
 
-   Testing an ordinary private or local loopback external endpoint from `Server` needs no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can authorize the target host under **Settings → Security & access → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next request after saving, without restarting the server.
+   Testing an ordinary private or local loopback external endpoint from `Server` needs no allowlist by default. An allowlist is needed only in strict mode. Platform administrators can authorize the target host under **Settings → Network & security → Outbound access policy**; host administrators can also edit `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` directly in `server.yaml`. Changes to either field apply to the next request after saving, without restarting the server.
    See [Outbound Access Configuration](../reference/configuration.md#server-配置文件-serveryaml).
 
    The API can select a specific instance through `instance_uuid`, which requires a direct connection from the node hosting that instance. It must likewise be running, awake, and able to serve requests.
@@ -27,11 +29,14 @@ For external endpoints, prepare the address, model name, and required API key. S
 3. In **Configure Load**, select a **Dataset** and enter the applicable input / output lengths, concurrency list or arrival rates, and requests per point.
    To import a dataset, first upload JSONL (up to 5 MiB). Multi-turn conversations send requests in session order, and the output length is an upper limit. Each sample is converted to the conversation format the benchmark carries;
    plain-text and `prompt` lines grow a lot in that conversion, and when the converted dataset is larger than a benchmark takes, the import reports `BENCHMARK_DATASET_TOO_LARGE` (with the sample and byte counts): import fewer samples.
+   When creating random token-length workloads through the API, explicit `search.isl` / `search.osl` dimensions take precedence; omitted dimensions use `dataset.input_tokens` / `dataset.output_tokens`, then product defaults. Multi-turn corpus input comes from the corpus, imported lengths come from each sample, and Agentic uses its own mean input and output budget per turn.
+   Report lengths identify their source and prefer recorded point targets. Without point targets, they describe only the stored search or dataset configuration, which does not prove actual token counts.
    Random token-length and Agentic datasets require a loadable tokenizer. **Automatic** tries, in order: the inference service's own tokenize endpoints
    (`/v1/tokenize` and `/v1/detokenize` through the gateway, which a server-origin evaluation of a managed deployment reaches through the console playground's routes of the same names, under the same rules; for an instance reached directly or an external endpoint, under `/v1` first and then at the root, the only place vLLM serves them; served by vLLM and SGLang and on by default for a deployment; sampling uses the engine's tokenizer, so lengths match the engine's count whatever the tokenizer format),
-   the `tokenizer.json` or `tiktoken.model` already on the target machine, then the tokenizer repository explicitly declared by the template; without that declaration, it uses the weight repository.
+   the vocabulary on the target machine, trying the root `tokenizer.json`, root `tiktoken.model`, then `tokenizer/tokenizer.json`. Next it uses the tokenizer repository declared by the template, or the weight repository at the model revision. Repository lookup follows the same file order.
    A GGUF weight repository may lack independent tokenizer files. For example, the Strata template uses a commit-pinned `api.tokenizer_ref` to name the base model's tokenizer.
    The evaluation saves the resolved reference; a template never overrides a manually selected source. For an external endpoint, **Automatic** uses only the endpoint's own tokenize endpoints.
+   When the inference service's tokenize endpoints are unavailable, **Automatic** uses the later sources; the evaluation then carries the `BENCHMARK_TOKENIZER_ENGINE_FALLBACK` warning and its local token counts come from the fallback tokenizer. Each point's evidence records the configured tokenizer (`tokenizer_source`) apart from the one that was loaded (`tokenizer_loaded`: `engine` is the inference service's own, `none` is no tokenizer and character estimates, anything else is the reference that was loaded); older evaluations did not record the latter and show it as unknown.
    You can also use only the **Inference service (de)tokenize endpoints** (if it is unavailable the evaluation stops before inference rather than switching sources), name a model repository (`org/repo`),
    or upload `tokenizer.json` / `tiktoken.model`. Uploaded and automatically fetched files are named by their content, and the reference answered is `artifact://<file name>`, which means the same file on every member of a control-plane cluster: a member that runs the benchmark before it has received the file fetches it from a member that holds it first. When a run created through the API is sent from the server, the file can only be the reference `POST /api/v1/benchmarks/tokenizers/import` answered (or an uploaded file already in this server's benchmark artifact directory); any other server path answers 400 `BENCHMARK_TOKENIZER_NOT_MANAGED`. A run sent from a node may name an absolute path on that node; an `artifact://` reference answers 400 `BENCHMARK_TOKENIZER_NOT_ON_NODE`, since a node cannot read the files the server keeps.
 4. Review warmup, request timeout, output policy, experience thresholds, and per-request details in **Advanced Settings**. To view individual timelines in the report, enable **Keep per-request details** and set the capacity.
@@ -50,6 +55,17 @@ For external endpoints, prepare the address, model name, and required API key. S
 For command-line load generation, you can also use `gpuworks-agent bench`. Supply both `--url` and `--model`, and confirm endpoint reachability from the machine running the command.
 See the [CLI Reference](../reference/cli.md#gpuworks-agent-bench) for all options. This method tests the specified URL directly, with the request path determined by that URL.
 The evaluation itself does not pull images or start additional containers.
+
+**Minimal JSONL sample for importing a custom dataset**: each line can be `{"prompt": "..."}`, `{"messages": [...]}`, a message array, or plain text (file limit 5 MiB). Save as `sample.jsonl` and upload to verify quickly:
+
+```jsonl
+{"prompt": "Explain KV Cache in three sentences."}
+{"messages": [{"role": "system", "content": "You are a concise technical advisor."}, {"role": "user", "content": "Compare when to use vLLM versus SGLang."}]}
+{"messages": [{"role": "user", "content": "What is tensor parallelism?"}, {"role": "assistant", "content": "Tensor parallelism shards a layer's weights across multiple accelerators for parallel execution."}, {"role": "user", "content": "What interconnect requirements does it have?"}]}
+```
+
+> [!TIP]
+> Before scaling up, run a quick smoke check with a small sample set (10–20 lines) at low concurrency (such as `1` and `2`). Inspect request success rate, actual input/output lengths, and `finish_reason` under **Request and session evidence** to confirm there are no `BENCHMARK_DATASET_TOO_LARGE` or format issues before running full sweeps.
 
 ## Metric Definitions
 
@@ -114,6 +130,8 @@ Intervals between chunks are not intervals between individual tokens.
 
 Length reconciliation retains the output budget / policy, actual distributions, and peak combined input and output for the same request, listing server-reported usage
 and local estimates separately. Naturally short outputs and fixed-length diagnostics can both be retained, with finish_reason and errors explaining differences.
+An answer whose `finish_reason` is `abort` was cut short by the engine (it was stopped, put to sleep, or gave up its accelerators). It counts as failed even when the HTTP status is 200,
+with failure stage `aborted`; the partial output, timing, and usage that arrived stay in the per-request details.
 
 Cache report coverage lists the number of requests with reports out of all actually initiated requests, plus the number of requests with unknown cache information. The weighted cache ratio is calculated only for requests that explicitly report
 both server-side input tokens and cached tokens. Coverage in older reports uses successful requests as its denominator; exports identify this legacy definition.
@@ -160,10 +178,19 @@ Information that cannot be obtained automatically from external endpoints, such 
 images, and startup arguments. Configuration values cannot substitute for logs or profiler evidence of the kernel actually running.
 
 <!-- translation-source-sha256: f9739b38f9f61cd86aadbd5a826ad69c9d2be2d06af88ef48c6ce0da975faf06 # Run Evaluations and Interpret Reports -->
-<!-- translation-source-sha256: 5569252d93440180eed17d58cf8fbd922c1124d6151253e5e3285c8044d7847f ## Create and Complete an Evaluation Run -->
+
+<!-- translation-source-sha256: 3c3d34bebeedd5a4cfae457725ed768380e37eefb082adc095f7dd2f47eb74ba ## Create and Complete an Evaluation Run -->
+
 <!-- translation-source-sha256: 31e536c2a0ab236e8edb522663d6ea858d86f46947b21739891a061b81312a0e ## Metric Definitions -->
+
 <!-- translation-source-sha256: 871cc2986b1a6760bc8e1ecc6f88d9a205d64ae4ead29ea543600667846329a3 ## Advanced Settings -->
+
 <!-- translation-source-sha256: ccc5f7a7ffa359583469d7f8fbb4edb89fc3eb27359ca9031ad7ce3825f316ba ### Choose a Load Mode -->
+
 <!-- translation-source-sha256: c5b36f04f4e5e599581d9aab784a1b91ed28bd76d637cf34e519a5fcbbb50973 ### Set Experience Thresholds -->
-<!-- translation-source-sha256: c3b231348f08f97ababe242abec0e4617299abc20e50ce15ffeb73d2ea31f888 ## Request and Session Evidence -->
+
+<!-- translation-source-sha256: c2ae6a549f6c9488d059492b91b3de2ebcaba69e114e18c07c35a4dc74ffa637 ## Request and Session Evidence -->
+
 <!-- translation-source-sha256: bf8205bb60e59f34d9b5606ead5d639917299324a16464051faba4898933ccc2 ## Export and Compare -->
+
+<!-- translation-localized-code-block: 8292c62a1cbeb7d34d1918d8ee4051f919e91296daabc0607787c90ae033ab22 4b8320b1fdf2244238f28a75531707cc3f4aa6defd908459765c6fd982281714 -->

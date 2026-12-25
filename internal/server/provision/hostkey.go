@@ -21,6 +21,15 @@ type HostKeyStore interface {
 	Put(endpoint, fingerprint string) error
 }
 
+// HostKeyVerifier checks or trusts a presented SSH host key fingerprint
+// directly, propagating storage failures instead of falling back to TOFU.
+// Stores backed by a stable identity (such as a cloud provider instance ID in
+// the replicated database) implement this interface so host-key verification is
+// enforced even while legacy address-keyed verifyHostKeys is off.
+type HostKeyVerifier interface {
+	VerifyHostKey(endpoint, fingerprint string) error
+}
+
 type memoryHostKeyStore struct {
 	mu sync.Mutex
 	m  map[string]string
@@ -125,9 +134,16 @@ func hostKeyFingerprint(key ssh.PublicKey) string {
 // should key the pin to the node or cloud instance, not the address.
 var verifyHostKeys = false
 
-// hostKeyCallback is the SSH host key check for endpoint: trust on first use
-// against store when verifyHostKeys is on, else any key, recording nothing.
+// hostKeyCallback is the SSH host key check for endpoint: if store implements
+// HostKeyVerifier (identity-keyed verification), it always enforces the check;
+// otherwise it trusts on first use against store when verifyHostKeys is on,
+// else accepts any key and records nothing.
 func hostKeyCallback(store HostKeyStore, endpoint string) ssh.HostKeyCallback {
+	if verifier, ok := store.(HostKeyVerifier); ok {
+		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			return verifier.VerifyHostKey(endpoint, hostKeyFingerprint(key))
+		}
+	}
 	if !verifyHostKeys {
 		return ssh.InsecureIgnoreHostKey()
 	}

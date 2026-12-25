@@ -149,13 +149,12 @@ func TestSearchEmptyQueryFallsBackToTail(t *testing.T) {
 	}
 }
 
-// TestSearchPagesByArrivalAcrossPartitions pins the ordering contract: pages
-// follow insertion order (rowid) within each partition and newest-day-first
-// across partitions, so pagination streams from the tail instead of sorting
-// the match set by wall-clock ts. The fixture inserts a10..a30, b15, b25 in
-// that order, so arrival order is id 5,4,3,2,1 — which interleaves the two
-// instances differently than their ts order.
-func TestSearchPagesByArrivalAcrossPartitions(t *testing.T) {
+// TestSearchPagesByTimeAcrossPartitions pins the ordering contract: a page
+// is ordered by the time stamped on each line, newest first, whatever order
+// the lines were stored in. The fixture inserts a10..a30, b15, b25 in that
+// order (ids 1..5), so time order interleaves the two instances: a30, b25,
+// a20, b15, a10.
+func TestSearchPagesByTimeAcrossPartitions(t *testing.T) {
 	s := newStore(t)
 	seed(t, s)
 
@@ -166,10 +165,10 @@ func TestSearchPagesByArrivalAcrossPartitions(t *testing.T) {
 	if len(res.Entries) != 5 {
 		t.Fatalf("expected all 5 entries across partitions, got %d", len(res.Entries))
 	}
-	want := []int64{5, 4, 3, 2, 1}
+	want := []int64{3, 5, 2, 4, 1}
 	for i, e := range res.Entries {
 		if e.ID != want[i] {
-			t.Fatalf("arrival order broken at %d: got id %d want %d (%+v)", i, e.ID, want[i], res.Entries)
+			t.Fatalf("time order broken at %d: got id %d want %d (%+v)", i, e.ID, want[i], res.Entries)
 		}
 	}
 }

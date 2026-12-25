@@ -543,7 +543,10 @@ func waitUpgradeConfirmed(t *testing.T, agentBin string) {
 
 func waitInstalledNode(t *testing.T, base, token, installDir string, logDirs ...string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	// Same budget as waitNode: a loaded CI runner has taken longer than 15s
+	// between the script's nohup start and the first registration.
+	deadline := time.Now().Add(serverHealthTimeout)
+	var seen []processNode
 	for time.Now().Before(deadline) {
 		req, _ := http.NewRequest(http.MethodGet, base+"/api/v1/nodes", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -555,6 +558,7 @@ func waitInstalledNode(t *testing.T, base, token, installDir string, logDirs ...
 			if err != nil {
 				t.Fatalf("decode /api/v1/nodes: %v", err)
 			}
+			seen = nodes
 			for _, node := range nodes {
 				if node.State == "online" && node.GPUCount == 1 {
 					return
@@ -573,7 +577,7 @@ func waitInstalledNode(t *testing.T, base, token, installDir string, logDirs ...
 			t.Logf("installed agent log (%s):\n%s", dir, log)
 		}
 	}
-	t.Fatal("installed agent did not register")
+	t.Fatalf("installed agent did not register within %s; last nodes: %+v", serverHealthTimeout, seen)
 }
 
 func assertBootstrapScripts(t *testing.T, base string) {

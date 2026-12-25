@@ -52,7 +52,7 @@ func newSharedDieNode(t *testing.T) *sharedDieNode {
 	s.NodeRuntime = n
 	// As the engine answers: every instance told to run holds its die, the
 	// failed one too; only the ones that serve are serving.
-	n.heldCards = func() engine.HeldCards {
+	n.cards.heldCards = func() engine.HeldCards {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		var held engine.HeldCards
@@ -62,7 +62,7 @@ func newSharedDieNode(t *testing.T) *sharedDieNode {
 		}
 		return held
 	}
-	n.instanceCardIdents = func(uuid string) ([]string, engine.HeldCards) {
+	n.cards.instanceCardIdents = func(uuid string) ([]string, engine.HeldCards) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.servingByIndex != nil {
@@ -90,10 +90,10 @@ func newSharedDieNode(t *testing.T) *sharedDieNode {
 		}
 		return nil
 	}
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
-		Cards:    func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+		Cards:    func(ctx context.Context) []cardsmoke.Card { return n.cardWork().smokeCards(ctx, check) },
 		Try:      cardSmokeAttempt(answering),
-		Busy:     func(card cardsmoke.Card) bool { ours, _, _ := n.cardsInUse(); return ours[card.Ident] > 0 },
+		Busy:     func(card cardsmoke.Card) bool { ours, _, _ := n.cardWork().cardsInUse(); return ours[card.Ident] > 0 },
 		Interval: time.Hour,
 	}), ctx: context.Background()})
 	return s
@@ -128,7 +128,7 @@ func (s *sharedDieNode) waitAsked(t *testing.T, ident string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		outcomes := s.cardSmoke.Load().runner.Outcomes()
+		outcomes := s.cards.smoke.Load().runner.Outcomes()
 		if _, answered := outcomes[ident]; answered {
 			return
 		}
@@ -157,6 +157,10 @@ func runtimeCheckOf(t *testing.T, card proto.GPUInfo) proto.CardCheck {
 	return proto.CardCheck{}
 }
 
+func (s *sharedDieNode) reportInstance(st proto.InstanceStatus) {
+	s.link.reportInstance(s.log, s.logWork(), s.cardWork().recheckCardsAfterStartFailure, st)
+}
+
 // A die two partitions are serving on is not asked when a third partition
 // fails to start on it, even though the die would answer the check the way it
 // answered that partition. The partitions serving are the answer; the failed
@@ -181,7 +185,7 @@ func TestAFailedStartBesideServingInstancesLeavesTheirCardAlone(t *testing.T) {
 	if c := runtimeCheckOf(t, cards[0]); c.Status == proto.CheckFail {
 		t.Fatalf("the shared die's runtime check = %+v, want no failure recorded", c)
 	}
-	if outcomes := s.cardSmoke.Load().runner.Outcomes(); len(outcomes) != 0 {
+	if outcomes := s.cards.smoke.Load().runner.Outcomes(); len(outcomes) != 0 {
 		t.Fatalf("outcomes = %+v, want nothing recorded against the die", outcomes)
 	}
 }
@@ -271,11 +275,11 @@ func TestServingInstancesBoundByIndexNameTheirCards(t *testing.T) {
 	s.place("slice-1g", die0, false)
 	s.servingByIndex = []int{0, 7}
 
-	if got := servedCards(engine.HeldCards{Indexes: []int{0, 7}}, s.occupancy.identOf); len(got) != 0 {
+	if got := servedCards(engine.HeldCards{Indexes: []int{0, 7}}, s.cards.occupancy.identOf); len(got) != 0 {
 		t.Fatalf("serving cards before any probe = %v, want none named", got)
 	}
-	s.occupancy.learnCards(ascend910B4Dies())
-	if got := servedCards(engine.HeldCards{Indexes: []int{0, 7}}, s.occupancy.identOf); len(got) != 1 || !got[die0] {
+	s.cards.occupancy.learnCards(ascend910B4Dies())
+	if got := servedCards(engine.HeldCards{Indexes: []int{0, 7}}, s.cards.occupancy.identOf); len(got) != 1 || !got[die0] {
 		t.Fatalf("serving cards = %v, want only die 0 (index 7 names no card)", got)
 	}
 	s.reportInstance(proto.InstanceStatus{UUID: "slice-1g", State: proto.InstFailed, Message: "container exited (code 1)"})

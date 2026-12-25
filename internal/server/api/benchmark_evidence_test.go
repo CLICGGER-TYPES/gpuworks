@@ -150,7 +150,7 @@ func TestBenchmarkEvidenceServerExecutionToReport(t *testing.T) {
 			t.Fatalf("report %s missing evidence: %s", format, report)
 		}
 	}
-	file, err := os.Open(point.DetailPath)
+	file, err := os.Open(filepath.Join(dir, point.DetailPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +207,8 @@ func TestBenchmarkReportDetailReaderMarksMissingTruncatedAndForeignFiles(t *test
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(root, "detail.jsonl.gz")
-	point := store.BenchmarkPoint{Seq: 1, DetailPath: path}
+	path := filepath.Join(root, "run-9-point-1.jsonl.gz")
+	point := store.BenchmarkPoint{Seq: 1, DetailPath: filepath.Base(path)}
 	if _, status, _ := h.readBenchmarkReportDetails(context.Background(), run, point); status != "unavailable" {
 		t.Fatal(status)
 	}
@@ -220,15 +220,15 @@ func TestBenchmarkReportDetailReaderMarksMissingTruncatedAndForeignFiles(t *test
 	}
 	outside := filepath.Join(t.TempDir(), "foreign.jsonl.gz")
 	write(outside, row)
-	link := filepath.Join(root, "foreign-link")
+	link := filepath.Join(root, "run-9-point-1-"+strings.Repeat("f", 64)+".jsonl.gz")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	point.DetailPath = link
+	point.DetailPath = filepath.Base(link)
 	if _, status, _ := h.readBenchmarkReportDetails(context.Background(), run, point); status != "unavailable" {
 		t.Fatal(status)
 	}
-	point.DetailPath = path
+	point.DetailPath = filepath.Base(path)
 	write(path, map[string]any{"metrics": map[string]any{}, "text": "legacy"})
 	if _, status, _ := h.readBenchmarkReportDetails(context.Background(), run, point); status != "unavailable" {
 		t.Fatal(status)

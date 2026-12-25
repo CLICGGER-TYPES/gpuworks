@@ -22,7 +22,7 @@ specs:
         repo_id: DavidAU/Qwen3-Zero-Coder-Reasoning-V2-0.8B
         revision: f79ed50414fa059dc4d9a113088599efd4c08d94
   weight_bytes: 1632618872
-  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
+  gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)'}
   args: [--trust-remote-code]
   api:
     health_endpoint: /health

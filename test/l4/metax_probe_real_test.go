@@ -5,11 +5,13 @@ package l4
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/gpu/pcicards"
+	agentruntime "gpuworks.ai/gpuworks/internal/agent/runtime"
 )
 
 // GPUWORKS_REAL_METAX=1 go test -tags=l4 -run '^TestL4MetaXPoolInventoryProcesses$' -v ./test/l4
@@ -65,5 +67,14 @@ func TestL4MetaXPoolInventoryProcesses(t *testing.T) {
 	result := p.RuntimeInjection([]int{cards[0].Index})
 	if result.UnsupportedReason == "" || !result.Grant.Empty() || len(result.Env) != 0 || len(result.ClearEnv) != 0 || len(result.Mounts) != 0 {
 		t.Fatalf("MetaX injection did not refuse without side effects: %+v", result)
+	}
+	// The grant itself only reads mx-smi and sysfs: on Docker it hands over
+	// the control node and the selected card's render node, and no mount.
+	granted := p.RuntimeInjectionForDriver([]int{cards[0].Index}, agentruntime.Target{Name: "docker", View: agentruntime.ViewGranted})
+	if granted.UnsupportedReason != "" || len(granted.Grant.Devices) != 2 || len(granted.Mounts) != 0 {
+		t.Fatalf("MetaX grant on docker = %+v", granted)
+	}
+	if granted.Grant.Devices[0].Path != "/dev/mxcd" || !strings.HasPrefix(granted.Grant.Devices[1].Path, "/dev/dri/renderD") {
+		t.Fatalf("MetaX grant devices = %+v", granted.Grant.Devices)
 	}
 }

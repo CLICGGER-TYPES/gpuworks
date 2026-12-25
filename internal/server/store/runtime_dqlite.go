@@ -120,6 +120,11 @@ func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, mode 
 		if err != nil {
 			return nil, fmt.Errorf("%w; the database process runs as the database's owner (uid %d): run the installed gpuworks, whose %s that account can execute", err, as.UID, "gpuworks-dqlite")
 		}
+	} else if mode == runtimeOpenRead {
+		// Read-only maintenance inspection has refused a transport identity
+		// already; skip ephemeral port migration so inspection reads never
+		// rewrite Raft membership or info.yaml.
+		db, err = cluster.OpenSingleDatabaseForRead(ctx, path+".dqlite", filepath.Base(path), nil)
 	} else {
 		db, err = cluster.OpenConfiguredDatabase(ctx, path+".dqlite", filepath.Base(path))
 	}
@@ -251,14 +256,22 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 	}
 	st.presentedDatabaseCertificate = db.PresentedCertificate
 	st.SetDatabaseNodeLeader(db.NodeLeader)
+	st.SetDatabaseNodeLeaderWatch(db.WatchNodeLeader)
+	st.SetDatabaseLocalLeadership(db.LocalLeadership)
 	if db.ID != 0 {
-		node := db.HandoverNode()
-		st.handoverNode = &node
+		st.SetDatabaseHandoverNode(db.HandoverNode())
+	}
+	if db.Read != nil {
+		// Pure reads use their own connections without writer admission so
+		// read requests never queue behind a stalled or saturated writer.
+		if readDB, err := bindReplicated(&replicatedWriterPool{DB: db.Read, readOnly: true, guard: st.writerGuard}); err == nil {
+			st.readDB = readDB
+		}
 	}
 	if db.Readiness != nil {
 		// readyz's read runs on its own connections (ADR 0109 decision
 		// 14); it only reads, so it has no writer admission.
-		if readiness, err := bindReplicated(&replicatedWriterPool{DB: db.Readiness, guard: st.writerGuard}); err == nil {
+		if readiness, err := bindReplicated(&replicatedWriterPool{DB: db.Readiness, readOnly: true, guard: st.writerGuard}); err == nil {
 			st.readinessDB = readiness
 		}
 	}
@@ -294,6 +307,13 @@ func bindNativeActionLeader(st *Store, db *cluster.Database) {
 // transport policy lease; the returned closure only borrows them until the
 // session stops. It must be called after the joined database is SQL-ready.
 func JoinedTransportAuthorizationRefresher(ctx context.Context, db *cluster.Database) (func(context.Context) error, error) {
+	return JoinedTransportAuthorizationRefresherWithObserver(ctx, db, nil)
+}
+
+// JoinedTransportAuthorizationRefresherWithObserver is
+// JoinedTransportAuthorizationRefresher with an optional callback invoked after
+// each committed refresh with the observed cluster identity and admissions.
+func JoinedTransportAuthorizationRefresherWithObserver(ctx context.Context, db *cluster.Database, observe func(ClusterIdentity, []ClusterAdmission)) (func(context.Context) error, error) {
 	if db == nil {
 		return nil, errors.New("joined transport requires a running database")
 	}
@@ -311,6 +331,7 @@ func JoinedTransportAuthorizationRefresher(ctx context.Context, db *cluster.Data
 	if err != nil || current.ClusterID != expected.ClusterID || current.CAFingerprint != expected.CAFingerprint || current.Protocol != expected.Protocol {
 		return nil, errors.Join(ErrClusterIdentityConflict, err)
 	}
+	st.SetTransportAdmissionsObserver(observe)
 	st.bindTransportAuthorization(expected, key, db.ApplyTransportPolicySnapshot, db.TransportPolicySnapshot)
 	return st.RefreshTransportAuthorization, nil
 }

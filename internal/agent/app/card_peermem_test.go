@@ -63,7 +63,7 @@ func TestPeerMemoryChecksWarnWithTheFix(t *testing.T) {
 
 	peerMemoryRoot = fakeSys(t, []string{"mlx5_0"}, nil)
 	round := checkRound{}
-	n.peerMemoryChecks(gpus, now, round)
+	n.cardWork().peerMemoryChecks(gpus, now, round)
 	got, ok := round[accelerator.CardIdent("GPU-a", "0000:01:00.0")][accelerator.CheckPeerMemory]
 	if !ok || got.status != proto.CheckWarn || got.code != proto.DoctorPeerMemoryMissing {
 		t.Fatalf("missing module: %+v", got)
@@ -81,7 +81,7 @@ func TestPeerMemoryChecksWarnWithTheFix(t *testing.T) {
 
 	peerMemoryRoot = fakeSys(t, []string{"mlx5_0"}, []string{"alixpu_peermem"})
 	round = checkRound{}
-	n.peerMemoryChecks(gpus, now, round)
+	n.cardWork().peerMemoryChecks(gpus, now, round)
 	if got := round[accelerator.CardIdent("GPU-a", "0000:01:00.0")][accelerator.CheckPeerMemory]; got.status != proto.CheckPass {
 		t.Fatalf("loaded module: %+v", got)
 	}
@@ -89,7 +89,7 @@ func TestPeerMemoryChecksWarnWithTheFix(t *testing.T) {
 	// Without an RDMA NIC there is nothing to say: the check is not applicable.
 	peerMemoryRoot = fakeSys(t, nil, nil)
 	round = checkRound{}
-	n.peerMemoryChecks(gpus, now, round)
+	n.cardWork().peerMemoryChecks(gpus, now, round)
 	if len(round) != 0 {
 		t.Fatalf("no RDMA NIC: %v", round)
 	}

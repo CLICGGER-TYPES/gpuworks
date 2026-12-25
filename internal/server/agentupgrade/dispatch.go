@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
 // dispatch hands the free slots to the queue of the running batches, in its
@@ -15,7 +15,7 @@ import (
 // is passed over for the next one, so a conflict does not idle the slots.
 // Each node it starts is claimed in the store under the same rule
 // (store.AgentUpgradeSlots). With every slot held it reads nothing more.
-func (s *Service) dispatch(ctx context.Context, items []store.AgentUpgradeItem) error {
+func (s *Service) dispatch(ctx context.Context, items []upgrademodel.Item) error {
 	holders := s.holders(items)
 	if len(holders) >= s.cfg.Slots {
 		return nil
@@ -50,7 +50,7 @@ func (s *Service) dispatch(ctx context.Context, items []store.AgentUpgradeItem) 
 	if err != nil {
 		return err
 	}
-	byID := make(map[uint]store.AgentUpgradeRun, len(runs))
+	byID := make(map[uint]upgrademodel.Run, len(runs))
 	for _, r := range runs {
 		byID[r.ID] = r
 	}
@@ -84,7 +84,7 @@ func (s *Service) dispatch(ctx context.Context, items []store.AgentUpgradeItem) 
 // it took a slot. A node no longer eligible is skipped, with why, as serially
 // (ADR 0090 decision 9): it takes no slot. What its drain waits for is read
 // before the claim, so a failed read leaves it queued.
-func (s *Service) start(ctx context.Context, run store.AgentUpgradeRun, item store.AgentUpgradeItem, slots store.AgentUpgradeSlots) (bool, error) {
+func (s *Service) start(ctx context.Context, run upgrademodel.Run, item upgrademodel.Item, slots upgrademodel.Slots) (bool, error) {
 	conn, online := s.cfg.Transport.AgentUpgradeConnection(item.NodeUUID)
 	now := s.now()
 	skip := func(reason, detail string) (bool, error) {
@@ -103,7 +103,7 @@ func (s *Service) start(ctx context.Context, run store.AgentUpgradeRun, item sto
 	}
 	node, err := s.st.NodeByUUID(item.NodeUUID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, upgrademodel.ErrNotFound) {
 			return skip("node_deleted", "node was deleted before dispatch")
 		}
 		return false, err
@@ -152,6 +152,7 @@ func (s *Service) start(ctx context.Context, run store.AgentUpgradeRun, item sto
 		}
 		item.BaselineSessionID, item.StartedAt, item.DeadlineAt, item.Phase = conn.SessionID, &now, &deadline, "transferring"
 	}
+	s.setUpgradeError(item.NodeUUID, "")
 	s.attempts.start(ctx, item.ID, func(ctx context.Context) error {
 		return s.carry(ctx, run, item, conn, set)
 	}, func(err error) {
@@ -164,7 +165,7 @@ func (s *Service) start(ctx context.Context, run store.AgentUpgradeRun, item sto
 // transfer, on the attempt's own goroutine (attempts). Its writes are
 // compare-and-set on the stage, so whichever side settles the attempt first
 // wins; when its own write fails it drops the drain preference and returns.
-func (s *Service) carry(ctx context.Context, run store.AgentUpgradeRun, item store.AgentUpgradeItem, conn Connection, set drainSet) error {
+func (s *Service) carry(ctx context.Context, run upgrademodel.Run, item upgrademodel.Item, conn Connection, set drainSet) error {
 	if len(set) > 0 {
 		ok, err := s.drain(ctx, &item, set)
 		if err != nil || !ok {
@@ -194,7 +195,7 @@ func (s *Service) carry(ctx context.Context, run store.AgentUpgradeRun, item sto
 
 // transfer sends the dispatched attempt its fixed artifact, or asks its agent
 // to fetch it, and records what is known of the outcome.
-func (s *Service) transfer(ctx context.Context, run store.AgentUpgradeRun, item store.AgentUpgradeItem, conn Connection) error {
+func (s *Service) transfer(ctx context.Context, run upgrademodel.Run, item upgrademodel.Item, conn Connection) error {
 	// A context that ended after the claim and before anything was sent
 	// returns the attempt to the queue, unclaimed: it was sent nothing, so
 	// it is no unknown outcome (ADR 0090 decision 10).

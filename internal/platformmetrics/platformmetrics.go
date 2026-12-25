@@ -27,6 +27,7 @@ const (
 	SourcePeerTransfer Source = "peer_transfer" // server-coordinated peer transfers
 	SourceGateway      Source = "gateway"       // the gateway's operational counters
 	SourcePlugin       Source = "plugin"        // the plugin host's scrape-only operational metrics
+	SourceCluster      Source = "cluster"       // control-plane cluster member replication and health
 )
 
 // Kind is how a value behaves over time.
@@ -117,6 +118,18 @@ var definitions = []Definition{
 	{"gpuworks_proxy_pd_prefill_duration_ms_sum", SourceGateway, Counter, "milliseconds", []string{"deployment", "node"}, "Total time spent in the prefill step of prefill/decode requests; with _count, the mean."},
 	{"gpuworks_proxy_pd_prefill_duration_ms_count", SourceGateway, Counter, "requests", []string{"deployment", "node"}, "Prefill/decode requests whose prefill step was timed."},
 	{"gpuworks_proxy_accounting_dropped_total", SourceGateway, Counter, "events", []string{"node"}, "Usage accounting records the gateway dropped because its queue was full."},
+
+	{"gpuworks_cluster_material_missing", SourceCluster, Gauge, "files", []string{"node", "class"}, "Wanted data-tier material files currently missing on this control-plane member, by class."},
+	{"gpuworks_cluster_material_missing_oldest_seconds", SourceCluster, Gauge, "seconds", []string{"node", "class"}, "Age in seconds of the oldest currently missing data-tier material file on this control-plane member, by class."},
+	{"gpuworks_stats_rows_dropped_total", SourceCluster, Counter, "rows", []string{"node", "reason"}, "Replicated statistics rows this server dropped without writing, by reason."},
+}
+
+// auditDefinitions are stored only by a server that keeps audit events. They
+// are apart from definitions so that the catalog of any other server does not
+// list series that can never have a sample there.
+var auditDefinitions = []Definition{
+	{"gpuworks_audit_dropped_total", SourceCluster, Counter, "events", []string{"node", "reason"}, "Audit events of changes that happened but were not stored, by reason."},
+	{"gpuworks_audit_unreported_total", SourceCluster, Counter, "requests", []string{"node"}, "Successful management writes that reported no audit event, a server defect."},
 }
 
 var bySeries = func() map[string]Definition {
@@ -127,14 +140,19 @@ var bySeries = func() map[string]Definition {
 	return index
 }()
 
-// Definitions returns the vocabulary sorted by series name.
+// Definitions returns the series every server may store, sorted by series
+// name.
 func Definitions() []Definition {
 	out := append([]Definition(nil), definitions...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Series < out[j].Series })
 	return out
 }
 
-// Lookup reports the definition of a stored series.
+// AuditDefinitions returns the series that only a server which keeps audit
+// events stores, beside Definitions.
+func AuditDefinitions() []Definition { return append([]Definition(nil), auditDefinitions...) }
+
+// Lookup reports the definition of a series every server may store.
 func Lookup(series string) (Definition, bool) {
 	d, ok := bySeries[series]
 	return d, ok

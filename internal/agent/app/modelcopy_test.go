@@ -29,7 +29,7 @@ func TestCopyModelDirResumesAPartialFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(target, "model.safetensors.part"), []byte(strings.Repeat("w", 2048)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r.copyModelDir(context.Background(), copyTask("f1", source), target, target)
+	r.modelWork().copyModelDir(context.Background(), copyTask("f1", source), target, target)
 	got := r.lastFile(t, "f1")
 	if got.State != proto.MFPresent || got.Path != target {
 		t.Fatalf("status = %+v", got)
@@ -56,7 +56,7 @@ func TestCopyModelDirFailsOnABadSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, source := range map[string]string{"f2": empty, "f3": "relative/path", "f4": filepath.Join(empty, "absent"), "f6": unfinished} {
-		r.copyModelDir(context.Background(), copyTask(key, source), t.TempDir(), t.TempDir())
+		r.modelWork().copyModelDir(context.Background(), copyTask(key, source), t.TempDir(), t.TempDir())
 		if got := r.lastFile(t, key); got.State != proto.MFFailed {
 			t.Fatalf("%s: copy from %q = %+v", key, source, got)
 		}
@@ -69,7 +69,7 @@ func TestCopyModelDirStopsSilentlyWhenCanceled(t *testing.T) {
 	writeModel(t, source, "w")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r.copyModelDir(ctx, copyTask("f5", source), t.TempDir(), t.TempDir())
+	r.modelWork().copyModelDir(ctx, copyTask("f5", source), t.TempDir(), t.TempDir())
 	for _, st := range r.files {
 		if st.Key == "f5" && (st.State == proto.MFFailed || st.State == proto.MFPresent) {
 			t.Fatalf("a canceled copy reported %+v", st)

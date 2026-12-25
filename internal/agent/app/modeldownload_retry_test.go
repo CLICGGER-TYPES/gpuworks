@@ -58,7 +58,7 @@ func TestDownloadRepoRetriesInterruptedModelScopeFile(t *testing.T) {
 	defer server.Close()
 
 	n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, config, weights)
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	got := lastModelFileStatus(t, statuses)
 	if got.State != proto.MFPresent || got.Revision != modelDownloadRetryFixtureRevision {
@@ -125,7 +125,7 @@ func TestDownloadRepoNamesTheFileItIsRetrying(t *testing.T) {
 	defer server.Close()
 
 	n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, config, weights)
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	if got := lastModelFileStatus(t, statuses); got.State != proto.MFPresent || got.Retry != nil {
 		t.Fatalf("final status = %+v, want present with no retry", got)
@@ -172,7 +172,7 @@ func TestDownloadRepoDoesNotRetryPermanentHTTPError(t *testing.T) {
 	defer server.Close()
 
 	n, task, target, statuses := newModelDownloadRetryFixture(t, server.URL, config, weights)
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	got := lastModelFileStatus(t, statuses)
 	if got.State != proto.MFFailed || !strings.Contains(got.Message, "unexpected probe status 403") {
@@ -221,7 +221,7 @@ func TestDownloadRepoCancellationStopsRetry(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n.downloadRepo(ctx, task, target, target)
+		n.modelWork().downloadRepo(ctx, task, target, target)
 	}()
 
 	select {
@@ -258,9 +258,8 @@ func newModelDownloadRetryFixture(t *testing.T, endpoint string, config, weights
 		t.Fatal(err)
 	}
 	n := &NodeRuntime{
-		log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-		modelsDir:   root,
-		downloading: map[string]*modelDownload{},
+		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		shared: nodeShared{modelsDir: root},
 	}
 	statuses := &[]proto.ModelFileStatus{}
 	n.Bind(func(kind string, value any) error {

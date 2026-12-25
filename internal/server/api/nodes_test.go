@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -512,93 +510,6 @@ func TestUpgradeNodeEndpointUsesAgentUpgradeRPC(t *testing.T) {
 	}
 }
 
-// An agent that can take a pushed binary gets the one for its own
-// architecture over its connection; the RPC pull path is not used, so a node
-// that cannot reach the server URL (server_dial) still upgrades.
-// upgradeStreams is a NodeStreams that only answers UpgradeAgent.
-type upgradeStreams func(uuid, goos, arch string) (bool, error)
-
-func (upgradeStreams) OpenLogtail(context.Context, string, string) (net.Conn, error) {
-	return nil, errors.New("logtail not used")
-}
-
-func (upgradeStreams) OpenLargeFileRead(context.Context, string, string) (net.Conn, error) {
-	return nil, errors.New("large file read not used")
-}
-
-func (f upgradeStreams) UpgradeAgent(uuid, goos, arch string) (bool, error) {
-	return f(uuid, goos, arch)
-}
-
-func (upgradeStreams) DataLaneAttached(string) bool { return false }
-
-func (upgradeStreams) UploadStorageFile(context.Context, string, proto.StreamHeader, io.Reader) (proto.StorageFilesStatus, error) {
-	return proto.StorageFilesStatus{}, errors.New("storage upload not used")
-}
-
-func (upgradeStreams) OpenStorageDownload(context.Context, string, proto.StreamHeader) (proto.StorageDownloadHead, io.ReadCloser, error) {
-	return proto.StorageDownloadHead{}, nil, errors.New("storage download not used")
-}
-
-func TestUpgradeNodeEndpointPushesTheBinaryForTheNodeArch(t *testing.T) {
-	st, err := store.Open(memdb.DSN(t, "api_upgrade_push_test"), bus.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	node, _, err := st.CreateNodePending("upgrade-node", "server_dial")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpdateNodeStatus(node.UUID, proto.NodeStatus{Sys: proto.SysInfo{OS: "darwin", Arch: "arm64"}}); err != nil {
-		t.Fatal(err)
-	}
-	var pushedUUID, pushedOS, pushedArch string
-	rpcCalls := 0
-	pushed := true
-	var pushErr error
-	h := apiHandlers{d: Deps{
-		Store:  st,
-		Online: func(string) bool { return true },
-		NodeStreams: upgradeStreams(func(uuid, goos, arch string) (bool, error) {
-			pushedUUID, pushedOS, pushedArch = uuid, goos, arch
-			return pushed, pushErr
-		}),
-		CallNode: func(context.Context, string, string, any) (json.RawMessage, error) {
-			rpcCalls++
-			return json.RawMessage(`{"state":"upgrading"}`), nil
-		},
-	}}
-	call := func(uuid string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+uuid+"/upgrade", nil)
-		req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"uuid": uuid}))
-		rec := httptest.NewRecorder()
-		h.upgradeNode(rec, req)
-		return rec
-	}
-
-	rec := call(node.UUID)
-	if rec.Code != http.StatusAccepted || strings.TrimSpace(rec.Body.String()) != `{"status":"upgrading"}` {
-		t.Fatalf("push: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if pushedUUID != node.UUID || pushedOS != "darwin" || pushedArch != "arm64" || rpcCalls != 0 {
-		t.Fatalf("pushed %q/%q/%q, rpc calls %d", pushedUUID, pushedOS, pushedArch, rpcCalls)
-	}
-
-	pushed = false // an agent from before pushed upgrades
-	if rec := call(node.UUID); rec.Code != http.StatusAccepted || rpcCalls != 1 {
-		t.Fatalf("fallback: status=%d rpc calls=%d body=%s", rec.Code, rpcCalls, rec.Body.String())
-	}
-
-	pushErr = errors.New("agent binary gpuworks-agent-linux-arm64: not found")
-	if rec := call(node.UUID); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "gpuworks-agent-linux-arm64") || rpcCalls != 1 {
-		t.Fatalf("push error: status=%d rpc calls=%d body=%s", rec.Code, rpcCalls, rec.Body.String())
-	}
-	if rec := call("missing-node"); rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown node: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
 // A RunPod pod whose udocker setup failed on the NFS volume the agent lives on.
 const runtimeAndMountsReport = `{"report":"text\n","host":{"hostname":"pod","os":"linux","arch":"amd64","kernel":"5.15","cpu_model":"EPYC","cpu_cores":8,"mem_total_bytes":1,"mem_avail_bytes":1,"disks":[` +
 	`{"kind":"root","path":"/","total_bytes":100,"avail_bytes":50,"mount":{"point":"/","fs_type":"overlay","source":"overlay","options":"rw,relatime","ephemeral":true}},` +
@@ -701,7 +612,7 @@ func TestNodeDoctorEndpointRequiresRPC(t *testing.T) {
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"uuid": "node-doctor"}))
 	rec := httptest.NewRecorder()
 
-	h.nodeDoctor(rec, req)
+	servedOn("POST /api/v1/nodes/{uuid}/doctor", h.nodeDoctor)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}

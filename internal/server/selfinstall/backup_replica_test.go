@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/filelock"
+	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
 // The replicated database of a single member, as the database process leaves
@@ -295,6 +296,39 @@ func replicaRollbackFixture(t *testing.T) (*harness, string, map[string]string) 
 	return h, archive, before
 }
 
+// replicaServiceOwnedRollbackFixture is replicaRollbackFixture laid out as a
+// service-owned direct server.yaml installation (no server-config/ symlink),
+// modeling installations where the service account owns <dir> and can finish
+// an interrupted root restore including replacing the binary (ADR 0108
+// decision 7).
+func replicaServiceOwnedRollbackFixture(t *testing.T) (*harness, string, map[string]string) {
+	t.Helper()
+	h := newHarness(t, t.TempDir())
+	h.writeExistingInstall("v1.0.0")
+	cfgBytes, err := os.ReadFile(h.layout.ConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(serverconfig.Path(h.layout.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(h.layout.sharedConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, serverconfig.Path(h.layout.Dir), string(cfgBytes), 0o664)
+	h.replicaOnly()
+	before := readReplica(t, h.layout)
+	archive, err := h.installer.createBackup(context.Background(), "v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(replicaDir(h.layout), "metadata1"), "migrated metadata", 0o600)
+	writeFile(t, filepath.Join(replicaDir(h.layout), "0000000000000005-0000000000000009"), "migrated segment", 0o600)
+	writeFile(t, filepath.Join(h.layout.DataDir, "gpuworks.db"), "stray", 0o600)
+	writeFile(t, h.layout.Binary(), "new binary", 0o755)
+	return h, archive, before
+}
+
 // assertRestored checks the state a completed restore of the replica leaves.
 func assertRestored(t *testing.T, h *harness, before map[string]string) {
 	t.Helper()
@@ -331,8 +365,8 @@ func TestReplicaRestoreFinishesAfterAnInterruption(t *testing.T) {
 		t.Run(step, func(t *testing.T) {
 			h, archive, before := replicaRollbackFixture(t)
 			crashAt(t, step)
-			if err := h.installer.restoreBackup(archive); err == nil {
-				t.Fatal("the injected crash did not stop the restore")
+			if err := h.installer.restoreBackup(archive); err == nil || !strings.Contains(err.Error(), "killed at "+step) {
+				t.Fatalf("restore err = %v, want injected crash at %s", err, step)
 			}
 			journal, err := readRestoreJournal(h.layout.DataDir)
 			if err != nil || journal == nil || journal.Archive != archive || journal.Kind != restoreJournalKind {
@@ -348,6 +382,47 @@ func TestReplicaRestoreFinishesAfterAnInterruption(t *testing.T) {
 			assertRestored(t, h, before)
 		})
 	}
+}
+
+// TestReplicaRestoreLayoutOwnershipBoundaries verifies replica restore behavior
+// without requiring root across: (1) a service-owned direct server.yaml tree,
+// (2) a root-owned isolated server-config/ tree, and (3) a tampered hybrid tree
+// where <dir> is owned by an unprivileged account while server-config/ exists.
+func TestReplicaRestoreLayoutOwnershipBoundaries(t *testing.T) {
+	const unprivilegedUID = 65534
+	t.Run("service-owned-direct-config-finishes", func(t *testing.T) {
+		for _, step := range []string{stepJournal, stepExtracted, stepSwapped, stepData} {
+			t.Run(step, func(t *testing.T) {
+				h, archive, before := replicaServiceOwnedRollbackFixture(t)
+				fakeOwner(t, h.layout.Dir, unprivilegedUID, always)
+				crashAt(t, step)
+				if err := h.installer.restoreBackup(archive); err == nil || !strings.Contains(err.Error(), "killed at "+step) {
+					t.Fatalf("restore err = %v, want injected crash at %s", err, step)
+				}
+				journal, err := readRestoreJournal(h.layout.DataDir)
+				if err != nil || journal == nil || journal.Archive != archive {
+					t.Fatalf("journal after crash at %s = %+v, %v", step, journal, err)
+				}
+				restoreCrash = nil
+				if err := h.installer.restoreBackup(archive); err != nil {
+					t.Fatalf("finish restore: %v", err)
+				}
+				assertRestored(t, h, before)
+			})
+		}
+	})
+
+	t.Run("untrusted-owner-with-isolated-config-refused-before-journal", func(t *testing.T) {
+		h, archive, _ := replicaRollbackFixture(t)
+		fakeOwner(t, h.layout.Dir, unprivilegedUID, always)
+		err := h.installer.restoreBackup(archive)
+		if err == nil || !strings.Contains(err.Error(), "must remain a trusted non-writable directory") {
+			t.Fatalf("restore err = %v, want trusted-directory refusal", err)
+		}
+		if journal, jErr := readRestoreJournal(h.layout.DataDir); jErr != nil || journal != nil {
+			t.Fatalf("refused restore wrote journal: %+v, %v", journal, jErr)
+		}
+	})
 }
 
 // docs/adr/0108 decision 6: a snapshot without the replica is restored as
@@ -466,7 +541,7 @@ func TestUpgradeFinishesAnInterruptedRestoreFirst(t *testing.T) {
 		t.Fatalf("report = %+v, %v", report, err)
 	}
 	assertRestored(t, h, before)
-	if !h.run.ranInOrder("sudo systemctl stop gpuworks", "sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.Dir, "sudo systemctl restart gpuworks") {
+	if !h.run.ranInOrder("sudo systemctl stop gpuworks", "sudo chown -R "+DefaultServiceUser+":"+DefaultServiceUser+" "+h.layout.DataDir, "sudo chown -h 0:0 "+h.layout.Dir, "sudo chown -h 0:0 "+h.layout.Binary(), "sudo systemctl restart gpuworks") {
 		t.Fatalf("commands = %v", h.run.executed())
 	}
 	if got := len(snapshotsIfAny(t, h.layout.BackupsDir)); got != 1 {

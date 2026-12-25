@@ -33,3 +33,24 @@ func TakenEnginePorts(inv *proto.NetInventory, instances []store.Instance) map[i
 	}
 	return taken
 }
+
+// RequestedPortTaken reports whether port, the API port a deployment's own
+// command states, cannot be its instance's on the node: an instance holds it
+// whose engine may still be listening - any state but stopped and failed, a
+// replica of the same deployment draining for a restart included - or the
+// agent reports a listener on it. A failed attempt does not: its engine is
+// gone, and a deployment's failed attempt holds the very port its retry asks
+// for again. A listener outside the engine port range is not reported; the
+// agent refuses that launch (proto.ErrorEnginePortRefused) instead.
+func RequestedPortTaken(inv *proto.NetInventory, instances []store.Instance, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	holders := make([]store.Instance, 0, len(instances))
+	for _, instance := range instances {
+		if instance.State != proto.InstFailed {
+			holders = append(holders, instance)
+		}
+	}
+	return TakenEnginePorts(inv, holders)[port]
+}

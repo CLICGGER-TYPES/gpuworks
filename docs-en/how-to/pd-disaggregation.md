@@ -7,14 +7,49 @@ After completing this guide, you can call the model through a single service nam
 **Prerequisites**:
 
 - You are familiar with ordinary deployment. See [Deploy Models, Select GPUs, and Interpret Scheduling Results](deploy-models.md).
-- Your hardware and engine meet the requirements of the selected PD mode: `vllm-nixl` targets NVIDIA and AMD, `vllm-ascend-mooncake` targets Ascend, `vllm-mooncake` targets Hygon DCU (it needs the Hygon vLLM 0.21 image; see [Hygon DCU](#海光-dcu)), `sglang-ppu-ipc` targets PPU (P and D must be on the same node), `sglang-ppu-mooncake` and `vllm-ppu-mooncake` target PPU with the KV over RoCE NICs (across nodes too), `sglang-mooncake` targets SGLang on Hygon DCU with the KV over RDMA NICs (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma); unverified), and `sglang-nixl` targets SGLang on NVIDIA with the KV over UCX.
+- Your hardware and engine meet the requirements of the selected PD mode: `vllm-nixl-ucx` targets NVIDIA and AMD, `vllm-ascend-mooncake-hccl` targets Ascend, `vllm-mooncake` targets Moore Threads S4000 and Hygon DCU (it needs the Hygon vLLM 0.21 image; see [Hygon DCU](#海光-dcu)), `sglang-ppu-mooncake-ipc` targets PPU (P and D must be on the same node), `sglang-ppu-mooncake-rdma` and `vllm-ppu-mooncake-rdma` target PPU with the KV over RoCE NICs (across nodes too), `sglang-hygon-mooncake-rdma` targets SGLang on Hygon DCU with the KV over RDMA NICs (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma); unverified), and `sglang-nvidia-nixl-ucx` targets SGLang on NVIDIA with the KV over UCX.
+- Select `sglang-nvidia-mooncake-rdma` for NVIDIA Mooncake RDMA. This mode supports only `docker` and `nerdctl`. Every node needs NVIDIA peer memory, a routable address and an HCA on the shared `host_rdma` compute network. Configure this unverified mode manually. Check Mooncake logs and the selected HCAs’ transmit and receive counters during validation.
 - PPU Mooncake modes: the nodes are on a host RDMA compute network and have `alixpu_peermem` loaded (see [PPU KV over RDMA](#ppu-经-rdma-传-kv)).
-- `sglang-mooncake`: the nodes of P and D share one host RDMA compute network (even on a single node).
-- In the NVIDIA and Hygon modes, KV travels over the compute network when P and D are on different machines; RDMA or Ethernet can be used. In Ascend mode, cross-machine deployments require a shared Accelerator RDMA or Accelerator HCCS network, and the NPUs hosting prefill and decode must be mutually reachable over that accelerator network. For configuration and validation, see [Configure Node Networks](configure-networks.md).
+- `sglang-hygon-mooncake-rdma`: the nodes of P and D share one host RDMA compute network (even on a single node).
+- In the NVIDIA and Hygon modes, KV travels over the compute network when P and D are on different machines; RDMA or Ethernet can be used. In Ascend mode, cross-machine deployments require a shared Accelerator RDMA, HCCS or UB network, and the NPUs hosting prefill and decode must be mutually reachable over that accelerator network. For configuration and validation, see [Configure Node Networks](configure-networks.md).
 
 PD disaggregation splits inference for one model into two instance groups: prefill instances process only the prompt, and decode instances retrieve their KV and then generate tokens one by one. Externally, it remains
 one deployment with one service name. Send requests to `/v1` as usual; the gateway coordinates the two instance groups. For the design and tradeoffs, see
 [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
+
+```mermaid
+sequenceDiagram
+    participant C as "Client"
+    participant G as "GPUWorks Gateway"
+    participant P as "Prefill Instance"
+    participant D as "Decode Instance"
+
+    rect rgb(235, 244, 255)
+        note over C,D: "Sequential Handoff (vLLM NIXL / Mooncake)"
+        C->>G: "POST /v1/chat/completions"
+        G->>P: "Send full prompt (max_tokens=1)"
+        P-->>G: "Return kv_transfer_params"
+        G->>D: "Forward request with kv_transfer_params"
+        D->>P: "Pull KV over compute network (RDMA / TCP)"
+        P-->>D: "Return KV Cache"
+        D-->>G: "Stream generated tokens"
+        G-->>C: "Stream final response"
+    end
+
+    rect rgb(240, 250, 240)
+        note over C,D: "Concurrent Handoff (SGLang NIXL / Mooncake / IPC)"
+        C->>G: "POST /v1/chat/completions"
+        par Dispatch concurrently with bootstrap metadata
+            G->>P: "Dispatch request (Prefill only)"
+        and
+            G->>D: "Dispatch request (Wait for KV and Decode)"
+        end
+        D->>P: "Pull KV using bootstrap metadata"
+        P-->>D: "Transfer KV Cache"
+        D-->>G: "Stream generated tokens"
+        G-->>C: "Stream final response"
+    end
+```
 
 ## When to Use It
 
@@ -25,12 +60,12 @@ one deployment with one service name. Send requests to `/v1` as usual; the gatew
 
 ## Deploy
 
-1. On the deployments page, select **PD disaggregation** under **Node Placement**, then select a PD mode. Available modes come from the engine profiles: vLLM offers `vllm-nixl` (NVIDIA, AMD),
-   `vllm-ascend-mooncake` (Ascend), `vllm-mooncake` (Hygon), and `vllm-ppu-mooncake` (PPU, RDMA); SGLang offers `sglang-ppu-ipc` (PPU, same node),
-   `sglang-ppu-mooncake` (PPU, RDMA), `sglang-mooncake` (Hygon, RDMA, unverified), and `sglang-nixl` (NVIDIA, UCX).
+1. On the deployments page, select **PD disaggregation** under **Node Placement**, then select a PD mode. Available modes come from the engine profiles: vLLM offers `vllm-nixl-ucx` (NVIDIA, AMD),
+   `vllm-ascend-mooncake-hccl` (Ascend), `vllm-mooncake` (Hygon and Moore Threads), and `vllm-ppu-mooncake-rdma` (PPU, RDMA); SGLang offers `sglang-ppu-mooncake-ipc` (PPU, same node),
+   `sglang-ppu-mooncake-rdma` (PPU, RDMA), `sglang-hygon-mooncake-rdma` (Hygon, RDMA, unverified), `sglang-nvidia-mooncake-rdma` (NVIDIA, RDMA, unverified), and `sglang-nvidia-nixl-ucx` (NVIDIA, UCX).
 
-2. Choose the placement mode (see [Automatic and Manual Placement](#自动放置与手动放置)), set TP separately for prefill and decode, then add instances one by one. In manual mode select a node for each instance and optionally pin cards; in automatic mode an instance may leave its node out and the platform picks it. Each mode has TP rules: `vllm-nixl` requires
-   decode TP ≥ prefill TP, `vllm-ascend-mooncake` requires the reverse; for the other modes the platform does not compare TP, and the engine pairs unequal TPs itself; a pairing it cannot make fails the instance's start or its first handoff, and the instance log says why. `sglang-mooncake` also requires decode PP to equal prefill PP or be 1 (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma)).
+2. Choose the placement mode (see [Automatic and Manual Placement](#自动放置与手动放置)), set TP separately for prefill and decode, then add instances one by one. In manual mode select a node for each instance and optionally pin cards; in automatic mode an instance may leave its node out and the platform picks it. Each mode has TP rules: `vllm-nixl-ucx` requires
+   decode TP ≥ prefill TP, `vllm-ascend-mooncake-hccl` requires the reverse; for the other modes the platform does not compare TP, and the engine pairs unequal TPs itself; a pairing it cannot make fails the instance's start or its first handoff, and the instance log says why. `sglang-hygon-mooncake-rdma` and `sglang-nvidia-mooncake-rdma` also require decode PP to equal prefill PP or be 1 (see [Hygon SGLang over Mooncake RDMA](#海光-sglang-经-mooncake-rdma)).
    When creating a deployment, each of the P and D roles needs at least one instance.
 
 3. To span an instance across multiple nodes, select **Add Node** under that instance. The first node is the leader (serving external requests), and the rest are followers. You must specify TP in this case,
@@ -40,26 +75,38 @@ one deployment with one service name. Send requests to `/v1` as usual; the gatew
 
    | Mode | When P Is Unavailable | When Decode Fails to Retrieve KV |
    |---|---|---|
-   | `vllm-nixl`, `vllm-ascend-mooncake`, `vllm-mooncake` | Decode completes locally by default (`fallback: decode`); returning 503 (`fail`) is also available | Returns an error by default (`kv_load_failure: fail`); local recomputation (`recompute`) is also available |
-   | `sglang-nixl`, `sglang-mooncake`, `sglang-ppu-ipc`, `sglang-ppu-mooncake` | Only returning 503 is supported; decode cannot perform prefill independently | This setting is unavailable |
-   | `vllm-ppu-mooncake` | Only returning 503 is supported (fallback is unverified) | This setting is unavailable |
+   | `vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, `vllm-mooncake` | Decode completes locally by default (`fallback: decode`); returning 503 (`fail`) is also available | Returns an error by default (`kv_load_failure: fail`); local recomputation (`recompute`) is also available |
+   | `sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`, `sglang-ppu-mooncake-ipc`, `sglang-ppu-mooncake-rdma` | Only returning 503 is supported; decode cannot perform prefill independently | This setting is unavailable |
+   | `vllm-ppu-mooncake-rdma` | Only returning 503 is supported (fallback is unverified) | This setting is unavailable |
 
    Mode, TP, PP, and KV load failure policy cannot be changed after startup; clone the deployment to change them. Confirm these selections before submitting.
 
    A template can declare the PD layout: when you select such a template, the form switches to **PD disaggregation**, selects the template's mode, and fills in each role's TP and PP and the instance rows.
    Where an instance spans several nodes, the rows use manual placement with empty follower slots, and you only pick the nodes; when the template ships its own launch command, the command editor is already filled in (manual mode, still editable). For how to write it, see [Inference Catalog Syntax · PD Layout and Manual Command](../reference/inference-catalog-spec.md#pd-版式与手工命令).
 
-5. In Ascend mode, KV uses the selected accelerator network: 910B/910 uses the NPUs' built-in RoCE ports, while A3/910C LingQu uses HCCS. For cross-machine deployment, these nodes must share an Accelerator RDMA or Accelerator HCCS network (see
+5. In Ascend mode, KV uses the selected accelerator network: 910B/910 uses the NPUs' built-in RoCE ports, A3/910C LingQu uses HCCS, and direct 1DMESH links within one SuperPod can use UB. For cross-machine deployment, these nodes must share an Accelerator RDMA, HCCS or UB network (see
    [Configure Node Networks](configure-networks.md)); otherwise, the deployment is rejected. The NPUs hosting prefill and decode must also be mutually reachable over that network. Use
    `hccn_tool -i <card-index> -ping -g address <peer-ip>` for RoCE or
    `hccn_tool -i <card-index> -hccs_ping -g address <peer-ip>` for HCCS. Use
    `hccn_tool -i <card-index> -lldp -g` to inspect the peer of a RoCE port.
+
+   Cross-host UB preflight matches direct endpoints for communicating card pairs. Every pinned card must belong to the selected network. Automatic placement also checks all candidate cards. P/D on a single host requires no cross-host UB links.
 
    If two machines are directly connected by card number without a switch, P and D must select matching card numbers that are actually connected.
    Run **Card reachability · full card matrix** under the network's **Internal test** to check cabling.
    For each card pair, the system uses the newest valid result from completed tests within 24 hours that match both port addresses.
    If P and D each have one single-node instance with one pinned card, a measured unreachable pair blocks evaluation and creation with `PD_CARD_NETWORK_BLOCKED`.
    Layouts with multiple cards or instances still receive a warning. If valid results are missing, the platform prompts you to retest and allows submission.
+
+6. The preview shows placement, GPU memory, and complete commands for each instance. KV Offload applies only to prefill; decode does not attach a KV cache layer. Do not include
+   `--kv-transfer-config` or `--kv-offloading-size` in custom arguments; the platform rejects them.
+
+7. Submit the deployment. In its details, confirm that both P and D roles reach their desired ready counts, then check the handoff self-check result in the prefill instance timeline.
+   Send a request through Playground or `/v1/chat/completions`, then check the prefill instance and fallback reason in request details.
+   For the vLLM modes, which use sequential handoff, you can also see the “PD prefill” phase. If a fallback reason appears, a successful response does not confirm that disaggregation took effect.
+{.steps}
+
+API form: `placement.pd` in `POST /api/v1/deployments`. See the [API Reference](../reference/api.md) for fields.
 
 To write the launch command yourself, click **Edit Command Text** in the command preview. The editor starts from a script the server generates: the prefill and decode commands sit in a
 `case` that branches on `${GPUWORKS_PD_ROLE}`, and values known only per instance, such as the side channel address and port, come from variables or from environment variables the platform injects. The command must reference
@@ -68,7 +115,10 @@ To write the launch command yourself, click **Edit Command Text** in the command
 
 ### Kernels that hang UCX
 
-`vllm-nixl` and `sglang-nixl` move the KV over the UCX that NIXL bundles. On some kernels (measured on Ubuntu 5.15.0-198 and -203) UCX 1.20-1.22 cannot
+> [!WARNING]
+> **Some Linux kernels cause UCX/NIXL to block indefinitely while reading IPv6 routes** (measured on Ubuntu `5.15.0-198` and `-203`). If you manually place `vllm-nixl-ucx` or `sglang-nvidia-nixl-ucx` on an affected node without disabling IPv6 host-wide first, the engine hangs while initializing NIXL, spins one CPU thread at 100%, and the instance never starts.
+
+`vllm-nixl-ucx` and `sglang-nvidia-nixl-ucx` move the KV over the UCX that NIXL bundles. On some kernels (measured on Ubuntu 5.15.0-198 and -203) UCX 1.20-1.22 cannot
 find the end of its IPv6 route dump and blocks for good: the engine hangs while initialising NIXL, one thread spins at 100% CPU, and the instance never starts.
 The agent probes for this:
 
@@ -96,9 +146,13 @@ The agent probes for this:
   It is fixed upstream in openucx/ucx #12182; once a UCX release that carries it ships in NIXL the workaround is no longer needed. The cause and the trade-off are in
   [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
 
+### Same-host PPU IPC
+
+`sglang-ppu-mooncake-ipc` requires the Mooncake IPC patch in the image. When the catalog explicitly marks the image as unsupported, both evaluation and creation return `PD_IMAGE_UNSUPPORTED`. For Qwen3-0.6B on PPU, select the patched `hggc13.0-sglang0.5.13-r3`. Both `hggc13.0-sglang0.5.23-r1` and the automatically selected `hggc13.0-sglang0.5.23-r6` lack this patch. For a custom image with no declaration, check its IPC support before deployment.
+
 ### PPU KV over RDMA
 
-`sglang-ppu-mooncake` and `vllm-ppu-mooncake` use Mooncake to read and write the cards' memory directly through the host's RoCE/IB NICs, so:
+`sglang-ppu-mooncake-rdma` and `vllm-ppu-mooncake-rdma` use Mooncake to read and write the cards' memory directly through the host's RoCE/IB NICs, so:
 
 - The nodes must be on a **host RDMA** compute network, even for a single-node deployment: only then do the instances get `/dev/infiniband`, unlimited locked memory, and
   `IPC_LOCK`, and the KV uses the HCAs that network declares (SGLang's `--disaggregation-ib-device`, vLLM's `device_name`). Otherwise the deployment is rejected with
@@ -116,15 +170,6 @@ The agent probes for this:
 - vLLM's MooncakeConnector answers the prefill without handoff parameters, so the gateway composes the decoder's
   `kv_transfer_params` itself from the prefill instance's KV endpoint (`remote_engine_id`, `remote_bootstrap_addr`, and one `transfer_id` per request).
 - Neither mode can be sleepable: KV cache memory registered with the NIC cannot be allocated again after waking (`PD_SLEEP_RDMA_UNSUPPORTED`).
-
-6. The preview shows placement, GPU memory, and complete commands for each instance. KV Offload applies only to prefill; decode does not attach a KV cache layer. Do not include
-   `--kv-transfer-config` or `--kv-offloading-size` in custom arguments; the platform rejects them.
-
-7. Submit the deployment. In its details, confirm that both P and D roles reach their desired ready counts, then check the handoff self-check result in the prefill instance timeline.
-   Send a request through Playground or `/v1/chat/completions`, then check the prefill instance and fallback reason in request details.
-   For the vLLM modes, which use sequential handoff, you can also see the “PD prefill” phase. If a fallback reason appears, a successful response does not confirm that disaggregation took effect.
-
-API form: `placement.pd` in `POST /api/v1/deployments`. See the [API Reference](../reference/api.md) for fields.
 
 ## Automatic and Manual Placement
 
@@ -170,10 +215,10 @@ When the cards a manual placement pins are held by other deployments, the instan
 
 `vllm-mooncake` uses vLLM's built-in MooncakeConnector, and the KV is moved by the Mooncake transfer engine that Hygon builds for DTK.
 
-- **Image**: It must be the built-in Hygon vLLM 0.21 image `gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4`, which the built-in templates' K100 / BW launch specs use.
+- **Image**: Select the built-in Hygon vLLM 0.21 image `gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4` for PD. Some K100 / BW specs default to vLLM 0.18.1 for ordinary deployments.
   In `-r1`, the connector did not report failed KV pulls: decode still returned 200 with wrong content, `kv_load_failure` did not take effect, and the failed blocks stayed in the prefix cache; r2 fixes this, so do not use r1 for PD deployments.
   `-r2` does not support the hybrid models below; `-r3` runs them but can occasionally zero blocks that are receiving remote KV, so decode answers wrongly; use r4 for hybrid models.
-  The Hygon vLLM 0.18.1 image does not include Mooncake and cannot be used for PD.
+  The Hygon vLLM 0.18.1 r2 image lacks Mooncake. If evaluation or creation returns `PD_MOONCAKE_IMAGE_UNSUPPORTED`, switch to the image above or disable PD disaggregation.
 - **Transfer protocol**: The platform chooses it from the compute network shared by P and D: `rdma` on a host RDMA network, and `tcp` on Ethernet, the management network, or a single host.
 - **TP**: The platform does not compare them. Only equal TPs have been verified on real hardware; whether unequal TPs pair depends on the vLLM and Mooncake versions in the image, and a pairing that fails shows up at the instance's start or its first handoff.
 - **GDN hybrid models** (models with linear attention or Mamba layers, such as Qwen3.5, Qwen3.6 and Qwen3.8): They need the r4 image.
@@ -187,14 +232,15 @@ When the cards a manual placement pins are held by other deployments, the instan
   If the query fails or some TP rank has not registered yet, the gateway skips that prefill instance; when no instance is usable, it applies `fallback` and records the reason `prefill_no_bootstrap`.
 - **Self-check**: The connector does not export transferred bytes, so the handoff self-check judges only whether decode answers normally, and records the transport as `unmeasured`.
 - **Sleep**: As with NIXL, a sleepable deployment cannot use a host RDMA compute network.
+- **Moore Threads** also uses `vllm-mooncake`. The MTT S4000 was tested on one node with two cards at TP 1, vLLM 0.28.1, Mooncake over TCP, and the NHD KV layout. The Hygon image instructions apply only to DCUs.
 - **Verification status**: Verified on Hygon K100 (two cards in one node, TP 1, Docker and runveil); cross-node, the `rdma` protocol and TP > 1 are not verified.
   GDN hybrid models are verified on K100 with Qwen3.5-0.8B and `hygon/Qwen3.8-27B-Channel-INT8-w8a8` (two cards in one node, TP 1, `tcp`): the output is identical to a deployment without PD,
   and on a failed pull `fail` returns 500 while decode keeps serving and `recompute` recomputes the correct result; not verified on BW.
 
 ### Hygon SGLang over Mooncake RDMA
 
-`sglang-mooncake` uses SGLang's Mooncake transfer backend on Hygon DCU (Hygon's SGLang builds for DTK carry the Mooncake transfer engine), and the KV moves over the host's RDMA NICs.
-P and D receive the request concurrently and the gateway does not wait for prefill, the same handoff wire as `sglang-nixl`. **This mode is unverified**: evaluation gives a `PD_UNVERIFIED_COMBINATION` warning, and it has not yet been run end to end on the platform.
+`sglang-hygon-mooncake-rdma` uses SGLang's Mooncake transfer backend on Hygon DCU (Hygon's SGLang builds for DTK carry the Mooncake transfer engine), and the KV moves over the host's RDMA NICs.
+P and D receive the request concurrently and the gateway does not wait for prefill, the same handoff wire as `sglang-nvidia-nixl-ucx`. **This mode is unverified**: evaluation gives a `PD_UNVERIFIED_COMBINATION` warning, and it has not yet been run end to end on the platform.
 
 - **Network**: The nodes must share one **host RDMA** compute network, even on a single node; otherwise `PD_NETWORK_RDMA_REQUIRED` is returned. A sleepable deployment cannot use such a network (`PD_SLEEP_RDMA_UNSUPPORTED`).
   No PPU-style module such as `alixpu_peermem` is needed.
@@ -237,9 +283,9 @@ After each prefill instance first becomes ready, the platform automatically perf
 Open **Scale roles** in deployment details to change the instances for each role (`PUT /api/v1/deployments/{id}/pd`). Removed instances drain before stopping.
 
 - For an automatically placed deployment, new instances may omit their nodes: the platform puts them in the network and architecture the existing instances are in and picks by the placement strategy. Instances that name a node are placed as written and pass the ordinary PD validation together with the others. When no node can take a new instance, 409 `UNIT_PLACEMENT_NONE`.
-- `vllm-nixl`, `vllm-ascend-mooncake`, and `vllm-mooncake` support scaling prefill to 0. Requests are then intentionally handled entirely by decode and do not count as fallback.
+- `vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, and `vllm-mooncake` support scaling prefill to 0. Requests are then intentionally handled entirely by decode and do not count as fallback.
   This differs from still expecting P instances but falling back or returning 503 according to `fallback` when P fails.
-- `sglang-nixl`, `sglang-mooncake`, `sglang-ppu-ipc`, `sglang-ppu-mooncake`, and `vllm-ppu-mooncake` require instances to remain for both P and D.
+- `sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`, `sglang-ppu-mooncake-ipc`, `sglang-ppu-mooncake-rdma`, and `vllm-ppu-mooncake-rdma` require instances to remain for both P and D.
 
 ### Retry an Instance
 
@@ -259,11 +305,13 @@ retry count. By default, instances are replaced one at a time (other instances c
 
 ### Monitoring
 
+![PD disaggregation deployment and handoff monitoring view](../assets/screenshots/readme/pd.webp)
+
 The service page's PD card provides:
 
 - **PD Effectiveness**: The proportion of decode prompt tokens received through KV transfer. The denominator includes tokens from transfer, local computation, and cache hits.
   A low value alone does not prove handoff failure. Consider the desired P count, sleep state, fallback reasons, and handoff self-check results together.
-- **Fallback rate and top reasons**: The ratio of fallback requests to gateway requests, aggregated by reason. In `vllm-nixl`, `vllm-ascend-mooncake`, and `vllm-mooncake`, when P is intentionally scaled to 0 or all P instances are asleep,
+- **Fallback rate and top reasons**: The ratio of fallback requests to gateway requests, aggregated by reason. In `vllm-nixl-ucx`, `vllm-ascend-mooncake-hccl`, and `vllm-mooncake`, when P is intentionally scaled to 0 or all P instances are asleep,
   decode handles requests independently and they do not count as fallback.
 - **Mean and P95 prefill phase duration** (the gateway's wait for the prefill instance), prefill instance queueing, and mean prompt length;
 - **KV transfer**: Mean / P95 transfer time, mean size, throughput, failure count, and expiry count, from the vLLM NIXL connector's `vllm:nixl_*` metrics. These are per-transfer statistics,
@@ -273,7 +321,7 @@ The service page's PD card provides:
   the request). This indicates that the request did not reach
   decode after prefill (the client disconnected or handing it to decode failed), or that the decode instance failed.
 
-  The `vllm-ascend-mooncake` and `vllm-mooncake` connectors do not export these metrics, so the card shows “Not provided by engine.” For `vllm-ascend-mooncake`, individual transfer times appear only in decode instance logs
+  The `vllm-ascend-mooncake-hccl` and `vllm-mooncake` connectors do not export these metrics, so the card shows “Not provided by engine.” For `vllm-ascend-mooncake-hccl`, individual transfer times appear only in decode instance logs
   (`KV cache transfer for request … took … ms`).
 
 ### Requests
@@ -294,7 +342,7 @@ Cache hits for sequential handoff requests (and `cached_tokens` returned to the 
 #### View Traces
 
 In exported OTel traces for sequential handoff, the prefill phase is a `pd.prefill` child span.
-`sglang-nixl`, `sglang-mooncake`, `sglang-ppu-ipc`, and `sglang-ppu-mooncake` call P and D concurrently, and the gateway does not wait for P's response, so there is no separate `pd.prefill` child span.
+`sglang-nvidia-nixl-ucx`, `sglang-hygon-mooncake-rdma`, `sglang-nvidia-mooncake-rdma`, `sglang-ppu-mooncake-ipc`, and `sglang-ppu-mooncake-rdma` call P and D concurrently, and the gateway does not wait for P's response, so there is no separate `pd.prefill` child span.
 
 ### Evaluation
 
@@ -309,15 +357,17 @@ By default, evaluations measure end-to-end performance through the gateway. If y
   if a container exits or disappears, it is treated as failed and the controller recreates it according to the retry policy. Use **Retry** when the retry limit is reached.
   This check is not continuous HTTP health probing. If the container is still running but the engine does not respond, check logs and request errors, then restart or replace the instance through role adjustment if necessary.
 
-<!-- translation-source-sha256: 69122557be7acdfbade63e93224dea60470f7006d4c1ed3391cfe5776ec120bf # PD Disaggregation Deployment -->
+<!-- translation-source-sha256: f0d8ba51d3e96ddb7d7c08fb9aa5043b8062082d8681cbfee0b1e78e581cffaf # PD Disaggregation Deployment -->
 
 <!-- translation-source-sha256: b03f6bf81f3808d8b6642103e3de00052f5b11e134fe8f1626afd3e7717d98fd ## When to Use It -->
 
-<!-- translation-source-sha256: 5b5669b69eed1830a41de061748008a5861257888ef68a52f9870e3d5043284f ## Deploy -->
+<!-- translation-source-sha256: 0b09c6810f9d298cf0b6e059b7a45517d83eb76a72731f467d06bc2d0d7d19b1 ## Deploy -->
 
-<!-- translation-source-sha256: 72b3aa78ce8c2b45b81847a3380244d1dcce9119a04e55d0f446f925def27c18 ### Kernels that hang UCX -->
+<!-- translation-source-sha256: 798ccc979da3cc5e1f1b7a33c3ddce7c5ab86819a1df2b1388d9d05ae9e66f3a ### Kernels that hang UCX -->
 
-<!-- translation-source-sha256: 43407a1860da9324c4985dbf07b8821cf0ff3567a9d509c64a11ea0860181a3b ### PPU KV over RDMA -->
+<!-- translation-source-sha256: afe2d63243c0ebe757b756105044339378c6d3a64ca3d9b2fa6528ab408612e1 ### Same-host PPU IPC -->
+
+<!-- translation-source-sha256: 26eac612232c2bf586fb666ad41efacc1137a6cf91c15aae20487dc934601c71 ### PPU KV over RDMA -->
 
 <!-- translation-source-sha256: c198b0420c795cc1fed41757a97ef4e9f847ecd308cfae3d52329aea58e15b4c ## Automatic and Manual Placement -->
 
@@ -327,9 +377,9 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: 422aa0f347d24edd694f1830166bb1ccab0dfc5f7bbab82f36a1c47c22637537 ### Cards Pinned by Manual Placement Are Held -->
 
-<!-- translation-source-sha256: db05ad4774342f25c46c9529701fe41d9403d56e621768c9ebb1c09792074c5b ## Hygon DCU -->
+<!-- translation-source-sha256: 9bb8f7af0d8f0503dd7e1a222c1c1b884212d5d4bd4870b0f3e4116289bfe4ad ## Hygon DCU -->
 
-<!-- translation-source-sha256: 1d224b7be02be9b0d6ea7aee4b90c09989fa5269be90f76d234afb9c824f761a ### Hygon SGLang over Mooncake RDMA -->
+<!-- translation-source-sha256: 3b8a3298beae39eba2a384d7969d1b86d7e0c981d12a17f019b2d1ae0b79c075 ### Hygon SGLang over Mooncake RDMA -->
 
 <!-- translation-source-sha256: 3dc81d1da52a27e49784cfc374413d3c14e39a79716167a333fe81eea914119e ## During Operation -->
 
@@ -337,7 +387,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: e11cfd2a94a9df70a3233394de85be27db77a076401389e617e7e8babb2f7889 ### Self-Check -->
 
-<!-- translation-source-sha256: 8462188918bbd5543e8aabe882d5a86c6c7f1af28757cbca785a26aa26039f6b ### Scale -->
+<!-- translation-source-sha256: b7a0ac55c8b6bae852bec069bdab53c4ebbb8d416a294baa2b54a0625ca298b1 ### Scale -->
 
 <!-- translation-source-sha256: ae0d77ab05d39213fde4ab7a5b99a2e8c55975c7c1749db2a7251bf41e79b497 ### Retry an Instance -->
 
@@ -345,12 +395,14 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 
 <!-- translation-source-sha256: f5e207bec6507f5495eefa6966c166c63375644492cc5d68ff1ec4ea468df814 ### Restart -->
 
-<!-- translation-source-sha256: d8f8d26effedf71b85c357175ea09e7918306809d855da08a23c1d393ac0082c ### Monitoring -->
+<!-- translation-source-sha256: e809c72ecfdaf67fffe43ed257477a9d742ebc501d092947e50766fff389730e ### Monitoring -->
 
-<!-- translation-source-sha256: 46078be192bf133e63a30643569064ce0e8a61b26e548195f6cca3662784b8f9 ### Requests -->
+<!-- translation-source-sha256: 8c1a66ac427e474a1ec9bfc589312a1bf9121696a48095e86c53d866ee8aca7e ### Requests -->
 
 <!-- translation-source-sha256: 2d64e3b060f58d33f320efd2908da6eeecaee18d8b265d96a5b619dc5d86f5ad ### Evaluation -->
 
 <!-- translation-source-sha256: 6645c4523fc0f0b9c496037bc66a3fbb6550e820573fc2928aba32e6b8450042 ## Troubleshooting -->
+
+<!-- translation-localized-code-block: 869879b8688cc1ac780087271cc572c9788f5ff9ccd4f835fa082893d0642e88 da237097883d1aa06378b07d7d0d85e08ccd74e0d8a388d82692f5613b42eae0 -->
 
 <!-- translation-localized-code-block: 2513da8d7e22b4b434e5b388074c523ee6fe392dc62a5486c6f3b2e866546493 900283aac222ec81c58a9b790638cf4b5d10495895e866cd20adbc835c88153e Translate the inline shell comment. -->

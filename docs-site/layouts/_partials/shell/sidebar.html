@@ -16,7 +16,9 @@
         {{- else -}}
           {{- partial "shell/sidebar-tree-node.html" (dict
               "page" $page "section" . "shouldDelayActive" false
-              "sidebarMenuTruncate" 2000 "ulNr" 1 "ulShow" 2 "iconPolicy" $iconPolicy) -}}
+              "sidebarMenuTruncate" 2000 "ulNr" 1 "ulShow" 2
+              "foldable" (in (slice "dev" "adr") .Section)
+              "iconPolicy" $iconPolicy) -}}
         {{- end -}}
       {{- end -}}
     </ul>

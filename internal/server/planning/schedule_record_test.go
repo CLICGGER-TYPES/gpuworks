@@ -25,7 +25,7 @@ func TestScheduleRecordWireNamesTheNetworkAndPDEndpoints(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		t.Fatal(err)
 	}
-	wantNetwork := map[string]any{"compute": map[string]any{"name": "ib-a", "management": false, "type": "host_rdma", "interface": "bond0", "ip": "10.20.1.11", "link_layer": "infiniband"}}
+	wantNetwork := map[string]any{"compute": map[string]any{"name": "ib-a", "management": false, "type": "host_rdma", "interface": "bond0", "ip": "10.20.1.11", "link_layer": "infiniband", "hcas": []any{"mlx5_0:1"}}}
 	if !reflect.DeepEqual(doc["network"], wantNetwork) {
 		t.Fatalf("network = %v, want %v", doc["network"], wantNetwork)
 	}
@@ -91,7 +91,7 @@ func TestScheduleRecordReadsTheRecordTheComputeRenameMigrationWrote(t *testing.T
 	back := ReadScheduleRecord(migrated)
 	network, ok := back.ComputeNetwork()
 	want := ComputeNetworkRecord{Name: "ib", Type: "host_rdma", Interface: "ib0", IP: "10.20.1.15", LinkLayer: "infiniband"}
-	if !ok || network != want {
+	if !ok || !reflect.DeepEqual(network, want) {
 		t.Fatalf("compute network = %+v %v, want %+v", network, ok, want)
 	}
 	if got := back.PDRecord(); got.Role != "prefill" || got.Port != 8998 {

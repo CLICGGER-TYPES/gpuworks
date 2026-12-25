@@ -107,6 +107,8 @@
     "waitStarted": "Waiting for room: the wake follows when the GPUs free up",
     "yieldStarted": "Putting {{names}} to sleep; the wake follows once there is room. A request wakes them again.",
     "yieldStartedHeld": "{{names}} never yield by policy and stay asleep: requests do not wake them, wake them by hand.",
+    "otherTenantOccupants": "{{count}} deployments of other tenants",
+    "otherTenantOccupants_one": "a deployment of another tenant",
     "refused": {
       "title": "Not enough GPU memory to wake",
       "wait": "Wait for room",
@@ -218,6 +220,9 @@
     }
   },
   "detail": {
+    "builtinTemplateSource": "Built-in template",
+    "savedTemplateSource": "User template",
+    "onlineOrigin": "{{model}} / {{spec}} · {{channel}} · {{version}}",
     "serviceOverview": "Service overview",
     "modelAndEngine": "Model and engine",
     "configuredRuntime": "Engine / configured image",
@@ -280,6 +285,7 @@
     },
     "retry": {
       "exhausted": "A replica stopped being rebuilt after {{attempts}} failed attempts: {{reason}}",
+      "exhausted_one": "A replica stopped being rebuilt after {{attempts}} failed attempt: {{reason}}",
       "action": "Retry",
       "editAndRetry": "Edit parameters and retry",
       "failed": "Retry failed: {{detail}}"
@@ -291,6 +297,15 @@
       "waiting": "{{count}} replica(s) are waiting for a node",
       "candidates": "Candidate nodes",
       "requirements": "Node requirements",
+      "gpuSelection": {
+        "label": "GPU selection",
+        "pinned": "Pinned to GPU {{indexes}}",
+        "auto": "Automatically selected",
+        "multiPinned": "GPU {{indexes}} on each node",
+        "multiAuto": "Automatically selected on each node",
+        "edit": "Edit GPU selection",
+        "rank": "{{role}} · unit {{unit}} · rank {{rank}}"
+      },
       "noRequirements": "Any node",
       "strategy": {
         "spread": "Spread",
@@ -399,7 +414,8 @@
         "failed": "Failed to update PD roles: {{detail}}"
       },
       "retry": {
-        "exhausted": "{{role}} instance {{index}} ({{node}}) failed {{attempts}} times and is no longer retried: {{reason}}"
+        "exhausted": "{{role}} instance {{index}} ({{node}}) failed {{attempts}} times and is no longer retried: {{reason}}",
+        "exhausted_one": "{{role}} instance {{index}} ({{node}}) failed {{attempts}} time and is no longer retried: {{reason}}"
       },
       "readyUnits": "Role units ready {{ready}} / {{desired}}"
     },
@@ -461,6 +477,26 @@
         "no_room": "Node {{node}} has no room for a new replica: {{detail}}",
         "no_group": "Node {{node}} cannot be part of a group of nodes that takes the new replica now."
       }
+    }
+  },
+  "logExport": {
+    "action": "Export logs",
+    "sinceInstance": "Since instance startup",
+    "sinceDeployment": "Since deployment creation",
+    "sinceAtMost": "{{since}} ({{days}} days at most)",
+    "last": "Last {{range}}",
+    "custom": "Custom time",
+    "customTitle": "Custom time ({{days}} days at most)",
+    "start": "Export",
+    "adminOnly": "Administrators only",
+    "wait": "Collecting logs to download, also kept in Settings → Diagnostics",
+    "ready": "Logs exported",
+    "missing": "{{count}} not collected, see manifest.json",
+    "again": "Download again",
+    "failed": "Log export failed",
+    "gap": {
+      "empty": "No instance logs in this time; try {{since}}",
+      "expired": "Instance logs older than {{hours}} hours are gone"
     }
   },
   "instance": {
@@ -532,14 +568,18 @@
       "DEPLOYMENT_RESTARTED": "Restart requested for {{instances}} instances",
       "DEPLOYMENT_ROLLING_RESTARTED": "Rolling restart requested for {{replicas}} replicas",
       "DEPLOYMENT_ROLLING_STALLED": "Rolling restart waits: replica {{replica}} gave up after {{attempts}} failed attempts; retry it to continue",
+      "DEPLOYMENT_ROLLING_STALLED_one": "Rolling restart waits: replica {{replica}} gave up after {{attempts}} failed attempt; retry it to continue",
       "DEPLOYMENT_DGPU_QUOTA_CHANGED": "dGPU memory limit {{from}} → {{to}}: {{live}} instances took it at once, {{pending}} take it at restart",
       "DEPLOYMENT_COMPONENT_DOWNLOAD": "Started downloading component {{component}} ({{model}}, {{bytes}}) into the shared storage \"{{storage}}\", written once by {{node}} and shared by the nodes",
       "DEPLOYMENT_EDITED": "Configuration edited ({{count}}: {{fields}}); applied: {{apply}}",
       "DEPLOYMENT_UNSCHEDULABLE": "Cannot be placed: {{reason}}",
       "DEPLOYMENT_PRIORITY_SCHEDULING_OFF": "Priority scheduling stored off: this deployment's launch never ran with it. {{priorityReason}}",
       "REPLICA_RESTARTED": "Restart requested for the replica of instance {{instance}}",
+      "PLANNING_MANUAL_GPU_STARTUP": "Scheduled on the selected GPUs. Estimated startup memory of {{required_gib}} GiB per GPU exceeded the {{available_gib}} GiB budget.",
       "UNIT_RETRY_EXHAUSTED": "Gave up after {{attempts}} failed attempts ({{reason}})",
+      "UNIT_RETRY_EXHAUSTED_one": "Gave up after {{attempts}} failed attempt ({{reason}})",
       "UNIT_RETRIED": "Retry requested: {{attempts}} failed attempts cleared",
+      "UNIT_RETRIED_one": "Retry requested: {{attempts}} failed attempt cleared",
       "REPLICA_REBUILT": "Replica {{replica}} failed and was rebuilt automatically (attempt {{attempt}}, on {{node}}){{reasonNote}}",
       "REPLICAS_CHANGED": "Replicas {{from}} → {{to}}{{roleNote}}",
       "SLEEP_ORDERED": "Sleep ordered (L{{level}}): {{scope}}{{modeNote}}{{wakeNote}}",
@@ -672,6 +712,9 @@
     "hostMemory": "host memory",
     "selectedGpu": "Scheduled GPUs",
     "followLogs": "Follow latest logs",
+    "wrapLogs": "Wrap lines",
+    "fullscreen": "Full screen",
+    "exitFullscreen": "Exit full screen",
     "logsHistoryHint": "Showing persisted logs in the selected range (timestamps are server arrival times).",
     "logsTruncated": "More than {{count}} log lines fall in this range; showing the newest {{count}}. Narrow the range or search by keyword on the Logs page.",
     "noLogsInRange": "No logs in the selected range",
@@ -1167,6 +1210,7 @@
     "hoursMinutes": "{{hours}} h {{minutes}} min"
   },
   "catalogTemplate": {
+    "managed": "Save the running configuration as a private template with its market origin. Edit it after saving.",
     "open": "Save as template",
     "title": "Save as inference template",
     "testing": "Testing the API and writing the template from what the deployment runs…",
@@ -1197,10 +1241,12 @@
     },
     "reason": {
       "not_running": "The deployment is not running, or none of its instances is running. Start it, then save it as a template.",
+      "topology_incomplete": "Wait until all ranks and both PD roles are running before saving.",
+      "role_shape_mismatch": "The units of a PD role must span the same number of nodes to save this layout.",
       "distributed": "Multi-node deployments cannot be saved as a template yet.",
       "pd": "PD disaggregated deployments cannot be saved as a template yet.",
       "no_gpu_facts": "The running instance is not bound to specific cards, so the cards it was tested on are unknown.",
-      "template_assets": "The source template carries packaged files, which one YAML document cannot hold. Edit the template in the template editor instead.",
+      "template_assets": "The original deployment assets could not be read or verified. Check the source package and its files.",
       "components": "The source template uses component models, which one YAML document cannot resolve. Edit the template in the template editor instead.",
       "weights_not_public": "The current weight source cannot be saved as a template. Use a registered local model or a Hugging Face or ModelScope repository.",
       "revision_unpinned": "The weight revision is a branch name, not a commit. Pin the model to a commit and deploy again.",
@@ -1221,6 +1267,8 @@
     "rebuild": "Rebuild",
     "yaml": "Template YAML",
     "download": "Download YAML",
+    "downloadPackage": "Download template package",
+    "packaged": "This deployment uses packaged assets. Both download and save include them. The YAML preview is read-only.",
     "copyEvidence": "Copy test record",
     "evidenceCopied": "Test record copied",
     "save": "Save to catalog",
@@ -1260,6 +1308,8 @@
     "unknown": "GPU {{gpu_indexes}} on {{node}} cannot take the sleeping instance back: {{shortfall_gib}} GiB short."
   },
   "runtimeFailure": {
-    "oomKilledAtLimitError": "The container was killed at its memory limit of {{limit}} (code {{exit_code}}). Raise the deployment's memory limit."
+    "oomKilledAtLimitError": "The container was killed at its memory limit of {{limit}} (code {{exit_code}}). Raise the deployment's memory limit.",
+    "oomKilledAtLimitRunningError": "The container was killed at its memory limit of {{limit}}. Raise the deployment's memory limit.",
+    "oomKilledRunningError": "The container was killed for running out of memory."
   }
 }

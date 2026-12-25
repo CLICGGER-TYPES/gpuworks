@@ -1,0 +1,86 @@
+/* The settings page fills the page panel: a second menu at its left edge
+   (the title, the search, the categories), then the open category, each
+   scrolling on its own. The page panel drops its padding and width cap for
+   it (styles.css .app-page), so the menu meets the panel's edges at every
+   width; the chrome around it is the top bar, the frame gap and the panel's
+   borders. */
+.app-page:has(.settings-page) { max-width: none; padding: 0; }
+.app-page:has(.settings-page) > section:first-child { padding: 16px 20px 0; }
+.settings-page {
+  container-type: inline-size;
+  height: calc(100dvh - var(--app-header-height) - var(--app-frame-gap) - 2px);
+  min-height: 520px;
+  --settings-radius: var(--radius-lg);
+}
+.settings-layout { display: grid; height: 100%; grid-template-columns: 232px minmax(0, 1fr); min-width: 0; }
+.settings-side, .settings-main { min-height: 0; overflow: auto; }
+.settings-side { display: flex; flex-direction: column; gap: 12px; padding: 24px 12px; border-right: 1px solid var(--border); }
+.settings-title { margin: 0; padding: 0 8px; color: var(--fg-default); font-size: var(--font-size-title); font-weight: 600; line-height: var(--line-height-title); }
+.settings-search { padding: 0 4px; }
+.settings-nav-group + .settings-nav-group { margin-top: 12px; }
+.settings-nav-group-label { padding: 4px 8px; color: var(--fg-subtle); font-size: var(--font-size-label); }
+.settings-nav-select { display: none; }
+.settings-main { padding: 0 24px 24px; }
+/* Blocks fill the open category's width, up to a cap that keeps lines and
+   tables readable on ultra-wide screens. */
+.settings-main > * { max-width: 2000px; }
+
+/* Spacing follows proximity: the title row sits 24px inside the panel (as
+   the blocks do from its sides) and 16px over what it titles, so its actions
+   read as the category's, not as floating above the first block. */
+.settings-title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 72px; padding: 24px 0 16px; background: var(--surface-floating); }
+.settings-title-row[hidden] { display: none; }
+.settings-category-title { margin: 0; color: var(--fg-default); font-size: 16px; font-weight: 600; }
+.settings-title-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-title-actions:empty { display: none; }
+.settings-tabs { margin-bottom: 16px; }
+
+/* The cards of a category are blocks (SettingsSection): a grey title band
+   over a white body, corners sized for the panel they sit in. A group inside
+   a block is a set of its fields, not another box; when one card is the
+   whole category (lead), the card has no box and its groups take one. */
+.settings-cards { display: flex; flex-direction: column; gap: 16px; }
+.settings-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 32px; }
+.settings-section-title { margin: 0; color: var(--fg-default); font-size: var(--font-size-body); font-weight: 600; }
+.settings-section-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-section-body > .settings-section + .settings-section { margin-top: 12px; }
+
+.settings-cards:not([data-lead]):not([data-bare]) > .settings-section,
+.settings-cards:not([data-lead]):not([data-bare]) > :not(.settings-section) > .settings-section,
+.settings-cards[data-lead] > :first-child > .settings-section-body .settings-section {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--settings-radius);
+  background: var(--surface-floating);
+}
+.settings-cards:not([data-lead]):not([data-bare]) > .settings-section > .settings-section-head,
+.settings-cards:not([data-lead]):not([data-bare]) > :not(.settings-section) > .settings-section > .settings-section-head,
+.settings-cards[data-lead] > :first-child > .settings-section-body .settings-section > .settings-section-head {
+  min-height: 44px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-base);
+}
+.settings-cards:not([data-lead]):not([data-bare]) > .settings-section > .settings-section-head:last-child,
+.settings-cards:not([data-lead]):not([data-bare]) > :not(.settings-section) > .settings-section > .settings-section-head:last-child { border-bottom: 0; }
+.settings-cards:not([data-lead]):not([data-bare]) > .settings-section > .settings-section-body,
+.settings-cards:not([data-lead]):not([data-bare]) > :not(.settings-section) > .settings-section > .settings-section-body,
+.settings-cards[data-lead] > :first-child > .settings-section-body .settings-section > .settings-section-body { padding: 16px; }
+/* A group in an ordinary block: its title over its fields. */
+.settings-section[data-group] > .settings-section-head { min-height: 28px; }
+
+/* A lead card is the whole category: its title band is the category's title row. */
+.settings-cards[data-lead] > :first-child > .settings-section-head { min-height: 72px; padding: 24px 0 16px; }
+.settings-cards[data-lead] > :first-child > .settings-section-head .settings-section-title { font-size: 16px; }
+/* A lead card under a tab repeats the tab's name: only its actions stay. */
+.settings-cards[data-bare] > :first-child > .settings-section-head .settings-section-title { visibility: hidden; }
+.settings-cards[data-bare] > :first-child > .settings-section-head:not(:has(.settings-section-extra)) { display: none; }
+
+@media (max-width: 900px) {
+  .settings-page { height: auto; }
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-side { border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
+  .settings-nav { display: none; }
+  .settings-nav-select { display: block; }
+  .settings-main { overflow: visible; }
+}

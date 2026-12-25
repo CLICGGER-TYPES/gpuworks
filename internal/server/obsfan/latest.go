@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
@@ -32,15 +33,47 @@ func (r *Reader) LatestMetrics(ctx context.Context, metric string, matchers map[
 	if len(asOfMS) > 0 {
 		asOf = &asOfMS[0]
 	}
+	members, plan := r.membersWithReplicas(obsreplica.StoreMetrics)
+	readHolder := func(ctx context.Context, h replicaHolder, q metricsQuestion) (memberdata.Chunk[[]latestWire], bool, error) {
+		if h.Peer == nil {
+			var pts []latestWire
+			found, err := r.Replicas.WithMetrics(h.OriginID, func(st tsdb.Store) error {
+				var qErr error
+				pts, qErr = latestFrom(st, metric, matchers, sinceMS, asOf)
+				return qErr
+			})
+			return memberdata.Chunk[[]latestWire]{Value: pts}, found, err
+		}
+		q.ReplicaOrigin = h.OriginID
+		var chunk memberdata.Chunk[[]latestWire]
+		err := r.ask(ctx, *h.Peer, MetricsModule, q, &chunk)
+		return chunk, err == nil, err
+	}
 	collect := memberdata.Collect[[]latestWire]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage) (memberdata.Chunk[[]latestWire], error) {
 			if m.Self {
 				points, err := r.latestOwn(metric, matchers, sinceMS, asOf)
 				return memberdata.Chunk[[]latestWire]{Value: points}, err
 			}
+			q := metricsQuestion{Op: opLatest, Metric: metric, Matchers: matchers, StartMS: sinceMS, AsOfMS: asOf, AfterKey: after}
+			if h, ok := plan.directHolder(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, q)
+				return chunk, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, q)
+				return chunk, err
+			}
 			var chunk memberdata.Chunk[[]latestWire]
-			err := r.ask(ctx, m, MetricsModule, metricsQuestion{Op: opLatest, Metric: metric, Matchers: matchers, StartMS: sinceMS, AsOfMS: asOf, AfterKey: after}, &chunk)
+			err := r.ask(ctx, m, MetricsModule, q, &chunk)
+			if err != nil && len(after) == 0 {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, q); found || fbErr != nil {
+						return fallback, fbErr
+					}
+				}
+			}
 			return chunk, err
 		},
 		Merge: func(into *[]latestWire, round []latestWire) { *into = append(*into, round...) },
@@ -53,12 +86,16 @@ func (r *Reader) LatestMetrics(ctx context.Context, metric string, matchers map[
 }
 
 func (r *Reader) latestOwn(metric string, matchers map[string]string, sinceMS int64, asOf *int64) ([]latestWire, error) {
+	return latestFrom(r.Metrics, metric, matchers, sinceMS, asOf)
+}
+
+func latestFrom(st tsdb.Store, metric string, matchers map[string]string, sinceMS int64, asOf *int64) ([]latestWire, error) {
 	var points []tsdb.LatestPoint
 	var err error
 	if asOf != nil {
-		points, err = r.Metrics.QueryLatest(metric, matchers, sinceMS, *asOf)
+		points, err = st.QueryLatest(metric, matchers, sinceMS, *asOf)
 	} else {
-		points, err = r.Metrics.QueryLatest(metric, matchers, sinceMS)
+		points, err = st.QueryLatest(metric, matchers, sinceMS)
 	}
 	if err != nil {
 		return nil, err
@@ -73,6 +110,24 @@ func (r *Reader) latestOwn(metric string, matchers map[string]string, sinceMS in
 // answerLatest is a round of this member's newest samples for another
 // member, in label order from after the previous round's last.
 func (r *Reader) answerLatest(q metricsQuestion, limit int) ([]byte, error) {
+	if q.ReplicaOrigin > 0 {
+		if r.Replicas == nil {
+			return nil, errors.New("metrics replica pool is not available")
+		}
+		var points []latestWire
+		found, err := r.Replicas.WithMetrics(q.ReplicaOrigin, func(st tsdb.Store) error {
+			var qErr error
+			points, qErr = latestFrom(st, q.Metric, q.Matchers, q.StartMS, q.AsOfMS)
+			return qErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("no metrics replica for origin %d", q.ReplicaOrigin)
+		}
+		return answerSorted(points, func(p latestWire) string { return labelKey(p.Labels) }, q.AfterKey, limit)
+	}
 	points, err := r.latestOwn(q.Metric, q.Matchers, q.StartMS, q.AsOfMS)
 	if err != nil {
 		return nil, err

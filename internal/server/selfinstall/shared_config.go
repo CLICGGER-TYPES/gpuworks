@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/securefile"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
@@ -54,8 +56,23 @@ func (l Layout) sharedConfig() (bool, error) {
 // Only rollback may fill a missing regular leaf beneath the already verified
 // canonical alias and real private parent. Normal readers remain strict.
 func (l Layout) inspectSharedConfig(restoreMissingLeaf bool) (bool, error) {
-	if !l.InSharedRoot() {
-		return false, nil
+	inShared := l.InSharedRoot()
+	if !inShared {
+		hasDir := false
+		if _, err := os.Lstat(l.sharedConfigDir()); err == nil {
+			hasDir = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		hasLink := false
+		if info, err := os.Lstat(serverconfig.Path(l.Dir)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			hasLink = true
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		if !hasDir && !hasLink {
+			return false, nil
+		}
 	}
 	root, err := resolveUninstallPath(l.Dir)
 	if err != nil {
@@ -71,13 +88,16 @@ func (l Layout) inspectSharedConfig(restoreMissingLeaf bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !rootInfo.IsDir() || !trustedWriteOwner(rootInfo) || rootInfo.Mode().Perm()&0o022 != 0 {
+	if !rootInfo.IsDir() || !trustedWriteOwner(rootInfo) || rootInfo.Mode().Perm()&0o022 != 0 || rootInfo.Mode()&os.ModeSetgid != 0 {
 		// The older installer's shape gets an actionable error that a
 		// privileged install or upgrade migrates (migrateLegacySharedRoot).
-		if legacy := legacySharedRoot(l.Dir, rootInfo); legacy != nil {
-			return false, legacy
+		if inShared {
+			if legacy := legacySharedRoot(l.Dir, rootInfo); legacy != nil {
+				return false, legacy
+			}
+			return false, fmt.Errorf("shared application root %s must remain a trusted non-writable directory (mode %s)", l.Dir, octalMode(rootInfo.Mode()))
 		}
-		return false, fmt.Errorf("shared application root %s must remain a trusted non-writable directory (mode %04o)", l.Dir, rootInfo.Mode().Perm())
+		return false, fmt.Errorf("install directory %s must remain a trusted non-writable directory (mode %s)", l.Dir, octalMode(rootInfo.Mode()))
 	}
 	rootFile, err := os.Open(l.Dir)
 	if err != nil {
@@ -159,9 +179,9 @@ func (l Layout) inspectSharedConfig(restoreMissingLeaf bool) (bool, error) {
 // isolateSharedConfig runs only on mutating installer paths. A legacy file is
 // copied byte-for-byte before publishing the compatibility alias atomically.
 // A new install supplies its initial rendered configuration instead.
-func (i *Installer) isolateSharedConfig(ctx context.Context, initial []byte) (bool, error) {
+func (i *Installer) isolateSharedConfig(ctx context.Context, initial []byte, isolate bool) (bool, error) {
 	migrated, err := i.layout.sharedConfig()
-	if err != nil || migrated || !i.layout.InSharedRoot() {
+	if err != nil || migrated || (!isolate && !i.layout.InSharedRoot()) {
 		return false, err
 	}
 	old := serverconfig.Path(i.layout.Dir)
@@ -185,7 +205,7 @@ func (i *Installer) isolateSharedConfig(ctx context.Context, initial []byte) (bo
 		if err != nil {
 			return false, err
 		}
-		mode = info.Mode().Perm()
+		mode = info.Mode().Perm() &^ 0o002
 	}
 	if content == nil {
 		return false, fmt.Errorf("cannot migrate missing configuration %s", old)
@@ -203,7 +223,7 @@ func (i *Installer) isolateSharedConfig(ctx context.Context, initial []byte) (bo
 		// A publication can succeed before its private-stage cleanup fails.
 		// Once the alias names this file, removing it would lose the config.
 		if link, linkErr := os.Readlink(old); linkErr == nil && link == sharedConfigAlias {
-			return true, err
+			return originalErr == nil, err
 		}
 		current, currentErr := os.Lstat(old)
 		unchanged := originalErr == nil && currentErr == nil && os.SameFile(original, current) && current.Mode().IsRegular()
@@ -222,6 +242,18 @@ func (i *Installer) isolateSharedConfig(ctx context.Context, initial []byte) (bo
 		defer cancel()
 		removeErr := i.removeUninstallPath(cleanup, target)
 		return false, errors.Join(err, removeErr)
+	}
+	if originalErr != nil {
+		// Fresh install: wrote directly to server-config/server.yaml and
+		// published the controlled alias without moving a legacy file.
+		i.recordLayoutCheck(LayoutCheckResult{
+			ID:      CheckIDInstallConfigIsolation,
+			Status:  proto.CheckPass,
+			Code:    messages.CheckInstallConfigIsolated,
+			Params:  map[string]any{"dir": i.layout.Dir, "target": target},
+			Message: fmt.Sprintf("isolated configuration in %s", target),
+		})
+		return false, nil
 	}
 	return true, nil
 }

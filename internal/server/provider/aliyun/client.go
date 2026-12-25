@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/provider"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 )
 
 // product is one Alibaba Cloud OpenAPI product: its RPC version and the
@@ -318,6 +319,9 @@ func (c *client) do(ctx context.Context, host string, base *url.URL, key accessK
 	}
 	req.Header.Set("Authorization", authorization)
 	req.Host = host
+	// A call that is not a read is marked on the request's write ledger
+	// before it is sent (ADR 0147 decision 3 B).
+	rpccontext.MarkRequest(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("aliyun: %s %s: %w", action, host, err)

@@ -13,6 +13,35 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func evaluateBreakdown(plan *planning.LaunchPlan) *dto.EvaluateBreakdown {
+	// An unstated TP is the one the breakdown was sized for.
+	parallel := plan.Input.Parallel.Normalized()
+	if count, _ := plan.Output.Result.SizingGroup(); count > 0 {
+		parallel = parallel.Assigned(count)
+	}
+	return &dto.EvaluateBreakdown{
+		Breakdown:                plan.Output.Breakdown,
+		TP:                       max(1, parallel.TP),
+		PP:                       parallel.PP,
+		HideFitSummary:           plan.Output.ManualStartupWarning() != nil,
+		CPUOffloadBytesPerGPU:    plan.Output.Breakdown.CPUOffloadBytesPerGPU,
+		WeightPaddingBytesPerGPU: plan.Output.Breakdown.WeightPaddingBytesPerGPU,
+		OffloadUncounted:         plan.OffloadUncounted(),
+	}
+}
+
+// collectRankOutput keeps the first over-budget rank visible in the shared
+// VRAM panel even when the first command belongs to a rank that fits.
+func collectRankOutput(resp *dto.EvaluateResponse, plan *planning.LaunchPlan) {
+	resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
+	if resp.Breakdown != nil && resp.Breakdown.HideFitSummary {
+		return
+	}
+	if breakdown := evaluateBreakdown(plan); breakdown.HideFitSummary {
+		resp.Breakdown = breakdown
+	}
+}
+
 // evaluateRankEnv is everything the per-rank preview needs that the evaluation
 // has already worked out. It exists so the rank loop reads as one step of the
 // evaluation rather than as the evaluation.
@@ -100,11 +129,21 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			out.fieldErrors(resp, env.errs)
 			return false
 		}
+		if s.review != nil {
+			ready, err := s.communityRank(env, rank, rankImage, plan.Output.Result)
+			if err != nil {
+				env.errs.add("", err)
+				out.fieldErrors(resp, env.errs)
+				return false
+			}
+			out.ranks = append(out.ranks, ready)
+			out.launches = append(out.launches, plan.LaunchInput)
+		}
 		res := plan.Resolved
 		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
 		draftInputs = append(draftInputs, plan.LaunchInput)
 		resp.Warnings = append(resp.Warnings, plan.Warnings...)
-		resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
+		collectRankOutput(resp, &plan)
 		if dynamicTPPreview {
 			// No GPU has been chosen yet: the engine builder's single-GPU
 			// default is a placeholder, and the rank that validates the
@@ -122,6 +161,13 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			Image:      resolution.Image,
 			Entrypoint: res.Entrypoint, Argv: res.Argv, Command: launchCommand(res), Env: res.Env,
 			CommandMode: res.CommandMode, ModelMount: res.ModelMount, DockerArgs: res.DockerArgs, ShmBytes: res.ShmBytes, Mounts: evaluateMounts(res.Mounts), EnvLayers: evaluateEnvLayers(res),
+		}
+		if req.NNodes > 1 {
+			if allocation := plan.Output.Result.Plan; allocation != nil {
+				rankCommand.GPUIndexes = allocation.GPUIndexes
+			}
+			rankCommand.NetworkInterface = topology.Network.Interface
+			rankCommand.RDMARails = topology.Network.HCAs
 		}
 		resp.RankCommands = append(resp.RankCommands, rankCommand)
 		if rank == 0 {
@@ -187,7 +233,7 @@ func (s *Service) evaluateRankFallback(env evaluateRankEnv) bool {
 		PreStartArgv: selection.PreStartArgv, PreStartScript: selection.PreStartScript,
 		RuntimeAssets: selection.Assets, ComponentMounts: componentMounts, APIContract: selection.APIContract,
 		PlacementVariables: placementVariables, AllowUnresolved: allowUnresolvedPlacement,
-		ModelWeightBytes: modelWeightBytes, TemplateShmBytes: selection.shmBytes(), TemplateMemlockUnlimited: selection.memlockUnlimited(), TemplateDockerArgs: selection.dockerArgs(),
+		ModelWeightBytes: modelWeightBytes, TemplateShmBytes: selection.shmBytes(), TemplateMemlockUnlimited: selection.memlockUnlimited(), TemplateDockerArgs: selection.dockerArgs(), TemplateDockerBridge: selection.dockerBridge(),
 		TemplateDirs: selection.Dirs,
 	}, req.ContainerOverrides, selection.Components, modelMount)
 	if resolveErr != nil {

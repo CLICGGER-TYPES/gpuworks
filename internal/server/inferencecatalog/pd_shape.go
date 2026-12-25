@@ -82,6 +82,12 @@ func validatePDShape(modelID string, spec *InferenceSpec) error {
 	if strings.HasPrefix(spec.ManualCommand, "[") {
 		return fmt.Errorf("model %s spec %s manual_command is a shell script, not a JSON argv", modelID, spec.Name)
 	}
+	if policy := spec.PDPolicy; policy != nil {
+		mode, ok := pdmode.Lookup(spec.PDMode)
+		if !ok || !mode.ValidFallback(policy.Fallback) || !mode.ValidKVLoadFailure(policy.KVLoadFailure) {
+			return fmt.Errorf("model %s spec %s pd_policy must use policies supported by its pd_mode", modelID, spec.Name)
+		}
+	}
 	if len(spec.PDRoles) == 0 {
 		if spec.PDMode != "" && spec.ManualCommand != "" && !mentionsVariable(spec.ManualCommand, placementeval.VarPDRole) {
 			return fmt.Errorf("model %s spec %s manual_command runs on both PD roles and must reference ${%s%s}", modelID, spec.Name, placementeval.VariablePrefix, placementeval.VarPDRole)

@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -55,10 +54,7 @@ func apiKeyRebuild() ownedRebuild {
 func legacyV1APIKeyDatabase(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	execAll(t, db,
 		"CREATE TABLE `api_keys` (`id` integer PRIMARY KEY AUTOINCREMENT,`name` text,`prefix` text,`hash` text,`user_id` integer,`created_at` datetime,`last_used` datetime)",
 		"CREATE UNIQUE INDEX `idx_api_keys_prefix` ON `api_keys`(`prefix`)")

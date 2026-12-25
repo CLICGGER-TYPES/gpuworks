@@ -283,3 +283,91 @@ func TestNoReplicaWhileOneIsReadyIsNotWaitedOn(t *testing.T) {
 		t.Errorf("checked again %d times while the gateway and readiness disagree", send.count()-1)
 	}
 }
+
+// GWKS-1108: right after leader takeover, a probe rejected by the gateway with
+// DATA_LANE_UNAVAILABLE (no live agent session or detached data lane on this
+// member) must not be recorded as a service failure; it awaits a ready replica
+// with no failure added to Recent, and once the node registers the recovery
+// pass immediately rechecks and records ok. A genuine engine 503 still records
+// failed.
+func TestDataLaneUnavailableAwaitsReplicaAndRechecks(t *testing.T) {
+	t.Run("no_live_session_then_registers", func(t *testing.T) {
+		clock := &fakeClock{t: time.UnixMilli(1_000)}
+		send := &fakeSender{clock: clock, replies: map[uint]Reply{
+			1: {DataLaneUnavailable: true, HTTPStatus: 503, Message: "open proxy tunnel: data lane unavailable: node n-1 has no live agent session"},
+		}}
+		src := &countingSource{fakeSource: fakeSource{targets: []Target{
+			{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true},
+		}}}
+		ready := &fakeReadiness{ready: map[uint]bool{}}
+		c := newRecoveringChecker(src, send, ready)
+		round(c)
+
+		h := c.Health(1)
+		if h.Status != StatusNoReplica || !h.AwaitingReplica || len(h.Recent) != 0 {
+			t.Fatalf("after DATA_LANE_UNAVAILABLE with no session: %+v; want no_replica awaiting with empty Recent", h)
+		}
+
+		// Still offline: recovery pass does not re-probe yet.
+		recoverPass(c)
+		if send.count() != 1 {
+			t.Fatalf("re-probed while node still offline: sent %d checks", send.count())
+		}
+
+		// Node registers on the new leader: next recovery pass checks immediately.
+		ready.set(1, true)
+		send.reply(1, Reply{HTTPStatus: 200, InstanceUUID: "i-1"})
+		recoverPass(c)
+		if send.count() != 2 {
+			t.Fatalf("sent %d checks after node registered, want 2", send.count())
+		}
+		h = c.Health(1)
+		if h.Status != StatusOK || h.AwaitingReplica || len(h.Recent) != 1 || h.Recent[0].Status != StatusOK {
+			t.Fatalf("after recovery check: %+v; want ok with 1 ok probe and no prior failure", h)
+		}
+	})
+
+	t.Run("ctrl_online_data_lane_detached_rechecks_without_failure", func(t *testing.T) {
+		clock := &fakeClock{t: time.UnixMilli(2_000)}
+		send := &fakeSender{clock: clock, replies: map[uint]Reply{
+			1: {DataLaneUnavailable: true, HTTPStatus: 503, Message: "open proxy tunnel: data lane unavailable: node n-1 data lane did not reattach"},
+		}}
+		src := &fakeSource{targets: []Target{
+			{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true},
+		}}
+		// Ctrl session is already online, only the data lane has not attached yet.
+		ready := &fakeReadiness{ready: map[uint]bool{1: true}}
+		c := newRecoveringChecker(src, send, ready)
+		round(c)
+
+		h := c.Health(1)
+		if h.Status != StatusNoReplica || !h.AwaitingReplica || len(h.Recent) != 0 {
+			t.Fatalf("after detached data lane: %+v; want no_replica awaiting with empty Recent", h)
+		}
+
+		send.reply(1, Reply{HTTPStatus: 200, InstanceUUID: "i-1"})
+		recoverPass(c)
+		h = c.Health(1)
+		if h.Status != StatusOK || h.AwaitingReplica || len(h.Recent) != 1 {
+			t.Fatalf("after data lane attached: %+v; want ok with 1 probe", h)
+		}
+	})
+
+	t.Run("genuine_engine_503_still_fails", func(t *testing.T) {
+		clock := &fakeClock{t: time.UnixMilli(3_000)}
+		send := &fakeSender{clock: clock, replies: map[uint]Reply{
+			1: {HTTPStatus: 503, InstanceUUID: "i-1", Message: "engine overloaded"},
+		}}
+		src := &fakeSource{targets: []Target{
+			{DeploymentID: 1, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true},
+		}}
+		ready := &fakeReadiness{ready: map[uint]bool{1: true}}
+		c := newRecoveringChecker(src, send, ready)
+		round(c)
+
+		h := c.Health(1)
+		if h.Status != StatusFailed || h.AwaitingReplica || len(h.Recent) != 1 || h.Recent[0].Status != StatusFailed {
+			t.Fatalf("genuine engine 503: %+v; want failed with 1 failed probe", h)
+		}
+	})
+}

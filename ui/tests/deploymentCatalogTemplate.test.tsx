@@ -60,6 +60,10 @@ globalThis.fetch = async (input, init) => {
   calls.push({ method, url, body });
   if (url === "/api/v1/auth/me") return Response.json({ id: 1, username: role, role });
   if (method === "POST" && url === "/api/v1/deployments/1/catalog-template") return exportAnswers.shift() ?? Response.json(exported);
+  if (method === "POST" && url === "/api/v1/inference-templates/import?from_deployment=1") {
+    assert.equal(new Headers(init?.headers).get("X-Template-Save-Token"), "receipt");
+    return Response.json({ ...imported, model_id: "mine/copied" });
+  }
   if (method === "POST" && url === "/api/v1/inference-templates/import") return Response.json(imported);
   throw new Error(`Unexpected request: ${method} ${url}`);
 };
@@ -145,6 +149,18 @@ test("an administrator saves the edited YAML into the catalog", async () => {
   assert.equal((within(dialog).getByRole("button", { name: new RegExp(text.save) }) as HTMLButtonElement).disabled, true);
 });
 
+test("the running market configuration saves with its receipt and opens the private identity", async () => {
+  exportAnswers = [Response.json({ ...exported, managed: true, save_token: "receipt" })];
+  const dialog = await open();
+  const yaml = await within(dialog).findByRole("textbox", { name: text.yaml });
+  assert.ok((yaml as HTMLTextAreaElement).readOnly);
+  assert.equal(within(dialog).queryByRole("button", { name: new RegExp(text.download) }), null);
+  fireEvent.click(within(dialog).getByRole("button", { name: new RegExp(text.save) }));
+  const link = await within(dialog).findByRole("link", { name: text.openTemplate });
+  assert.equal(link.getAttribute("href"), "/inference-templates/mine/copied");
+  assert.equal(calls.find(call => call.url.includes("?from_deployment=1"))?.body, exported.yaml);
+});
+
 test("a user who is not an administrator can download but not save", async () => {
   role = "user";
   const dialog = await open();
@@ -220,6 +236,20 @@ test("the checks read in Chinese from their codes", async () => {
     i18n.removeResourceBundle("zh", "common");
   }
 });
+
+for (const reason of ["distributed", "pd"] as const) {
+  test(`an incomplete ${reason} export keeps its reason and explains how to retry`, async () => {
+    const refusal = fixture(`incomplete-${reason}`);
+    assert.equal(refusal.params.reason, reason);
+    exportAnswers = [Response.json(refusal, { status: 409 })];
+    const dialog = await open();
+    await within(dialog).findByText(text.reason.topology_incomplete);
+    const unsupported = within(dialog).queryByText(text.reason[reason]) !== null;
+    assert.equal(unsupported, false, "incorrect unsupported message");
+    const retry = within(dialog).getByRole("button", { name: text.retry }) as HTMLButtonElement;
+    assert.equal(retry.disabled, false, "retry disabled");
+  });
+}
 
 test("a refusal says why in the reader's language and can be retried", async () => {
   exportAnswers = [Response.json(notRunning, { status: 409 }), Response.json(exported)];
@@ -337,4 +367,20 @@ test("changing deployment while an import is pending clears the old saving state
     resolveImport(Response.json(imported));
     globalThis.fetch = original;
   }
+});
+
+test("deployment downloads and saves its attached package instead of the YAML preview", async () => {
+  const content = "catalog-package-with-assets";
+  exportAnswers = [Response.json({ ...exported, package_base64: btoa(content) })];
+  const dialog = await open();
+  const preview = await within(dialog).findByRole("textbox", { name: text.yaml }) as HTMLTextAreaElement;
+  assert.equal(preview.readOnly, true);
+  fireEvent.click(within(dialog).getByRole("button", { name: new RegExp(text.downloadPackage) }));
+  assert.equal(downloads.length, 1);
+  const [file] = downloads;
+  if (!file) throw new Error("Missing download");
+  assert.equal(file.name.endsWith(".gpuworks-catalog.tar.gz"), true);
+  assert.equal(await file.text, content);
+  fireEvent.click(await within(dialog).findByRole("button", { name: new RegExp(text.save) }));
+  await waitFor(() => { assert.equal(calls.find(call => call.url.endsWith("/import"))?.body, content); });
 });

@@ -19,7 +19,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/obsingest"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
-	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 type aiFixture struct {
@@ -287,8 +286,8 @@ func TestFleetFitStatesDtypeHealthAndInterconnect(t *testing.T) {
 		{NodeID: 3, Vendor: "nvidia", Name: "L4", ComputeCapability: "8.9", Cards: 1, MaxMemory: 24 << 30},
 	}
 	layouts := map[uint]store.NodeCardLayout{
-		1: {Topology: &topoparse.Topology{FastCliques: [][]int{{0, 1, 2, 3}, {4, 5, 6, 7}}}, Names: map[int]string{0: "H100", 1: "H100", 2: "H100", 3: "H100", 4: "H100", 5: "H100", 6: "H100", 7: "H100"}},
-		2: {Topology: &topoparse.Topology{}, Names: map[int]string{0: "Quadro RTX 8000", 1: "Quadro RTX 8000"}},
+		1: {TopoJSON: `{"FastCliques":[[0,1,2,3],[4,5,6,7]]}`, Names: map[int]string{0: "H100", 1: "H100", 2: "H100", 3: "H100", 4: "H100", 5: "H100", 6: "H100", 7: "H100"}},
+		2: {TopoJSON: `{}`, Names: map[int]string{0: "Quadro RTX 8000", 1: "Quadro RTX 8000"}},
 	}
 	fit := fleetFit(&store.Model{ID: 3, WeightBytes: 16 << 30, Dtype: "bfloat16"}, groups, layouts)
 	rows := map[string]aihelper.FitRow{}

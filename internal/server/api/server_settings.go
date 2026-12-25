@@ -180,7 +180,7 @@ func writeServerSettingsError(w http.ResponseWriter, err error) {
 		switch settingsErr.Code {
 		case ErrorServerListenReadOnly, ErrorServerRestartManual, ErrorServerUpgradeUnavailable, ErrorServerAlreadyAtRelease,
 			ErrorUpdateChannelReadOnly, ErrorUpdateAutoCheckReadOnly, ErrorServerNewerThanRelease, ErrorUsageReportReadOnly,
-			messages.ErrorServerEditionMismatch, ErrorServerSettingPerMember, messages.ErrorServerReleaseTooOldForData:
+			messages.ErrorServerEditionMismatch, ErrorServerSettingPerMember, ErrorServerSettingReadOnly, messages.ErrorServerReleaseTooOldForData:
 			status = http.StatusConflict
 		}
 		writeProductError(w, status, settingsErr.Code, settingsErr.Fallback, settingsErr.Params)

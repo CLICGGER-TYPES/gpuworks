@@ -142,3 +142,89 @@ func TestDraftReadsExtraArgKeysWithoutRewritingStoredText(t *testing.T) {
 		})
 	}
 }
+
+// Reproduces GWKS-1125 end-to-end: a deployment created with only
+// `--block-size 1024` can be edited or cloned to add `--speculative-config` or
+// a single-key flag like `--max-num-seqs 8` in extra_args while the form sends
+// untouched empty dictionary controls in quick_params_no_inherit.
+func TestEditAndCloneAddingSpeculativeOrSingleKeyExtraArgs(t *testing.T) {
+	const specJSON = `{"method":"mtp","num_speculative_tokens":3}`
+	const baseArgs = "--block-size 1024"
+	const withSpec = baseArgs + " --speculative-config '" + specJSON + "'"
+	const withMaxSeqs = baseArgs + " --max-num-seqs 8"
+
+	h, model := engineArgsFixture(t)
+	dep := createTemplateDeployment(t, h, map[string]any{
+		"name": "gwks-1125-base", "model_id": model, "node_uuid": "engine-args-node",
+		"engine": "vllm", "image": "vllm/vllm-openai:latest", "extra_args": baseArgs,
+	})
+	draft, _ := getDraft(t, h, dep.ID)
+	noInherit := []string{
+		"enable_prefix_caching", "max_num_seqs", "reasoning_parser",
+		"speculative_algorithm", "speculative_draft_model", "speculative_tokens",
+	}
+
+	// 1. Edit: add --speculative-config in extra_args with untouched empty controls in quick_params_no_inherit.
+	editSpec := dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}
+	editSpec.Deployment.ExtraArgs = withSpec
+	editSpec.Deployment.QuickParamsNoInherit = noInherit
+	preview := previewDraftArgs(t, h, dep.ID, editSpec.Deployment)
+	for flag, want := range map[string]string{"--block-size": "1024", "--speculative-config": specJSON} {
+		if got, _ := flagValue(preview, flag); got != want || countFlag(preview, flag) != 1 {
+			t.Fatalf("edit speculative preview %s = %q, want %q: %v", flag, got, want, preview)
+		}
+	}
+	status, body := putEdit(t, h, dep.ID, editSpec, true)
+	if status != http.StatusOK {
+		t.Fatalf("edit speculative dry run = %d %s", status, body)
+	}
+	if changes := decodePlan(t, body).Changes; len(changes) != 1 || changes[0].Field != "extra_args" {
+		t.Fatalf("expected only extra_args to change, got %+v", changes)
+	}
+
+	// 2. Edit: add single-key --max-num-seqs 8 in extra_args while max_num_seqs is in quick_params_no_inherit.
+	editSingle := dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision}
+	editSingle.Deployment.ExtraArgs = withMaxSeqs
+	editSingle.Deployment.QuickParamsNoInherit = noInherit
+	preview = previewDraftArgs(t, h, dep.ID, editSingle.Deployment)
+	if got, _ := flagValue(preview, "--max-num-seqs"); got != "8" {
+		t.Fatalf("edit single-key preview --max-num-seqs = %q, argv = %v", got, preview)
+	}
+	if status, body = putEdit(t, h, dep.ID, editSingle, true); status != http.StatusOK {
+		t.Fatalf("edit single-key dry run = %d %s", status, body)
+	}
+	if changes := decodePlan(t, body).Changes; len(changes) != 1 || changes[0].Field != "quick_params.max_num_seqs" {
+		t.Fatalf("expected only max_num_seqs to change, got %+v", changes)
+	}
+
+	// 3. Save the speculative-config edit and verify reopened draft exposes extra_arg_param_keys.
+	if status, body = putEdit(t, h, dep.ID, editSpec, false); status != http.StatusOK {
+		t.Fatalf("edit speculative save = %d %s", status, body)
+	}
+	saved, savedRaw := getDraft(t, h, dep.ID)
+	savedWire := decodeMap(t, []byte(savedRaw))
+	if got := jsonStr(savedWire["extra_arg_param_keys"]); got != `["speculative_algorithm","speculative_draft_model","speculative_tokens"]` {
+		t.Fatalf("reopened extra_arg_param_keys = %s", got)
+	}
+	if saved.Deployment.ExtraArgs != withSpec {
+		t.Fatalf("reopened extra_args = %q, want %q", saved.Deployment.ExtraArgs, withSpec)
+	}
+
+	// 4. Clone from the original draft (Base=nil) adding --speculative-config and --max-num-seqs 8.
+	clone := draft.Deployment
+	clone.Name, clone.ServedName = "gwks-1125-clone", "gwks-1125-clone"
+	clone.ExtraArgs = withSpec + " --max-num-seqs 8"
+	clone.QuickParamsNoInherit = noInherit
+	preview = previewDraftArgs(t, h, 0, clone)
+	if got, _ := flagValue(preview, "--speculative-config"); got != specJSON {
+		t.Fatalf("clone preview --speculative-config = %q, argv = %v", got, preview)
+	}
+	if got, _ := flagValue(preview, "--max-num-seqs"); got != "8" {
+		t.Fatalf("clone preview --max-num-seqs = %q, argv = %v", got, preview)
+	}
+	copied := createTemplateDeployment(t, h, decodeMap(t, []byte(jsonStr(clone))))
+	copiedDraft, _ := getDraft(t, h, copied.ID)
+	if copiedDraft.Deployment.ExtraArgs != withSpec || copiedDraft.Deployment.QuickParams["max_num_seqs"] != float64(8) {
+		t.Fatalf("cloned deployment: extra_args=%q quick_params=%v", copiedDraft.Deployment.ExtraArgs, copiedDraft.Deployment.QuickParams)
+	}
+}

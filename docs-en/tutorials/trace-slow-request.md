@@ -56,11 +56,82 @@ If there are no results, clear the minimum end-to-end duration and check the tim
 | Answer | `73759 ms` | Time from the first answer token to the last text chunk |
 | Engine postprocessing | `73 ms` | Time after the last text chunk until the request ends |
 
+```echarts {height="260px"}
+title:
+  text: "Request r10441 Stage Breakdown (Total 83254 ms)"
+  subtext: "First answer token arrives at 9422 ms (11.3%); answer generation takes 88.6%"
+  left: center
+  textStyle:
+    fontSize: 14
+  subtextStyle:
+    fontSize: 12
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+  type: scroll
+grid:
+  top: 64
+  left: 84
+  right: 28
+  bottom: 56
+xAxis:
+  type: value
+  name: "ms"
+  max: 83254
+yAxis:
+  type: category
+  data:
+    - "r10441"
+series:
+  - name: "Gateway (3 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [3]
+  - name: "Engine preprocessing (959 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [959]
+  - name: "Prefill (7036 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms"
+    data: [7036]
+  - name: "Thinking (1424 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [1424]
+  - name: "Answer (73759 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    label:
+      show: true
+      position: inside
+      formatter: "{c} ms (88.6%)"
+    data: [73759]
+  - name: "Engine postprocessing (73 ms)"
+    type: bar
+    stack: total
+    barWidth: 40
+    data: [73]
+```
+
 ![Details for request r10441: 135 input tokens, 1042 output tokens, distinct prefill, thinking, and answer stages, status 200, and normal completion](../assets/screenshots/en/tutorial-trace-single-detail.png)
 
 This request has `135` input tokens (`32` cached), `1042` output tokens, and `16` thinking tokens. The first generated token arrives `3 + 959 + 7036 = 7998 ms`, or about `8.00 s`, after the gateway receives the request. Thinking lasts another `1424 ms`, so the first answer token arrives after `9422 ms`, or about `9.42 s`. The full request takes `83254 ms`, or about `83.25 s`.
 
-**Most of this request's time is spent generating the answer**: the answer stage takes about `73.76 s`, or approximately `88.6%` of the total duration. The first answer token arrives at about `9.42 s`, so the full `83.25 s` cannot be described as waiting for the answer to start. Draw your own conclusion from the longest stage in your request.
+> [!TIP] Key Takeaway: Separate First-Token Wait From Answer Generation
+> **Most of this request's time is spent generating the answer**: the answer stage takes about `73.76 s`, or approximately `88.6%` of the total duration. The first answer token arrives at about `9.42 s`, so the full `83.25 s` cannot be described as waiting for the answer to start. Draw your own conclusion from the longest stage in your request: high pre-first-token time points to queueing, network, or prompt length, while a dominant answer stage points to output token count and per-user generation speed.
 
 In this example, **Thinking** falls between the first generated token and the first answer token. If your engine does not separate queuing and prefill, the page shows a combined **Waiting for first token** stage. Interpret the stages actually shown; do not attribute the combined wait directly to the network. **Engine decode time** in the details is for comparison and must not be added again to the sum of the colored stages. For complete definitions, see [Request Timeline and Stage Breakdown](../reference/request-timeline.md#1-记录了哪些时间点).
 
@@ -84,8 +155,10 @@ The search covers the last hour by default. If it shows **Nothing found**, click
 
 <!-- translation-source-sha256: bad89ecccfff66f33794655e0dbe381efd99303e191bf59a79c8b80560b1dcae ## 2. Find the Request in the Service History -->
 
-<!-- translation-source-sha256: 5c912e4c6a039c64a244ed1a60aa89acbeeacb914bac687ee2b4973ddf85969a ## 3. Identify Where Most of the Time Goes -->
+<!-- translation-source-sha256: f69d2d4e315ec5dfa51621bb6cf888f3a26392883fbfa7444647d7c22ef104d2 ## 3. Identify Where Most of the Time Goes -->
 
 <!-- translation-source-sha256: 6064f2dec52c0ec39fea4a00358ddb6e786d12b80dbc4c470f603870b50552d9 ## 4. Find the Same Record by Request ID -->
 
 <!-- translation-localized-code-block: ef092705e802a3c2b5efba757885a4728f51cf78a1626fcf6dafa0d330f42a71 51273292cd140c06a4abb1450496b25a9397b1f06030de564aa066a69f02cc7f Reviewed English translation of the visible natural-language Playground prompt; the fenced text format and six requested sections are unchanged. -->
+
+<!-- translation-localized-code-block: fb193690559c4231c7117bed122444eaa5bf0ca093fd407706d7be2ffd1849ae 812c5efc4dc21335338f2ba335ffd5c7546a9960653648815231e4a9d6a85fdb -->

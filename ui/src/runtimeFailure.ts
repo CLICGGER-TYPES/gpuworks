@@ -21,15 +21,30 @@ export function runtimeFailureText(t: APIErrorTranslator, failure: ProductMessag
   const params = failure.params ?? {};
   let text = productMessageText(t, failure);
   // A kill for memory under a memory limit names the limit and the setting to
-  // raise (ADR 0121); the server sends the limit only then.
+  // raise (ADR 0121); the server sends the limit only then. It names the exit
+  // code only when the server sent one (apiErrorText, CONTAINER_OOM_KILLED).
   if (typeof params.memory_limit_bytes === "number") {
-    text = t("deployments:runtimeFailure.oomKilledAtLimitError", { ...params, limit: formatBytes(params.memory_limit_bytes, { compact: true }), defaultValue: failure.message || text });
+    const key = typeof params.exit_code === "number" ? "oomKilledAtLimitError" : "oomKilledAtLimitRunningError";
+    text = t(`deployments:runtimeFailure.${key}`, { ...params, limit: formatBytes(params.memory_limit_bytes, { compact: true }), defaultValue: failure.message || text });
   }
   const causes = (Array.isArray(params.causes) ? params.causes : []) as ProductMessage[];
   const titles = causes
     .filter((cause) => cause && typeof cause.code === "string")
     .map((cause) => {
       const params = cause.params ?? {};
+      const { requested_bytes: request, needed_bytes: needed, limit_bytes: limit } = params;
+      if (cause.code === "DGPU_MEMORY_LIMIT_EXCEEDED" && typeof request === "number" && request > 0 &&
+          typeof needed === "number" && needed >= request && typeof limit === "number" && limit > 0 && needed > limit) {
+        const shortfall = needed - limit;
+        return t("ai:finding.DGPU_MEMORY_LIMIT_EXCEEDED.title", {
+          context: "allocation",
+          quota: formatBytes(limit, { exact: true }),
+          request: formatBytes(request, { exact: true }),
+          available: formatBytes(Math.max(0, request - shortfall), { exact: true }),
+          shortfall: formatBytes(shortfall, { exact: true }),
+          defaultValue: cause.message,
+        });
+      }
       // The server names the template's image only on an engine that refused
       // its arguments while the deployment runs another image.
       const allocation = typeof params.needed_bytes === "number" && typeof params.native_code === "string"

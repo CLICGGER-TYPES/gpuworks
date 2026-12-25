@@ -99,6 +99,9 @@ type Config struct {
 	// token (the node was deleted or its token regenerated), so the node comes
 	// back by itself; nil for an agent that holds a node token of its own.
 	Reenroll func(ctx context.Context) (string, error)
+	// ServerURLSource classifies how ServerURL was obtained (conn.ServerSource*).
+	// Empty means gpuworks-agent.conf (persistable for access-address convergence).
+	ServerURLSource string
 }
 
 // Agent owns the reconnect lifecycle.
@@ -179,9 +182,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	node := newNodeRuntime(a.log, a.cfg.Driver, modelsDir, a.cfg.ForceDriver, prober, a.cfg.RegistryProbe, engineOptions...)
 	node.host = a.cfg.SimulatedHost
-	node.journal = a.cfg.NodeLogs
-	node.selfLog = a.cfg.SelfLog
-	node.debugLog = a.cfg.DebugLog
+	node.logWork().setSources(a.cfg.NodeLogs, a.cfg.SelfLog, a.cfg.DebugLog)
 	node.logDir = a.cfg.StateDir
 	if kd, ok := node.runtimeDriver().(*kube.Driver); ok {
 		kd.SetIdleReturn(a.cfg.KubeIdleReturn)
@@ -195,7 +196,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		// A kube node whose API server did not answer keeps asking and
 		// restarts once it does (runtime_missing.go). An injected driver
 		// means a test.
-		node.runtimeChoice.watchForced(ctx, a.log, strings.ToLower(strings.TrimSpace(a.cfg.ForceDriver)), node.stateDir, prober)
+		node.runtimeWork().choice.watchForced(ctx, a.log, strings.ToLower(strings.TrimSpace(a.cfg.ForceDriver)), node.stateDir, prober)
 	}
 	// What the server of the current connection accepts, for the Slurm
 	// rebinding of an instance to the cards Slurm gave.
@@ -204,12 +205,11 @@ func (a *Agent) Run(ctx context.Context) error {
 		// An injected driver means a test; the host's Slurm is not its own.
 		var enrolled *SlurmEnrollment
 		if a.cfg.Slurm != nil {
-			enrolled = bindSlurmEnrollment(*a.cfg.Slurm, serverURL, node.currentNodeToken, a.cfg.StateDir)
+			enrolled = bindSlurmEnrollment(*a.cfg.Slurm, serverURL, func() string { token, _ := node.nodeToken.Load().(string); return token }, a.cfg.StateDir)
 		}
-		startSlurm(ctx, node, prober, &serverAccepts, os.Getenv, enrolled)
+		startSlurm(ctx, node.log, node.kubeNode, node.engine, node.cardWork().slurmSlot(), prober, &serverAccepts, os.Getenv, enrolled)
 	}
-	node.accelerator.preference = acceleratorPreference
-	node.accelerator.census = host
+	node.cardWork().configureAccelerator(acceleratorPreference, host)
 	if host != nil && !prober.Available() {
 		// The chosen accelerator has no usable CLI or cards yet (a
 		// Kubernetes DaemonSet pod started before the GPU Operator's driver
@@ -217,17 +217,17 @@ func (a *Agent) Run(ctx context.Context) error {
 		// installed after the agent started): watch for one to answer and
 		// restart once it does, instead of staying this way until
 		// something restarts the agent by hand.
-		go node.startLateAcceleratorWatch(ctx, func() gpu.Prober { return host.ProberFor(acceleratorPreference) })
+		go node.cardWork().startLateAcceleratorWatch(ctx, func() gpu.Prober { return host.ProberFor(acceleratorPreference) })
 	}
 	node.serverURL = serverURL
 	if a.cfg.Driver == nil && goruntime.GOOS == "linux" {
 		// An injected driver means a test; the real host's Docker daemon is
 		// none of its business.
-		node.runtimeProxy = dockerproxy.New(a.log)
+		node.runtimeWork().setProxy(dockerproxy.New(a.log))
 	}
 	node.SetNodeToken(nodeToken)
 	defer node.servingForward.close()
-	node.dcgmMode = a.cfg.DCGM
+	node.cardWork().setDCGMMode(a.cfg.DCGM)
 	if node.engine != nil {
 		// Ask the runtime whether it can enforce container limits while the
 		// connection dials, so the first hello finds the answer kept instead
@@ -237,6 +237,20 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	// Start metrics/log background loops once the node identity is known.
 	var bgOnce sync.Once
+	// Run returns only once the background work that writes the state
+	// directory as the agent stops has finished (StartBackground), so that
+	// a stopped agent writes nothing more there. A Run that ends for another
+	// reason than its context leaves that work running, as before.
+	var bgMu sync.Mutex
+	var bgStopped <-chan struct{}
+	defer func() {
+		bgMu.Lock()
+		stopped := bgStopped
+		bgMu.Unlock()
+		if ctx.Err() != nil && !waitStopped(stopped, backgroundStopWait) {
+			a.log.Warn("agent stopped before its node log follower did; the node log position may not be saved", "waited", backgroundStopWait)
+		}
+	}()
 	ownerStateDir := a.cfg.StateDir
 	if abs, err := filepath.Abs(ownerStateDir); err == nil {
 		ownerStateDir = abs
@@ -252,7 +266,12 @@ func (a *Agent) Run(ctx context.Context) error {
 	startBG := func(uuid string) {
 		setOwner(uuid)
 		if uuid != "" {
-			bgOnce.Do(func() { node.StartBackground(ctx, uuid) })
+			bgOnce.Do(func() {
+				stopped := node.StartBackground(ctx, uuid)
+				bgMu.Lock()
+				bgStopped = stopped
+				bgMu.Unlock()
+			})
 		}
 	}
 	var nodeUUID string
@@ -268,9 +287,38 @@ func (a *Agent) Run(ctx context.Context) error {
 	// end (ADR 0096); they belong to the process, and end with it.
 	retiring := conn.NewRetiringLanes(connectionLog)
 	defer retiring.Close()
+	accessAddr := conn.NewAccessAddressMigration(conn.AccessAddressConfig{
+		StateDir:         stateDir,
+		ServerSource:     a.cfg.ServerURLSource,
+		InitialServerURL: serverURL,
+		Log:              a.log,
+		Now:              a.now,
+	})
+	// iterMu holds the cancel function of the active dial/backoff iteration so
+	// WatchActiveSwitch (running under ctx across fast dial failures and
+	// backoffs) can interrupt whichever dial or backoff sleep is active when a
+	// revert commits.
+	var iterMu sync.Mutex
+	var cancelIter context.CancelFunc
+	cancelCurrentIter := func() {
+		iterMu.Lock()
+		fn := cancelIter
+		iterMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil
+		}
+		if cur := accessAddr.CurrentServerURL(); cur != "" && cur != serverURL {
+			serverURL = cur
+			node.serverURL = serverURL
+			setOwner(nodeUUID)
+		}
+		if accessAddr.HasActiveSwitch() {
+			go accessAddr.WatchActiveSwitch(ctx, cancelCurrentIter)
 		}
 		creds := conn.Credentials{
 			ServerURL:      serverURL,
@@ -299,26 +347,46 @@ func (a *Agent) Run(ctx context.Context) error {
 
 		c := conn.New(creds, onReg, a.handlers(node), prober, connectionLog)
 		c.SetRetiringLanes(retiring)
+		c.SetAccessAddressMigration(accessAddr)
 		accepts := c.ServerAccepts
 		serverAccepts.Store(&accepts)
-		err := c.Run(ctx)
+		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		iterMu.Lock()
+		cancelIter = cancelAttempt
+		iterMu.Unlock()
+		err := c.Run(attemptCtx)
 		if ctx.Err() != nil {
+			cancelAttempt()
 			return nil
+		}
+		if accessAddr.ConsumeImmediateReconnect() {
+			cancelAttempt()
+			policy = newReconnectPolicy()
+			continue
+		}
+		if err != nil && registeredAt.IsZero() {
+			accessAddr.RecordDialFailure(err)
 		}
 		if err != nil {
 			var reject *conn.RejectError
 			if errors.As(err, &reject) {
 				logConnectionFailure(a.log, c, reject)
 				if token, ok := a.reenrollAfterReject(ctx, reject, nodeToken); ok {
+					cancelAttempt()
 					nodeToken = token
 					node.SetNodeToken(token)
 					continue
 				}
 				d := 5 * time.Minute
 				c.RecordReconnect(d)
-				a.log.Info("reconnecting", "in", d.String())
-				if !a.sleep(ctx, d) {
+				logReconnect(a.log, d, c, err)
+				woke := a.sleep(attemptCtx, d)
+				cancelAttempt()
+				if ctx.Err() != nil {
 					return nil
+				}
+				if !woke && accessAddr.ConsumeImmediateReconnect() {
+					policy = newReconnectPolicy()
 				}
 				continue
 			}
@@ -338,9 +406,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		d := policy.next(now, !registeredAt.IsZero(), served, err)
 		c.RecordReconnect(d)
-		logReconnect(a.log, d, err)
-		if !a.sleep(ctx, d) {
+		logReconnect(a.log, d, c, err)
+		woke := a.sleep(attemptCtx, d)
+		cancelAttempt()
+		if ctx.Err() != nil {
 			return nil
+		}
+		if !woke && accessAddr.ConsumeImmediateReconnect() {
+			policy = newReconnectPolicy()
 		}
 	}
 }

@@ -27,14 +27,16 @@ The **Scheduling policy** card in deployment details keeps these settings in one
 
 ## Scheduling Board
 
+![Scheduling Analysis board showing cluster GPU heatmap, scheduling activity, and shared deployments](../assets/screenshots/readme/scheduling.webp)
+
 Open **Scheduling Analysis** from the “Overview” group of the left menu (`/scheduling`, right below “Usage analytics”). The upper half shows the whole cluster, the lower half the queues and the history:
 
-- **Summary strip**: the total number of cards in the cluster; how many are serving, asleep, free, held by a process outside the platform, faulty, or on an offline node (six disjoint classes that add up to the total); and contention - wakes waiting for room, requests the gateway holds for a wake right now, yields in the last hour - plus the deployments waiting for placement and the schedule actions in the next 24 hours. These figures are computed by the server for the whole cluster and do not change with the filters below.
+- **Summary strip**: the total number of cards in the cluster; how many are in use, asleep, free, held by a process outside the platform, faulty, or on an offline node (six disjoint classes that add up to the total); and contention - wakes waiting for room, requests the gateway holds for a wake right now, yields in the last hour - plus the deployments waiting for placement and the schedule actions in the next 24 hours. These figures are computed by the server for the whole cluster and do not change with the filters below.
 - **GPU heatmap**: one small cell (about 12 px) per card, grouped by node; 1000 nodes of 8 cards fit on one or two screens. The colour is the card's state, with the legend at the top right of the card:
 
   | Colour | Meaning |
   |---|---|
-  | Blue, deeper = more claimed | Serving: an instance holds memory on the card; the depth is the share of memory claimed |
+  | Blue, deeper = more claimed | In use. An instance has claimed memory, including during startup. Darker cells indicate a larger share claimed. |
   | Purple | Asleep: only the residue of sleepers is on the card |
   | Light green with a green border | Free |
   | Orange | Held by a process outside the platform |
@@ -42,11 +44,11 @@ Open **Scheduling Analysis** from the “Overview” group of the left menu (`/s
   | Grey, hatched | Its node is offline (as last reported, so possibly stale) |
   | Black inner outline | An instance on the card is starting, going to sleep, waking or draining |
 
-  A card has exactly one state, which the server derives in a fixed order (its node is offline, faulty, held by a process outside the platform with no instance of the platform serving on it, serving, asleep, free: the first that holds; a card where a memory-limited partition shares the card with processes outside the platform counts as serving); the summary, the heatmap colours and the card states in the node drawer all use that one result, and the page only maps a state to its colour and words.
+  A card has exactly one state, which the server derives in a fixed order (its node is offline, faulty, held by a process outside the platform with no active claim by a platform instance, in use, asleep, free: the first that holds; a card where a memory-limited partition shares the card with processes outside the platform counts as in use); the summary, the heatmap colours and the card states in the node drawer all use that one result, and the page only maps a state to its colour and words.
 
-  Hover or keyboard-focus a cell to see the card's details: node, card index, model, memory, the shares that are serving, asleep and free, and its occupants (deployment, yield policy, serving or asleep). The heatmap itself carries no occupant detail, so even a thousand-card fleet costs one read of about 290 KB (about 25 KB gzipped).
+  Hover or keyboard-focus a cell to see the card's details: node, card index, model, memory, the shares that are in use, asleep and free, and its occupants (deployment, yield policy, in use or asleep). The heatmap itself carries no occupant detail, so even a thousand-card fleet costs one read of about 290 KB (about 25 KB gzipped).
 - **Filters and view**: filter by GPU model (several allowed), node label (`key=value`) and node state (has free cards, has sleepers, has cards held outside, offline); type a part of a deployment name in "Find a deployment" and the cards it occupies get a red ring while the rest fade, with a count of the occupied cards. Group by node (the default), by GPU model, or by the value of a node label; sort by name, by free capacity (the unclaimed memory of the cards, not counting offline, faulty or externally held cards) or by contention (sleepers waiting to wake, plus the requests held for deployments asleep on the node, plus the yields of deployments that have cards on it). **Clear filters and view** returns to the default.
-- **Node drawer**: click a cell, or a node name anywhere on the page ("Cards that switched most" beside the scheduling activity, the "Node and GPUs" column of the sharing table, the "Node" column of the scheduling history), and a drawer opens that node: a bar per card split into serving usage, the residue memory of sleepers and free memory, the occupants of each card (deployment and its yield policy, serving or asleep, sleep level, claim and residue), cards held by processes outside the platform marked, and below them the node's [residency timeline](#驻留时间线). The drawer reads only that one node, and only when it is open. The open node is in the address (`/scheduling?node=<node UUID>`), so a link to it opens it directly; closing the drawer removes the parameter, and the browser's Back button returns to the node opened before.
+- **Node drawer**: click a cell, or a node name anywhere on the page ("Cards that switched most" beside the scheduling activity, the "Node and GPUs" column of the sharing table, the "Node" column of the scheduling history), and a drawer opens that node: a bar per card split into memory in use, the residue memory of sleepers and free memory, the occupants of each card (deployment and its yield policy, in use or asleep, sleep level, claim and residue), cards held by processes outside the platform marked, and below them the node's [residency timeline](#驻留时间线). The drawer reads only that one node, and only when it is open. The open node is in the address (`/scheduling?node=<node UUID>`), so a link to it opens it directly; closing the drawer removes the parameter, and the browser's Back button returns to the node opened before.
 - **Scheduling activity**: below the heatmap, a bar chart of scheduling events stacked by reason, with the cards that switched most over the same range beside it; see [Scheduling Activity](#调度活动).
 - **Deployments waiting for placement**: deployments the scheduler refused in the last 30 minutes, with reasons written the same way as the placement status in deployment details. A new replica waiting for deployments that share its cards to give them up shows the reason `waiting_for_yield` (see [How a New Deployment Gets onto a Shared Card](#新部署怎样放到共用的卡上) below); when it does not fit only because sleeping deployments keep their cards for a request's wake, the reason is `reserved_for_sleepers` (same section).
 - **Waiting wakes**: which deployments are waiting and since when; the wait can be cancelled.
@@ -241,7 +243,7 @@ Request fields: `action` (`sleep` / `wake` / `replicas`), `weekdays` (0 for Sund
 
 **A scheduled replica count for a multi-node deployment** takes the same path as the "grow or shrink by count" of `PUT /api/v1/deployments/{id}/replicas`: when growing, the server picks nodes for the new replicas by the placement strategy (the rules of [how nodes are picked at creation](multi-node-inference.md#创建时怎样挑节点)); when shrinking, the replicas added last go. If nothing fits, the `reason_code` of `SCHEDULE_ACTION_FAILED` is `UNIT_PLACEMENT_NONE`. A multi-node deployment placed by hand lists the nodes of every replica, so someone has to name the nodes of an added replica, and it is not supported.
 
-**A scheduled replica count for a PD deployment is set per role**: the entry's `role` is a role of its mode (such as `prefill` or `decode`) and `replicas` is the number of instances of that role; the other role is left alone. When due it takes the same path as `PUT /api/v1/deployments/{id}/pd`: when growing, the server picks nodes for the new units beside the placed ones (as when an automatically placed PD deployment is created); when shrinking, the units added last go. If nothing fits, the `reason_code` of `SCHEDULE_ACTION_FAILED` is `UNIT_PLACEMENT_NONE`; any other failure (say, the role's units span several nodes while a new unit gets one) keeps the PD update's own error code and `reason`. A role's minimum holds as well: a role the mode lets be empty (`prefill` in `vllm-nixl`) may be scheduled to 0, every other role needs at least 1, so a number below the minimum is refused when the entry is created; `decode` at 0 returns 400. A deployment placed by hand is refused likewise (`SCHEDULE_REPLICAS_MANUAL_PLACEMENT`).
+**A scheduled replica count for a PD deployment is set per role**: the entry's `role` is a role of its mode (such as `prefill` or `decode`) and `replicas` is the number of instances of that role; the other role is left alone. When due it takes the same path as `PUT /api/v1/deployments/{id}/pd`: when growing, the server picks nodes for the new units beside the placed ones (as when an automatically placed PD deployment is created); when shrinking, the units added last go. If nothing fits, the `reason_code` of `SCHEDULE_ACTION_FAILED` is `UNIT_PLACEMENT_NONE`; any other failure (say, the role's units span several nodes while a new unit gets one) keeps the PD update's own error code and `reason`. A role's minimum holds as well: a role the mode lets be empty (`prefill` in `vllm-nixl-ucx`) may be scheduled to 0, every other role needs at least 1, so a number below the minimum is refused when the entry is created; `decode` at 0 returns 400. A deployment placed by hand is refused likewise (`SCHEDULE_REPLICAS_MANUAL_PLACEMENT`).
 
 If a deployment is switched to manual placement after its schedule was written, the entry fails when it is due: the timeline records `SCHEDULE_ACTION_FAILED` (`reason_code` `SCHEDULE_REPLICAS_MANUAL_PLACEMENT`) and the entry itself stays, so it runs as usual at the next occurrence after the deployment goes back to automatic placement.
 
@@ -463,7 +465,7 @@ For the events of node-loss rescheduling after a node is lost and of drain moves
 
 <!-- translation-source-sha256: 500b04554c12cb8a4e7ef325340c3f601fcd51e757e700c8cf739af4b1d3b1e3 ## What Scheduling Analysis Does -->
 
-<!-- translation-source-sha256: 2a95b65b1d3ad7bf38c8d27b9d532d9f9acd880c0587d00ebbf22537b3271987 ## Scheduling Board -->
+<!-- translation-source-sha256: 4ab952ccc321b93cb639308e8d8cbcd64924b49365268891aac6fe0daff01693 ## Scheduling Board -->
 
 <!-- translation-source-sha256: fbd5603cb0bd46bee2871c20ec703c42ab0f6428683b0834a1f07859ee15c2a8 ### Residency Timeline -->
 
@@ -473,7 +475,7 @@ For the events of node-loss rescheduling after a node is lost and of drain moves
 
 <!-- translation-source-sha256: 600c0e108766ba75cbdd359c1a064cc0c6616077687dc2541595ee5b8ad47f3c ### What Happens When an Occurrence Is Due -->
 
-<!-- translation-source-sha256: 6d455fa70ba1032c81d59d3731a2d6e35a9f1c3770d95b12d563e3c713db1cd2 ### Validation When Creating -->
+<!-- translation-source-sha256: f1cdac578bee4688ed25f0925d2976b42af845f223876d200ba9f00813fcb222 ### Validation When Creating -->
 
 <!-- translation-source-sha256: 009d1319e85e65c0b2575f097bafb6bf48d77a7a846e5cd1cca8fc7839822262 ## Waiting Wakes and Yielding Wakes -->
 

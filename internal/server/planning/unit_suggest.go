@@ -9,6 +9,7 @@ package planning
 import (
 	"sort"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
@@ -44,7 +45,8 @@ type UnitSuggestFacts struct {
 	// PeerMemory leaves out the nodes whose RDMA NICs cannot register their
 	// cards' memory: the deployment is a PD mode over RDMA
 	// (pdmode.Mode.PeerMemory).
-	PeerMemory bool
+	PeerMemory     bool
+	RuntimeFeature accelerator.RuntimeFeature
 	// UCXNetlinkAffects is set when the deployment is a PD mode whose KV
 	// moves over UCX (pdmode.Mode.UCXNetlinkAffects); with UCXNetlinkHang it
 	// leaves out the nodes whose kernel hangs UCX, on any network but host
@@ -129,6 +131,9 @@ func suggestUnitGroups(f UnitSuggestFacts, belowAdvisoryFloor bool) ([]UnitGroup
 			continue
 		case f.Online != nil && !f.Online(node.UUID):
 			counts.Offline++
+			continue
+		case f.RuntimeFeature != "" && !accelerator.SupportsRuntimeFeature(node.GPUVendor, node.RuntimeDriver, f.RuntimeFeature):
+			counts.Unmet++
 			continue
 		case f.PeerMemory && node.PeerMemory != proto.PeerMemoryLoaded:
 			counts.NoPeerMemory++
@@ -269,7 +274,7 @@ func nodeArch(node *store.Node) string {
 	vendor := nodeVendor(node)
 	families := map[string]bool{}
 	for _, gpu := range node.OwnedGPUs() {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			families[node.ArchOf(gpu).Family] = true
 		}
 	}

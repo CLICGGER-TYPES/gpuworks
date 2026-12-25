@@ -1,9 +1,15 @@
-// Package slurmcluster holds what the server derives and remembers of each
-// Slurm cluster entry (ADR 0075), apart from the HTTP handlers that serve
-// it: the entry's state and the counts its view shows, the ingestion of the
-// node lists its agents report, the one-time codes of the setup URL, and
-// what the server saw of the entry's setup. The handlers decode, call this
-// and map the answers to DTOs.
+// Package slurmcluster holds the use cases of the Slurm cluster entries (ADR
+// 0075), apart from the HTTP handlers that serve them: making an entry and
+// editing its settings (settings.go), the commands and scripts that set it up
+// (scripts.go), running that setup, or its removal, on the manager node of the
+// cloud cluster it was made from (apply.go), deleting it, alone or with its
+// nodes (delete.go), the entry's state and the counts its view shows, whether
+// the platform can operate on it itself (operations.go), the ingestion of the
+// node lists its agents report, the one-time codes of the setup URL, and what
+// the server saw of the entry's setup. The handlers decode, call this and map
+// the answers to DTOs; a refusal carries a Kind they map to a status. The
+// package reads and writes entries through narrow interfaces over slurmmodel
+// values and does not import the store.
 package slurmcluster
 
 import (

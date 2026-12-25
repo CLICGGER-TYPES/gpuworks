@@ -57,7 +57,7 @@ func parsePD(document map[string]any) (*PDPlacement, error) {
 	if err := decoder.Decode(&pd); err != nil {
 		return nil, fmt.Errorf("placement.pd: %w", err)
 	}
-	pd.Mode = strings.TrimSpace(pd.Mode)
+	pd.Mode = pdmode.CanonicalName(strings.TrimSpace(pd.Mode))
 	for role, shape := range pd.Roles {
 		for i := range shape.Units {
 			shape.Units[i].NodeUUID = strings.TrimSpace(shape.Units[i].NodeUUID)
@@ -195,6 +195,19 @@ func ValidateRunningPD(p *PDPlacement, engine string) (pdmode.Mode, error) {
 }
 
 func validatePD(p *PDPlacement, engine string, running bool) (pdmode.Mode, error) {
+	mode, err := validatePDShape(p, engine, running)
+	if err != nil {
+		return mode, err
+	}
+	return mode, ValidatePDPolicies(p, mode)
+}
+
+// ValidatePDShape checks a new placement before admission resolves its nodes.
+func ValidatePDShape(p *PDPlacement, engine string) (pdmode.Mode, error) {
+	return validatePDShape(p, engine, false)
+}
+
+func validatePDShape(p *PDPlacement, engine string, running bool) (pdmode.Mode, error) {
 	mode, ok := pdmode.Lookup(p.Mode)
 	if !ok {
 		return pdmode.Mode{}, pdError(messages.ErrorPDModeUnknown, fmt.Sprintf("unknown PD mode %q", p.Mode), map[string]any{"mode": p.Mode, "known": strings.Join(pdmode.Names(), ", ")})
@@ -260,21 +273,26 @@ func validatePD(p *PDPlacement, engine string, running bool) (pdmode.Mode, error
 	if err := mode.CheckPP(p.PP(pdmode.RolePrefill), p.PP(pdmode.RoleDecode)); err != nil && len(p.Units(pdmode.RolePrefill)) > 0 {
 		return mode, err
 	}
+	return mode, nil
+}
+
+// ValidatePDPolicies checks the failure policies of the selected mode.
+func ValidatePDPolicies(p *PDPlacement, mode pdmode.Mode) error {
 	if !mode.ValidFallback(p.Fallback) {
 		allowed := strings.Join(mode.Fallbacks(), ", ")
-		return mode, pdError(messages.ErrorPDFallbackInvalid,
+		return pdError(messages.ErrorPDFallbackInvalid,
 			fmt.Sprintf("PD mode %s does not support fallback %q; allowed values: %s", mode.Name, p.Fallback, allowed),
 			map[string]any{"mode": mode.Name, "value": p.Fallback, "allowed": allowed})
 	}
 	if !mode.ValidKVLoadFailure(p.KVLoadFailure) {
-		return mode, pdError(messages.ErrorPDKVLoadFailureInvalid, fmt.Sprintf("unknown KV load failure policy %q", p.KVLoadFailure), map[string]any{"value": p.KVLoadFailure})
+		return pdError(messages.ErrorPDKVLoadFailureInvalid, fmt.Sprintf("unknown KV load failure policy %q", p.KVLoadFailure), map[string]any{"value": p.KVLoadFailure})
 	}
-	return mode, nil
+	return nil
 }
 
-// peerMemoryVendor is the vendor whose peer-memory module a node needs: its
-// cards', else the mode's.
-func peerMemoryVendor(node *store.Node, mode pdmode.Mode) string {
+// pdNodeVendor resolves vendor-specific runtime and network requirements from
+// the node inventory, falling back to the mode when a report omits the vendor.
+func pdNodeVendor(node *store.Node, mode pdmode.Mode) string {
 	switch {
 	case node.GPUVendor != "":
 		return node.GPUVendor
@@ -308,7 +326,7 @@ func ValidatePDNodes(p *PDPlacement, mode pdmode.Mode, nodes map[string]*store.N
 					return nil, pdError(messages.ErrorPDNodeOffline, fmt.Sprintf("node %s is not online", node.DisplayName()), map[string]any{"role": role, "node": rank.NodeUUID})
 				}
 				if mode.PeerMemory && node.PeerMemory != proto.PeerMemoryLoaded {
-					vendor := peerMemoryVendor(node, mode)
+					vendor := pdNodeVendor(node, mode)
 					return nil, pdError(messages.ErrorPDPeerMemoryMissing,
 						fmt.Sprintf("node %s cannot register its cards' memory with the RDMA NIC (%s not loaded), which PD mode %s needs", node.DisplayName(), accelerator.PeerMemoryModule(vendor), mode.Name),
 						map[string]any{"mode": mode.Name, "role": role, "node": node.DisplayName(), "module": accelerator.PeerMemoryModule(vendor), "fix": accelerator.PeerMemoryFix(vendor), "state": node.PeerMemory})

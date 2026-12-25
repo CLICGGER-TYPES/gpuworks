@@ -12,9 +12,9 @@ import (
 // answer now, as sources of images the node already holds: one the node
 // switched away from keeps every image it pulled. Each is built afresh, so
 // none shares state with the active driver, and asking one sets nothing up.
-func (n *NodeRuntime) otherRuntimes(ctx context.Context, active string) []runtime.LocalImageSource {
+func (r *nodeRuntimeControl) otherRuntimes(ctx context.Context, active string) []runtime.LocalImageSource {
 	var sources []runtime.LocalImageSource
-	builders := driverBuilders(n.stateDir)
+	builders := driverBuilders(r.deps.stateDir())
 	for _, info := range runtime.Drivers() {
 		build, ok := builders[info.Name]
 		if !ok || !info.HoldsImages {

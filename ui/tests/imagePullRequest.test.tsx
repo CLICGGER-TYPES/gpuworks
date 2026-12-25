@@ -89,5 +89,5 @@ test("the node table says the source is decided by the pull settings and links t
   const { drawer } = await openNightly(user);
   assert.ok(within(drawer).getByText(z.nodeTable.autoNote, { exact: false }));
   const link = within(drawer).getByRole("link", { name: z.nodeTable.autoNoteLink });
-  assert.equal(link.getAttribute("href"), "/settings");
+  assert.equal(link.getAttribute("href"), "/settings#pull");
 });

@@ -21,14 +21,23 @@ const (
 	// and outbound_allow_private_hosts as one JSON object
 	// (clustersettings.OutboundPolicy).
 	SettingOutboundPolicy SettingKey = "outbound_policy"
+	// SettingAuthPolicy holds server.yaml's auth.local_password and
+	// auth.external.provision as one JSON object (clustersettings.AuthPolicy).
+	SettingAuthPolicy SettingKey = "auth_policy"
+	// SettingSessionPolicy holds server.yaml's session_idle_timeout and
+	// session_max_lifetime as one JSON object (clustersettings.SessionPolicy).
+	SettingSessionPolicy SettingKey = "session_policy"
 )
 
-// ServerFileSettingKeys are the four keys.
+// ServerFileSettingKeys are the server.yaml business setting rows a cluster
+// keeps in the replicated database.
 func ServerFileSettingKeys() []SettingKey {
-	return []SettingKey{SettingUpdateChannel, SettingAutoCheckUpdates, SettingUsageReport, SettingOutboundPolicy}
+	return []SettingKey{
+		SettingUpdateChannel, SettingAutoCheckUpdates, SettingUsageReport,
+		SettingOutboundPolicy, SettingAuthPolicy, SettingSessionPolicy,
+	}
 }
 
-// IsServerFileSetting reports one of the four keys: each is read and written
-// through its own route (update channel, automatic checks, usage report,
-// outbound policy), never through the generic settings routes.
+// IsServerFileSetting reports one of the server.yaml setting rows a cluster
+// keeps in the replicated database (ADR 0120 decision 6).
 func IsServerFileSetting(key SettingKey) bool { return slices.Contains(ServerFileSettingKeys(), key) }

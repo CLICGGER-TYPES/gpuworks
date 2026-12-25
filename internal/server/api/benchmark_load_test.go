@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -157,8 +158,23 @@ func TestCreateBenchmarkGatesArrivalAndWarmupOnAgentCapability(t *testing.T) {
 			var created struct{ ID uint }
 			_ = json.Unmarshal(w.Body.Bytes(), &created)
 			run, err := st.GetBenchmarkRun(created.ID)
-			if err != nil || run.Warnings != tc.warnings || run.Search != tc.search || !strings.Contains(run.Dataset, `"ignore_eos":true`) {
+			if err != nil || run.Warnings != tc.warnings || !strings.Contains(run.Dataset, `"ignore_eos":true`) {
 				t.Fatalf("stored run = %+v err=%v", run, err)
+			}
+			var original, saved map[string]any
+			if err := json.Unmarshal([]byte(tc.search), &original); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(run.Search), &saved); err != nil {
+				t.Fatal(err)
+			}
+			for key, expected := range original {
+				if !reflect.DeepEqual(saved[key], expected) {
+					t.Errorf("search.%s = %v, want %v", key, saved[key], expected)
+				}
+			}
+			if !reflect.DeepEqual(saved["isl"], []any{float64(8)}) || !reflect.DeepEqual(saved["osl"], []any{float64(4)}) {
+				t.Errorf("missing effective dataset lengths in search: %v", saved)
 			}
 		})
 	}
@@ -210,7 +226,7 @@ func TestCreateBenchmarkRefusesOpenLoopSettingsOnAClosedLoopRun(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := st.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("refused requests persisted %d runs, err=%v", len(runs), err)
 	}

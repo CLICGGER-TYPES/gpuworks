@@ -13,6 +13,7 @@ package deploy
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -58,7 +59,7 @@ func StoredKVCPUTierBytes(engineName string, q LaunchConfig, overrides Container
 }
 
 func kvCPUTierInEffect(engineName string, q LaunchConfig, interpretsDialect bool, cmdDisplay string) int64 {
-	if !interpretsDialect || cmdDisplay != "" {
+	if !interpretsDialect || strings.TrimSpace(cmdDisplay) != "" {
 		return 0
 	}
 	if _, expressible := engineParams(engineName)[paramKVOffloadingSize]; !expressible {
@@ -67,21 +68,33 @@ func kvCPUTierInEffect(engineName string, q LaunchConfig, interpretsDialect bool
 	return KVCPUTierBytes(q)
 }
 
+// CPUOffloadBytes is the per-GPU CPU weight offload allowance in bytes for an
+// engine that declares cpu_offload_gb, clamped at math.MaxInt64.
+func CPUOffloadBytes(engineName string, q LaunchConfig) int64 {
+	if math.IsNaN(q.CPUOffloadGB) || q.CPUOffloadGB <= 0 {
+		return 0
+	}
+	if _, expressible := engineParams(engineName)[paramCPUOffloadGB]; !expressible {
+		return 0
+	}
+	if math.IsInf(q.CPUOffloadGB, 1) {
+		return math.MaxInt64
+	}
+	bytes := q.CPUOffloadGB * float64(uint64(1)<<30)
+	if bytes >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(bytes)
+}
+
 // launchCPUOffloadBytes is the CPU weight offload (cpu_offload_gb) the
 // resolved launch will run with, under the same rule as launchKVCPUTierBytes:
 // only an engine command the platform builds, for an engine that takes it.
 func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveCommand, overrides ContainerOverrides) int64 {
-	if !command.InterpretEngineDialect || overrides.CmdDisplay != "" || q.CPUOffloadGB <= 0 {
+	if !command.InterpretEngineDialect || strings.TrimSpace(overrides.CmdDisplay) != "" {
 		return 0
 	}
-	if _, expressible := engineParams(engine.Name())[paramCPUOffloadGB]; !expressible {
-		return 0
-	}
-	bytes := q.CPUOffloadGB * float64(uint64(1)<<30)
-	if bytes >= math.MaxInt64 {
-		return math.MaxInt64
-	}
-	return int64(bytes)
+	return CPUOffloadBytes(engine.Name(), q)
 }
 
 // launchShmBytes derives the container's /dev/shm size, where zero means the
@@ -95,7 +108,9 @@ func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveComma
 //     measured against the tier. An explicit deployment size together with a
 //     template's --ipc=host is refused rather than silently dropped: the
 //     deployment's own args not stating --ipc=host means
-//     ValidateDockerArgs never saw this combination.
+//     ValidateDockerArgs never saw this combination. The launch of a stored
+//     deployment (storedLaunch) whose template states it where the checks did
+//     not look before is not refused (ADR 0129 decision 6): it states no size.
 //   - an explicit override wins, but one smaller than the CPU tier can never
 //     start, so it is refused here, where preflight and evaluation see it.
 //   - otherwise the larger of the engine default plus the CPU tier, and the
@@ -106,9 +121,9 @@ func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveComma
 //     needs in total, so it is a floor, not an addition. It never reaches the
 //     explicit-override branch: a deployer who states a size has chosen it, and
 //     only the CPU tier can refuse it.
-func launchShmBytes(profileDefault, templateBytes int64, templateDockerArgs []string, overrides ContainerOverrides, tierBytes int64) (int64, error) {
-	templateHostIPC := DockerArgsShareHostIPC(templateDockerArgs)
-	if overrides.ShmBytes > 0 && templateHostIPC {
+func launchShmBytes(profileDefault, templateBytes int64, templateDockerArgs []string, overrides ContainerOverrides, tierBytes int64, storedLaunch bool) (int64, error) {
+	templateHostIPC, late := dockerArgsHostIPC(templateDockerArgs)
+	if overrides.ShmBytes > 0 && templateHostIPC && !(storedLaunch && late) {
 		return 0, shmSizeWithTemplateHostIPC()
 	}
 	if templateHostIPC || DockerArgsShareHostIPC(overrides.DockerArgs) {

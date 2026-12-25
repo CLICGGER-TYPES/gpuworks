@@ -184,10 +184,11 @@ func TestSyncImageFromASourceNodeCopiesFromThatNode(t *testing.T) {
 	if resp.Code != http.StatusBadRequest || len(rec.peers) != 1 {
 		t.Fatalf("negative rate: status = %d peers=%+v body=%s", resp.Code, rec.peers, resp.Body.String())
 	}
-	// Without the hook the copy is unavailable, not silently a pull.
+	// Without the hook the copy is unavailable, not silently a pull: a
+	// refusal before work, only reads came before it (ADR 0147 decision 2).
 	bare := apiHandlers{d: Deps{Store: st}}
-	resp = postJSON(t, bare.syncImageToNode, "/api/v1/images/1/nodes/node-target/sync", `{"source_node":"node-src"}`, syncRoute(image, "node-target"))
-	if resp.Code != http.StatusServiceUnavailable {
+	resp = postJSON(t, servedOn("POST /api/v1/images/{id}/nodes/{uuid}/sync", bare.syncImageToNode), "/api/v1/images/1/nodes/node-target/sync", `{"source_node":"node-src"}`, syncRoute(image, "node-target"))
+	if resp.Code != http.StatusServiceUnavailable || !strings.Contains(resp.Body.String(), ErrorImageSyncUnavailable) {
 		t.Fatalf("unconfigured peer sync: status = %d body=%s", resp.Code, resp.Body.String())
 	}
 }

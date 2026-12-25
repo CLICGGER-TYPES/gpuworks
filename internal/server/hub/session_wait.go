@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
 
@@ -146,18 +148,77 @@ func (a *reconnectingAnswers) forget(uuid string) {
 	a.mu.Unlock()
 }
 
+func (a *reconnectingAnswers) clear() {
+	a.mu.Lock()
+	a.answers = nil
+	a.swept = time.Time{}
+	a.mu.Unlock()
+}
+
 // recentlyOnline reports whether the node heartbeat recently enough for a wait
 // to be worthwhile. A node that never reported, or has been gone for longer
-// than nodeRecentlyOnlineWindow, is not waited for.
+// than nodeRecentlyOnlineWindow, is not waited for. For a node still recorded
+// online in the store, its effective last-seen time is no earlier than when
+// this member began observing sessions (ADR 0147 decision 5), so agents still
+// reconnecting after a cluster outage or migration window are waited for.
 func (h *Hub) recentlyOnline(uuid string) bool {
 	if h.store == nil {
 		return false
 	}
 	node, err := h.store.NodeByUUID(uuid)
-	if err != nil || node.LastSeenAt == nil {
+	if err != nil {
 		return false
 	}
-	return h.now().Sub(*node.LastSeenAt) <= nodeRecentlyOnlineWindow
+	if node.State == store.NodeStateOnline {
+		if h.offline.isPending(uuid) {
+			return true
+		}
+		if since := h.sessionWork.started(); !since.IsZero() {
+			grace := max(nodeRecentlyOnlineWindow, h.sessionMigrationGrace())
+			if h.clusterNow().Sub(since) <= grace {
+				return true
+			}
+		}
+	}
+	if node.LastSeenAt == nil {
+		return false
+	}
+	return h.clusterNow().Sub(*node.LastSeenAt) <= nodeRecentlyOnlineWindow
+}
+
+// sessionMigrationGrace returns how long after observation start a node still
+// recorded online in the store without a session here is treated as migrating
+// its session onto this control-plane member.
+func (h *Hub) sessionMigrationGrace() time.Duration {
+	if grace := h.offline.graceWindow(); grace > 0 {
+		return grace
+	}
+	return nodeRecentlyOnlineWindow
+}
+
+// SessionReconnecting reports whether uuid has no live session on this hub
+// right now, yet is still recorded online in the store while this member is
+// within its post-takeover / startup session migration grace window (or holds
+// an active deferred reconnect-grace record for uuid). Genuinely offline nodes
+// and unknown nodes return false so callers keep their distinct answers.
+func (h *Hub) SessionReconnecting(uuid string) bool {
+	if h == nil || h.store == nil || h.session(uuid) != nil {
+		return false
+	}
+	since := h.sessionWork.started()
+	inGrace := (!since.IsZero() && h.clusterNow().Sub(since) <= h.sessionMigrationGrace()) || h.offline.isPending(uuid)
+	if !inGrace {
+		return false
+	}
+	node, err := h.store.NodeByUUID(uuid)
+	return err == nil && node.State == store.NodeStateOnline
+}
+
+func (h *Hub) nodeNotConnectedErr(uuid string) error {
+	if h.SessionReconnecting(uuid) {
+		return messages.NodeSessionReconnectingRefusal(uuid)
+	}
+	return nodeNotConnected(uuid)
 }
 
 // tunnelWaitBudget is how long an OpenTunnel call waits in all: the detached

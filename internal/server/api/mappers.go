@@ -43,15 +43,18 @@ func (a *apiHandlers) modelDTO(m *store.Model, withNodes bool) dto.Model {
 
 // modelDTOs maps a list of models with where each one's files are, reading
 // the presence facts once for the whole list.
-func (a *apiHandlers) modelDTOs(models []store.Model) []dto.Model {
-	lookup := a.newPresenceLookup(nil)
+func (a *apiHandlers) modelDTOs(models []store.Model, includeDeleteRoots bool) ([]dto.Model, error) {
+	lookup, err := a.newPresenceLookup(nil, includeDeleteRoots)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]dto.Model, 0, len(models))
 	for i := range models {
 		d := a.modelDTO(&models[i], false)
 		lookup.fill(&d, models[i].ID)
 		out = append(out, d)
 	}
-	return out
+	return out, nil
 }
 
 func (a *apiHandlers) deploymentDTO(d *store.Deployment, withInstances bool) dto.Deployment {
@@ -86,10 +89,11 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.PriorityScheduling = d.PriorityScheduling
 	out.YieldPolicy = dto.YieldPolicyOf(d.Policy())
 	out.WakeWaitLimitSec = int(automation.DefaultWakeWaitLimit / time.Second)
+	out.CloneEligible = dto.EligibilityOf(deployment.CloneRefusal(rows.Managed(d)))
 	out.YieldPolicyEligible = dto.EligibilityOf(planning.YieldPolicyRefusal(d))
 	out.ScheduleCapabilities = scheduleCapabilitiesDTO(planning.ScheduleCapabilitiesOf(d))
 	out.NodeReplacement = dto.NodeReplacement{AfterSec: d.NodeReplaceAfterSec}
-	out.PlacementMode = unitsPlacementMode(d)
+	out.PlacementMode = deployment.UnitsPlacementMode(d)
 	if strings.TrimSpace(d.QuickParams) != "" {
 		_ = json.Unmarshal([]byte(d.QuickParams), &out.QuickParams)
 	}
@@ -206,6 +210,7 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 	out.SleepWakesOnRequest = planning.OperatorSleepWakesOnRequest(d)
 	out.State = deployment.EffectiveState(d, out.RuntimeState, facts)
 	if withInstances {
+		out.GPUSelection = deployment.GPUSelection(d, out.NodeRequirements)
 		out.NodeRequirementLabels = a.requirementLabels(out.NodeRequirements)
 		quick, quickErr := storedLaunchConfig(d)
 		notes := deployment.InstanceNotes(rows, insts)

@@ -1,6 +1,6 @@
 # ADR 0118: Benchmark Detail Is Staged First and Published Only as a Whole Stream; Missing Chunks Are Reported as Incomplete
 
-Date: 2026-12-03 · Status: Accepted, implemented (GWKS-691). The product owner decided on 2026-12-03: the enterprise edition has not been formally released, so fix it to the correct behaviour directly; "mark incomplete and suggest a re-run" is the final behaviour for now, and recovery (splicing across members, the agent keeping and resending) is not done; the re-run hint becomes a button only if the benchmark API can already re-run a single point, otherwise it is text, and no API is added for it. This ADR applies [ADR 0095](0095-material-references-bind-through-publication.md) decision 4 to the benchmark detail writer, and supersedes the "benchmark detail block" row and the handling of gaps G3 and G8 in the table of [ADR 0110](0110-session-migration.md) decision 9 (2026-12-03 amendment, merged with PR #407); the same PR as this ADR points those entries of 0110 here.
+Date: 2026-12-03 · Status: Accepted, implemented (GWKS-691); addendum (2026-12-11, GWKS-719) proposed. The product owner decided on 2026-12-03: the enterprise edition has not been formally released, so fix it to the correct behaviour directly; "mark incomplete and suggest a re-run" is the final behaviour for now, and recovery (splicing across members, the agent keeping and resending) is not done; the re-run hint becomes a button only if the benchmark API can already re-run a single point, otherwise it is text, and no API is added for it. This ADR applies [ADR 0095](0095-material-references-bind-through-publication.md) decision 4 to the benchmark detail writer, and supersedes the "benchmark detail block" row and the handling of gaps G3 and G8 in the table of [ADR 0110](0110-session-migration.md) decision 9 (2026-12-03 amendment, merged with PR #407); the same PR as this ADR points those entries of 0110 here.
 
 ## Background
 
@@ -96,7 +96,18 @@ Point aggregates, count accounting and long-tail evidence are in the point row, 
 - A session withdrawn because the business closed (not a leader change), and a member that restarts after a crash, do not trigger decision 5; their staging is settled when the run's terminal status is written on this member (decision 2) or at the next assembly, occupying at most one point's capacity. When the terminal status lands on another member, it waits for this member's next assembly.
 - `docs/how-to/benchmark.md` describes `incomplete` and the warning code; the download row of `docs/reference/api.md` states the 404.
 
-<!-- translation-source-sha256: 161942fda8faacab17681f74c85e4dca071496ab638cb56e4a81446ec8c5d65b # ADR 0118: Benchmark Detail Is Staged First and Published Only as a Whole Stream; Missing Chunks Are Reported as Incomplete -->
+## Addendum (2026-12-11): a detail reference is the published name, resolved by name in the member's own directory
+
+Members may have different data directories, so a detail reference cannot carry the writing member's directory.
+
+12. **A newly written detail reference is the published name itself**, not a path on a member. Detail is a data-tier class ([ADR 0148](0148-data-materials-degrade-trust-roots-close.md)); each member's completion fetches it by name and digest.
+13. **A reference resolves only to this run's and this point's detail file in the member's own `benchmark-artifacts/`.** A plain file name, or a clean path whose last directory is `benchmark-artifacts`, whose file name is the point's fixed name `run-<run>-point-<point>.jsonl.gz` or published name `run-<run>-point-<point>-<digest>.jsonl.gz` (numbers without leading zeros, the digest 64 lowercase hex digits), resolves to the file of that name in the member's own directory, whichever member's directory it named; any other reference does not resolve. Every reader uses this one resolver; existing rows are not rewritten.
+14. **While the member does not have the file yet, readers answer `unavailable` (download 404), which can be retried; a reference that does not resolve is the same as no detail.**
+15. **The API answers the file name, not a path on a member, and leaves it out when the reference does not resolve.**
+16. **Only the server commits a detail reference.** A detail path an agent reports is not stored and does not overwrite a committed reference.
+17. **If the writing member is lost before another member fetches the file and does not come back, the detail stays `unavailable`.** No member ever closes business because of a detail reference.
+
+<!-- translation-source-sha256: 66d141a668b7a95234ccfde43cc2be476df205e7ec406506b5bf5a82e5bf8bb9 # ADR 0118: Benchmark Detail Is Staged First and Published Only as a Whole Stream; Missing Chunks Are Reported as Incomplete -->
 
 <!-- translation-source-sha256: 44c971a6305fcf0d56796a5e30862fad6a68795467d219da376f05313e1cbbe7 ## Background -->
 
@@ -108,4 +119,6 @@ Point aggregates, count accounting and long-tail evidence are in the point row, 
 
 <!-- translation-source-sha256: f210310bc41aa619d239b7cf5c14f3e61e1eb622ba2545d1ff0149781d29b4af ## Verification -->
 
-<!-- translation-source-sha256: 034c1eff4c00c4a28173c8690cbc97c1df0504a5543df25ee66e79e22fe9fd10 ## Consequences -->
+<!-- translation-source-sha256: e695f0233c7f9eebc3bc577838787c18353faa0b606f676535d051610375e6d1 ## Consequences -->
+
+<!-- translation-source-sha256: 84df8cd9951d4d307d684647d6bdd48b6456f0337731d4efcde8e6cef899d214 ## Addendum (2026-12-11): a detail reference is the published name, resolved by name in the member's own directory -->

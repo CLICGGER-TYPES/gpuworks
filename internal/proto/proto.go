@@ -146,6 +146,10 @@ const (
 	// CapHealthProbeResponds: the agent reads a launch's HealthProbe, so a
 	// launch that takes any answer below 500 as ready is not held to 200.
 	CapHealthProbeResponds = "launch.health_probe_responds"
+	// CapSleepOrderGen: the agent echoes InstanceDesiredState.SleepGen in
+	// InstanceStatus.SleepGen so the server's ledger counts a sleep report as
+	// landed only when it answers the current sleep/wake command generation.
+	CapSleepOrderGen = "instance.sleep_order_gen"
 )
 
 // HealthProbeResponds is the ResolvedLaunch.HealthProbe that takes any HTTP
@@ -173,6 +177,12 @@ const (
 	// got only after asking for them; without this capability the agent
 	// returns cards other than the ones placed and fails the start.
 	CapInstanceCardRebind = "instance.card_rebind"
+	// CapCtrlLiveness: the server is a cluster member where dual-lane
+	// agent_dial control connections should run fast yamux ping liveness
+	// (1 s interval / 5 s timeout) to recover from silent VIP-drift blackholes
+	// within seconds (GWKS-980). Single servers omit it so WAN agents stay on
+	// standard yamux keepalive.
+	CapCtrlLiveness = "ctrl.liveness"
 )
 
 // StreamHeader is the first line written on every yamux stream.
@@ -302,6 +312,9 @@ type Hello struct {
 	// ErrorResourceLimitsCgroupUnavailable. Empty when it declares the capability,
 	// and from an agent older than it.
 	ResourceLimitsUnavailable string `json:"resource_limits_unavailable,omitempty"`
+	// AccessAddress carries the agent's current access-address convergence
+	// status (unreported revert, probe failure, non-persistable config, etc.).
+	AccessAddress *AccessAddressStatus `json:"access_address,omitempty"`
 }
 
 // Reject explains why a connection is being closed. It is sent before the
@@ -317,10 +330,11 @@ type Reject struct {
 
 // Registered is the server's reply granting a node identity (bootstrap only).
 type Registered struct {
-	NodeUUID  string `json:"node_uuid"`
-	NodeToken string `json:"node_token"`
-	Proto     int    `json:"proto"` // negotiated protocol version
-	SessionID string `json:"session_id,omitempty"`
+	NodeUUID      string         `json:"node_uuid"`
+	NodeToken     string         `json:"node_token"`
+	Proto         int            `json:"proto"` // negotiated protocol version
+	SessionID     string         `json:"session_id,omitempty"`
+	AccessAddress *AccessAddress `json:"access_address,omitempty"`
 }
 
 // DataHello is the first line an agent writes on a data-lane WebSocket, before

@@ -132,6 +132,8 @@ jobs:
         if: matrix.shard == 1
       - run: make test-runner-image-scripts
         if: matrix.shard == 1
+      - run: make check-libvgpu
+        if: matrix.shard == 1
       - run: make test-inference-template-assets
         if: matrix.shard == 1
       - run: make test-sglang-video-cancel-assets
@@ -224,7 +226,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           # check_architecture.sh compares scripts/arch-constraints.txt with
-          # its copy at the merge base with origin/master; the change-record
+          # its copy at the merge base with origin/master and fails without
+          # one (GPUWORKS_TEST_STRICT=1 below); the change-record
           # gate diffs the pull request against its base branch.
           fetch-depth: 0
       - uses: actions/setup-go@v6
@@ -246,7 +249,7 @@ jobs:
           name: seed-catalog-manifest
           path: bin/seed-catalog/manifest.yaml
       - run: ./scripts/check_time_policy.sh
-      - run: ./scripts/check_architecture.sh
+      - run: GPUWORKS_TEST_STRICT=1 ./scripts/check_architecture.sh
       # Compatibility markers inside the support window (ADR 0122). The
       # lists are compared with the merge base with origin/master, which the
       # full-history checkout above has; strict mode fails without it.
@@ -295,7 +298,7 @@ jobs:
     timeout-minutes: 45
     env:
       DOCKER_DIND_IMAGE: "docker:29-dind@sha256:12e683a161823b2a839aeea999b9d960e6e1f9a97b1679ad6b441982e2d9cf07"
-      DOCKER_GO_IMAGE: "golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e"
+      DOCKER_GO_IMAGE: "golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f"
       DIND: gpuworks-docker-core-dind
     steps:
       - uses: actions/checkout@v5

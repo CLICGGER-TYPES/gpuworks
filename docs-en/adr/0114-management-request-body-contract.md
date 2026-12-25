@@ -1,8 +1,8 @@
 # ADR 0114: Management API Request Bodies Are Decoded Strictly, With Field Problems Reported by Path; Agent Bodies Are Exempt From Unknown Keys; Pinned Cards on One Node Are a Pool
 
-Date: 2026-12-03 · Status: Accepted (implemented; GWKS-548, GWKS-596, GWKS-582, GWKS-589). This ADR records a contract that has already shipped; the rule text is in the [API conventions](../reference/api-conventions.md#请求体). The product owner decided on 2026-11-30 not to offer a transition switch, and chose the single-node pinned-card rule on 2026-12-01 (decision 7).
+Date: 2026-12-03 · Status: Accepted (implemented; GWKS-548, GWKS-596, GWKS-582, GWKS-589; the 2026-12-04 amendment by GWKS-720). This ADR records a contract that has already shipped; the rule text is in the [API conventions](../reference/api-conventions.md#请求体). The product owner decided on 2026-11-30 not to offer a transition switch, and chose the single-node pinned-card rule on 2026-12-01 (decision 7).
 
-2026-12-04 amendment (GWKS-720, not yet implemented): `container_overrides` is no longer an open field; it is decoded strictly, level by level, as `deploy.ContainerOverrides`. See the 2026-12-04 amendment at the end. Until the code that implements it merges, "implemented" for the rest of this ADR does not cover this amendment.
+2026-12-04 amendment (GWKS-720, implemented): `container_overrides` is no longer an open field; it is decoded strictly, level by level, as `deploy.ContainerOverrides`. See the 2026-12-04 amendment at the end.
 
 ## Background
 
@@ -30,7 +30,7 @@ Once clients rely on "an extra key is ignored", the contract can no longer be ti
 
 5. **Open fields are judged by the endpoint; a misplaced key says where it belongs.**
    - Fields typed `any`, `map[string]any` or `json.RawMessage` (such as a deployment's `quick_params` and `container_overrides`) are open: the decoder does not check the keys inside them (`container_overrides` is now decoded as a named type; see the 2026-12-04 amendment).
-   - When an endpoint recognizes a misplaced key, it answers 400 `REQUEST_FIELD_MISPLACED`, with `params.field` set to the key's path in the request and `params.use` to the field to write instead, for example `quick_params.tensor_parallel_size` → `placement.tp` and `quick_params.served_model_name` → `served_name`.
+   - When an endpoint recognizes a misplaced key, it answers 400 `REQUEST_FIELD_MISPLACED`, with `params.field` set to the key's path in the request and `params.use` to the field to write instead, for example `quick_params.tensor_parallel_size` → `placement.tp` and `quick_params.served_model_name` → `served_name`; if the operation has a dedicated endpoint, `params.use` gives its HTTP method and path, such as `PUT /api/v1/deployments/{id}/yield-policy`.
    - Sub-objects with a named type (such as `placement.Document`) are read level by level under decisions 2 to 4, with the path written down to the level at fault.
 
 6. **Only requests are strict; stored data is read as it is.**
@@ -85,7 +85,7 @@ Background: decision 5 listed `container_overrides` together with `quick_params`
 
    The deployment edit wraps the deployment in `deployment`, so its paths start with `deployment.`. `quick_params` stays an open field judged against the parameter dictionary and is not affected by this amendment.
 
-2. **Keys recognised as misplaced say where they belong.** A misplaced key the endpoint recognises answers `REQUEST_FIELD_MISPLACED` with `params.use` (decision 5), not `REQUEST_FIELD_UNKNOWN`: the strict decode checks for misplaced keys before unknown ones. GWKS-574 (PR #401, not yet merged) declares two such keys: `container_overrides.mounts` → `container_overrides.extra_mounts` and `extra_mounts[i].storage` → `extra_mounts[i].host_path`. The code that implements this amendment lands after #401 merges and keeps both mappings.
+2. **Keys recognised as misplaced say where they belong.** A misplaced key the endpoint recognises answers `REQUEST_FIELD_MISPLACED` with `params.use` (decision 5), not `REQUEST_FIELD_UNKNOWN`: the strict decode checks for misplaced keys before unknown ones. GWKS-574 declares two such keys: `container_overrides.mounts` → `container_overrides.extra_mounts` and `extra_mounts[i].storage` → `extra_mounts[i].host_path`; the strict decode keeps both mappings.
 
 3. **Stored rows are read as they are; the draft echoes only meaning (decision 6).**
    - A stored `container_overrides` column is not validated again. Reading it skips undeclared keys: they never took effect and still do not.
@@ -99,14 +99,14 @@ Background: decision 5 listed `container_overrides` together with `quick_params`
 
    No entry point answers this kind of problem with `encoding/json`'s error text any more.
 
-<!-- translation-source-sha256: ba98f5c694d12b08a6deb5b642e7f11ba461edd52161c1428228dfadcb8d157b # ADR 0114: Management API Request Bodies Are Decoded Strictly, With Field Problems Reported by Path; Agent Bodies Are Exempt From Unknown Keys; Pinned Cards on One Node Are a Pool -->
+<!-- translation-source-sha256: b008188719d62a606999240a37c904858f0d968a8f258e49f2521d6df226174b # ADR 0114: Management API Request Bodies Are Decoded Strictly, With Field Problems Reported by Path; Agent Bodies Are Exempt From Unknown Keys; Pinned Cards on One Node Are a Pool -->
 
 <!-- translation-source-sha256: d9d247ebf5ef24ef9d45fceff971ca21125d195be1f4ef1931d32dd50071f912 ## Background -->
 
-<!-- translation-source-sha256: 0d59f78f689d9e0b8d83cc7d55862b6e1163bdbb40f7958ec2680735707affc1 ## Decision -->
+<!-- translation-source-sha256: 5b9b7a1944cb6ad20d422ae00cf003d1b1135470babf33c0d7425c40006ee7c6 ## Decision -->
 
 <!-- translation-source-sha256: f80ccd853cda7794260dd2399a854a39c00adc4e9e3ba4337b1faa68743dd554 ## Trade-offs -->
 
 <!-- translation-source-sha256: 5c313439fabf0b771e567f61106c27aff419db015e046e9b21f74f51b16708c3 ## Consequences -->
 
-<!-- translation-source-sha256: 131879a38423e94cba4f12a059c9e1f6e53dcf8ebf99d0a3edfcbd21a28d06ef ## Amendment (2026-12-04): `container_overrides` Is Decoded Strictly as a Named Type -->
+<!-- translation-source-sha256: af8483a837c07f09405faee7295f6f94cbba441c7b418e3c552757760e5425a7 ## Amendment (2026-12-04): `container_overrides` Is Decoded Strictly as a Named Type -->

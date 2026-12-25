@@ -14,6 +14,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/pullref"
+	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
 // CatalogSelection is what a deployment selected from the inference catalog:
@@ -34,6 +36,9 @@ import (
 // field directly does not change the document, because the stored bytes - not
 // the typed view - are what a row means (see TestCatalogSelectionIgnoresDirectFieldWrites).
 type CatalogSelection struct {
+	CatalogChannel string `json:"catalog_channel,omitempty"`
+	CatalogVersion string `json:"catalog_version,omitempty"`
+
 	// Acquisition is the acquisition record the create request stated
 	// (model_source, image_pull), kept as raw JSON: it is client vocabulary the
 	// api layer owns, and this package only stores and returns it.
@@ -347,16 +352,43 @@ func (s CatalogSelection) ValidatedImage() string {
 	return s.Image
 }
 
+// UsesValidatedImage reports whether image runs the adapter declared by the template.
+func (s CatalogSelection) UsesValidatedImage(image string) bool {
+	return pullref.SameAdapter(s.ValidatedImage(), image)
+}
+
 // PlacementResolver returns the placement resolver language the selection
 // declares, or an empty string when the row carries none.
 func (s CatalogSelection) PlacementResolver() string {
+	return strings.TrimSpace(s.placementContract().Resolver)
+}
+
+func (s CatalogSelection) placementContract() placement.Contract {
+	var contract placement.Contract
+	if json.Unmarshal(s.Placement, &contract) != nil {
+		return placement.Contract{}
+	}
+	return contract
+}
+
+// ValidatePlacementNodes applies the spec's launch-wide limit before the
+// per-node resolver sees the selected cards.
+func (s CatalogSelection) ValidatePlacementNodes(nodes int) error {
+	limit := int(s.placementContract().MaxNodes)
+	if limit > 0 && nodes > limit {
+		return messages.NewProductError(messages.ErrorTemplatePlacementNodeLimit,
+			fmt.Sprintf("the inference spec supports at most %d nodes per launch, but %d were requested", limit, nodes),
+			map[string]any{"maximum": limit, "actual": nodes})
+	}
+	return nil
+}
+
+// DockerBridge reports whether the placement contract requests Docker bridge networking.
+func (s CatalogSelection) DockerBridge() bool {
 	var placement struct {
-		Resolver string `json:"resolver"`
+		DockerBridge bool `json:"docker_bridge"`
 	}
-	if len(s.Placement) == 0 || json.Unmarshal(s.Placement, &placement) != nil {
-		return ""
-	}
-	return strings.TrimSpace(placement.Resolver)
+	return json.Unmarshal(s.Placement, &placement) == nil && placement.DockerBridge
 }
 
 // AcquisitionField returns one field of the acquisition record as it was

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-type verifiedMaterialReceiptRecorder func(context.Context, ClusterIdentity, string, ClusterTransportMember, []MaterialRemoteReceipt) ([]ClusterTransportMember, error)
+type verifiedMaterialReceiptRecorder func(context.Context, ClusterIdentity, string, ClusterTransportMember, []MaterialRemoteReceipt) (ClusterMembershipGrant, error)
 
 // RecordVerifiedMaterialRemoteReceipts records one group of files whose bytes
 // were read back in full from one peer. It is this member's membership grant

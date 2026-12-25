@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"reflect"
 	"sort"
 	"testing"
@@ -45,6 +46,21 @@ func TestInferenceTemplateViewProjectsKeysLeftToTheEngine(t *testing.T) {
 	for _, spec := range view.Specs {
 		if !reflect.DeepEqual(spec.EngineDecidesParamKeys, want[spec.Name]) {
 			t.Fatalf("spec %s engine_decides_param_keys=%v, want %v", spec.Name, spec.EngineDecidesParamKeys, want[spec.Name])
+		}
+	}
+}
+
+func TestTemplateViewReportsDockerBridgeOnlyWhenRequested(t *testing.T) {
+	for _, contract := range []string{
+		`{"language":"starlark","resolver":"def resolve(gpu): return accept()"}`,
+		`{"language":"starlark","resolver":"def resolve(gpu): return accept()","docker_bridge":true}`,
+	} {
+		view := inferenceTemplateView(store.InferenceModel{Specs: []store.InferenceSpecRow{
+			{Engine: deploy.EngineCallable, Placement: contract},
+		}})
+		got, err := json.Marshal(view.Specs[0].Placement)
+		if err != nil || string(got) != contract {
+			t.Errorf("placement = %s, %v; want %s", got, err, contract)
 		}
 	}
 }

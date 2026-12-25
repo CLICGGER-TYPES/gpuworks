@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -24,7 +25,7 @@ func TestMaterialRequestTrackerWithdrawsOnlyAfterHandlerReturns(t *testing.T) {
 	tracker := newMaterialRequestTracker()
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	handler := tracker.wrap(func(http.ResponseWriter, *http.Request) {
+	handler := tracker.Wrap(func(http.ResponseWriter, *http.Request) {
 		close(entered)
 		<-release
 	})
@@ -36,7 +37,7 @@ func TestMaterialRequestTrackerWithdrawsOnlyAfterHandlerReturns(t *testing.T) {
 	<-entered
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if err := tracker.withdraw(ctx); err != context.DeadlineExceeded {
+	if err := tracker.Withdraw(ctx); err != context.DeadlineExceeded {
 		t.Fatalf("withdraw completed while a handler was active: %v", err)
 	}
 	rejected := httptest.NewRecorder()
@@ -46,13 +47,13 @@ func TestMaterialRequestTrackerWithdrawsOnlyAfterHandlerReturns(t *testing.T) {
 	}
 	close(release)
 	<-finished
-	if err := tracker.withdraw(t.Context()); err != nil {
+	if err := tracker.Withdraw(t.Context()); err != nil {
 		t.Fatalf("completed handler did not release tracker: %v", err)
 	}
 	canceled, stop := context.WithCancel(t.Context())
 	stop()
 	handler(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(canceled))
-	if err := tracker.withdraw(t.Context()); err != nil {
+	if err := tracker.Withdraw(t.Context()); err != nil {
 		t.Fatalf("canceled request held tracker: %v", err)
 	}
 }
@@ -137,6 +138,9 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		if method == http.MethodPost && strings.HasPrefix(path, materialReplicaPath+"/") {
 			r.Header.Set("Content-Type", "application/octet-stream")
+			// A copy held for another member's majority write, the push
+			// a receiver takes without a manifest (ADR 0148 decision 1).
+			r.Header.Set(materialHoldHeader, materialHoldMajority)
 		}
 		r.TLS = &tls.ConnectionState{HandshakeComplete: true, PeerCertificates: []*x509.Certificate{peerCert}, VerifiedChains: [][]*x509.Certificate{{peerCert}}}
 		w := httptest.NewRecorder()
@@ -144,12 +148,17 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 		return w
 	}
 	digest := strings.Repeat("b", 64)
+	// The member's first derivation wants digest, which it lacks, its
+	// cleanup has run and the peer is a database member: the read route
+	// answers 404 (ADR 0148 decision 1).
+	openMaterialHoldersForTest(receiver, materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: digest, Path: "model-logos/" + digest + ".png"}}},
+		store.ClusterTransportMember{ID: 9, KeyFingerprint: peerKey})
 	if got := request(http.MethodGet, materialReplicaPath+"/"+digest, ""); got.Code != http.StatusNotFound {
 		t.Fatalf("serving member failed to enter material read route: HTTP %d", got.Code)
 	}
 	before, err := st.ClusterAdmissionForVerifiedKey(t.Context(), clusterID, peerKey)
-	if err != nil || before.MaterialGrantSequence != 1 {
-		t.Fatalf("serving request did not commit a grant: %+v %v", before, err)
+	if err != nil || before.MaterialGrantSequence != 0 {
+		t.Fatalf("the read route committed a material grant: %+v %v", before, err)
 	}
 	serving, err := st.ReadMaintenancePhase(t.Context())
 	if err != nil {
@@ -159,9 +168,9 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 	// commits. Its later index write must fail, and no success receipt may leave.
 	inFlightBody := "file completed before its index was rejected"
 	inFlightDigest := materialTestDigest([]byte(inFlightBody))
-	parent := filepath.Join(receiver.root, inFlightDigest[:2])
+	parent := filepath.Join(receiver.Root(), inFlightDigest[:2])
 	transitioned := false
-	receiver.syncDir = func(path string) error {
+	receiver.SetSyncDir(func(path string) error {
 		if path == parent && !transitioned {
 			transitioned = true
 			if _, err := st.TransitionMaintenancePhase(t.Context(), serving, store.MaintenanceFreezing); err != nil {
@@ -169,7 +178,7 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 			}
 		}
 		return syncMaterialDir(path)
-	}
+	})
 	if got := request(http.MethodPost, materialReplicaPath+"/"+inFlightDigest, inFlightBody); got.Code != http.StatusServiceUnavailable || strings.Contains(got.Body.String(), `"digest"`) || !transitioned {
 		t.Fatalf("in-flight frozen upload returned a receipt: HTTP %d body=%q transition=%t", got.Code, got.Body.String(), transitioned)
 	}
@@ -181,7 +190,7 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 		t.Fatalf("rejected index removed durable content-addressed bytes: %q %v", got, err)
 	}
 	before, err = st.ClusterAdmissionForVerifiedKey(t.Context(), clusterID, peerKey)
-	if err != nil || before.MaterialGrantSequence != 2 {
+	if err != nil || before.MaterialGrantSequence != 1 {
 		t.Fatalf("in-flight request lacked its pre-freeze grant: %+v %v", before, err)
 	}
 	for _, route := range []struct{ method, path, body string }{
@@ -202,10 +211,10 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 	if err != nil || after.MaterialGrantSequence != before.MaterialGrantSequence {
 		t.Fatalf("frozen routes advanced grant sequence: before=%d after=%d err=%v", before.MaterialGrantSequence, after.MaterialGrantSequence, err)
 	}
-	if _, err := os.Stat(filepath.Join(receiver.root, digest[:2], digest)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(receiver.Root(), digest[:2], digest)); !os.IsNotExist(err) {
 		t.Fatalf("frozen upload published a file: %v", err)
 	}
-	if err := requests.withdraw(t.Context()); err != nil {
+	if err := requests.Withdraw(t.Context()); err != nil {
 		t.Fatalf("completed frozen requests remained in flight: %v", err)
 	}
 }

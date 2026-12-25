@@ -93,3 +93,36 @@ func TestRelayedSessionMayRegisterAgainUnderItsOwnIdentity(t *testing.T) {
 		t.Fatal("the agent's connection was closed")
 	}
 }
+
+// Multiple consecutive replacements (e.g. repeated VIP moves or reconnects)
+// must not cause the hub to forget an earlier replaced session identity while
+// its old relay is still half-open and retrying.
+func TestRelayDoesNotTakeBackNodeAfterMultipleReplacements(t *testing.T) {
+	h := newTestHub(t)
+	uuid, token := newTestNode(t, h.store)
+	t.Cleanup(h.StopSessions)
+
+	attach := func(_ context.Context, lane, sessionID, remote string) (net.Conn, uint64, bool, error) {
+		return h.RelayInProcess(lane, sessionID, remote), 1, true, nil
+	}
+	relay := NewAgentRelay(nil, attach, func() (uint64, bool) { return 1, true })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { relay.ServeWS(w, r, r.RemoteAddr) }))
+	t.Cleanup(func() { relay.Close(); srv.Close() })
+
+	_, first := dialCtrlLane(t, srv, token)
+	_, second := dialCtrlLane(t, srv, token)
+	third, thirdReg := dialCtrlLane(t, srv, token)
+
+	if !h.sessionReplaced(uuid, first.SessionID) {
+		t.Fatalf("hub forgot earlier replaced session %q after second replacement %q -> %q", first.SessionID, second.SessionID, thirdReg.SessionID)
+	}
+	if !h.sessionReplaced(uuid, second.SessionID) {
+		t.Fatalf("hub forgot most recently replaced session %q", second.SessionID)
+	}
+	if h.sessionReplaced(uuid, thirdReg.SessionID) {
+		t.Fatalf("live session %q was marked replaced", thirdReg.SessionID)
+	}
+	if third.IsClosed() {
+		t.Fatal("live third connection was closed")
+	}
+}

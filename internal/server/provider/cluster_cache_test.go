@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // countingClusterDriver is an account whose cluster listing can fail and
@@ -298,5 +300,67 @@ func TestUpdatingTheCredentialsDropsTheAccountsListing(t *testing.T) {
 	}
 	if _, err := svc.CachedClusters(context.Background(), p.ID, time.Minute); err != nil || drv.listed() != 2 {
 		t.Fatalf("after the update: listed %d times, %v", drv.listed(), err)
+	}
+}
+
+// ForgetAccount on the API service invalidates the shared cache of a
+// term-scoped view built with WithStore, and ObservedAccountIssues sees issues
+// recorded by either view.
+func TestWithStoreSharesCacheAndIssuesAcrossViews(t *testing.T) {
+	svc, providerID, drv := newHPCListingService(t, "hpc-shared-view")
+	termSvc := svc.WithStore(svc.store)
+	termSvc.SetDriver(drv)
+
+	if _, err := termSvc.CachedHPCClusters(t.Context(), providerID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CachedHPCClusters(t.Context(), providerID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if drv.asked() != 1 {
+		t.Fatalf("expected 1 cloud read across shared views, got %d", drv.asked())
+	}
+	// ForgetAccount on the API service immediately evicts the term view's cache.
+	svc.ForgetAccount(providerID)
+	if _, err := termSvc.CachedHPCClusters(t.Context(), providerID, time.Minute); err != nil || drv.asked() != 2 {
+		t.Fatalf("after ForgetAccount on API view: asked=%d, err=%v; want 2, nil", drv.asked(), err)
+	}
+	// An issue recorded by the term view is visible on the API view and cleared by ForgetAccount.
+	termSvc.clusterIssues.record(providerID, errors.New("cloud api timeout"))
+	if readFailed, _ := svc.ObservedAccountIssues(providerID); !readFailed {
+		t.Fatalf("expected API view ObservedAccountIssues to see issue recorded by term view")
+	}
+	svc.ForgetAccount(providerID)
+	if readFailed, _ := svc.ObservedAccountIssues(providerID); readFailed {
+		t.Fatalf("expected ForgetAccount to clear issue on both views")
+	}
+}
+
+// Term-end errors (context.Canceled and store.ErrStaleSchedulingGeneration)
+// must not be cached in listCache so a subsequent read on another term or on
+// the API service retries immediately instead of being poisoned for 30s.
+func TestListCacheDoesNotCacheTermCancellationErrors(t *testing.T) {
+	for name, termErr := range map[string]error{
+		"context_canceled": context.Canceled,
+		"stale_generation": store.ErrStaleSchedulingGeneration,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cache listCache[[]string]
+			calls := 0
+			_, err := cache.get(context.Background(), 1, time.Minute, func(context.Context) ([]string, error) {
+				calls++
+				return nil, termErr
+			})
+			if !errors.Is(err, termErr) {
+				t.Fatalf("first get err = %v, want %v", err, termErr)
+			}
+			v, err := cache.get(context.Background(), 1, time.Minute, func(context.Context) ([]string, error) {
+				calls++
+				return []string{"ok"}, nil
+			})
+			if err != nil || len(v) != 1 || v[0] != "ok" || calls != 2 {
+				t.Fatalf("second get after %s = (%v, %v) calls=%d; want ([ok], nil) calls=2", name, v, err, calls)
+			}
+		})
 	}
 }

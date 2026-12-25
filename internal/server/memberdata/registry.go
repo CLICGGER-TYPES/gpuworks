@@ -24,6 +24,10 @@ const (
 	KindMemberLocalByDesign
 	// KindDerivable is a cache rebuilt from other data when it is missing.
 	KindDerivable
+	// KindDerivedTrustRoot is a trust root this member rebuilds from the
+	// replicated database and never replicates: its writer is its guard, and
+	// the Reason names that guard (ADR 0148 decision 3).
+	KindDerivedTrustRoot
 )
 
 // String names the kind as the registry and its errors write it.
@@ -37,6 +41,8 @@ func (k Kind) String() string {
 		return "member-local by design"
 	case KindDerivable:
 		return "derivable"
+	case KindDerivedTrustRoot:
+		return "member-local trust root derived from the replicated database"
 	}
 	return "unknown"
 }
@@ -60,6 +66,9 @@ const (
 	// ClassBatchFile is a batch input, output or error file (ADR 0120
 	// decision 1), read at batch-files/<file id>.
 	ClassBatchFile Class = "batch-file"
+	// ClassCatalogOriginal is a template file exactly as a marketplace
+	// publisher signed it, read at catalog-packages/received/<digest>.
+	ClassCatalogOriginal Class = "catalog-original"
 )
 
 // Receive is what a member does with a class's files when another member's
@@ -84,32 +93,68 @@ const (
 	ReceiveFile
 )
 
-// classDef is a material class with how a receiver treats it.
+// Tier is how a difference in a class's files is judged (ADR 0148
+// decision 1).
+type Tier uint8
+
+const (
+	// TierTrustRoot decides whether a member is the member it claims to be,
+	// what it decrypts with, which hosts it trusts and what runs as root on
+	// the nodes. A negative finding about it closes the member.
+	TierTrustRoot Tier = iota + 1
+	// TierData is named by a replicated row that gives its digest. A
+	// missing or differing file only degrades the requests that read it.
+	TierData
+)
+
+// String names the tier as the registry and its errors write it.
+func (t Tier) String() string {
+	switch t {
+	case TierTrustRoot:
+		return "trust root"
+	case TierData:
+		return "data"
+	}
+	return "unknown"
+}
+
+// classDef is a material class with how a receiver treats it and its tier.
 type classDef struct {
 	class   Class
 	receive Receive
+	tier    Tier
 }
 
-// classes is every material class in the order the material manifest lists
-// them. The manifest carries the list and a receiver compares it with its
-// own element by element, so the order is part of the member protocol: a
-// new class is appended, never inserted. A new class registers its paths
-// below; most are ReceiveFile and need nothing else.
+// classes is every material class, the ones the material manifest names
+// (ManifestClasses) first. A new class registers its paths below; most are
+// ReceiveFile and need nothing else.
 var classes = []classDef{
-	{ClassMasterSecret, ReceiveCheckOnly},
-	{ClassMemberIdentity, ReceiveOwnIdentity},
-	{ClassCatalogPackage, ReceivePackage},
-	{ClassRuntimeAsset, ReceiveInPackage},
-	{ClassOfflineImage, ReceiveFile},
-	{ClassBenchmarkInput, ReceiveFile},
-	{ClassBenchmarkDetail, ReceiveFile},
-	{ClassModelLogo, ReceiveFile},
-	{ClassSSHHostKeys, ReceiveFile},
-	{ClassAgentOverride, ReceiveFile},
-	{ClassBatchFile, ReceiveFile},
+	{ClassMasterSecret, ReceiveCheckOnly, TierTrustRoot},
+	{ClassMemberIdentity, ReceiveOwnIdentity, TierTrustRoot},
+	{ClassCatalogPackage, ReceivePackage, TierData},
+	{ClassRuntimeAsset, ReceiveInPackage, TierData},
+	{ClassOfflineImage, ReceiveFile, TierData},
+	{ClassBenchmarkInput, ReceiveFile, TierData},
+	{ClassBenchmarkDetail, ReceiveFile, TierData},
+	{ClassModelLogo, ReceiveFile, TierData},
+	{ClassSSHHostKeys, ReceiveFile, TierTrustRoot},
+	{ClassAgentOverride, ReceiveFile, TierTrustRoot},
+	{ClassBatchFile, ReceiveFile, TierData},
+	{ClassCatalogOriginal, ReceiveFile, TierData},
 }
 
-// MaterialClasses answers every material class, in manifest order.
+// manifestClassCount is how many of classes a material manifest names.
+const manifestClassCount = 11
+
+// ManifestClasses answers the classes a material manifest names, in order. A
+// receiver compares the list with its own element by element, so it is part
+// of the member protocol and changes only with the manifest version. A
+// manifest lists the files of trust-root classes alone (ADR 0148 decision
+// 2), so a new data class does not belong here: members before and after it
+// keep accepting each other's manifests.
+func ManifestClasses() []Class { return MaterialClasses()[:manifestClassCount] }
+
+// MaterialClasses answers every material class.
 func MaterialClasses() []Class {
 	out := make([]Class, len(classes))
 	for i, c := range classes {
@@ -127,6 +172,27 @@ func ReceiveOf(class Class) (Receive, bool) {
 		}
 	}
 	return 0, false
+}
+
+// TierOf answers the tier of class, and false for a name that is no
+// material class.
+func TierOf(class Class) (Tier, bool) {
+	for _, c := range classes {
+		if c.class == class {
+			return c.tier, c.tier != 0
+		}
+	}
+	return 0, false
+}
+
+// Secret answers whether class's bytes never leave the member that holds
+// them: a receiver checks its own copy against the manifest's digest
+// (ReceiveCheckOnly) or keeps its own (ReceiveOwnIdentity). Their bytes are
+// never copied into material-replicas/, pushed or served; a manifest lists
+// only their path, length and digest (ADR 0148 decision 1).
+func Secret(class Class) bool {
+	receive, ok := ReceiveOf(class)
+	return ok && (receive == ReceiveCheckOnly || receive == ReceiveOwnIdentity)
 }
 
 // Backup is how a cluster backup carries a material path and a restore puts
@@ -201,11 +267,13 @@ var registry = []Path{
 	{Name: "gpuworks.db.join/materials.commit", Kind: KindMaterial, Class: ClassMemberIdentity, Backup: BackupRebuilt,
 		Reason: "the commit marker of a joined member's identity materials (ADR 0095)"},
 	{Name: "gpuworks.db.dqlite/.transport/", Kind: KindMaterial, Class: ClassMemberIdentity, Backup: BackupRebuilt,
-		Reason: "the database transport's keys and policy (ADR 0095)"},
+		Reason: "the database transport's keys (ADR 0095)"},
 	{Name: "catalog-packages/", Kind: KindMaterial, Class: ClassCatalogPackage, Backup: BackupUnderData,
 		Reason: "installed catalog packages, by digest (ADR 0095)"},
 	{Name: "catalog-packages/**/assets/", Kind: KindMaterial, Class: ClassRuntimeAsset, Backup: BackupUnderData,
 		Reason: "the runtime assets inside a catalog package, at <digest>/models/<model>/assets/ (ADR 0095)"},
+	{Name: "catalog-packages/received/", Flat: true, Kind: KindMaterial, Class: ClassCatalogOriginal, Backup: BackupUnderData,
+		Reason: "template files as their marketplace publisher signed them, by digest: a copy is verified again from these bytes whenever it is deployed, exported or copied"},
 	{Name: "images/", Kind: KindMaterial, Class: ClassOfflineImage, Backup: BackupUnderData,
 		Reason: "imported offline image archives (ADR 0095)"},
 	{Name: "benchmark-artifacts/", Kind: KindMaterial, Class: ClassBenchmarkDetail, Backup: BackupUnderData,
@@ -217,8 +285,6 @@ var registry = []Path{
 		Reason: "uploaded model logos (ADR 0095)"},
 	{Name: "ssh-hostkeys.json", Kind: KindMaterial, Class: ClassSSHHostKeys, Backup: BackupUnderData,
 		Reason: "the SSH host keys installs and recovery trust on first use (ADR 0095)"},
-	{Name: "compshare-hostkeys.json", Kind: KindMaterial, Class: ClassSSHHostKeys, Backup: BackupUnderData,
-		Reason: "the SSH host keys CompShare installs trust on first use: a trust record a new leader must not rebuild silently (ADR 0120 decision 7)"},
 	{Name: "dl/", Kind: KindMaterial, Class: ClassAgentOverride, Backup: BackupUnderData,
 		Reason: "agent binaries an operator put in place of the embedded ones (ADR 0095)"},
 	{Name: "batch-files/", Flat: true, Kind: KindMaterial, Class: ClassBatchFile, Backup: BackupUnderData,
@@ -235,6 +301,8 @@ var registry = []Path{
 		Reason: "metric samples stay on the member that received them; queries ask every member (ADR 0120 decision 4)"},
 	{Name: "ux.db", Kind: KindMemberLocalFanOut,
 		Reason: "request records stay on the member that received them; pages ask every member (ADR 0120 decision 4)"},
+	{Name: "obs-replicas/", Kind: KindMemberLocalFanOut,
+		Reason: "per-origin shadow replicas of peer members' metrics.db, logs.db and ux.db (restored from cluster backups or replicated from peers); obsfan reads them only when the origin is not answering as a live member (ADR 0155)"},
 
 	// This member only.
 	{Name: "gpuworks.db", Kind: KindMemberLocalByDesign,
@@ -259,6 +327,16 @@ var registry = []Path{
 		Reason: "a restored member keeps scheduling closed until the old member is isolated"},
 	{Name: "server.lock", Kind: KindMemberLocalByDesign,
 		Reason: "the lock of the server process serving this data directory"},
+	{Name: "admin-session.sock", Kind: KindMemberLocalByDesign,
+		Reason: "local root Unix socket for issuing short-lived admin sessions while business is closed (ADR 0109 decision 19)"},
+	{Name: "cluster-peer-origins.json", Kind: KindMemberLocalByDesign,
+		Reason: "local cache of active cluster peers' HTTPS enrollment origins so a restarted member can refresh a stale transport policy before replicated SQL opens"},
+	{Name: "baseline-exports/", Kind: KindMemberLocalByDesign,
+		Reason: "per-admission temporary baseline export session files removed on expiry and server startup (ADR 0137 decision 19)"},
+	{Name: "gpuworks.db.join.old/", Kind: KindMemberLocalByDesign,
+		Reason: "temporary backup of previous join identity during crash-safe identity rotation (ADR 0137 decision 19)"},
+	{Name: "gpuworks.db.join.staging/", Kind: KindMemberLocalByDesign,
+		Reason: "staged replacement join identity during crash-safe identity rotation (ADR 0137 decision 19)"},
 	{Name: ".gpuworks-pending-install.json", Kind: KindMemberLocalByDesign,
 		Reason: "the installer's state for this host's installation"},
 	{Name: "logs/", Kind: KindMemberLocalByDesign,
@@ -267,8 +345,25 @@ var registry = []Path{
 		Reason: "a backup stays on the member that ran the command, and the operator copies it off the host (ADR 0120 decision 7.5)"},
 	{Name: "expose/", Kind: KindMemberLocalByDesign,
 		Reason: "the public entry point is configured per host, by that host's connector service (ADR 0120 decision 7.5)"},
+	{Name: "marketplace/", Kind: KindMemberLocalByDesign,
+		Reason: "operator-provisioned verification roots and input documents on this host. Accepted signed streams are stored in the catalog database"},
 	{Name: "initial-credentials", Kind: KindMemberLocalByDesign,
 		Reason: "the first administrator's password as the installation on this host printed it; it means nothing on another host (ADR 0120 decision 7.5)"},
+	{Name: "material-quarantine/", Kind: KindMemberLocalByDesign,
+		Reason: "mismatched data-tier consumer files moved aside before completion installs verified bytes from the canonical copy or a holder (ADR 0148 decision 8); bounded per member and never replicated"},
+	{Name: "compshare-hostkeys.json", Kind: KindMemberLocalByDesign,
+		Reason: "legacy CompShare SSH host-key file before GWKS-832: trusted pins now live in the replicated provider_ssh_host_keys table keyed by instance id; kept read-only for import and read-time promotion (ADR 0120 decision 9)"},
+	{Name: "compshare-hostkeys.json.imported", Kind: KindMemberLocalByDesign,
+		Reason: "legacy CompShare SSH host-key file renamed aside after all entries were imported into the replicated provider_ssh_host_keys table (ADR 0120 decision 9, ADR 0148 decision 1)"},
+
+	// Trust roots this member rebuilds from the replicated database
+	// (ADR 0148 decision 3).
+	{Name: "gpuworks.db.dqlite/.transport/policy.json", Kind: KindDerivedTrustRoot,
+		Reason: "the first member's transport policy: rebuilt every second from the replicated admissions (RefreshTransportAuthorization); publishing requires the revision to advance by one, the authority to stay, the source revision not to decrease, tombstones to be kept and removed keys to be revoked (identity.PublishTransportPolicy); a file that disagrees with the database in an unsafe direction fails the refresh and closes the member with transport_refresh_refused (GWKS-1092)"},
+	{Name: "gpuworks.db.dqlite/.transport/.transport-policy-*", Kind: KindDerivedTrustRoot,
+		Reason: "the transport policy writer's temporary file, renamed over policy.json under the same guard"},
+	{Name: "gpuworks.db.join/transport-policy.json", Kind: KindDerivedTrustRoot,
+		Reason: "a joined member's transport policy, applied from the replicated admissions under the same guard as the first member's (identity.ApplyTransportPolicySnapshot)"},
 
 	// Rebuilt from other data.
 	{Name: "offline/", Kind: KindDerivable,

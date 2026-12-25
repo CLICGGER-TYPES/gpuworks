@@ -308,8 +308,8 @@ func TestConsoleFormRefusesAFileOfUnservedModels(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != "model_not_found" || e.Param != "input_file_id" || len(e.Models) != 1 || e.Models[0] != "ghost" {
 		t.Fatalf("unknown: %v", err)
 	}
-	if len(r.repo.files) != 0 || len(r.repo.batches) != 0 {
-		t.Fatalf("a refusal left %d files and %d batches", len(r.repo.files), len(r.repo.batches))
+	if r.repo.fileCount() != 0 || len(r.repo.batches) != 0 {
+		t.Fatalf("a refusal left %d files and %d batches", r.repo.fileCount(), len(r.repo.batches))
 	}
 	if names, _ := readDirNames(r.cfg.Dir); len(names) != 0 {
 		t.Fatalf("a refusal left %v on disk", names)

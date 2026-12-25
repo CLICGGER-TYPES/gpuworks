@@ -29,7 +29,7 @@ type PlaygroundModel struct {
 	ID              string                `json:"id"`
 	Label           string                `json:"label"`
 	Operations      []PlaygroundOperation `json:"operations"`
-	InputModalities []string              `json:"input_modalities,omitempty"`
+	InputModalities []string              `json:"input_modalities,omitzero"`
 	ContextLength   int64                 `json:"context_length,omitempty"`
 	Sleeping        bool                  `json:"sleeping"`
 	// WakesOnRequest is set on a sleeping model whose sleep a request ends:
@@ -54,12 +54,14 @@ type PlaygroundModel struct {
 	// deployment. Which chat-template field stops thinking depends on the
 	// model family and the engine, so the server resolves it here instead of
 	// letting the page hard-code a family.
-	ExtraParameterPresets []PlaygroundExtraPreset `json:"extra_parameter_presets"`
+	ExtraParameterPresets    []PlaygroundExtraPreset `json:"extra_parameter_presets"`
+	UnsupportedStreamOptions []string                `json:"unsupported_stream_options,omitempty"`
 }
 
 // PlaygroundOperation is the resolved catalog operation plus the code-owned
 // protocol metadata needed to render and route it without frontend heuristics.
 type PlaygroundOperation struct {
+	UserTurnKwargs   *inferenceapi.UserTurnKwargs  `json:"user_turn_kwargs,omitempty"`
 	RequestDefaults  map[string]any                `json:"request_defaults,omitempty"`
 	Inputs           []inferenceapi.InputField     `json:"inputs"`
 	PrimaryInputs    []string                      `json:"primary_inputs"`

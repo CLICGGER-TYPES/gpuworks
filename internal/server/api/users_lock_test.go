@@ -66,7 +66,7 @@ func TestLockUnlockAndRevokeWireJSON(t *testing.T) {
 
 	rec := rig.do(rig.session, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/lock", user.ID), `{"reason":"security","until":"2099-01-02T03:04:05+08:00"}`)
 	var locked map[string]any
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &locked) != nil || len(locked) != 14 || locked["state"] != "locked" {
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &locked) != nil || len(locked) != 15 || locked["state"] != "locked" {
 		t.Fatalf("lock = %d %s", rec.Code, rec.Body)
 	}
 	assertNoSecret(t, rec.Body.String())
@@ -78,7 +78,7 @@ func TestLockUnlockAndRevokeWireJSON(t *testing.T) {
 	rec = rig.do(rig.session, http.MethodGet, "/api/v1/users", "")
 	wantLocked := `{"id":2,"username":"member","display_name":"","role":"user","local_admin":false,"disabled":false,"disabled_at":null,"state":"locked",` +
 		`"lock":{"reason":"security","locked_at":"2026-11-05T12:00:00Z","until":"2099-01-01T19:04:05Z"},"api_keys_active":2,"api_keys_usable":true,` +
-		`"actions":{"can_lock":true,"can_unlock":true,"can_disable":true,"can_enable":false,"can_revoke_api_keys":true,"can_grant_admin":false,"can_revoke_admin":false},"created_at":"2026-11-01T08:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
+		`"mfa_methods":[],"actions":{"can_lock":true,"can_unlock":true,"can_disable":true,"can_enable":false,"can_revoke_api_keys":true,"can_grant_admin":false,"can_revoke_admin":false,"can_reset_mfa":false},"created_at":"2026-11-01T08:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	if !strings.Contains(rec.Body.String(), wantLocked) {
 		t.Fatalf("listed locked account:\n got: %s\nwant item: %s", rec.Body, wantLocked)
 	}
@@ -99,7 +99,7 @@ func TestLockUnlockAndRevokeWireJSON(t *testing.T) {
 	rec = rig.do(rig.session, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/revoke-api-keys", user.ID), "")
 	wantRevoked := `{"revoked":0,"user":{"id":2,"username":"member","display_name":"","role":"user","local_admin":false,"disabled":false,"disabled_at":null,"state":"locked",` +
 		`"lock":{"reason":"security","locked_at":"2026-11-05T12:00:00Z","until":"2099-01-01T19:04:05Z"},"api_keys_active":0,"api_keys_usable":true,` +
-		`"actions":{"can_lock":true,"can_unlock":true,"can_disable":true,"can_enable":false,"can_revoke_api_keys":false,"can_grant_admin":false,"can_revoke_admin":false},"created_at":"2026-11-01T08:00:00Z","updated_at":"2026-11-02T09:00:00Z"}}`
+		`"mfa_methods":[],"actions":{"can_lock":true,"can_unlock":true,"can_disable":true,"can_enable":false,"can_revoke_api_keys":false,"can_grant_admin":false,"can_revoke_admin":false,"can_reset_mfa":false},"created_at":"2026-11-01T08:00:00Z","updated_at":"2026-11-02T09:00:00Z"}}`
 	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != wantRevoked {
 		t.Fatalf("revoke again = %d\n got: %s\nwant: %s", rec.Code, got, wantRevoked)
 	}

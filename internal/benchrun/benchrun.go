@@ -40,6 +40,12 @@ type Run struct {
 	// NoStream sends non-streaming requests, which have no TTFT or TPOT. Only
 	// the command-line bench offers it.
 	NoStream bool
+	// AbandonCanceledPoint, when set and returning true after a point stops
+	// because ctx ended, skips summarizing and reporting that partial point.
+	// Callers whose write authority has ended (such as a lost leader term)
+	// set it so shutdown does not spend CPU or disk I/O summarizing a point
+	// no write can persist; user cancellations still preserve the partial point.
+	AbandonCanceledPoint func() bool
 }
 
 // Hooks are the origin-specific sinks. Report and Warn are required.
@@ -90,11 +96,14 @@ func failureCode(err error) (string, map[string]any) {
 }
 
 type execution struct {
-	run             Run
-	hooks           Hooks
-	doc             search.Document
-	dc              dataset.Config
-	tok             *tokenizer.Tokenizer
+	run   Run
+	hooks Hooks
+	doc   search.Document
+	dc    dataset.Config
+	tok   *tokenizer.Tokenizer
+	// tokLoaded is what loadTokenizer loaded, as the evidence names it
+	// (metrics.EvidenceExecution.TokenizerLoaded); empty until it has run.
+	tokLoaded       string
 	warmupSucceeded int
 	warmupRecords   []loadgen.DetailRecord
 }
@@ -109,6 +118,9 @@ func (e *execution) execute(ctx context.Context) error {
 	doc, err := search.ParseDocument(e.run.Search)
 	if err != nil {
 		return fmt.Errorf("invalid search config: %w", err)
+	}
+	if e.dc.Kind != "agentic" {
+		doc = doc.WithLengthDefaults(e.dc.InputTokens, e.dc.OutputTokens)
 	}
 	e.doc = doc
 	if err := e.loadTokenizer(ctx); err != nil {
@@ -269,6 +281,9 @@ func (e *execution) point(ctx context.Context, index int, point *search.Point, p
 	results := runner.Run(ctx, reqs)
 	ended := time.Now().UTC()
 	stopProgress()
+	if e.abandonCanceled(ctx) {
+		return search.Observation{}, ctx.Err()
+	}
 	snapshot := acc.Snapshot(ended)
 	requests := acc.Requests()
 	peak := metrics.RollingPeakThroughput(requests, ended, 10*time.Second)
@@ -414,6 +429,10 @@ func LongTail(s metrics.Snapshot) LongTailDoc {
 func streamOutputUnrecognized(r loadgen.Result) bool {
 	m := r.Metrics
 	return r.Stream && m.Error == nil && !m.Canceled && m.FirstOutputAt.IsZero() && m.ServerOutputTokens != nil && *m.ServerOutputTokens > 0
+}
+
+func (e *execution) abandonCanceled(ctx context.Context) bool {
+	return ctx.Err() != nil && e.run.AbandonCanceledPoint != nil && e.run.AbandonCanceledPoint()
 }
 
 // withRequestTimeout gives the inference requests of a run its configured

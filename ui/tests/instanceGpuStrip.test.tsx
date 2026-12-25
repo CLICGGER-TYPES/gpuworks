@@ -47,6 +47,16 @@ function stubMetrics(byMetric: Record<string, MetricSeries[]>) {
   api.metricsQuery = (async (metric: string) => list(byMetric[metric] ?? [])) as typeof api.metricsQuery;
 }
 
+// The tiles, labels included, render while the metrics are still loading
+// (aria-busy): wait for the label and for the load to finish, or the figures
+// read right after are the placeholders on a slow runner.
+async function waitForTiles(label: string) {
+  await waitFor(() => {
+    assert.ok(screen.getByText(label));
+    assert.ok(!document.querySelector('[aria-busy="true"]'), "metrics still loading");
+  });
+}
+
 test("with no telemetry reported, the strip shows the waiting state instead of empty tiles", async () => {
   stubMetrics({});
   render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[0]} /></I18nextProvider>);
@@ -62,7 +72,7 @@ test("a single GPU renders its tile with no group skew line", async () => {
     gpuworks_gpu_power_watts: seriesFor({ 0: 220 }),
   });
   render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[0]} /></I18nextProvider>);
-  await waitFor(() => assert.ok(screen.getByText("GPU0")));
+  await waitForTiles("GPU0");
   assert.ok(screen.getByText("42%"));
   assert.ok(screen.getByText("4.0 / 24 GiB"));
   assert.equal(screen.queryByText(/Group utilization/), null, "a single GPU has no group to compare against");
@@ -75,7 +85,7 @@ test("four GPUs render four tiles plus a deterministic group util max/min ratio"
     gpuworks_gpu_memory_total_bytes: seriesFor({ 0: 1, 1: 1, 2: 1, 3: 1 }),
   });
   render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[0, 1, 2, 3]} /></I18nextProvider>);
-  await waitFor(() => assert.ok(screen.getByText("GPU3")));
+  await waitForTiles("GPU3");
   for (const label of ["GPU0", "GPU1", "GPU2", "GPU3"]) assert.ok(screen.getByText(label));
   // max 80 / min 20 = 4.00x, a plain deterministic ratio with no threshold coloring.
   assert.ok(screen.getByText("Group utilization max/min: 4.00x"));
@@ -86,7 +96,7 @@ test("a zero minimum utilization reports the ratio as not computable rather than
     gpuworks_gpu_utilization: seriesFor({ 0: 55, 1: 0 }),
   });
   render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[0, 1]} /></I18nextProvider>);
-  await waitFor(() => assert.ok(screen.getByText("GPU1")));
+  await waitForTiles("GPU1");
   assert.ok(screen.getByText("Group utilization max/min: —"));
 });
 
@@ -100,7 +110,7 @@ test("an Ascend-shaped payload with only util and memory shows temperature/power
     gpuworks_gpu_memory_total_bytes: seriesFor({ 0: 32 * 1024 ** 3 }),
   });
   render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[0]} /></I18nextProvider>);
-  await waitFor(() => assert.ok(screen.getByText("GPU0")));
+  await waitForTiles("GPU0");
   assert.ok(screen.getByText((_, el) => el?.textContent === "Temp —"), "temperature must read as unreported, not 0C");
   assert.ok(screen.getByText((_, el) => el?.textContent === "Power —"), "power must read as unreported, not 0W");
 });
@@ -112,7 +122,7 @@ test("the VRAM bar is hidden (not drawn at 0%) when the total is unknown", async
     // No gpuworks_gpu_memory_total_bytes at all: total is unknown.
   });
   const { container } = render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[0]} /></I18nextProvider>);
-  await waitFor(() => assert.ok(screen.getByText("GPU0")));
+  await waitForTiles("GPU0");
   // Only the utilization bar remains; the VRAM row keeps its text but drops
   // its progress bar rather than drawing a misleading 0%.
   assert.equal(screen.getAllByRole("progressbar").length, 1);
@@ -155,7 +165,7 @@ test("a dGPU instance's tile shows its own slice first and the whole card as con
     return list(byMetric[metric] ?? []);
   }) as typeof api.metricsQuery;
   render(<I18nextProvider i18n={i18n}><InstanceGpuStrip nodeUuid="node-1" gpuIndexes={[1]} instanceUuid="inst-a" vramLimitBytes={8 * GIB} /></I18nextProvider>);
-  await waitFor(() => assert.ok(screen.getByText("GPU1 · dGPU slice (limit 8.0 GiB)")));
+  await waitForTiles("GPU1 · dGPU slice (limit 8.0 GiB)");
   assert.ok(screen.getByText("7.0 / 8.0 GiB"));
   assert.ok(screen.getByText("63%"));
   assert.ok(screen.getByText("Whole card (with its other instances): 100% utilization · 14.8 / 22 GiB memory"));

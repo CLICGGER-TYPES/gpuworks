@@ -124,4 +124,40 @@ func TestDownloadAnchorBoundFollowsTheEntryCheck(t *testing.T) {
 	if got := movedSpanBound(entryCheckFor("standard")); got != 16*time.Second {
 		t.Fatalf("bound %s, want 16s (20 s less rise 2 x inter 2 s)", got)
 	}
+	if got := evictionWindow(entryCheckFor("standard")); got != 4*time.Second {
+		t.Fatalf("standard evictionWindow %s, want 4s (fall 2 x inter 2 s)", got)
+	}
+	if got := evictionWindow(entryCheckFor("slow-storage")); got != 6*time.Second {
+		t.Fatalf("slow-storage evictionWindow %s, want 6s (fall 3 x inter 2 s)", got)
+	}
+}
+
+func TestDownloadAnchorStartingMemberRetryRule(t *testing.T) {
+	retryableBody := []byte(`{"code":"CLUSTER_MEMBER_NOT_READY","error":"member business service is not ready","retry":true}`)
+	persistentBody := []byte(`{"code":"CLUSTER_MEMBER_NOT_READY","error":"member business service is not ready","retry":false}`)
+	dataLaneBody := []byte(`{"code":"STORAGE_FILE_DATA_LANE_UNAVAILABLE","error":"data lane unavailable","retry":true}`)
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want time.Duration
+		ok   bool
+	}{
+		{"proof_missing retryable", &downloadStatusError{status: 503, refusal: "proof_missing", retryAfter: "2", body: retryableBody}, 2 * time.Second, true},
+		{"no_business_generation retryable", &downloadStatusError{status: 503, refusal: "no_business_generation", retryAfter: "3", body: retryableBody}, 3 * time.Second, true},
+		{"no_known_leader is not retried", &downloadStatusError{status: 503, refusal: "no_known_leader", retryAfter: "2", body: retryableBody}, 0, false},
+		{"leader_unreachable is not retried", &downloadStatusError{status: 503, refusal: "leader_unreachable", retryAfter: "2", body: retryableBody}, 0, false},
+		{"data lane unavailable is not retried", &downloadStatusError{status: 503, retryAfter: "2", body: dataLaneBody}, 0, false},
+		{"persistent refusal is not retried", &downloadStatusError{status: 503, refusal: "proof_missing", retryAfter: "2", body: persistentBody}, 0, false},
+		{"missing Retry-After is not retried", &downloadStatusError{status: 503, refusal: "proof_missing", body: retryableBody}, 0, false},
+		{"bare 503 is not retried", &downloadStatusError{status: 503, body: []byte("unavailable")}, 0, false},
+		{"500 is not retried", &downloadStatusError{status: 500, refusal: "proof_missing", retryAfter: "2", body: retryableBody}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := startingMemberRetryAfter(tc.err)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("startingMemberRetryAfter = (%s, %v), want (%s, %v)", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
 }

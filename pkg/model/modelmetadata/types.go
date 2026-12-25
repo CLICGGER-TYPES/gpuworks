@@ -28,8 +28,10 @@ type FileView interface {
 }
 
 type Input struct {
-	Path    string
-	Context Context
+	// BaseName identifies a directory inspected as the root (".") of a confined view.
+	BaseName string
+	Path     string
+	Context  Context
 }
 
 // Context contains only evidence from an already identified repository. All

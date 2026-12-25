@@ -127,7 +127,7 @@ specs:
   weight_bytes: 4548221488
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --trust-remote-code
   - --enable-auto-tool-choice
@@ -135,6 +135,7 @@ specs:
   - qwen3_coder
   - --reasoning-parser
   - qwen3
+  - --default-chat-template-kwargs.enable_thinking=false
   env: null
   api:
     health_endpoint: /health

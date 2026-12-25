@@ -97,6 +97,12 @@ func TestLogsPageAndWindow(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"items":[]}`), &page); err != nil || page.Total != 0 || page.Truncated {
 		t.Fatalf("minimal page = %+v err=%v", page, err)
 	}
+	// A page with more behind it names where the next one starts, and a
+	// read across control-plane members says which did not answer.
+	if err := json.Unmarshal([]byte(`{"items":[],"truncated":true,"cursor":"c1","partial":true,"unavailable_members":["m2"]}`), &page); err != nil ||
+		page.Cursor != "c1" || !page.Partial || len(page.UnavailableMembers) != 1 || page.UnavailableMembers[0] != "m2" {
+		t.Fatalf("page with a cursor and coverage = %+v err=%v", page, err)
+	}
 	for _, body := range []string{`{"Entries":[],"Total":0}`, `[]`, `{"items":[],"Truncated":true}`} {
 		if err := json.Unmarshal([]byte(body), &page); err == nil {
 			t.Errorf("%s decoded as a logs page", body)

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/commandlog"
+	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/enginelog"
 )
@@ -47,9 +48,34 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 		return
 	}
 	e.mu.Lock()
-	cur := e.processOfLocked(spec.UUID).sleepLevel
+	proc := e.processOfLocked(spec.UUID)
+	cur, curGen := proc.sleepLevel, proc.sleepGen
 	e.mu.Unlock()
 	if cur == spec.DesiredSleep {
+		if ctx.Err() == nil && proc.sleepKnown && spec.SleepGen > curGen {
+			// Engine is already at the desired level (e.g., an intervening
+			// order never reached this agent); echo the current generation so
+			// the server's ledger confirms it.
+			e.mu.Lock()
+			if p := e.processLocked(spec.UUID); p.sleepKnown && spec.SleepGen > p.sleepGen {
+				p.sleepGen = spec.SleepGen
+			}
+			e.mu.Unlock()
+			target := spec.DesiredSleep
+			e.report(proto.InstanceStatus{
+				UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
+				Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
+				SleepLevel: cur, SleepTarget: &target, SleepGen: spec.SleepGen,
+				L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
+			})
+		}
+		return
+	}
+	// A server from before the L2 admission check may have persisted an
+	// order. Reject it before touching the engine and let the server roll
+	// back to the actual level. A wake of an existing L2 sleeper still runs.
+	if spec.DesiredSleep == proto.SleepLevelL2 && engines.L2ReloadKnownBroken(spec.Image, proc.imageID) {
+		e.reportSleepOrderFailure(spec, cur, errors.New("runner image cannot reliably reload weights after L2 sleep"))
 		return
 	}
 
@@ -115,26 +141,23 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 			// failure.
 			e.mu.Lock()
 			e.setSleepLevelLocked(spec.UUID, target)
+			e.processLocked(spec.UUID).sleepGen = spec.SleepGen
 			e.mu.Unlock()
 			e.report(proto.InstanceStatus{
 				UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
-				Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort), SleepLevel: target, SleepTarget: &target,
+				Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort), SleepLevel: target, SleepTarget: &target, SleepGen: spec.SleepGen,
 				SleepResidueBytes: e.measureSleepResidue(ctx, spec), L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
 			})
 			return
 		}
-		e.report(proto.InstanceStatus{
-			UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
-			Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
-			SleepLevel: cur, SleepTarget: &target, Phase: proto.PhaseSleep, L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
-			Message: fmt.Sprintf("sleep level %d → %d failed: %v", cur, spec.DesiredSleep, err),
-		})
+		e.reportSleepOrderFailure(spec, cur, err)
 		return
 	}
 
 	e.mu.Lock()
 	e.setSleepLevelLocked(spec.UUID, spec.DesiredSleep)
 	process := e.processLocked(spec.UUID)
+	process.sleepGen = spec.SleepGen
 	if spec.DesiredSleep == 0 {
 		process.sleepPIDs = nil
 	}
@@ -152,10 +175,23 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 	e.report(proto.InstanceStatus{
 		UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
 		Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
-		SleepLevel: spec.DesiredSleep, SleepTarget: &target, SleepResidueBytes: residue,
+		SleepLevel: spec.DesiredSleep, SleepTarget: &target, SleepGen: spec.SleepGen, SleepResidueBytes: residue,
 		L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
 	})
 	e.log.Info("instance sleep level applied", "uuid", spec.UUID, "level", spec.DesiredSleep)
+}
+
+func (e *Engine) reportSleepOrderFailure(spec proto.InstanceDesiredState, current int, err error) {
+	e.mu.Lock()
+	e.processLocked(spec.UUID).sleepGen = spec.SleepGen
+	e.mu.Unlock()
+	target := spec.DesiredSleep
+	e.report(proto.InstanceStatus{
+		UUID: spec.UUID, State: proto.InstRunning, ContainerID: containerName(spec.UUID),
+		Ports: spec.Ports, DirectAddr: fmt.Sprintf("127.0.0.1:%d", spec.APIPort),
+		SleepLevel: current, SleepTarget: &target, SleepGen: spec.SleepGen, Phase: proto.PhaseSleep, L1HostBufferHeld: e.holdsL1HostBuffer(spec.UUID),
+		Message: fmt.Sprintf("sleep level %d → %d failed: %v", current, target, err),
+	})
 }
 
 // reportUncertainSleep keeps the gateway closed and the full GPU claim held.
@@ -165,7 +201,7 @@ func (e *Engine) reconcileSleep(ctx context.Context, spec proto.InstanceDesiredS
 func (e *Engine) reportUncertainSleep(spec proto.InstanceDesiredState, orderErr, recoveryErr error) {
 	// This failure ends the generation; its container's later exit is no news.
 	e.mu.Lock()
-	delete(e.servingEpoch, spec.UUID)
+	e.clearServingEpochLocked(spec.UUID)
 	e.mu.Unlock()
 	detail := fmt.Sprintf("%v: %v", orderErr, recoveryErr)
 	e.reportFailed(spec.UUID, proto.RuntimeFailure{Code: proto.ErrorSleepStateUncertain, Phase: proto.PhaseSleep, Detail: detail},
@@ -178,7 +214,7 @@ func (e *Engine) reportUncertainSleep(spec proto.InstanceDesiredState, orderErr,
 // news to the liveness monitor.
 func (e *Engine) failDiedInSleepOrder(ctx context.Context, spec proto.InstanceDesiredState, died *engineDied) {
 	e.mu.Lock()
-	delete(e.servingEpoch, spec.UUID)
+	e.clearServingEpochLocked(spec.UUID)
 	e.mu.Unlock()
 	e.log.Warn("engine died during a sleep order", "uuid", spec.UUID, "desired", spec.DesiredSleep, "reason", died.reason)
 	failure, message := e.deadEngineFailure(ctx, spec, died, proto.PhaseSleep, proto.ErrorSleepStateUncertain, "sleep order")
@@ -262,8 +298,8 @@ func (e *Engine) prewarmSleep(ctx context.Context, spec proto.InstanceDesiredSta
 func (e *Engine) prewarmSleepWake(ctx context.Context, spec proto.InstanceDesiredState, id string) error {
 	base := fmt.Sprintf("http://127.0.0.1:%d", spec.APIPort)
 	const sleepPath = "/sleep?level=1"
-	if err := postVLLM(ctx, base+sleepPath, nil, true); err != nil {
-		err = e.prewarmSleepFailure(ctx, id, sleepPath, err)
+	if err := postVLLM(ctx, base+sleepPath, nil, e.outputMask(spec)); err != nil {
+		err = e.prewarmSleepFailure(ctx, spec, id, sleepPath, err)
 		e.log.Debug("prewarm sleep failed", "uuid", spec.UUID, "err", err)
 		return err
 	}
@@ -284,7 +320,7 @@ func (e *Engine) prewarmSleepWake(ctx context.Context, spec proto.InstanceDesire
 
 // prewarmSleepFailure falls back to this container's logs when the response
 // did not explain the failure, before the failed prewarm reclaims it.
-func (e *Engine) prewarmSleepFailure(ctx context.Context, id, uri string, err error) error {
+func (e *Engine) prewarmSleepFailure(ctx context.Context, spec proto.InstanceDesiredState, id, uri string, err error) error {
 	var status *engineStatusError
 	if !errors.As(err, &status) || status.status != http.StatusInternalServerError {
 		return err
@@ -296,7 +332,8 @@ func (e *Engine) prewarmSleepFailure(ctx context.Context, id, uri string, err er
 		if readErr != nil {
 			return err
 		}
-		detail, cause := enginelog.SleepFailureCause(logs, uri, status.status)
+		_, cause := enginelog.SleepFailureCause(logs, uri, status.status)
+		detail, _ := enginelog.SleepFailureCause(e.outputMask(spec).Values(logs), uri, status.status)
 		status.detail, status.cause = commandlog.Redact(detail), cause
 	}
 	if status.cause == nil {
@@ -337,6 +374,9 @@ func (e *Engine) adoptSleepLevel(ctx context.Context, spec proto.InstanceDesired
 	}
 	e.mu.Lock()
 	e.setSleepLevelLocked(spec.UUID, level)
+	if level == spec.DesiredSleep {
+		e.processLocked(spec.UUID).sleepGen = spec.SleepGen
+	}
 	e.mu.Unlock()
 	return nil
 }
@@ -354,10 +394,12 @@ func (e *Engine) holdsL1HostBuffer(uuid string) bool {
 }
 
 func (e *Engine) vllmPost(ctx context.Context, url string, body []byte) error {
-	return postVLLM(ctx, url, body, false)
+	return postVLLM(ctx, url, body, nil)
 }
 
-func postVLLM(ctx context.Context, url string, body []byte, readFailureDetail bool) error {
+// postVLLM sends one order. With a detailMask, the reason the engine gives in
+// a 500 answer is read into the error, masked by it.
+func postVLLM(ctx context.Context, url string, body []byte, detailMask *LogMask) error {
 	ctx, cancel := context.WithTimeout(ctx, sleepOrderTimeout)
 	defer cancel()
 	var reader io.Reader
@@ -378,9 +420,9 @@ func postVLLM(ctx context.Context, url string, body []byte, readFailureDetail bo
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		status := &engineStatusError{url: url, status: resp.StatusCode}
-		if readFailureDetail && resp.StatusCode == http.StatusInternalServerError {
+		if detailMask != nil && resp.StatusCode == http.StatusInternalServerError {
 			timer := time.AfterFunc(engineHealthTimeout, cancel)
-			status.detail, status.cause = sleepResponseCause(resp.Body)
+			status.detail, status.cause = sleepResponseCause(resp.Body, detailMask)
 			timer.Stop()
 		}
 		return status
@@ -390,7 +432,9 @@ func postVLLM(ctx context.Context, url string, body []byte, readFailureDetail bo
 
 // sleepResponseCause accepts a short engine message, including the JSON
 // envelopes used by FastAPI and vLLM. A generic HTTP error has no diagnosis.
-func sleepResponseCause(body io.Reader) (string, *enginelog.Cause) {
+// The cause is classified on the message as it is; the text is taken from the
+// masked message, before it is cut to length.
+func sleepResponseCause(body io.Reader, mask *LogMask) (string, *enginelog.Cause) {
 	const maxBody = 4 << 10
 	data, err := io.ReadAll(io.LimitReader(body, maxBody+1))
 	if err != nil || len(data) > maxBody || !utf8.Valid(data) {
@@ -418,10 +462,10 @@ func sleepResponseCause(body io.Reader) (string, *enginelog.Cause) {
 		messages = []string{envelope.Detail, envelope.Error.Message, envelope.Message}
 	}
 	for _, message := range messages {
-		message, cause := enginelog.SleepResponseCause(message)
-		if cause != nil {
+		if _, cause := enginelog.SleepResponseCause(message); cause != nil {
 			return "", cause
 		}
+		message, _ := enginelog.SleepResponseCause(mask.Values(message))
 		// Some servers include the numeric status in their generic reason.
 		reason := strings.TrimPrefix(strings.ToLower(message), "http ")
 		reason = strings.TrimLeft(strings.TrimPrefix(reason, "500"), ": ")

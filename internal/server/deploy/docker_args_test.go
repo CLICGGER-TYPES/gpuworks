@@ -226,3 +226,96 @@ func TestDockerArgErrorsAnswersEveryRefusedArg(t *testing.T) {
 		t.Fatalf("ValidateDockerArgs = %v, want the first of DockerArgErrors %v", err, errs[0])
 	}
 }
+
+// hiddenManagedDockerArgs are managed options that do not begin their row,
+// each with the row, the option and the code of its refusal.
+var hiddenManagedDockerArgs = []struct {
+	args   []string
+	arg    string
+	option string
+	code   string
+}{
+	{[]string{"--init --network=host"}, "--init --network=host", "--network", ErrorDockerArgPlatformManaged},
+	{[]string{"-it --gpus=all"}, "-it --gpus=all", "--gpus", ErrorDockerArgPlatformManaged},
+	{[]string{"--init --rm"}, "--init --rm", "--rm", ErrorDockerArgPlatformManaged},
+	{[]string{"--init -v/srv:/x"}, "--init -v/srv:/x", "--volume", ErrorDockerArgUseMountField},
+	{[]string{"--read-only --mount", "type=bind,src=/a,dst=/b"}, "--read-only --mount", "--mount", ErrorDockerArgUseMountField},
+	{[]string{"--init --env-file=/etc/env"}, "--init --env-file=/etc/env", "--env-file", ErrorDockerArgUseEnvField},
+	{[]string{"--init --memory=8g"}, "--init --memory=8g", "--memory", ErrorDockerArgUseResourceField},
+	{[]string{"--label", "--label --shm-size=8g"}, "--label --shm-size=8g", "--shm-size", ErrorDockerArgUseShmField},
+	// Values to docker, but the agent removes these with the argument after
+	// them, and what is left reads differently: here as --privileged.
+	{[]string{"--label --gpus", "--label=x", "--label --privileged"}, "--label --gpus", "--gpus", ErrorDockerArgPlatformManaged},
+	{[]string{"--label --runtime", "--label=x", "--label --privileged"}, "--label --runtime", "--runtime", ErrorDockerArgPlatformManaged},
+	{[]string{"--ipc --gpus", "--cap-add=CHOWN", "--ipc --privileged"}, "--ipc --gpus", "--gpus", ErrorDockerArgPlatformManaged},
+	{[]string{"--label --gpus=all"}, "--label --gpus=all", "--gpus", ErrorDockerArgPlatformManaged},
+}
+
+// A managed option is refused wherever the launch would run it, by its own
+// code and naming the row as written. A launch of a row stored before that
+// still runs: only an option that begins its row is refused there.
+func TestDockerArgErrorsFindOptionsInsideARow(t *testing.T) {
+	for _, tc := range hiddenManagedDockerArgs {
+		errs := DockerArgErrors(tc.args, 0)
+		var refused *messages.ProductError
+		if len(errs) != 1 || !errors.As(errs[0], &refused) || refused.Code() != tc.code || refused.Params()["arg"] != tc.arg || refused.Params()["option"] != tc.option {
+			t.Errorf("%q: errors = %v, want one %s for %s", tc.args, errs, tc.code, tc.option)
+		}
+		overrides := ContainerOverrides{DockerArgs: tc.args}
+		if err := overrides.Validate(); err == nil {
+			t.Errorf("%q: a write accepts it", tc.args)
+		}
+		launch, err := ResolveLaunch(ResolveLaunchInput{Engine: launchTestEngine{}, ContainerOverrides: overrides})
+		if want := splitDockerArgRows(tc.args); err != nil || !reflect.DeepEqual(launch.DockerArgs, want) {
+			t.Errorf("%q: launch of the stored row = %q (%v), want %q", tc.args, launch.DockerArgs, err, want)
+		}
+	}
+	if errs := DockerArgErrors([]string{"--rm --detach"}, 0); len(errs) != 2 {
+		t.Errorf("two managed options in a row: %v, want both", errs)
+	}
+	for _, args := range [][]string{
+		{"--ulimit memlock=-1:-1"}, {"--tmpfs /a:size=1g"}, {"--label a=b c"}, {"--health-cmd curl -f x"},
+		{"--health-cmd -e"}, {"--hostname -v"}, {"--oom-score-adj -500"}, {"--label=x --rm"}, {"--init --label", "a"},
+		{"--label --gpus-note=x"}, {"--health-cmd --device-check"},
+	} {
+		if errs := DockerArgErrors(args, 0); len(errs) != 0 {
+			t.Errorf("%q: errors = %v, want none", args, errs)
+		}
+	}
+}
+
+// The questions other code asks about docker args read inside a row too.
+func TestDockerArgQuestionsReadInsideARow(t *testing.T) {
+	for _, args := range [][]string{{"--init --ipc=host"}, {"--init --ipc", "host"}, {"--label", "--label --ipc=host"},
+		{`--ipc="host"`}, {`--ipc 'host'`}, {"--ipc", `"host"`}} {
+		if !DockerArgsShareHostIPC(args) {
+			t.Errorf("%q: host IPC not found", args)
+		}
+		var refused *messages.ProductError
+		if err := ValidateDockerArgs(args, 8<<30); !errors.As(err, &refused) || refused.Code() != ErrorShmSizeWithHostIPC {
+			t.Errorf("%q with a size = %v, want %s", args, err, ErrorShmSizeWithHostIPC)
+		}
+	}
+	if DockerArgsShareHostIPC([]string{"--label --ipc=host"}) || DockerArgsShareHostIPC([]string{"--init --ipc=private"}) {
+		t.Error("host IPC found where docker reads none")
+	}
+	if !DockerArgsStateResourceLimits([]string{"--init --cpus=2"}) || !DockerArgsStateResourceLimits([]string{"--init -m", "8g"}) {
+		t.Error("a limit inside a row not found")
+	}
+	if DockerArgsStateResourceLimits([]string{"--label --cpus=2"}) {
+		t.Error("a label read as a limit")
+	}
+	warnings := DockerArgAnnotationWarnings([]string{"--init --annotation=a/b=c", "--annotation d=e", "--init --annotation", "f=g"})
+	var named []any
+	for _, w := range warnings {
+		named = append(named, w.Params["arg"])
+	}
+	if want := []any{"--init --annotation=a/b=c", "--annotation d=e", "--init --annotation f=g"}; !reflect.DeepEqual(named, want) {
+		t.Errorf("annotation warnings = %q, want %q", named, want)
+	}
+	// A memlock ulimit inside a row is stated, so the platform adds none.
+	args := launchDockerArgs(nil, []string{"--init --ulimit=memlock=1024"}, Params{}, true)
+	if want := []string{"--init", "--ulimit=memlock=1024"}; !reflect.DeepEqual(args, want) {
+		t.Errorf("launch args = %q, want %q", args, want)
+	}
+}

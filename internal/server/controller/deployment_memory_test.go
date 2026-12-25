@@ -45,6 +45,7 @@ func TestForgetDeploymentLeavesNoMemory(t *testing.T) {
 		id := dep.ID
 		c.pool.refuse(id, node.ID, now)
 		c.pool.wait(id, now)
+		c.pool.notePlaced(id, now)
 		c.waits.Wait(id, placewait.Cards{NodeID: node.ID, GPUIndexes: []int{0}}, []string{"holder"}, now)
 		c.placements.set(&store.Deployment{ID: id, UpdatedAt: now}, []uint{node.ID})
 		c.recordSleepPushed(id, proto.InstanceDesiredState{UUID: "inst"})
@@ -106,6 +107,7 @@ func TestAForgottenDeploymentIsNotQueuedByItsImage(t *testing.T) {
 func memoryOf(c *Controller, dep uint) map[string]bool {
 	refused := c.pool.refusals(dep) > 0
 	poolWaiting := c.pool.waitingRecently(dep, c.now())
+	poolPlaced := c.pool.placedAfter(dep, time.Time{})
 	_, cardWait := c.waits.Get(dep, c.now())
 	sleepPushed := c.sleepPushes.last(dep) != nil
 	draining := c.drainClocks.of(dep) != nil
@@ -129,6 +131,7 @@ func memoryOf(c *Controller, dep uint) map[string]bool {
 	return map[string]bool{
 		"pool refusals":            refused,
 		"pool wait":                poolWaiting,
+		"pool newest instance":     poolPlaced,
 		"card wait":                cardWait,
 		"preparation placement":    placement,
 		"sleep pushes":             sleepPushed,

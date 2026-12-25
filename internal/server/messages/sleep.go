@@ -17,6 +17,9 @@ const (
 	// KV tier the engine already holds and the engine process's own memory),
 	// ADR 0121.
 	ErrorSleepMemoryLimitInsufficient = "SLEEP_MEMORY_LIMIT_INSUFFICIENT"
+	// ErrorSleepL2ImageUnsupported: runner {image} has a known L2 weight
+	// reload failure. The platform refuses the order before discarding weights.
+	ErrorSleepL2ImageUnsupported = "SLEEP_L2_IMAGE_UNSUPPORTED"
 	// ErrorSleepWakeInFlight: a sleep ordered for {instances} while their
 	// wake has not landed, their engines still reporting the sleep they are
 	// waking from; {waited_sec} is how long ago the wake was ordered, absent
@@ -27,6 +30,18 @@ const (
 	// 8); try again once the wake lands. An order of several replicas holds
 	// only those back (planning.SleepOrdered.HeldBack).
 	ErrorSleepWakeInFlight = "SLEEP_WAKE_IN_FLIGHT"
+	// ErrorSleepTermNotReady: a regained cluster leader's controller has not
+	// yet started its new leadership term and cleared wake sightings, so a
+	// sleep or yielding-wake order was refused before any write (503, retryable).
+	ErrorSleepTermNotReady = "SLEEP_TERM_NOT_READY"
+	// ErrorWakeInsufficientGPUMemory: the GPUs {gpu_indexes} on {node} cannot
+	// take a sleeping instance back, {shortfall_gib} GiB short; {held_by}
+	// says what keeps the memory and {refused} lists every refusal of the
+	// wake.
+	ErrorWakeInsufficientGPUMemory = "WAKE_INSUFFICIENT_GPU_MEMORY"
+	// ErrorWakeGPUHeldOutside: a process outside the platform holds the GPUs
+	// {gpu_indexes} on {node} a sleeping instance needs back.
+	ErrorWakeGPUHeldOutside = "WAKE_GPU_HELD_OUTSIDE"
 )
 
 // SleepRefusalFallback is the English wire text for a refused sleep order or
@@ -45,8 +60,12 @@ func SleepRefusalFallback(code string) string {
 		return "the node's host memory cannot hold the weights an L1 sleep moves there; sleep at L2 instead"
 	case ErrorSleepMemoryLimitInsufficient:
 		return "the container's memory limit cannot hold the weights an L1 sleep moves into the engine's host memory; sleep at L2 instead, or raise the limit"
+	case ErrorSleepL2ImageUnsupported:
+		return "this runner image cannot reliably reload weights after L2 sleep; use L1 or an image verified for L2"
 	case ErrorSleepWakeInFlight:
 		return "the instances are still waking: their wake has not landed yet; try again once they are awake"
+	case ErrorSleepTermNotReady:
+		return "leader failover is still finishing; try again in a moment"
 	case ErrorSleepHostBackingInsufficient:
 		return "the node's host memory cannot back the GPU memory a sleepable engine takes on this accelerator; lower gpu_memory_utilization or turn sleep off"
 	case ErrorPDNotPD:

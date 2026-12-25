@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"sync"
 	"time"
@@ -89,7 +90,7 @@ func (s *Store) NodeFleetWork(ctx context.Context, recovery *RecoveryCounts) ([]
 		var err error
 		read, err = recovery.read(tx)
 		return err
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +122,7 @@ func (s *Store) busyNodes(ctx context.Context, recovery *RecoveryCounts) (map[ui
 		var err error
 		read, err = recovery.read(tx)
 		return err
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}

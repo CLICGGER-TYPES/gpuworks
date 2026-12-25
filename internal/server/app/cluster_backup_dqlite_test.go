@@ -80,8 +80,8 @@ func TestClusterBackupAndRestoreOfARunningMember(t *testing.T) {
 	if len(m.Members) != 1 || m.Members[0].Address != address || m.Members[0].Role != "voter" || m.Term == 0 || m.IndexFrom == 0 || m.IndexTo < m.IndexFrom {
 		t.Fatalf("manifest membership and barriers = %+v term %d index %d..%d", m.Members, m.Term, m.IndexFrom, m.IndexTo)
 	}
-	if len(m.Migrations) == 0 || m.Migrations[len(m.Migrations)-1] != store.LatestMigration() {
-		t.Fatalf("manifest migrations end at %v, the schema is at %d", m.Migrations[len(m.Migrations)-1:], store.LatestMigration())
+	if len(m.Migrations) == 0 || m.Migrations[len(m.Migrations)-1] != store.LatestMigration(false) {
+		t.Fatalf("manifest migrations end at %v, the schema is at %d", m.Migrations[len(m.Migrations)-1:], store.LatestMigration(false))
 	}
 	archived := make(map[string]bool)
 	for _, file := range m.Files {

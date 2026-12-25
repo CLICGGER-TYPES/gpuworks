@@ -1860,7 +1860,7 @@
   ],
   "pd_modes": [
     {
-      "name": "sglang-nixl",
+      "name": "sglang-nvidia-nixl-ucx",
       "vendors": [
         "nvidia"
       ],
@@ -1875,6 +1875,24 @@
         "fail"
       ],
       "kv_load_failures": []
+    },
+    {
+      "name": "sglang-nvidia-mooncake-rdma",
+      "vendors": [
+        "nvidia"
+      ],
+      "roles": [
+        "decode",
+        "prefill"
+      ],
+      "scalable_to_zero": [],
+      "tp_rule": "any",
+      "max_units_per_role": 32,
+      "fallbacks": [
+        "fail"
+      ],
+      "kv_load_failures": [],
+      "unverified": true
     }
   ],
   "placement_degrees": [

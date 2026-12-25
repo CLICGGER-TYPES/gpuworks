@@ -58,7 +58,7 @@ func (c *Controller) nodeDrain(deployment *unitDeployment, units []planning.Unit
 	// in favour of once it runs.
 	//
 	// For a tenant a count limit binds, the surge is judged on what it
-	// holds beyond that replica (ADR 0102, 实施状态 item 8), and the
+	// holds beyond that replica (ADR 0102, 实施状态 item 7), and the
 	// credit is tied to the replica: the replacement's rows name it
 	// (Instance.ReplacesInstance), and while a replacement that names it
 	// starts or runs no other launch is credited for it. Pool units are

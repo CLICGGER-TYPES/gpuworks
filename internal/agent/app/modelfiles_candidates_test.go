@@ -51,11 +51,11 @@ func TestDownloadRepoWalksTheTasksCandidates(t *testing.T) {
 	_ = listener.Close()
 
 	n, task, target, statuses := newModelDownloadRetryFixture(t, "", config, weights)
-	n.registries = registryprobe.Offline()
-	n.setNetwork(proto.NetworkConfig{Rewrites: []proto.URLRewrite{{From: server.URL, To: mirror.URL}, {From: dead, To: mirror.URL}}})
+	n.shared.registries = registryprobe.Offline()
+	n.shared.setNetwork(proto.NetworkConfig{Rewrites: []proto.URLRewrite{{From: server.URL, To: mirror.URL}, {From: dead, To: mirror.URL}}})
 	task.Candidates = []proto.ModelFetchCandidate{{Base: dead}, {Base: server.URL, Upstream: true}}
 	task.Endpoint = dead
-	n.downloadRepo(context.Background(), task, target, target)
+	n.modelWork().downloadRepo(context.Background(), task, target, target)
 
 	got := lastModelFileStatus(t, statuses)
 	if got.State != proto.MFPresent {
@@ -79,7 +79,7 @@ func TestDownloadRepoWalksTheTasksCandidates(t *testing.T) {
 		!strings.HasPrefix(messages[1], "downloading from "+liveHost+" (switched: "+deadHost+" failed") {
 		t.Fatalf("progress messages = %q", messages)
 	}
-	if !n.registries.Cooled(deadHost) || n.registries.Cooled(liveHost) {
+	if !n.shared.registries.Cooled(deadHost) || n.shared.registries.Cooled(liveHost) {
 		t.Fatal("the node's prober must remember the address that failed, and only that one")
 	}
 }

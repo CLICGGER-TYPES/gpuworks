@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -28,6 +29,18 @@ func deploymentFlatFixture() store.InferenceModel {
 			GPUs:          `{"vendor":"nvidia","cc":">=8.9"}`, Args: `["--max-model-len","32768"]`, Env: `{"CATALOG":"yes"}`,
 			PreStartArgv: `["prepare-tool","--safe"]`,
 		}},
+	}
+}
+
+func TestSnapshotChatExtensionBelongsToTheSelectedSpec(t *testing.T) {
+	model := &store.Model{Operations: `[{"type":"openai.chat","mode":"stream","endpoint":"/v1/chat/completions"}]`}
+	for _, enabled := range []bool{true, false} {
+		api := fmt.Sprintf(`{"operations":[{"type":"openai.chat"}],"chat_continuous_usage_stats":%t}`, enabled)
+		snapshot := SpecCatalogSelection(&store.InferenceModel{}, &store.InferenceSpecRow{APIContract: api}, model)
+		var frozen inferenceapi.Contract
+		if err := json.Unmarshal(snapshot.APIContract, &frozen); err != nil || frozen.ChatContinuousUsageStats == nil || *frozen.ChatContinuousUsageStats != enabled {
+			t.Fatalf("snapshot with extension %t: %s, %v", enabled, snapshot.APIContract, err)
+		}
 	}
 }
 
@@ -62,6 +75,20 @@ func TestApplyCurrentModelAPIContractOverridesTemplateContract(t *testing.T) {
 	applyCurrentModelAPIContract(selection, &store.Model{Operations: `[]`})
 	if string(selection.APIContract) != `{"operations":[{"type":"openai.chat"}]}` {
 		t.Fatalf("empty model operations replaced the template contract: %s", selection.APIContract)
+	}
+}
+
+// The health endpoint is the engine's, like its routes and probe: a model whose
+// operations are set must not reset it to /health.
+func TestApplyCurrentModelAPIContractKeepsTemplateHealth(t *testing.T) {
+	selection := &templateSelection{APIContract: json.RawMessage(`{"health_endpoint":"/v1/models","health_probe":"responds","operations":[{"type":"openai.chat"}]}`)}
+	applyCurrentModelAPIContract(selection, &store.Model{Operations: `[{"type":"openai.chat"}]`})
+	var got inferenceapi.Contract
+	if err := json.Unmarshal(selection.APIContract, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.HealthEndpoint != "/v1/models" || got.HealthProbe != inferenceapi.HealthProbeResponds {
+		t.Fatalf("health=%q probe=%q want the template's /v1/models responds (raw=%s)", got.HealthEndpoint, got.HealthProbe, selection.APIContract)
 	}
 }
 
@@ -144,7 +171,7 @@ func TestDeploymentPrefersReadyEquivalentArtifactOnTargetNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := &store.InferenceModel{ModelID: "acme/target", Architecture: "qwen3", ContextLength: 32768}
-	_, err = st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Acme/Target", Revision: "hf-rev", Arch: "qwen3", ContextLength: 32768, WeightBytes: 16 << 30})
+	huggingFace, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "Acme/Target", Revision: "hf-rev", Arch: "qwen3", ContextLength: 32768, WeightBytes: 16 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +194,23 @@ func TestDeploymentPrefersReadyEquivalentArtifactOnTargetNode(t *testing.T) {
 	}
 	if got.ID != modelscope.ID || selection.Weight.Provider != "modelscope" || selection.Weight.Revision != "ms-rev" {
 		t.Fatalf("got=%+v selection weight=%+v, want ready ModelScope artifact", got, selection.Weight)
+	}
+	ref := store.FileRef{ModelID: huggingFace.ID, StorageID: st.DefaultLocalStorageID(), NodeID: node.ID}
+	if _, err := st.UpsertModelFile(&store.ModelFile{ModelID: ref.ModelID, StorageID: ref.StorageID, NodeID: ref.NodeID, State: proto.MFPresent, Path: "/models/hf-target"}); err != nil {
+		t.Fatal(err)
+	}
+	selection.Weight = weightSource{Provider: "huggingface", RepoID: "Acme/Target", Revision: "hf-rev"}
+	control := *selection
+	if got, err := h.resolveDeploymentModelFromTemplate(context.Background(), 0, &control, 1); err != nil || got.ID != huggingFace.ID {
+		t.Fatalf("ready preferred provider: %+v %v", got, err)
+	}
+	release, err := st.ReserveModelFileDeletion(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got, err := h.resolveDeploymentModelFromTemplate(context.Background(), 0, selection, 1); err != nil || got.ID != modelscope.ID {
+		t.Fatalf("alternative while preferred file is deleting: %+v %v", got, err)
 	}
 }
 
@@ -579,5 +623,15 @@ func TestTemplateCacheReportFlagMatchingQuickParamIsNotDrift(t *testing.T) {
 	req.QuickParams["enable_cache_report"] = false
 	if diff := flatTemplateRequestDiff("vllm", "", "", "", &req, selection); !reflect.DeepEqual(diff, []string{"params"}) {
 		t.Fatalf("overriding the template cache-report flag must be explicit drift: %v", diff)
+	}
+}
+
+func TestTemplateSnapshotCanonicalizesLegacyPDMode(t *testing.T) {
+	selection := templateSelection{
+		Model: &store.InferenceModel{ModelID: "acme/pd"},
+		Spec:  &store.InferenceSpecRow{PDMode: "vllm-nixl"},
+	}
+	if got := snapshotTemplateSelection(selection, "").PDMode; got != "vllm-nixl-ucx" {
+		t.Fatalf("template snapshot kept legacy PD mode %q", got)
 	}
 }

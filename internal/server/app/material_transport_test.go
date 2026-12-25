@@ -37,7 +37,7 @@ func TestMaterialReceiverRecoveryRemovesOnlyOrphanedTemporaryFiles(t *testing.T)
 	}
 	body := []byte("published bytes stay in place")
 	digest := materialTestDigest(body)
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	prefix := filepath.Join(root, digest[:2])
@@ -84,46 +84,58 @@ func TestMaterialReceiverRejectsInterruptedCorruptAndExistingBadBytes(t *testing
 	body := []byte("durable material source bytes")
 	digest := materialTestDigest(body)
 	final := filepath.Join(root, digest[:2], digest)
-	if _, err := receiver.receive(t.Context(), digest, strings.NewReader("wrong bytes")); err == nil {
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader("wrong bytes")); err == nil {
 		t.Fatal("corrupt bytes were acknowledged")
 	}
 	if _, err := os.Stat(final); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("corrupt bytes published: %v", err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, &materialBrokenReader{data: body[:5]}); err == nil {
+	if _, err := receiver.Receive(t.Context(), digest, &materialBrokenReader{data: body[:5]}); err == nil {
 		t.Fatal("interrupted transfer was acknowledged")
 	}
 	if _, err := os.Stat(final); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("interrupted transfer published: %v", err)
 	}
-	receiver.syncDir = func(path string) error {
+	receiver.SetSyncDir(func(path string) error {
 		if path == filepath.Dir(final) {
 			return errors.New("simulated directory sync failure")
 		}
 		return syncMaterialDir(path)
-	}
-	if _, err := receiver.receive(t.Context(), digest, strings.NewReader(string(body))); err == nil {
+	})
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader(string(body))); err == nil {
 		t.Fatal("directory sync failure was acknowledged")
 	}
 	if err := os.Remove(final); err != nil {
 		t.Fatal(err)
 	}
-	receiver.syncDir = syncMaterialDir
-	ack, err := receiver.receive(t.Context(), digest, strings.NewReader(string(body)))
+	receiver.SetSyncDir(syncMaterialDir)
+	ack, err := receiver.ReceiveReceipt(t.Context(), digest, strings.NewReader(string(body)))
 	if err != nil || ack.Digest != digest || ack.MemberID != 7 || ack.Bytes != int64(len(body)) {
 		t.Fatalf("valid bytes rejected: %+v %v", ack, err)
 	}
 	if got, err := os.ReadFile(final); err != nil || string(got) != string(body) {
 		t.Fatalf("target member has no correct bytes: %q %v", got, err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, strings.NewReader(string(body))); err != nil {
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader(string(body))); err != nil {
 		t.Fatalf("idempotent delivery failed: %v", err)
 	}
 	if err := os.WriteFile(final, []byte("tampered bytes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, strings.NewReader(string(body))); err == nil {
-		t.Fatal("corrupt existing receiver file was acknowledged")
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader(string(body))); err != nil {
+		t.Fatalf("corrupt existing receiver file was not repaired: %v", err)
+	}
+	if got, err := os.ReadFile(final); err != nil || string(got) != string(body) {
+		t.Fatalf("repaired receiver file has wrong bytes: %q %v", got, err)
+	}
+	if err := os.Remove(final); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(final, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader(string(body))); err == nil {
+		t.Fatal("directory at canonical receiver path was acknowledged")
 	}
 	if err := os.Remove(final); err != nil {
 		t.Fatal(err)
@@ -134,7 +146,7 @@ func TestMaterialReceiverRejectsInterruptedCorruptAndExistingBadBytes(t *testing
 	if err := os.WriteFile(filepath.Join(root, digest[:2]), []byte("not a directory"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiver.receive(t.Context(), digest, strings.NewReader(string(body))); err == nil {
+	if _, err := receiver.Receive(t.Context(), digest, strings.NewReader(string(body))); err == nil {
 		t.Fatal("receiver disk path failure was acknowledged")
 	}
 }
@@ -148,7 +160,7 @@ func TestMaterialReceiverSyncsTemporaryRemovalBeforeReceipt(t *testing.T) {
 	body := []byte("material with a durable final name")
 	digest := materialTestDigest(body)
 	parent := filepath.Join(root, digest[:2])
-	receiver.syncDir = func(name string) error {
+	receiver.SetSyncDir(func(name string) error {
 		if name == parent {
 			entries, err := os.ReadDir(parent)
 			if err != nil {
@@ -159,8 +171,8 @@ func TestMaterialReceiverSyncsTemporaryRemovalBeforeReceipt(t *testing.T) {
 			}
 		}
 		return syncMaterialDir(name)
-	}
-	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
+	})
+	if _, err := receiver.Receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -199,7 +211,7 @@ func TestMaterialReceiverStopsReadingAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	reader := &cancelingTransferReader{cancel: cancel, remaining: 1 << 20}
 	digest := strings.Repeat("a", 64)
-	if _, err := receiver.receive(ctx, digest, reader); !errors.Is(err, context.Canceled) || reader.reads != 1 {
+	if _, err := receiver.Receive(ctx, digest, reader); !errors.Is(err, context.Canceled) || reader.reads != 1 {
 		t.Fatalf("receiver continued copying after cancellation: reads=%d err=%v", reader.reads, err)
 	}
 	if entries, err := os.ReadDir(filepath.Join(root, digest[:2])); err != nil || len(entries) != 0 {
@@ -216,14 +228,14 @@ func TestMaterialReceiverDoesNotPublishAfterSyncCancellation(t *testing.T) {
 	body := []byte("complete bytes canceled after durable staging")
 	digest := materialTestDigest(body)
 	ctx, cancel := context.WithCancel(t.Context())
-	receiver.syncFile = func(file *os.File) error {
+	receiver.SetSyncFile(func(file *os.File) error {
 		if err := file.Sync(); err != nil {
 			return err
 		}
 		cancel()
 		return nil
-	}
-	if receipt, err := receiver.receive(ctx, digest, bytes.NewReader(body)); !errors.Is(err, context.Canceled) || receipt != (materialReceipt{}) {
+	})
+	if receipt, err := receiver.ReceiveReceipt(ctx, digest, bytes.NewReader(body)); !errors.Is(err, context.Canceled) || receipt != (materialReceipt{}) {
 		t.Fatalf("canceled transfer returned a receipt: %+v %v", receipt, err)
 	}
 	entries, err := os.ReadDir(filepath.Join(root, digest[:2]))
@@ -319,6 +331,9 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The receiver's first derivation and cleanup have run, and the sender
+	// is a database member (ADR 0148 decision 1).
+	openMaterialHoldersForTest(receiver, materialWanted{}, store.ClusterTransportMember{ID: 11, KeyFingerprint: senderKey})
 	var uploadedBytes atomic.Int64
 	handler := enrollmentMaterialHandlerWithReceiver(bundle, st, http.NotFoundHandler(), nil, receiver)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -352,6 +367,16 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMaterialHandshakeBlackhole(t, client, digest, int64(len(body)))
+	// The sender pushes its manifest before its files, which it lists as
+	// agent overrides; the receiver takes only those files from it and
+	// serves them back (ADR 0148 decision 1).
+	corruptExpected := []byte("expected wire body")
+	retryBody := []byte("durable bytes outlive an indexing failure")
+	var listed []materialBatchItem
+	for _, file := range [][]byte{body, corruptExpected, retryBody} {
+		listed = append(listed, materialBatchItem{Digest: materialTestDigest(file), Bytes: int64(len(file))})
+	}
+	manifestDigest := pushMaterialManifestForTest(t, client, server.URL, clusterID, 11, senderKey, listed, 7)
 	wrongPeer, err := memberMaterialClient(&senderBundle, server.URL, senderKey)
 	if err != nil {
 		t.Fatal(err)
@@ -377,8 +402,8 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err := verifyCandidateRemoteReplica(proofCtx, client, server.URL, digest, int64(len(body)), 7); err != nil {
 		t.Fatalf("authenticated remote read failed: %v", err)
 	}
-	if got := recorder.snapshot().RemoteGet; got.Calls != 1 || got.VerifiedBytes != int64(len(body)) || got.Duration <= 0 {
-		t.Fatalf("remote GET metrics=%+v", got)
+	if got := recorder.Snapshot().RemoteProbe; got.Calls != 1 || got.VerifiedBytes != int64(len(body)) || got.Duration <= 0 {
+		t.Fatalf("remote probe metrics=%+v", got)
 	}
 	if err := probeRemoteMaterialReplica(t.Context(), client, server.URL, digest, int64(len(body)), 7); err != nil {
 		t.Fatalf("authenticated current-byte probe failed: %v", err)
@@ -418,7 +443,7 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatal("wrong receiving member identity was accepted")
 	}
 	corrupt := []byte("wire body differs")
-	corruptDigest := materialTestDigest([]byte("expected wire body"))
+	corruptDigest := materialTestDigest(corruptExpected)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+materialReplicaPath+"/"+corruptDigest, bytes.NewReader(corrupt))
 	if err != nil {
 		t.Fatal(err)
@@ -436,8 +461,11 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatalf("corrupt wire body was published: %v", err)
 	}
 	var rows int64
-	if err := st.DB().Model(&store.MaterialReplica{}).Count(&rows).Error; err != nil || rows != 1 {
-		t.Fatalf("receiver did not index exactly one durable local replica: %d %v", rows, err)
+	if err := st.DB().Model(&store.MaterialReplica{}).Count(&rows).Error; err != nil || rows != 2 {
+		t.Fatalf("receiver did not index exactly the manifest and the file: %d %v", rows, err)
+	}
+	if err := st.DB().Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", manifestDigest, int64(7)).Count(&rows).Error; err != nil || rows != 1 {
+		t.Fatalf("receiver did not index the sender's manifest: %d %v", rows, err)
 	}
 	var local store.MaterialReplica
 	if err := st.DB().Where("digest = ? AND member_id = ?", digest, int64(7)).First(&local).Error; err != nil || local.Path != target {
@@ -468,14 +496,23 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err := probeRemoteMaterialReplica(t.Context(), client, server.URL, digest, int64(len(body)), 7); err == nil {
 		t.Fatal("remote probe accepted corrupted current bytes")
 	}
+	// The failed corrupt-wire receive above ended the sender's transit; push
+	// the manifest again as the next pass does before repairing target.
+	pushMaterialManifestForTest(t, client, server.URL, clusterID, 11, senderKey, listed, 7)
+	repairedTransfers := 0
+	if transferred, err := ensureRemoteMaterialReplica(t.Context(), st, client, server.URL, source, digest, int64(len(body)), 7, func() { repairedTransfers++ }); err != nil || !transferred || repairedTransfers != 1 {
+		t.Fatalf("corrupt remote replica was not repaired: transferred=%t notices=%d err=%v", transferred, repairedTransfers, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("repaired remote replica bytes differ: %q %v", got, err)
+	}
 	rejectedTransfers := 0
-	if transferred, err := ensureRemoteMaterialReplica(t.Context(), st, client, server.URL, source, digest, int64(len(body)), 7, func() { rejectedTransfers++ }); err == nil || transferred || rejectedTransfers != 0 {
+	if transferred, err := ensureRemoteMaterialReplica(t.Context(), st, client, server.URL, source, digest, int64(len(body)), 8, func() { rejectedTransfers++ }); err == nil || transferred || rejectedTransfers != 0 {
 		t.Fatalf("rejected remote transfer counted as a transfer: transferred=%t notices=%d err=%v", transferred, rejectedTransfers, err)
 	}
 	if err := st.DB().Migrator().DropTable(&store.MaterialReplica{}); err != nil {
 		t.Fatal(err)
 	}
-	retryBody := []byte("durable bytes outlive an indexing failure")
 	retryDigest := materialTestDigest(retryBody)
 	retrySource := filepath.Join(sourceDir, "retry")
 	if err := os.WriteFile(retrySource, retryBody, 0600); err != nil {
@@ -509,7 +546,8 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatalf("authenticated batch read failed: %v", err)
 	}
 	afterGrant, err := st.ClusterAdmissionForVerifiedKey(t.Context(), clusterID, senderKey)
-	if err != nil || afterGrant.MaterialGrantSequence != beforeGrant.MaterialGrantSequence+1 {
+	// The holder routes take no material grant (ADR 0148 decision 1).
+	if err != nil || afterGrant.MaterialGrantSequence != beforeGrant.MaterialGrantSequence {
 		t.Fatalf("two-file batch used %d grants: %v", afterGrant.MaterialGrantSequence-beforeGrant.MaterialGrantSequence, err)
 	}
 	if err := os.WriteFile(target, bytes.Repeat([]byte("x"), len(body)), 0600); err != nil {
@@ -538,7 +576,7 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err := verifyRemoteMaterialBatch(canceled, client, server.URL, batch, 7); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled batch returned %v", err)
 	}
-	assertLargeMaterialStreamProgress(t, &senderBundle, bundle, st, serverKey)
+	assertLargeMaterialStreamProgress(t, &senderBundle, bundle, st, senderKey, serverKey)
 	if _, err := st.RevokeClusterAdmission(t.Context(), clusterID, senderKey); err != nil {
 		t.Fatal(err)
 	}

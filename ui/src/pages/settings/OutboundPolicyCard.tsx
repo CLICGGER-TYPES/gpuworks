@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Form, Input, Skeleton, Space, Switch, Typography } from "antd";
+import { Alert, Button, Form, Input, Skeleton, Space, Switch, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { APIError, apiErrorText } from "../../apiError";
 import { useIsAdmin } from "../../components/useIsAdmin";
 import { outboundPolicyApi, type OutboundPolicy } from "../../outboundPolicyApi";
+import SettingsSection from "./SettingsSection";
 
 export const OUTBOUND_POLICY_ANCHOR = "outbound-policy";
 
@@ -63,7 +64,7 @@ export default function OutboundPolicyCard() {
     : t("outboundPolicy.failed");
 
   return (
-    <Card id={OUTBOUND_POLICY_ANCHOR} title={t("outboundPolicy.title")}>
+    <SettingsSection id={OUTBOUND_POLICY_ANCHOR} title={t("outboundPolicy.title")}>
       <Space direction="vertical" size={12} style={{ width: "100%", maxWidth: 760 }}>
         <Typography.Text type="secondary">{t("outboundPolicy.description")}</Typography.Text>
         <Alert type="info" showIcon message={t("outboundPolicy.permanent")} />
@@ -91,6 +92,6 @@ export default function OutboundPolicyCard() {
           {saved && <Alert type="success" showIcon message={t("outboundPolicy.saved")} />}
         </>}
       </Space>
-    </Card>
+    </SettingsSection>
   );
 }

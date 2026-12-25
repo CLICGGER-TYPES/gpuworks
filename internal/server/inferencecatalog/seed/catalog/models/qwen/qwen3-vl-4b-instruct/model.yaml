@@ -252,7 +252,7 @@ specs:
   weight_bytes: 8875719344
   gpus:
     vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+    name: (?:PPU[ _-]?(?:ZW810E|M890)(?:[^A-Za-z0-9]|$)|Beethoven)
   args:
   - --limit-mm-per-prompt
   - '{"image":1,"video":0}'

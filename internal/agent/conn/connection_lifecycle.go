@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,10 @@ func (c *Conn) Run(ctx context.Context) (err error) {
 	defer cancel()
 
 	client, dialedFrom, transportTrace := c.observedControlClient()
+	if c.smokeClient != nil {
+		client = c.smokeClient
+		dialedFrom = func() net.Addr { return nil }
+	}
 	dialCtx = transportTrace.context(dialCtx)
 	endDial := c.smokeStage("dial")
 	//nolint:bodyclose // coder/websocket.Dial owns handshake bodies; NetConn below owns the upgraded connection.
@@ -72,7 +77,7 @@ func (c *Conn) Run(ctx context.Context) (err error) {
 		return err
 	}
 	ws.SetReadLimit(-1) // yamux frames can exceed the default 32KiB limit
-	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow)
 	defer netConn.Close()
 	c.setLocal(dialedFrom(), proxiedServer(c.creds.ServerURL))
 	stopClose := make(chan struct{})
@@ -195,6 +200,14 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// (errServerEndedSession, ADR 0110 decision 10.9).
 	sctx, endCtrl := context.WithCancelCause(ctx)
 	defer endCtrl(nil)
+	if wantData && lane == proto.LaneCtrl && c.sessionID != "" && !c.creds.Smoke && c.serverCtrlLiveness {
+		go c.watchCtrlLiveness(sctx, c.ysess, endCtrl)
+	}
+	if c.accessAddr != nil {
+		c.accessAddr.BindSession(sctx, c.send, c.creds, func() { endCtrl(errAccessAddressReconnect) })
+		defer c.accessAddr.UnbindSession()
+		c.accessAddr.OnRegistered(c.regAccessAddr, c.creds.ServerURL)
+	}
 	if wantData && c.sessionID != "" {
 		dctx, dcancel := context.WithCancel(sctx)
 		defer dcancel()
@@ -212,8 +225,13 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	c.deferImageInventory()
 	c.requestStatus(ctx)
 	err = c.serve(sctx)
-	if cause := context.Cause(sctx); err == nil && ctx.Err() == nil && errors.Is(cause, errServerEndedSession) {
-		return &connectionFailure{reason: proto.RejectStaleSession, cause: cause, stage: "session"}
+	if cause := context.Cause(sctx); err == nil && ctx.Err() == nil {
+		switch {
+		case errors.Is(cause, errServerEndedSession):
+			return &connectionFailure{reason: proto.RejectStaleSession, cause: cause, stage: "session"}
+		case errors.Is(cause, errCtrlLivenessTimeout):
+			return &connectionFailure{reason: "timeout", cause: cause, stage: "session"}
+		}
 	}
 	return err
 }
@@ -267,6 +285,9 @@ func (c *Conn) handshake() error {
 		hello.HostSystemUUID = c.creds.HostSystemUUID()
 	}
 	hello.Smoke = c.creds.Smoke
+	if c.accessAddr != nil && !c.creds.Smoke {
+		hello.AccessAddress = c.accessAddr.HelloStatus()
+	}
 	if err := c.send(proto.THello, 0, hello); err != nil {
 		endHello()
 		return err
@@ -309,6 +330,7 @@ func (c *Conn) handshake() error {
 		c.dataMu.Lock()
 		c.sessionID = reg.SessionID
 		c.dataMu.Unlock()
+		c.regAccessAddr = reg.AccessAddress
 		if c.onReg != nil {
 			if err := c.onReg(reg.NodeUUID, strings.TrimSpace(reg.NodeToken)); err != nil {
 				return err
@@ -331,6 +353,7 @@ func (c *Conn) handshake() error {
 		serverHello = proto.Hello{}
 	}
 	c.tel.setServerCaps(serverHello.Caps)
+	c.serverCtrlLiveness = slices.Contains(serverHello.Caps, proto.CapCtrlLiveness)
 	return nil
 }
 

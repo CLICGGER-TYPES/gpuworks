@@ -33,10 +33,9 @@ func (r *recordedModelStatuses) snapshot() []proto.ModelFileStatus {
 func newEvictionRuntime(t *testing.T) (*NodeRuntime, *recordedModelStatuses) {
 	t.Helper()
 	n := &NodeRuntime{
-		log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-		modelsDir:   t.TempDir(),
-		downloading: map[string]*modelDownload{},
-		progress:    newProgressGate(),
+		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		shared: nodeShared{modelsDir: t.TempDir()},
+		link:   nodeLink{progress: newProgressGate()},
 	}
 	recorded := &recordedModelStatuses{}
 	n.Bind(func(kind string, value any) error {
@@ -56,9 +55,9 @@ func evictParams(path string) json.RawMessage {
 }
 
 func (n *NodeRuntime) runningDownloads() int {
-	n.dlMu.Lock()
-	defer n.dlMu.Unlock()
-	return len(n.downloading)
+	n.modelWork().dlMu.Lock()
+	defer n.modelWork().dlMu.Unlock()
+	return len(n.modelWork().downloading)
 }
 
 // The weight transfer of this fixture never finishes on its own: it holds
@@ -96,7 +95,7 @@ func TestEvictStopsTheRunningDownloadBeforeRemovingIt(t *testing.T) {
 	endpoint, started, abandoned := newHeldWeightHub(t)
 	n, recorded := newEvictionRuntime(t)
 	target := filepath.Join(n.ModelsRoot(), "org", "model")
-	n.reconcileModelFile(context.Background(), proto.ModelFileTask{
+	n.modelWork().reconcileModelFile(context.Background(), proto.ModelFileTask{
 		Key: "3-4", Source: "huggingface", SourceID: "org/model", Revision: "main",
 		Endpoint: endpoint, RelPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	})
@@ -109,7 +108,7 @@ func TestEvictStopsTheRunningDownloadBeforeRemovingIt(t *testing.T) {
 		t.Fatalf("download has not created its directory: %v", err)
 	}
 
-	result, err := n.rpcModelEvict(context.Background(), evictParams("org/model"))
+	result, err := n.modelWork().rpcModelEvict(context.Background(), evictParams("org/model"))
 	if err != nil {
 		t.Fatalf("evict: %v", err)
 	}
@@ -155,11 +154,11 @@ func TestEvictFailsWhileAnOverlappingDownloadKeepsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	canceled := 0
-	n.downloading["5-6"] = &modelDownload{target: target, cancel: func() { canceled++ }, done: make(chan struct{})}
+	n.modelWork().downloading["5-6"] = &modelDownload{target: target, cancel: func() { canceled++ }, done: make(chan struct{})}
 
 	for _, path := range []string{"org/model", "org"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		_, err := n.rpcModelEvict(ctx, evictParams(path))
+		_, err := n.modelWork().rpcModelEvict(ctx, evictParams(path))
 		cancel()
 		if err == nil || !strings.Contains(err.Error(), "did not stop") || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("evict %q with a running download: err=%v", path, err)
@@ -177,7 +176,7 @@ func TestEvictFailsWhileAnOverlappingDownloadKeepsRunning(t *testing.T) {
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.rpcModelEvict(context.Background(), evictParams("other/model")); err != nil {
+	if _, err := n.modelWork().rpcModelEvict(context.Background(), evictParams("other/model")); err != nil {
 		t.Fatalf("evict unrelated path: %v", err)
 	}
 	if _, err := os.Stat(other); !errors.Is(err, os.ErrNotExist) {
@@ -190,7 +189,7 @@ func TestEvictRejectsPathsOutsideTheModelsRoot(t *testing.T) {
 	root := n.ModelsRoot()
 	outside := t.TempDir()
 	for _, path := range []string{".", "../escape", "org/../../escape", outside, root} {
-		_, err := n.rpcModelEvict(context.Background(), evictParams(path))
+		_, err := n.modelWork().rpcModelEvict(context.Background(), evictParams(path))
 		if err == nil || !strings.Contains(err.Error(), "outside models root") {
 			t.Errorf("evict %q: err=%v, want outside models root", path, err)
 		}
@@ -198,7 +197,7 @@ func TestEvictRejectsPathsOutsideTheModelsRoot(t *testing.T) {
 	if _, err := os.Stat(outside); err != nil {
 		t.Fatalf("directory outside the models root was touched: %v", err)
 	}
-	if _, err := n.rpcModelEvict(context.Background(), json.RawMessage(`{"path":"  "}`)); err == nil || !strings.Contains(err.Error(), "requires path") {
+	if _, err := n.modelWork().rpcModelEvict(context.Background(), json.RawMessage(`{"path":"  "}`)); err == nil || !strings.Contains(err.Error(), "requires path") {
 		t.Fatalf("evict without path: err=%v", err)
 	}
 }
@@ -221,7 +220,7 @@ func TestEvictReportsARemovalTheFilesystemRefuses(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(target, 0o755) })
 
-	_, err := n.rpcModelEvict(context.Background(), evictParams("org/model"))
+	_, err := n.modelWork().rpcModelEvict(context.Background(), evictParams("org/model"))
 	if !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("evict of a read-only model directory: err=%v, want permission denied", err)
 	}

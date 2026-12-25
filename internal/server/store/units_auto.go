@@ -15,19 +15,25 @@ func addDeploymentUnitsAuto(db *gorm.DB) error {
 // SetDeploymentUnitsAuto switches a multi-node or PD deployment between
 // automatic placement and the operator's own. placement, when not empty,
 // replaces the stored placement in the same write (a switch to automatic
-// drops the PD units' pinned cards).
-func (s *Store) SetDeploymentUnitsAuto(id uint, auto bool, placement string) error {
+// drops the PD units' pinned cards), only while the stored one is still from
+// (ErrStateChanged otherwise). A switch that keeps the placement does not
+// compare it.
+func (s *Store) SetDeploymentUnitsAuto(id uint, auto bool, from, placement string) error {
 	updates := map[string]any{"units_auto": auto}
 	if placement != "" {
 		updates["placement"] = placement
 	}
-	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Updates(updates)
+	query := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id)
+	if placement != "" {
+		query = query.Where("placement = ?", from)
+	}
+	tenant, res := updateReturningTenant[Deployment](query, updates)
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return ErrNotFound
+		return placementUnwritten(s.db, id)
 	}
-	s.Bus.PublishChange("deployment", uintKey(id), "placement")
+	s.publishDeployment(tenant, id, "placement")
 	return nil
 }

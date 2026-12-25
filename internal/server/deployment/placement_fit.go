@@ -7,6 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -92,7 +93,8 @@ func SameStoredPlacement(stored string, edited *placement.Document) bool {
 	if err != nil {
 		return false
 	}
-	if SameJSON(documentJSON(doc), text) {
+	doc, edited = canonicalPDPlacement(doc), canonicalPDPlacement(edited)
+	if SameJSON(documentJSON(doc), documentJSON(edited)) {
 		return true
 	}
 	return SameJSON(documentJSON(withStatedPipeline(doc)), documentJSON(withStatedPipeline(edited)))
@@ -131,6 +133,20 @@ func WithStoredUnits(stored string, edited *placement.Document) (*placement.Docu
 	}
 	out.Units = current.Units
 	return out, nil
+}
+
+// SameLockedPlacement ignores only equivalent PD mode names in an edit.
+func SameLockedPlacement(was, edited *placement.Document) bool {
+	return SameJSON(canonicalPDPlacement(was), canonicalPDPlacement(edited))
+}
+
+func canonicalPDPlacement(p *placement.Document) *placement.Document {
+	if p == nil || p.PD == nil || p.PD.Mode == pdmode.CanonicalName(p.PD.Mode) {
+		return p
+	}
+	out := p.Clone()
+	out.PD.Mode = pdmode.CanonicalName(out.PD.Mode)
+	return out
 }
 
 // UnitsChanged reports whether an edit's placement puts the replicas on

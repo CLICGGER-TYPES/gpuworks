@@ -63,7 +63,7 @@ func newArchiveLoadHarness(t *testing.T, opts ...ocifixture.ArchiveServerOption)
 	delay := imageArchiveRetryDelay
 	imageArchiveRetryDelay = func(int) time.Duration { return time.Millisecond }
 	t.Cleanup(func() { imageArchiveRetryDelay = delay })
-	node.send = func(kind string, data any) error {
+	node.link.send = func(kind string, data any) error {
 		if kind == proto.TStatusImageNode {
 			select {
 			case h.statuses <- data.(proto.ImageNodeStatus):
@@ -773,7 +773,7 @@ func TestRPCImageLoadURLFailsWhenTheRuntimeCannotLoadAFile(t *testing.T) {
 	// rather than silently falling back to a reader-based load.
 	node := NewNodeRuntime(slog.Default(), &imagePullTestDriver{tagImage: true}, t.TempDir()+"/models")
 	statuses := make(chan proto.ImageNodeStatus, 8)
-	node.send = func(kind string, data any) error {
+	node.link.send = func(kind string, data any) error {
 		if kind == proto.TStatusImageNode {
 			statuses <- data.(proto.ImageNodeStatus)
 		}
@@ -891,7 +891,7 @@ func TestAStandInDriverOwnsNoImageStore(t *testing.T) {
 	// Nor does the stand-in report the host's Docker data root as its
 	// runtime disk, which the scheduler would hold image sizes against.
 	reportsDockerDisk := func(n *NodeRuntime) bool {
-		for _, usage := range n.pathUsage() {
+		for _, usage := range nodePathUsage(n.ModelsRoot(), n.stateDir, n.runtimeDriver(), n.engine, n.storageWork()) {
 			if usage.Kind == runtime.DriverDocker {
 				return true
 			}

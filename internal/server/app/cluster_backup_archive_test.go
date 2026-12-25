@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -16,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 )
 
 // backupFixture is a member's data directory with every file an archive
@@ -49,7 +50,7 @@ func backupFixture(t *testing.T) (dataDir string, manifest ClusterBackupManifest
 	write("material-replicas/0f/replica", "replica")
 	write("model-logos/logo.png", "logo")
 	write("ssh-hostkeys.json", `{"192.0.2.20:22":"SHA256:pin"}`)
-	write("compshare-hostkeys.json", `{"192.0.2.21:22":"SHA256:pin"}`)
+	write("compshare-hostkeys.json", `{"192.0.2.21:22":"SHA256:pin"}`) // legacy member-local, not archived (GWKS-832)
 	write("logs.db", "not archived")
 	write("ssh-hostkeys.json.tmp", "not archived")
 	material, err := clusterBackupMaterial(dataDir)
@@ -85,7 +86,7 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	for _, file := range written.Files {
 		names = append(names, file.Name)
 	}
-	want := "database/gpuworks.db master.key cluster-enrollment/ca.key cluster-enrollment/ca.pem cluster-enrollment/config.json cluster-enrollment/master.binding cluster-enrollment/server.key cluster-enrollment/server.pem data/benchmark-artifacts/run-1-point-1-" + strings.Repeat("e", 64) + ".jsonl.gz data/catalog-packages/aa/package.tar data/compshare-hostkeys.json data/dl/gpuworks-agent-linux-amd64 data/images/offline.tar data/material-replicas/0f/replica data/model-logos/logo.png data/ssh-hostkeys.json"
+	want := "database/gpuworks.db master.key cluster-enrollment/ca.key cluster-enrollment/ca.pem cluster-enrollment/config.json cluster-enrollment/master.binding cluster-enrollment/server.key cluster-enrollment/server.pem data/benchmark-artifacts/run-1-point-1-" + strings.Repeat("e", 64) + ".jsonl.gz data/catalog-packages/aa/package.tar data/dl/gpuworks-agent-linux-amd64 data/images/offline.tar data/material-replicas/0f/replica data/model-logos/logo.png data/ssh-hostkeys.json"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("archived files\n got %s\nwant %s", got, want)
 	}
@@ -93,7 +94,7 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backup.Size != info.Size() || backup.Manifest.IndexTo != 104 || backup.Manifest.Members[2].ID != 3 || len(backup.Manifest.Files) != 16 {
+	if backup.Size != info.Size() || backup.Manifest.IndexTo != 104 || backup.Manifest.Members[2].ID != 3 || len(backup.Manifest.Files) != 15 {
 		t.Fatalf("inspected manifest = %+v", backup.Manifest)
 	}
 	sum := sha256.Sum256([]byte("master"))
@@ -111,6 +112,9 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"id": "3"`)) || !bytes.Contains(raw, []byte(`"index_from": 100`)) {
 		t.Fatal("manifest wire form changed: member ids are strings and barriers are numbers")
+	}
+	if got := backup.Manifest.MissingMaterials; len(got) != 0 {
+		t.Fatalf("complete archive missing_materials = %+v, want empty", got)
 	}
 	unpacked := filepath.Join(t.TempDir(), "unpacked")
 	if err := os.Mkdir(unpacked, 0700); err != nil {
@@ -135,6 +139,44 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 		t.Fatalf("an existing archive was replaced: %v", err)
 	}
 	_ = dataDir
+}
+
+func TestClusterBackupManifestMissingMaterialsRoundTripAndValidation(t *testing.T) {
+	_, manifest, entries := backupFixture(t)
+	want := []ClusterBackupMissingMaterial{
+		{Class: "benchmark-input", Key: strings.Repeat("a", 64), Code: "MATERIAL_NOT_ON_THIS_MEMBER"},
+		{Class: "offline-image", Key: strings.Repeat("b", 64), Code: "MATERIAL_NOT_ON_THIS_MEMBER"},
+	}
+	manifest.MissingMaterials = want
+	dest := filepath.Join(t.TempDir(), clusterBackupArchiveName(manifest.CreatedAt))
+	if _, err := writeClusterBackupArchive(dest, manifest, entries); err != nil {
+		t.Fatal(err)
+	}
+	inspected, err := InspectClusterBackup(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(inspected.Manifest.MissingMaterials, want) {
+		t.Fatalf("inspected missing_materials = %+v, want %+v", inspected.Manifest.MissingMaterials, want)
+	}
+	for name, bad := range map[string][]ClusterBackupMissingMaterial{
+		"empty class":      {{Class: "", Key: "k", Code: "MATERIAL_NOT_ON_THIS_MEMBER"}},
+		"empty key":        {{Class: "benchmark-input", Key: "", Code: "MATERIAL_NOT_ON_THIS_MEMBER"}},
+		"empty code":       {{Class: "benchmark-input", Key: "k", Code: ""}},
+		"trust-root class": {{Class: "master-secret", Key: "k", Code: "MATERIAL_NOT_ON_THIS_MEMBER"}},
+		"agent-override":   {{Class: "agent-override", Key: "k", Code: "MATERIAL_NOT_ON_THIS_MEMBER"}},
+		"unknown class":    {{Class: "not-a-class", Key: "k", Code: "MATERIAL_NOT_ON_THIS_MEMBER"}},
+		"unsupported code": {{Class: "benchmark-input", Key: "k", Code: "OTHER_CODE"}},
+		"duplicate entry":  {want[0], want[0]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := inspected.Manifest
+			invalid.MissingMaterials = bad
+			if err := validateClusterBackupManifest(invalid); !errors.Is(err, ErrClusterBackupInvalid) {
+				t.Fatalf("validateClusterBackupManifest(%s) = %v, want %v", name, err, ErrClusterBackupInvalid)
+			}
+		})
+	}
 }
 
 func TestClusterBackupArchiveFailureLeavesNothing(t *testing.T) {
@@ -171,7 +213,7 @@ func TestClusterBackupArchiveFailureLeavesNothing(t *testing.T) {
 		}
 		dest := filepath.Join(t.TempDir(), "cluster-backup.tar")
 		written, err := writeClusterBackupArchive(dest, manifest, entries)
-		if err != nil || len(written.Files) != 15 {
+		if err != nil || len(written.Files) != 14 {
 			t.Fatalf("files = %d, %v", len(written.Files), err)
 		}
 		if _, err := InspectClusterBackup(dest); err != nil {
@@ -246,9 +288,24 @@ func TestClusterBackupInspectRefusesAlteredArchives(t *testing.T) {
 			return append(b[:len(b)-1024], extra.Bytes()...)
 		},
 		"a manifest of another format": func(b []byte) []byte {
-			return bytes.Replace(b, []byte(`"format": 1`), []byte(`"format": 9`), 1)
+			from := []byte(fmt.Sprintf(`"format": %d`, ClusterBackupFormat))
+			tampered := bytes.Replace(b, from, []byte(`"format": 9`), 1)
+			if bytes.Equal(tampered, b) {
+				t.Fatalf("manifest did not contain %s", from)
+			}
+			return tampered
 		},
 		"not an archive": func([]byte) []byte { return []byte("SQLite format 3\x00") },
+		"one byte in entry padding": func(b []byte) []byte {
+			i := bytes.Index(b, []byte(" image bytes"))
+			// Advance into the zero padding following the short image entry.
+			b[i+len(" image bytes")+16] ^= 0x01
+			return b
+		},
+		"one byte in trailing EOF zero block": func(b []byte) []byte {
+			b[len(b)-10] ^= 0x01
+			return b
+		},
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -373,7 +430,7 @@ func TestClusterBackupDiskFullChild(t *testing.T) {
 // it, so the backup leaves it out.
 func TestClusterBackupSkipsStrayModelLogoTemporaries(t *testing.T) {
 	dataDir := t.TempDir()
-	for name, body := range map[string]string{"model-logos/logo.png": "logo", "model-logos/" + api.ModelLogoTemporaryPrefix + "123456": "torn"} {
+	for name, body := range map[string]string{"model-logos/logo.png": "logo", "model-logos/" + modelmeta.LogoTemporaryPrefix + "123456": "torn"} {
 		path := filepath.Join(dataDir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -448,5 +505,13 @@ func TestClusterBackupRefusesAManifestListedHostPinThatIsNotArchived(t *testing.
 	}
 	if _, err := readClusterBackup(altered, t.TempDir()); !errors.Is(err, ErrClusterBackupInvalid) {
 		t.Fatalf("unpack of an archive without its listed host pins = %v", err)
+	}
+}
+
+func TestParsePAXSizeRecordUsesLastOverride(t *testing.T) {
+	raw := []byte("12 size=100\n12 path=a/b\n13 size=4096\n")
+	got, ok := parsePAXSizeRecord(raw)
+	if !ok || got != 4096 {
+		t.Fatalf("parsePAXSizeRecord = (%d, %v), want (4096, true)", got, ok)
 	}
 }

@@ -30,12 +30,15 @@ func (d *Deployment) WakesOnRequest(in *Instance) bool {
 // operator wakes them.
 func (s *Store) ReleaseSleepHolds(depID uint) ([]string, error) {
 	var released []string
+	var tenant TenantID
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND desired_sleep > 0", depID).Update("desired_sleep", 0).Error; err != nil {
-			return err
+		var result *gorm.DB
+		tenant, result = updateReturningTenant[Deployment](acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND desired_sleep > 0", depID), map[string]any{"desired_sleep": 0})
+		if result.Error != nil {
+			return result.Error
 		}
 		var held []Instance
-		if err := acrossTenants(tx).db.Select("id", "uuid").Where("deployment_id = ? AND sleep_held = ?", depID, true).Order("id").Find(&held).Error; err != nil {
+		if err := acrossTenants(tx).db.Select("id", "uuid", "tenant_id").Where("deployment_id = ? AND sleep_held = ?", depID, true).Order("id").Find(&held).Error; err != nil {
 			return err
 		}
 		if len(held) == 0 {
@@ -45,6 +48,7 @@ func (s *Store) ReleaseSleepHolds(depID uint) ([]string, error) {
 		for _, in := range held {
 			ids = append(ids, in.ID)
 			released = append(released, in.UUID)
+			tenant = in.TenantID
 		}
 		return acrossTenants(tx).db.Model(&Instance{}).Where("id IN ?", ids).Update("sleep_held", false).Error
 	})
@@ -52,8 +56,8 @@ func (s *Store) ReleaseSleepHolds(depID uint) ([]string, error) {
 		return nil, err
 	}
 	for _, uuid := range released {
-		s.Bus.PublishChange("instance", uuid, "sleep-held")
+		s.publishOwned(tenant, "instance", uuid, "sleep-held")
 	}
-	s.Bus.PublishChange("deployment", uintKey(depID), "sleep")
+	s.publishDeployment(tenant, depID, "sleep")
 	return released, nil
 }

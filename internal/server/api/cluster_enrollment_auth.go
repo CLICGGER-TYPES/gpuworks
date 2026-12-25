@@ -1,11 +1,17 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+type enrollmentClaimsContextKey struct{}
 
 // enrollmentAction guards the standalone enrollment listener with the same
 // live session check the main API uses, and the role ceiling for act. A
@@ -14,48 +20,89 @@ import (
 // administrator's of platform scope, so only a platform administrator
 // passes the ceiling, and no restriction binds one (ADR 0101 decision 5);
 // TestEnrollmentActionIsAnExemptCallersAlone holds that.
+//
+// A storage failure while reading the session returns 503 CLUSTER_UNAVAILABLE
+// with Retry-After rather than 401, so a client does not discard a valid
+// session when the database loses majority (ADR 0109 decision 19).
 func enrollmentAction(st *store.Store, signer *auth.TokenSigner, act auth.Action) func(http.Handler) http.Handler {
+	return enrollmentActionWithClock(st, signer, act, nil)
+}
+
+func enrollmentActionWithClock(st *store.Store, signer *auth.TokenSigner, act auth.Action, clock func() time.Time) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := claimsFromRequest(st, signer, r)
+			claims, unavailable, ok := claimsFromRequestWithClock(st, signer, clock, r)
+			if unavailable {
+				messages.WriteRefusal(w, messages.Retryable(ErrorClusterUnavailable, clusterMembershipRetry, nil, "cluster database is unavailable"))
+				return
+			}
 			if !ok {
 				writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
 				return
 			}
 			if writeCeilingRefusal(w, claims.Decide(act), act) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), enrollmentClaimsContextKey{}, claims)))
 			}
 		})
 	}
 }
 
-func claimsFromRequest(st *store.Store, signer *auth.TokenSigner, r *http.Request) (auth.Claims, bool) {
+func claimsFromRequestWithClock(st *store.Store, signer *auth.TokenSigner, clock func() time.Time, r *http.Request) (claims auth.Claims, unavailable bool, ok bool) {
+	if cached, found := r.Context().Value(enrollmentClaimsContextKey{}).(auth.Claims); found {
+		return cached, false, true
+	}
 	if st == nil || signer == nil {
-		return auth.Claims{}, false
+		return auth.Claims{}, false, false
 	}
-	hash, err := enrollmentSessionHash(signer, r)
+	now := time.Now().UTC()
+	if clock != nil {
+		if adjusted := clock(); !adjusted.IsZero() {
+			now = adjusted.UTC()
+		}
+	}
+	hash, err := enrollmentSessionHashAt(signer, r, now)
 	if err != nil {
-		return auth.Claims{}, false
+		return auth.Claims{}, false, false
 	}
-	user, _, err := st.ManagementSessionByHash(hash)
-	if err != nil || user == nil {
-		return auth.Claims{}, false
+	user, _, err := st.ManagementSessionByHashAt(r.Context(), hash, now)
+	if err != nil {
+		if sessionAuthRejection(err) {
+			return auth.Claims{}, false, false
+		}
+		return auth.Claims{}, true, false
+	}
+	if user == nil {
+		return auth.Claims{}, false, false
 	}
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
-		claims, err := signer.Verify(bearer)
-		if err != nil || claims.UserID != user.ID {
-			return auth.Claims{}, false
+		verified, err := signer.VerifyAt(bearer, now)
+		if err != nil || verified.UserID != user.ID {
+			return auth.Claims{}, false, false
 		}
 	}
 	return auth.Claims{
 		UserID: user.ID, Username: user.Username, Role: user.Role,
 		SessionID: hash, LocalAdmin: user.IsLocalAdmin(), TenantID: uint(user.TenantID),
-	}, true
+	}, false, true
 }
 
-func enrollmentSessionHash(signer *auth.TokenSigner, r *http.Request) (string, error) {
+// sessionAuthRejection reports whether err from ManagementSessionByHashContext
+// means the presented session does not exist or its account/tenant is refused
+// (401), as opposed to the database being unavailable (503).
+func sessionAuthRejection(err error) bool {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrTenantDisabled) {
+		return true
+	}
+	if _, refused := store.AccountRefusalError(err); refused {
+		return true
+	}
+	var locked *store.AccountLockedError
+	return errors.As(err, &locked)
+}
+
+func enrollmentSessionHashAt(signer *auth.TokenSigner, r *http.Request, now time.Time) (string, error) {
 	if bearer := auth.BearerToken(r.Header.Get("Authorization")); bearer != "" {
-		claims, err := signer.Verify(bearer)
+		claims, err := signer.VerifyAt(bearer, now)
 		if err != nil {
 			return "", err
 		}

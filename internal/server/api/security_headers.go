@@ -25,6 +25,10 @@ func (a *apiHandlers) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		// Include authentication and permission failures before import handlers run.
+		if strings.HasPrefix(r.URL.Path, "/api/v1/community/imports/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		// Audio Playground records from the microphone; restrict it to this origin.
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()")
 		// HSTS describes the transport even for requests without a browser Origin.
@@ -41,7 +45,7 @@ func (a *apiHandlers) routingError(status int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		protected := r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, "/api/v1/")
 		switch r.URL.Path {
-		case "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/updates/prefetch", "/api/v1/branding", "/api/v1/agent/connect",
+		case "/api/v1/auth/login", "/api/v1/auth/login/mfa", "/api/v1/auth/logout", "/api/v1/updates/prefetch", "/api/v1/branding", "/api/v1/agent/connect",
 			"/api/v1/auth/sign-in-options", "/api/v1/auth/sign-in/start", "/api/v1/auth/complete":
 			protected = false
 		}

@@ -6,7 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/planning"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 )
 
 // instanceHeader pins a request to one instance of the deployment it names.
@@ -21,7 +21,7 @@ const instanceHeader = "X-GPUWorks-Instance"
 // an instance that cannot take it, and asleep reports that the refusal was
 // the sleep the deployment is under, so the caller can account it the way the
 // load balancing path accounts the same refusal rather than as a plain 5xx.
-func (p *Proxy) pinnedTarget(r *http.Request, modelName string) (dep *store.Deployment, tgt target, ok bool, rejection *refusal, asleep bool) {
+func (p *Proxy) pinnedTarget(r *http.Request, modelName string) (dep *plane.Deployment, tgt target, ok bool, rejection *refusal, asleep bool) {
 	uuid := strings.TrimSpace(r.Header.Get(instanceHeader))
 	r.Header.Del(instanceHeader)
 	if uuid == "" {
@@ -50,7 +50,7 @@ func (p *Proxy) pinnedTarget(r *http.Request, modelName string) (dep *store.Depl
 	// that is stopped or failed stays a plain 5xx even when it also carries a
 	// stale sleep order. Getting that wrong would file stopped replicas under
 	// the asleep counter and hide a real outage.
-	asleep = inst.State == proto.InstRunning && planning.InstanceAsleep(inst)
+	asleep = inst.State == proto.InstRunning && inst.Asleep()
 	if asleep {
 		return dep, target{}, true, refuse(ErrorInstanceAsleep, map[string]any{"instance": uuid}), true
 	}
@@ -58,8 +58,9 @@ func (p *Proxy) pinnedTarget(r *http.Request, modelName string) (dep *store.Depl
 		return dep, target{}, true, refuse(ErrorInstanceNotRunning, map[string]any{"instance": uuid}), false
 	}
 	node, err := p.store.NodeByID(inst.NodeID)
-	if err != nil || !p.hub.Online(node.UUID) {
+	if err != nil || (!p.hub.Online(node.UUID) && !p.hub.Reconnecting(node.UUID)) {
 		return dep, target{}, true, refuse(ErrorInstanceOffline, map[string]any{"instance": uuid}), false
 	}
-	return dep, target{nodeUUID: node.UUID, port: inst.APIPort, modelName: instanceModelName(dep, inst, planning.HostTranslatesModelPaths(node.RuntimeDriver)), instanceUUID: inst.UUID}, true, nil, false
+	facts := instanceLaunchFacts(dep, inst, planning.HostTranslatesModelPaths(node.RuntimeDriver))
+	return dep, target{nodeUUID: node.UUID, port: inst.APIPort, modelName: facts.name, instanceUUID: inst.UUID, engineKey: facts.engineKey}, true, nil, false
 }

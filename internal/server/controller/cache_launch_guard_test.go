@@ -57,7 +57,7 @@ func TestCacheLaunchPinsReadyFilesUntilReadersPersist(t *testing.T) {
 				if outcome == "reservation_error" {
 					barrier.failure = provider.ReservationRefused(errors.New("reservation rejected"))
 				}
-				c.SetLaunchGates(LaunchGates{InferenceNode: barrier})
+				c.Configure(WithLaunchGates(LaunchGates{InferenceNode: barrier}))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := make(chan error, 1)

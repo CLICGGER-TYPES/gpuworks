@@ -128,6 +128,16 @@ func (s *Store) UpsertImageSeries(series *ImageSeries) (*ImageSeries, error) {
 // UpsertImage updates catalog metadata by image_ref while preserving presence
 // rows. It is safe to call repeatedly during manifest synchronization.
 func (s *Store) UpsertImage(img *Image) (*Image, error) {
+	return s.upsertImage(img, false)
+}
+
+// UpsertLegacyCatalogImage imports metadata from a catalog without measurements.
+// compat: until v26.12 published catalogs without download sizes must preserve known measurements
+func (s *Store) UpsertLegacyCatalogImage(img *Image) (*Image, error) {
+	return s.upsertImage(img, true)
+}
+
+func (s *Store) upsertImage(img *Image, legacyCatalog bool) (*Image, error) {
 	img.ImageRef = strings.TrimSpace(img.ImageRef)
 	if err := validateTaggedImageRef(img.ImageRef); err != nil {
 		return nil, err
@@ -139,10 +149,11 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		return nil, errors.New("source must be official, community, or custom")
 	}
 	if img.Source != "official" {
-		// Only the image catalog declares what an engine build does with
-		// KV offload (ADR 0098).
+		// Only the system catalog declares image capabilities (ADR 0098).
 		img.RegistryDigest, img.VLLMOmni = "", nil
 		img.DGPUSupported = nil
+		img.MooncakeSupported = nil
+		img.PDIPC = nil
 		img.KVMemoryTier, img.KVDiskTier, img.KVNeedsHMAOff, img.KVDiskMinKernel = "", "", false, ""
 	}
 	var existingSource Image
@@ -190,7 +201,7 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		return nil, fmt.Errorf("image %q already belongs to source %q; cannot change it to %q", img.ImageRef, existing.Source, img.Source)
 	}
 	img.ID = existing.ID
-	columns := []any{"series_id", "name", "engine", "engine_version", "framework", "framework_version", "variant", "arch", "source", "deprecated", "deprecated_since", "size_bytes", "notes", "offline_blob_sha256", "registry_sources", "auto_select", "rolling_tag", "upstream_gone", "kv_memory_tier", "kv_disk_tier", "kv_needs_hma_off", "kv_disk_min_kernel", "registry_digest", "vllm_omni", "dgpu_supported", "enabled"}
+	columns := []any{"series_id", "name", "engine", "engine_version", "framework", "framework_version", "variant", "arch", "source", "deprecated", "deprecated_since", "size_bytes", "notes", "offline_blob_sha256", "registry_sources", "auto_select", "rolling_tag", "upstream_gone", "kv_memory_tier", "kv_disk_tier", "kv_needs_hma_off", "kv_disk_min_kernel", "registry_digest", "vllm_omni", "dgpu_supported", "mooncake_supported", "pd_ipc_supported", "enabled"}
 	if existing.Source == "official" {
 		// The catalog owns a system row's description and registry
 		// references. Two things on it belong to this cluster and survive every
@@ -200,6 +211,10 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		// image from there).
 		columns = columns[:len(columns)-1]
 		img.RegistrySources = preserveClusterArchiveSources(img.RegistrySources, existing.RegistrySources)
+	}
+	// An old catalog cannot withdraw the measurement for the same fixed image.
+	if !legacyCatalog || img.RollingTag || existing.RollingTag || img.Arch != existing.Arch {
+		columns = append(columns, "download_bytes")
 	}
 	if err := s.db.Model(&existing).Select(columns[0], columns[1:]...).Updates(img).Error; err != nil {
 		return nil, err
@@ -776,10 +791,7 @@ func (s *Store) ApplyImageNodeStatus(imageID, nodeID uint, st proto.ImageNodeSta
 	if st.State == ImageStatePresent || (st.State == ImageStateFailed && current.TransferErrorCode == messages.ErrorPeerTargetUnconfirmed) {
 		updates["transfer_error_code"] = ""
 	}
-	// A peer copy's target says why it failed (GWKS-1048).
-	if st.State == ImageStateFailed && current.Source == "peer" && st.TransferID != "" && peerTargetReportReplaces(current.TransferErrorCode) {
-		updates["transfer_error_code"] = peerTargetFailureCode(st.TransferErrorCode)
-	}
+	applyPeerImageTargetReport(updates, &current, st)
 	if st.State == ImageStatePresent || st.State == ImageStateFailed {
 		updates["transfer_id"] = ""
 		completedID := st.TransferID

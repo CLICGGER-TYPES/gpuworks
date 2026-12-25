@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
@@ -27,6 +28,9 @@ type metricsQuestion struct {
 	// AfterKey where the previous round stopped.
 	AsOfMS   *int64          `json:"as_of_ms,omitempty"`
 	AfterKey json.RawMessage `json:"after_key,omitempty"`
+	// ReplicaOrigin, when positive, asks the peer to answer from its shadow
+	// obs-replicas/<ReplicaOrigin>/metrics.db instead of its own metrics.db.
+	ReplicaOrigin uint64 `json:"replica_origin,omitempty"`
 }
 
 const opLatest = "latest"
@@ -57,8 +61,27 @@ type MetricsResult struct {
 // QueryRange answers a range query from every member's samples, merged by
 // mergeRange.
 func (r *Reader) QueryRange(ctx context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (MetricsResult, error) {
+	members, plan := r.membersWithReplicas(obsreplica.StoreMetrics)
+	readHolder := func(ctx context.Context, h replicaHolder, q metricsQuestion) (memberdata.Chunk[[]seriesWire], bool, error) {
+		if h.Peer == nil {
+			var out []seriesWire
+			found, err := r.Replicas.WithMetrics(h.OriginID, func(st tsdb.Store) error {
+				series, qErr := st.QueryRange(metric, matchers, startMS, endMS, stepMS)
+				if qErr != nil {
+					return qErr
+				}
+				out = seriesToWire(series)
+				return nil
+			})
+			return memberdata.Chunk[[]seriesWire]{Value: out}, found, err
+		}
+		q.ReplicaOrigin = h.OriginID
+		var chunk memberdata.Chunk[[]seriesWire]
+		err := r.ask(ctx, *h.Peer, MetricsModule, q, &chunk)
+		return chunk, err == nil, err
+	}
 	collect := memberdata.Collect[[]seriesWire]{
-		Members: r.Members,
+		Members: members,
 		Ask: func(ctx context.Context, m memberdata.Member, after json.RawMessage) (memberdata.Chunk[[]seriesWire], error) {
 			if m.Self {
 				series, err := r.Metrics.QueryRange(metric, matchers, startMS, endMS, stepMS)
@@ -71,8 +94,23 @@ func (r *Reader) QueryRange(ctx context.Context, metric string, matchers map[str
 					return memberdata.Chunk[[]seriesWire]{}, err
 				}
 			}
+			if h, ok := plan.directHolder(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, q)
+				return chunk, err
+			}
+			if h, ok := plan.activeFallback(m.ID); ok {
+				chunk, _, err := readHolder(ctx, h, q)
+				return chunk, err
+			}
 			var chunk memberdata.Chunk[[]seriesWire]
 			err := r.ask(ctx, m, MetricsModule, q, &chunk)
+			if err != nil && len(after) == 0 {
+				if h, ok := plan.resolveFallback(ctx, m.ID); ok {
+					if fallback, found, fbErr := readHolder(ctx, h, q); found || fbErr != nil {
+						return fallback, fbErr
+					}
+				}
+			}
 			return chunk, err
 		},
 		Merge: func(into *[]seriesWire, round []seriesWire) { *into = append(*into, round...) },
@@ -128,6 +166,28 @@ const firstSpanSteps = 64
 // the next twice as wide, so the whole answer reads about each sample once.
 // A slice one step wide that still does not fit is cut by series.
 func (r *Reader) answerMetrics(q metricsQuestion, limit int) ([]byte, error) {
+	if q.ReplicaOrigin > 0 {
+		if r.Replicas == nil {
+			return nil, errors.New("metrics replica pool is not available")
+		}
+		var out []byte
+		found, err := r.Replicas.WithMetrics(q.ReplicaOrigin, func(st tsdb.Store) error {
+			var qErr error
+			out, qErr = answerMetricsFrom(st, q, limit)
+			return qErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("no metrics replica for origin %d", q.ReplicaOrigin)
+		}
+		return out, nil
+	}
+	return answerMetricsFrom(r.Metrics, q, limit)
+}
+
+func answerMetricsFrom(st tsdb.Store, q metricsQuestion, limit int) ([]byte, error) {
 	if q.StepMS <= 0 || q.EndMS < q.StartMS {
 		return nil, errors.New("the range query has no step or no range")
 	}
@@ -150,7 +210,7 @@ func (r *Reader) answerMetrics(q metricsQuestion, limit int) ([]byte, error) {
 		if last {
 			to = q.EndMS
 		}
-		series, err := r.Metrics.QueryRange(q.Metric, q.Matchers, at.From, to, q.StepMS)
+		series, err := st.QueryRange(q.Metric, q.Matchers, at.From, to, q.StepMS)
 		if err != nil {
 			return nil, err
 		}

@@ -18,11 +18,13 @@ func (s *Store) commitBusinessSchedulingDecision(ctx context.Context, fn func(*g
 	if b != nil {
 		release, err := b.acquire()
 		if err != nil {
-			return err
+			return clusterAnswer(phaseBegin, err)
 		}
 		defer release()
 	}
-	return s.commitSchedulingDecision(ctx, func(tx *gorm.DB) error {
+	// The gate, the serving phase and the scheduling generation refuse
+	// before the commit, and the transaction rolls back.
+	return clusterAnswer(phaseStatement, s.commitSchedulingDecision(ctx, func(tx *gorm.DB) error {
 		if b != nil {
 			if err := b.check(ctx); err != nil {
 				return err
@@ -41,5 +43,5 @@ func (s *Store) commitBusinessSchedulingDecision(ctx context.Context, fn func(*g
 			return b.check(ctx)
 		}
 		return nil
-	})
+	}))
 }

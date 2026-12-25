@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 )
 
 // decodeYAMLBodyStrictly reads a YAML request body into dest as strictly as
@@ -16,22 +18,22 @@ import (
 // (KnownFields), a key stated twice or a value of the wrong type is refused
 // (refused) with its path, in the same path grammar (object keys joined by
 // ".", list items as "[i]"). err is a body that is not YAML at all.
-func decodeYAMLBodyStrictly(raw []byte, dest any) (field jsonFieldError, refused bool, err error) {
+func decodeYAMLBodyStrictly(raw []byte, dest any) (field dto.RequestFieldError, refused bool, err error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	err = decoder.Decode(dest)
 	var typeErr *yaml.TypeError
 	if err == nil || !errors.As(err, &typeErr) || len(typeErr.Errors) == 0 {
-		return jsonFieldError{}, false, err
+		return dto.RequestFieldError{}, false, err
 	}
 	var root yaml.Node
 	if yaml.Unmarshal(raw, &root) != nil {
-		return jsonFieldError{}, false, err
+		return dto.RequestFieldError{}, false, err
 	}
 	if field, ok := yamlFieldError(&root, reflect.TypeOf(dest), typeErr.Errors[0]); ok {
 		return field, true, nil
 	}
-	return jsonFieldError{}, false, err
+	return dto.RequestFieldError{}, false, err
 }
 
 // The messages yaml.v3 gives a TypeError entry for an unknown field, a
@@ -52,23 +54,23 @@ var (
 // type it names. A line still holding more than one candidate (flow style)
 // is not guessed: the refusal is answered on body, without an expected type
 // it cannot place.
-func yamlFieldError(root *yaml.Node, dest reflect.Type, entry string) (jsonFieldError, bool) {
+func yamlFieldError(root *yaml.Node, dest reflect.Type, entry string) (dto.RequestFieldError, bool) {
 	if match := yamlUnknownField.FindStringSubmatch(entry); match != nil {
 		path, ok := yamlKeyPath(root, atoi(match[1]), match[2])
-		return jsonFieldError{Field: path, Unknown: true}, ok
+		return dto.RequestFieldError{Field: path, Unknown: true}, ok
 	}
 	if match := yamlDuplicateKey.FindStringSubmatch(entry); match != nil {
 		path, ok := yamlKeyPath(root, atoi(match[1]), match[2])
-		return jsonFieldError{Field: path, Duplicate: true}, ok
+		return dto.RequestFieldError{Field: path, Duplicate: true}, ok
 	}
 	if match := yamlWrongType.FindStringSubmatch(entry); match != nil {
 		path, ok := yamlValuePath(root, dest, atoi(match[1]), match[2], match[3] != "", match[4], match[5])
 		if path == "body" {
-			return jsonFieldError{Field: path}, ok
+			return dto.RequestFieldError{Field: path}, ok
 		}
-		return jsonFieldError{Field: path, Expected: yamlExpectedType(match[5])}, ok
+		return dto.RequestFieldError{Field: path, Expected: yamlExpectedType(match[5])}, ok
 	}
-	return jsonFieldError{}, false
+	return dto.RequestFieldError{}, false
 }
 
 // yamlKeyPath is the path of the mapping key named key on line.
@@ -160,7 +162,7 @@ func walkYAML(node *yaml.Node, t reflect.Type, path string, visit func(path stri
 			case t != nil && t.Kind() == reflect.Map:
 				child = t.Elem()
 			}
-			at := joinFieldPath(path, key.Value)
+			at := dto.JoinRequestPath(path, key.Value)
 			visit(at, key, value, yamlElemType(child))
 			walkYAML(value, child, at, visit)
 		}

@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	placementeval "gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
@@ -72,7 +73,9 @@ func (s *Service) evaluatePlan(env evaluatePlanEnv) (evaluatePlanResult, bool) {
 		if env.selection.Spec != nil {
 			specWeightBytes = env.selection.Spec.WeightBytes
 		}
-		s.persistCatalogWeight(env.model, specWeightBytes)
+		if !s.target.Managed() {
+			s.persistCatalogWeight(env.model, specWeightBytes)
+		}
 		request := evaluationLaunchRequest(env, node)
 		request.RuntimeImageCached = out.nodeImageCached
 		request.ModelRules.SaveTo = s.previewSaveToStorageID(req.ModelSource, env.model, node)
@@ -107,7 +110,7 @@ func (s *Service) evaluatePlan(env evaluatePlanEnv) (evaluatePlanResult, bool) {
 		// launch would use: one input, one breakdown, one schedule.
 		out.placement = previewPlan.Output.Placement
 		out.modelWeightBytes = previewPlan.Output.Breakdown.WeightBytes
-		resp.Breakdown = previewPlan.Output.Breakdown
+		resp.Breakdown = evaluateBreakdown(&previewPlan)
 		result := previewPlan.Output.Result
 		if !result.OK {
 			if count := planning.CardCountOf(previewPlan.Input, &result.Message); count != nil {
@@ -123,6 +126,9 @@ func (s *Service) evaluatePlan(env evaluatePlanEnv) (evaluatePlanResult, bool) {
 			// Why it does not fit, as the controller would say it: waiting for
 			// holders to yield, or for sleepers' cards, reads as such.
 			result.Message = previewPlan.Output.Refusal(node, yieldpolicy.Policy{Yield: requestYield(req.YieldPolicy)})
+		}
+		if result.Message.Code == scheduler.ReasonGPUUtilizationTooLow {
+			addUtilizationBudgetDiagnostic(resp, result.Message.Params, result.Message.Message)
 		}
 		resp.Plan = result
 		if len(previewPlan.Output.Eviction) > 0 {

@@ -42,7 +42,7 @@ func TestAgentBenchmarkMultiPointRunPersistsMetrics(t *testing.T) {
 		"load_origin":   node.UUID,
 		"tokenizer_ref": benchmarkTestTokenizer(t), "dataset": map[string]any{"kind": "random", "input_tokens": 8, "output_tokens": 4},
 		"mode":          "grid",
-		"search":        map[string]any{"concurrency": []int{1, 2}, "isl": []int{8}, "osl": []int{4}, "requests_per_point_multiplier": 2},
+		"search":        map[string]any{"concurrency": []int{1, 2}, "requests_per_point_multiplier": 2},
 		"keep_detail":   true,
 		"detail_cap_mb": 1,
 	})
@@ -70,6 +70,13 @@ func TestAgentBenchmarkMultiPointRunPersistsMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var progress struct {
+		State      string `json:"state"`
+		StopReason string `json:"stop_reason"`
+	}
+	if json.Unmarshal([]byte(run.Progress), &progress) != nil || progress.State != "done" || progress.StopReason != "grid_exhausted" {
+		t.Fatalf("finished run progress=%s", run.Progress)
+	}
 	points, err := env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +85,9 @@ func TestAgentBenchmarkMultiPointRunPersistsMetrics(t *testing.T) {
 		t.Fatalf("points=%+v", points)
 	}
 	for _, p := range points {
+		if p.TargetISL != 8 || p.TargetOSL != 4 {
+			t.Fatalf("agent did not retain dataset length defaults: %d/%d", p.TargetISL, p.TargetOSL)
+		}
 		if p.State != "done" || p.Success != p.Concurrency*2 || p.Errors != 0 {
 			t.Fatalf("point=%+v", p)
 		}
@@ -93,7 +103,9 @@ func TestAgentBenchmarkMultiPointRunPersistsMetrics(t *testing.T) {
 		if p.DetailPath == "" {
 			t.Fatalf("agent detail path missing: %+v", p)
 		}
-		f, err := os.Open(p.DetailPath)
+		// The point references the published name in the server's artifact
+		// directory (ADR 0118 decision 12).
+		f, err := os.Open(filepath.Join(env.DataDir(), "benchmark-artifacts", p.DetailPath))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +198,7 @@ func TestServerBenchmarkStoresBoundedDetailArtifact(t *testing.T) {
 		if p.DetailPath == "" {
 			t.Fatalf("missing detail path: %+v", p)
 		}
-		st, err := os.Stat(p.DetailPath)
+		st, err := os.Stat(filepath.Join(env.DataDir(), "benchmark-artifacts", p.DetailPath))
 		if err != nil || st.Size() == 0 {
 			t.Fatalf("detail path=%q stat=%v", p.DetailPath, err)
 		}

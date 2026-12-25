@@ -39,6 +39,7 @@ var wrapperCauses = []string{
 	"see stack trace for root cause",
 	"engine core initialization failed",
 	"enginecore failed to start",
+	"importerror: sys.meta_path is none, python is likely shutting down",
 	"workerproc initialization failed",
 	"an exception in a background process",
 	// SGLang's server on the signal a failed scheduler or detokenizer sends

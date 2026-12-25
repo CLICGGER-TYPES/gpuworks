@@ -1,0 +1,2 @@
+	NPU ID                         Slot ID                        Chip ID                        Chip Phy-ID                    Chip Name                     
+	0                              3                              0                              2                              Ascend950PR                   

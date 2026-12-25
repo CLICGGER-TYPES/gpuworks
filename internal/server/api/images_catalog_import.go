@@ -186,10 +186,10 @@ const imageImportMaxBytes = 8 << 20
 // import before anything is written. uploaded says the manifest was uploaded
 // by hand rather than fetched from the channel.
 func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, uploaded bool) {
-	result, err := imagecatalog.ImportManifest(a.d.Store, body)
+	result, err := imagecatalog.ImportManifest(a.d.Store.ImageCatalogRepo(), body)
 	switch {
 	case errors.Is(err, imagecatalog.ErrLegacyProjection):
-		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v7.path in the signed channel index", map[string]any{"path": "image_catalog_v7.path"})
+		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v10.path in the signed channel index", map[string]any{"path": "image_catalog_v10.path"})
 		return
 	case errors.Is(err, imagecatalog.ErrManifestInvalid):
 		writeProductError(w, http.StatusBadRequest, ErrorImageManifestInvalid, err.Error(), map[string]any{"detail": err.Error()})
@@ -231,7 +231,7 @@ func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, 
 // declare, a value of the wrong type or a key stated twice is refused by its
 // path (refused, field). A body that is not JSON, or one sent with a YAML
 // content type, is read as YAML.
-func decodeImageImport(body []byte, contentType string, out any) (field jsonFieldError, refused bool, err error) {
+func decodeImageImport(body []byte, contentType string, out any) (field dto.RequestFieldError, refused bool, err error) {
 	var payload imageImportPayload
 	contentType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
 	var jsonErr error
@@ -241,7 +241,7 @@ func decodeImageImport(body []byte, contentType string, out any) (field jsonFiel
 			return field, true, nil
 		}
 		if jsonErr == nil {
-			return jsonFieldError{}, false, assignImageImportPayload(out, payload)
+			return dto.RequestFieldError{}, false, assignImageImportPayload(out, payload)
 		}
 		payload = imageImportPayload{}
 	}
@@ -252,11 +252,11 @@ func decodeImageImport(body []byte, contentType string, out any) (field jsonFiel
 	if err != nil {
 		if jsonErr != nil {
 			detail := fmt.Sprintf("json: %v; yaml: %v", jsonErr, err)
-			return jsonFieldError{}, false, wrapProductError(ErrorImageImportInvalid, "invalid image import JSON/YAML: "+detail, map[string]any{"detail": detail}, err)
+			return dto.RequestFieldError{}, false, wrapProductError(ErrorImageImportInvalid, "invalid image import JSON/YAML: "+detail, map[string]any{"detail": detail}, err)
 		}
-		return jsonFieldError{}, false, err
+		return dto.RequestFieldError{}, false, err
 	}
-	return jsonFieldError{}, false, assignImageImportPayload(out, payload)
+	return dto.RequestFieldError{}, false, assignImageImportPayload(out, payload)
 }
 
 func assignImageImportPayload(out any, payload imageImportPayload) error {

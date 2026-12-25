@@ -189,6 +189,9 @@ func (t *TenantStore) ResetUserPassword(actor, id uint, password string) (*User,
 			return err
 		}
 		u.PasswordHash = hash
+		if err := t.endMFAChallengesTx(tx, u.ID); err != nil {
+			return err
+		}
 		return t.sessions(tx).Where("user_id = ?", u.ID).Delete(&ManagementSession{}).Error
 	})
 	if err != nil {

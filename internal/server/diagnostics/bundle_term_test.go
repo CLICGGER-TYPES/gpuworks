@@ -256,3 +256,64 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// A term that ends while a collection's outcome is being written waits for
+// the write (GWKS-1073): the collection has left the slot by then, and a
+// term that returned at once would leave the manifest saying running, which
+// the next start records as interrupted although the archive is complete.
+// The hook ends the term between the outcome and its write and holds the
+// write back; the manifest on disk must say ready once RunTerm returns.
+//
+//	go test ./internal/server/diagnostics -count=1 -run '^TestATermWaitsForTheOutcomeOfACollectionBeingWritten$'
+func TestATermWaitsForTheOutcomeOfACollectionBeingWritten(t *testing.T) {
+	m, _, _ := newManager(t)
+	ctx, endTerm := context.WithCancel(context.Background())
+	defer endTerm()
+	held := make(chan string, 1)
+	returned := make(chan Bundle, 1)
+	go func() {
+		m.RunTerm(ctx, 5*time.Second)
+		select {
+		case id := <-held:
+			b, _ := m.readBundle(id)
+			returned <- b
+		case <-time.After(10 * time.Second):
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !m.inTerm() {
+		if time.Now().After(deadline) {
+			t.Fatal("the term did not begin")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	src := &fakeSources{block: make(chan struct{}), nodeTar: map[string][]byte{"n-run": tarOf(t, map[string]string{"agent.log": ""})}}
+	m.SetSources(src)
+	var once sync.Once
+	m.outcomeHook = func(b Bundle) {
+		once.Do(func() {
+			held <- b.ID
+			endTerm()
+			// Long enough for a term that does not wait to return; one
+			// that waits returns after this write.
+			select {
+			case got := <-returned:
+				returned <- got
+			case <-time.After(300 * time.Millisecond):
+			}
+		})
+	}
+	b, err := m.StartBundle(context.Background(), BundleRequest{NodeUUIDs: []string{"n-run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(src.block)
+	select {
+	case got := <-returned:
+		if got.ID != b.ID || got.State != "ready" {
+			t.Fatalf("the manifest when the term returned = %+v, want %s ready", got, b.ID)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the term did not return")
+	}
+}

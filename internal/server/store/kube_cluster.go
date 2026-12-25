@@ -49,8 +49,8 @@ type KubeCluster struct {
 	ClusterUID string `gorm:"size:64"`
 	// Namespace the agents and instance pods run in.
 	Namespace string `gorm:"size:63"`
-	// ServerURL is the address the agents connect to (ADR 0025: stated by the
-	// operator, never inferred).
+	// ServerURL is the address the agents connect to: stated by the operator,
+	// or rewritten when saving the access address (ADR 0153).
 	ServerURL string `gorm:"size:512"`
 	// AgentImage is the image the DaemonSet runs; empty runs the published
 	// agent image from AgentImageSource, at the runtime revision of the
@@ -238,7 +238,7 @@ func (s *Store) CreateKubeCluster(c KubeCluster, pools ...KubeClusterPool) (*Kub
 // KubeClusters lists every cluster, oldest first.
 func (s *Store) KubeClusters() ([]KubeCluster, error) {
 	var rows []KubeCluster
-	err := s.db.Order("id").Find(&rows).Error
+	err := s.reader().Order("id").Find(&rows).Error
 	return rows, err
 }
 
@@ -251,7 +251,7 @@ func (s *Store) KubeClusterRefs(ids []uint) (map[uint]KubeCluster, error) {
 		return out, nil
 	}
 	var rows []KubeCluster
-	if err := s.db.Select("id", "uuid", "name").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+	if err := s.reader().Select("id", "uuid", "name").Where("id IN ?", ids).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -263,7 +263,7 @@ func (s *Store) KubeClusterRefs(ids []uint) (map[uint]KubeCluster, error) {
 // KubeClusterByUUID returns one cluster or ErrNotFound.
 func (s *Store) KubeClusterByUUID(uuid string) (*KubeCluster, error) {
 	var c KubeCluster
-	err := s.db.Where("uuid = ?", uuid).First(&c).Error
+	err := s.reader().Where("uuid = ?", uuid).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -277,7 +277,7 @@ func (s *Store) KubeClusterByToken(token string) (*KubeCluster, error) {
 		return nil, ErrKubeTokenUnknown
 	}
 	var c KubeCluster
-	err := s.db.Where("token_hash = ? AND revoked_at IS NULL", HashToken(token)).First(&c).Error
+	err := s.reader().Where("token_hash = ? AND revoked_at IS NULL", HashToken(token)).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrKubeTokenUnknown
 	}

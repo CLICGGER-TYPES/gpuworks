@@ -4,6 +4,7 @@ package l3
 
 import (
 	"context"
+	_ "embed"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -25,9 +26,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// haproxyImage is pinned by digest: the bytes HAProxy writes are what the
-// case checks the server against.
-const haproxyImage = "haproxy:2.8@sha256:542e754c8aa91667456f5389791e9511fb8874b01917ac0fd061b24ad4e7674d"
+// GitLab seeds the same digest into the job's Docker daemon. The bytes
+// HAProxy writes are what the case checks the server against.
+//
+//go:embed testdata/haproxy.image
+var haproxyImage string
 
 // A real HAProxy in TCP mode with send-proxy-v2 in front of a server that
 // lists it in proxy_protocol_from (ADR 0117): the server names every client
@@ -40,7 +43,7 @@ const haproxyImage = "haproxy:2.8@sha256:542e754c8aa91667456f5389791e9511fb8874b
 // HAProxy from different loopback addresses, which HAProxy writes into the
 // header as theirs.
 func TestHAProxySendProxyV2NamesTheClients(t *testing.T) {
-	requireHAProxy(t)
+	image := requireHAProxy(t)
 	entryIP := hostEntryIP(t)
 	logs := &l3LockedBuffer{}
 	listed := startProxyServer(t, entryIP, entryIP, logs)
@@ -87,7 +90,7 @@ backend member_not_listing
     http-check expect status 200
     server unlisted %s check send-proxy-v2 check-send-proxy inter 500ms fall 1 rise 1
 `, stats, fe, feNoSend, feUnlisted, listed.addr, listed.addr, unlisted.addr)
-	startHAProxy(t, cfg)
+	startHAProxy(t, image, cfg)
 
 	// Only the backend with both ends switched on is up.
 	waitHAProxyStates(t, stats, map[string]string{"members/listed": "UP", "members_without_header/listed": "DOWN", "member_not_listing/unlisted": "DOWN"})
@@ -216,7 +219,7 @@ func startProxyServer(t *testing.T, ip, entries string, logs io.Writer) proxySer
 	}
 }
 
-func requireHAProxy(t *testing.T) {
+func requireHAProxy(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("docker"); err != nil {
 		skipDocker(t, err)
@@ -224,14 +227,58 @@ func requireHAProxy(t *testing.T) {
 	if err := exec.Command("docker", "info").Run(); err != nil {
 		skipDocker(t, fmt.Errorf("docker daemon unavailable: %w", err))
 	}
-	if exec.Command("docker", "image", "inspect", haproxyImage).Run() == nil {
-		return
+	image, cached := resolveHAProxyImage(os.Getenv("GPUWORKS_L3_HAPROXY_REPOSITORY"), func(ref string) bool {
+		return exec.Command("docker", "image", "inspect", ref).Run() == nil
+	})
+	if cached {
+		return image
 	}
-	if out, err := exec.Command("docker", "pull", haproxyImage).CombinedOutput(); err != nil {
+	if out, err := exec.Command("docker", "pull", image).CombinedOutput(); err != nil {
 		if os.Getenv("GPUWORKS_TEST_STRICT") == "1" {
-			t.Fatalf("pull %s: %v: %s", haproxyImage, err, out)
+			t.Fatalf("pull %s: %v: %s", image, err, out)
 		}
-		t.Skipf("pull %s: %v: %s", haproxyImage, err, out)
+		t.Skipf("pull %s: %v: %s", image, err, out)
+	}
+	return image
+}
+
+func resolveHAProxyImage(repository string, present func(string) bool) (string, bool) {
+	image := strings.TrimSpace(haproxyImage)
+	_, digest, _ := strings.Cut(image, "@")
+	if repository != "" {
+		image = repository + "@" + digest
+	}
+	// Docker 29 save/load can keep the pinned index as the image ID
+	// while dropping the repository name. Run the exact hit.
+	for _, ref := range []string{image, digest} {
+		if present(ref) {
+			return ref, true
+		}
+	}
+	return image, false
+}
+
+func TestResolveHAProxyImage(t *testing.T) {
+	pinned := strings.TrimSpace(haproxyImage)
+	_, digest, _ := strings.Cut(pinned, "@")
+	if !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+		t.Fatalf("HAProxy fixture must pin a SHA-256 digest, got %q", pinned)
+	}
+	const mirror = "mirror.example/library/haproxy"
+	for _, tc := range []struct {
+		name, repo, local, want string
+		cached                  bool
+	}{
+		{"default", "", pinned, pinned, true},
+		{"cold mirror", mirror, "", mirror + "@" + digest, false},
+		{"loaded without a name", mirror, digest, digest, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, hit := resolveHAProxyImage(tc.repo, func(ref string) bool { return ref == tc.local })
+			if got != tc.want || hit != tc.cached {
+				t.Fatalf("resolved (%q, %t), want (%q, %t)", got, hit, tc.want, tc.cached)
+			}
+		})
 	}
 }
 
@@ -287,7 +334,7 @@ func freeLoopbackPort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-func startHAProxy(t *testing.T, cfg string) {
+func startHAProxy(t *testing.T, image, cfg string) {
 	t.Helper()
 	dir := t.TempDir()
 	// HAProxy runs as its own user in the container and reads the file.
@@ -299,8 +346,8 @@ func startHAProxy(t *testing.T, cfg string) {
 		t.Fatal(err)
 	}
 	name := fmt.Sprintf("gpuworks-l3-haproxy-%d", time.Now().UnixNano())
-	out, err := exec.Command("docker", "run", "-d", "--rm", "--name", name, "--network", "host",
-		"-v", path+":/usr/local/etc/haproxy/haproxy.cfg:ro", haproxyImage).CombinedOutput()
+	out, err := exec.Command("docker", "run", "-d", "--rm", "--pull=never", "--name", name, "--network", "host",
+		"-v", path+":/usr/local/etc/haproxy/haproxy.cfg:ro", image).CombinedOutput()
 	if err != nil {
 		t.Fatalf("docker run haproxy: %v: %s", err, out)
 	}

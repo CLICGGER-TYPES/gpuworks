@@ -40,8 +40,7 @@ func (e *Exporter) post(ctx context.Context, records []uxrecord.Request) {
 	}
 	body, spans, err := encodeRecords(e.opts.Resource, records)
 	if err != nil {
-		e.failed.Add(uint64(len(records)))
-		e.noteError("encode spans: " + err.Error())
+		e.noteFailure(uint64(len(records)), "encode spans: "+err.Error())
 		return
 	}
 	n := uint64(spans)
@@ -49,19 +48,12 @@ func (e *Exporter) post(ctx context.Context, records []uxrecord.Request) {
 	for attempt := 0; ; attempt++ {
 		partial, err := e.send(ctx, a, body)
 		if err == nil {
-			rejected := min(partial.rejected, n)
-			e.exported.Add(n - rejected)
-			e.failed.Add(rejected)
-			e.noteExport()
-			if partial.rejected > 0 || partial.message != "" {
-				e.noteError(fmt.Sprintf("collector rejected %d spans: %s", partial.rejected, partial.message))
-			}
+			e.noteExport(n, partial)
 			return
 		}
 		var retry *errRetryable
 		if !errors.As(err, &retry) || attempt >= e.opts.Retries || ctx.Err() != nil {
-			e.failed.Add(n)
-			e.noteError(err.Error())
+			e.noteFailure(n, err.Error())
 			return
 		}
 		pause := wait
@@ -71,8 +63,7 @@ func (e *Exporter) post(ctx context.Context, records []uxrecord.Request) {
 		wait *= 2
 		select {
 		case <-ctx.Done():
-			e.failed.Add(n)
-			e.noteError(err.Error())
+			e.noteFailure(n, err.Error())
 			return
 		case <-time.After(pause):
 		}

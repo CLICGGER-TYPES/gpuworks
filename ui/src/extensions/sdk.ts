@@ -30,6 +30,9 @@ export type { ProductMessage } from "../apiError";
 // Console building blocks (ui-kit and the Zeron components it is made of).
 export { default as PageHeader } from "../components/PageHeader";
 export { default as EmptyState } from "../components/EmptyState";
+export { SettingsActions } from "./settingsActions";
+export { default as ResourceTable } from "../components/resourceTable/ResourceTable";
+export type { ResourceColumn, ResourceRowSelection } from "../components/resourceTable/ResourceTable";
 export { ConsoleIcon } from "../ui-kit/consoleIcons";
 export { Notice } from "../ui-kit/Notice";
 export { Result } from "../ui-kit/Result";
@@ -49,6 +52,9 @@ export { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 export { Textarea } from "../components/ui/textarea";
 export { Tooltip } from "../components/ui/tooltip";
 export { TabItem, TabPanel, Tabs, TabsList } from "../components/ui/tabs";
+export { Select, SelectContent, SelectItem, SelectTrigger } from "../components/ui/select";
+// The console's pager for a list that is not a table (total, page n of m, first / previous / next / last).
+export { Pager } from "../ui-kit/Pager";
 export { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 export { Field, FieldDescription, FieldError, FieldLabel } from "../components/ui/field";

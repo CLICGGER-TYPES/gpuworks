@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"regexp"
+	"slices"
 
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -42,12 +44,37 @@ type Migrator interface {
 	Migrations() store.MigrationSet
 }
 
+// AuditStoreUser is optional on a Module: a build with one keeps audit events
+// (ADR 0104) in the main database. The build that keeps them once must keep
+// them from then on: one without such a module refuses the database
+// (AUDIT_REQUIRED). The replicated database does not keep them yet.
+type AuditStoreUser interface{ UsesAuditStore() }
+
 // Initializer is optional on a Module: Init registers what the module adds
 // through the Host. It runs once per New, in module order, before the API
 // router is built; the Host refuses registrations after it returns. An error
 // stops New, which closes the store again.
 type Initializer interface {
 	Init(ctx context.Context, h *Host) error
+}
+
+// ClosedMemberAnswerer is optional on a Module: it answers bounded
+// member-authenticated questions on the member's enrollment listener
+// (POST /_cluster/x/<module>) even while the member's business is closed and
+// without requiring a database leader. Question and answer are each at most
+// MemberQuestionLimit bytes.
+type ClosedMemberAnswerer interface {
+	AnswerClosedMember(ctx context.Context, cfg Config, question []byte) ([]byte, error)
+}
+
+// ClosedMemberStreamer is optional on a Module: it streams a
+// member-authenticated response on the member's enrollment listener
+// (POST /_cluster/x/<module>/stream) even while the member's business is
+// closed and without requiring a database leader. Question is at most
+// MemberQuestionLimit bytes; at most one stream runs on a member at a time,
+// under an independent write deadline.
+type ClosedMemberStreamer interface {
+	StreamClosedMember(ctx context.Context, cfg Config, question []byte, w http.ResponseWriter) error
 }
 
 // Service is optional on a Module: a background loop the server runs with
@@ -141,6 +168,15 @@ func MigrationSets(ext Extensions) []store.MigrationSet {
 		}
 	}
 	return out
+}
+
+// AuditEnabled reports whether this build keeps audit events: whether a module
+// is an AuditStoreUser.
+func AuditEnabled(ext Extensions) bool {
+	return slices.ContainsFunc(ext.Modules, func(m Module) bool {
+		_, uses := m.(AuditStoreUser)
+		return uses
+	})
 }
 
 // ModuleNames are the modules' names, in order: the server.yaml extensions

@@ -289,7 +289,7 @@ func TestASingleServerRegistrationWaitsForTheOfflineWriteInFlight(t *testing.T) 
 	free := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(free)
 	var held sync.Once
-	h.offline.write = func(lastSeen map[string]time.Time) error {
+	h.offline.write = func(lastSeen map[string]time.Time) ([]string, error) {
 		held.Do(func() { close(writing); <-release })
 		return h.store.SetNodesOfflineAt(lastSeen)
 	}
@@ -343,12 +343,12 @@ func TestAFailedOfflineWriteReleasesTheWaitingRegistration(t *testing.T) {
 	free := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(free) // a failure before the release does not leave the scan blocked
 	var attempts atomic.Int32
-	m.h.offline.write = func(map[string]time.Time) error {
+	m.h.offline.write = func(map[string]time.Time) ([]string, error) {
 		if attempts.Add(1) == 1 {
 			close(writing)
 		}
 		<-release
-		return errors.New("database is locked")
+		return nil, errors.New("database is locked")
 	}
 	drop := m.connect(t)
 	drop()

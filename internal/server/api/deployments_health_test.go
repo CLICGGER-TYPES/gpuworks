@@ -24,10 +24,8 @@ func setModelOperations(t *testing.T, st *store.Store, modelID uint, ops string)
 	}
 }
 
-// A new deployment's health check is on when the model serves chat or
-// embeddings and the request says nothing, as the request says otherwise;
-// a threshold out of range is refused, and one the model cannot be checked
-// with is refused when asked for explicitly.
+// A new deployment's health check defaults to on for a checkable model.
+// Reject invalid thresholds and attempts to enable an unsupported check.
 func TestCreateDeploymentHealthCheck(t *testing.T) {
 	h, st := automaticPlacementFixture(t)
 	modelID := automaticPlacementModel(t, st)
@@ -85,8 +83,13 @@ func TestCreateDeploymentHealthCheck(t *testing.T) {
 
 	setModelOperations(t, st, modelID, `[{"type":"openai.rerank","endpoint":"/v1/rerank"}]`)
 	status, out = create("")
-	if row := stored(out); status != http.StatusCreated || row.HealthCheck {
-		t.Fatalf("a rerank deployment saying nothing: %d %+v", status, row)
+	if status != http.StatusCreated || !stored(out).HealthCheck {
+		t.Fatalf("rerank health check should default to on: %d %v", status, out)
+	}
+	setModelOperations(t, st, modelID, `[{"type":"openai.image.generate","endpoint":"/v1/images/generations"}]`)
+	status, out = create("")
+	if status != http.StatusCreated || stored(out).HealthCheck {
+		t.Fatalf("image health check should default to off: %d %v", status, out)
 	}
 	status, out = create(`,"health_check":true`)
 	if status != http.StatusBadRequest || out["code"] != ErrorFieldInvalid || !strings.Contains(fmt.Sprint(out["params"]), "health_check") {
@@ -188,6 +191,10 @@ func TestSetHealthCheckRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherPath := "/api/v1/deployments/" + strconv.FormatUint(uint64(other.ID), 10) + "/health-check"
+	if status, out := put(otherPath, `{"enabled":true}`, true); status != http.StatusOK || out["health_checkable"] != true {
+		t.Fatalf("turn on rerank health check = %d %v", status, out)
+	}
+	setModelOperations(t, st, rerank.ID, `[{"type":"openai.image.generate","endpoint":"/v1/images/generations"}]`)
 	if status, out := put(otherPath, `{"enabled":true}`, true); status != http.StatusBadRequest || out["code"] != ErrorFieldInvalid {
 		t.Fatalf("uncheckable = %d %v", status, out)
 	}

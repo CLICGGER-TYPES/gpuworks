@@ -190,3 +190,42 @@ func TestLengthReconciliationFlagsContextAndRequestedFixedOutput(t *testing.T) {
 		}
 	}
 }
+
+// The report keeps the configured tokenizer apart from the one that was
+// loaded: an engine reference with a fallback reads the same in the plan
+// whichever counted, so the row names both, and evidence recorded before the
+// loaded tokenizer was kept says unknown instead of repeating the plan.
+func TestReportSeparatesConfiguredAndLoadedTokenizer(t *testing.T) {
+	const label = "Tokenizer configured / loaded / local method"
+	for _, tc := range []struct{ name, configured, loaded, want string }{
+		{"the engine's own", "engine:artifact://fallback.json", metrics.TokenizerLoadedEngine, "engine:artifact://fallback.json / engine / local_tokenizer_estimate"},
+		{"the fallback", "engine:artifact://fallback.json", "artifact://fallback.json", "engine:artifact://fallback.json / artifact://fallback.json / local_tokenizer_estimate"},
+		{"evidence that did not record it", "engine:artifact://fallback.json", "", "engine:artifact://fallback.json / unknown / local_tokenizer_estimate"},
+		// No tokenizer configured is a known plan, not an unknown one; what
+		// was loaded and how tokens were counted are still their own facts.
+		{"none configured, none loaded", "", metrics.TokenizerLoadedNone, "none / none / local_tokenizer_estimate"},
+		{"none configured, older evidence", "", "", "none / unknown / local_tokenizer_estimate"},
+	} {
+		e := sampleEvidence()
+		e.Execution.TokenizerSource, e.Execution.TokenizerLoaded = tc.configured, tc.loaded
+		// Evidence stored before the field existed has no such key at all.
+		stored, _ := json.Marshal(e.Execution)
+		if has := strings.Contains(string(stored), `"tokenizer_loaded"`); has != (tc.loaded != "") {
+			t.Fatalf("%s: stored execution %s", tc.name, stored)
+		}
+		for _, format := range []string{"markdown", "html"} {
+			doc, err := Render(format, Run{Points: []Point{evidencePoint(e)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(doc.Body)
+			at := strings.Index(body, label)
+			if at < 0 {
+				t.Fatalf("%s: the %s report has no %q row", tc.name, format, label)
+			}
+			if rest := body[at:]; !strings.Contains(rest[:min(len(rest), len(label)+len(tc.want)+40)], tc.want) {
+				t.Errorf("%s: the %s report's row reads %q, want %q in it", tc.name, format, rest[:min(len(rest), 200)], tc.want)
+			}
+		}
+	}
+}

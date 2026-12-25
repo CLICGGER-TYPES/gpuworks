@@ -16,8 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Close reasons recorded in the audit trail.
@@ -27,6 +25,9 @@ const (
 	ReasonIdleTimeout  = "idle_timeout"
 	ReasonNodeGone     = "node_disconnected"
 	ReasonServerError  = "server_error"
+	// ReasonInputFailed: the agent ended the session because the shell's
+	// pty took no more input (proto.TermExitInputFailed).
+	ReasonInputFailed = "input_failed"
 )
 
 // Admission failures. Callers map these to status codes; the package does not
@@ -40,11 +41,52 @@ var (
 	ErrClusterBusy = errors.New("too many terminal sessions on this platform")
 )
 
+// Settings is the operator-configurable web terminal policy read per admission.
+type Settings struct {
+	Enabled        bool
+	IdleTimeoutMin int
+	GraceSec       int
+	MaxPerNode     int
+	MaxGlobal      int
+}
+
+// DefaultSettings returns the default web terminal policy.
+func DefaultSettings() Settings {
+	return Settings{
+		Enabled:        true,
+		IdleTimeoutMin: 15,
+		GraceSec:       6,
+		MaxPerNode:     4,
+		MaxGlobal:      32,
+	}
+}
+
+// IdleTimeout returns the idle timeout as a duration.
+func (s Settings) IdleTimeout() time.Duration {
+	return time.Duration(s.IdleTimeoutMin) * time.Minute
+}
+
+// Grace returns the SIGTERM-to-SIGKILL grace period as a duration.
+func (s Settings) Grace() time.Duration {
+	return time.Duration(s.GraceSec) * time.Second
+}
+
+// SessionRecord is the audit record persisted when a session begins.
+type SessionRecord struct {
+	ID       uint
+	UserID   uint
+	Username string
+	NodeUUID string
+	Target   string
+	Ref      string
+	ClientIP string
+}
+
 // Sessions is the slice of the store this package needs. Narrow by design: it
 // keeps the fake in tests small and makes the dependency obvious.
 type Sessions interface {
-	TerminalSettings() store.TerminalSettings
-	CreateTerminalSession(*store.TerminalSession) (*store.TerminalSession, error)
+	TerminalSettings() Settings
+	CreateTerminalSession(*SessionRecord) (*SessionRecord, error)
 	CloseTerminalSession(id uint, bytesIn, bytesOut int64, reason string) error
 }
 
@@ -124,7 +166,7 @@ func (m *Manager) Begin(req Request) (*Session, error) {
 	m.total++
 	m.mu.Unlock()
 
-	rec, err := m.sessions.CreateTerminalSession(&store.TerminalSession{
+	rec, err := m.sessions.CreateTerminalSession(&SessionRecord{
 		UserID:   req.UserID,
 		Username: req.Username,
 		NodeUUID: req.NodeUUID,

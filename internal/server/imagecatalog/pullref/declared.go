@@ -1,6 +1,9 @@
 package pullref
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // RefKey is the identity an image reference is compared by: the reference
 // spelled the way the registry resolves it (NormalizeRef), with the registry
@@ -27,6 +30,32 @@ func RefKey(ref string) string {
 func SameRef(a, b string) bool {
 	key := RefKey(a)
 	return key != "" && key == RefKey(b)
+}
+
+var manifestDigest = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})$`)
+
+// SameAdapter compares the image references on which an adapter capability
+// was declared and is being used. A digest selects the manifest even when
+// its reference includes a tag. An unpinned tag can only match the same tag.
+func SameAdapter(a, b string) bool {
+	key := adapterKey(a)
+	return key != "" && key == adapterKey(b)
+}
+
+func adapterKey(ref string) string {
+	name, digest, pinned := strings.Cut(NormalizeRef(ref), "@")
+	if !pinned {
+		return RefKey(ref)
+	}
+	if !manifestDigest.MatchString(digest) {
+		return ""
+	}
+	slash := strings.LastIndexByte(name, '/')
+	repo, _, _ := strings.Cut(name[slash+1:], ":")
+	if repo == "" {
+		return ""
+	}
+	return strings.ToLower(name[:slash+1]+repo) + "@" + digest
 }
 
 // DeclaredFirst puts the declared references in front of chain, both in their

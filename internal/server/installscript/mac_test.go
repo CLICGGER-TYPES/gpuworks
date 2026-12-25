@@ -92,7 +92,7 @@ func TestScriptOnAMacWithoutAdministratorRightsRegistersALaunchAgent(t *testing.
 	installDir := filepath.Join(h.home, "gpuworks")
 	calls := h.calls()
 	for _, want := range []string{
-		"curl -fsSL http://gw:8800/dl/gpuworks-agent-darwin-arm64",
+		"curl -fsSL --retry 5 http://gw:8800/dl/gpuworks-agent-darwin-arm64",
 		"agent configure --state " + installDir + " --connect-mode agent_dial --listen  --driver  --mount-root  --udocker-bundle  --server http://gw:8800 token=tok&en",
 		"agent install-service --state " + installDir + " token=\n",
 	} {

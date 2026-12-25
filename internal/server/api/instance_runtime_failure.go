@@ -101,6 +101,9 @@ func failureCauseMessage(c proto.FailureCause) dto.ProductMessage {
 	}
 	// A dGPU memory limit: the device and what the engine would have held
 	// are there when the output named them.
+	if c.RequestedBytes > 0 {
+		params["requested_bytes"] = c.RequestedBytes
+	}
 	if c.Device != nil {
 		params["device"] = *c.Device
 	}

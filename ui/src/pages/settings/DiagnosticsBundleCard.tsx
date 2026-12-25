@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Card, DatePicker, Form, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, DatePicker, Form, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import { nodeDisplayName } from "../../nodeDisplay";
 import { diagnosticsBundleDownloadURL, type DiagnosticsBundle, type DiagnosticsBundleItem } from "../../diagnosticsApi";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
+import SettingsSection from "./SettingsSection";
 
 const { Paragraph } = Typography;
 
@@ -81,7 +82,7 @@ export default function DiagnosticsBundleCard() {
   </> : null;
 
   return (
-    <Card title={t("diagnostics.bundle.title")}>
+    <SettingsSection title={t("diagnostics.bundle.title")}>
       <Paragraph type="secondary">{t("diagnostics.bundle.description", { days: limits?.keep_days ?? 7 })} <HelpTip content={t("diagnostics.bundle.descriptionHelp")} /></Paragraph>
       {bundles.error && <Alert type="error" showIcon message={apiErrorText(tCommon, bundles.error)} style={{ marginBottom: 12 }} />}
       {silent.length > 0 && <div style={{ marginBottom: 12 }}><Notice tone="warning" title={t("diagnostics.bundle.unavailableMembers", { members: silent.join(", ") })} /></div>}
@@ -175,6 +176,6 @@ export default function DiagnosticsBundleCard() {
           },
         ]}
       />
-    </Card>
+    </SettingsSection>
   );
 }

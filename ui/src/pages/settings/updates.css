@@ -51,24 +51,16 @@
   container: updates / inline-size;
 }
 
-#updates .gw-card-head {
-  padding-inline: 20px;
-}
-
-.gw-card-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
 #updates .gw-card-body {
   padding: 0;
 }
 
+/* The page's two blocks (current version, update version) are the settings
+   page's boxes: a grey title band over the body (settingsLayout.css). */
 .gw-updates {
+  display: grid;
+  gap: 16px;
   min-width: 0;
-  padding: 16px 20px;
 }
 
 .gw-toolbar, .gw-channel, .gw-check, .gw-preferences, .gw-build-id {
@@ -80,13 +72,20 @@
 .gw-preferences {
   gap: 8px 20px;
   font-weight: 400;
+  font-size: var(--font-size-label);
+  color: var(--fg-muted);
+}
+
+/* The page's preferences sit at the right end of its title row in label size:
+   reachable, without weighing as much as the page title. */
+.gw-preferences [data-slot="switch-label"] {
+  font-size: var(--font-size-label);
+  color: var(--fg-muted);
 }
 
 .gw-update-body {
   display: grid;
   gap: 12px;
-  border-inline-start: 2px solid var(--border);
-  padding-inline-start: clamp(10px, 1.5cqi, 20px);
 }
 
 .gw-toolbar {
@@ -135,36 +134,23 @@
   vertical-align: top;
 }
 
+/* Short values (item, versions, state) stay on one line; the actions column
+   keeps room for its buttons and the server's command. */
+@container updates (min-width: 616px) {
+  .gw-items-table .gw-nowrap {
+    white-space: nowrap;
+  }
+
+  .gw-items-table .gw-actions-col {
+    min-width: 200px;
+  }
+}
+
 .gw-running-build {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   align-items: center;
   gap: 24px;
-  padding: 16px 20px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-base);
-}
-
-.gw-updates > .gw-running-build {
-  margin-bottom: 16px;
-}
-
-.gw-version-group, .gw-build-identity h3 {
-  margin: 0;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--fg-default);
-}
-
-.gw-version-group {
-  margin-bottom: 12px;
-}
-
-.gw-build-identity h3 {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .gw-build-id {
@@ -244,7 +230,6 @@
   .gw-running-build {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    padding: 14px;
   }
 
   .gw-build-record {
@@ -259,19 +244,6 @@
 }
 
 @container updates (max-width: 615px) {
-
-  #updates .gw-card-head {
-    padding: 10px 14px;
-  }
-
-  #updates .gw-card-title {
-    flex-wrap: wrap;
-    gap: 8px 16px;
-  }
-
-  .gw-updates {
-    padding-inline: 14px;
-  }
 
   .gw-preferences {
     gap: 8px 16px;

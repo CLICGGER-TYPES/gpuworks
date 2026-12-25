@@ -20,6 +20,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -111,7 +113,7 @@ func TestHealthyFollowerAcceptsTheEngineCatalog(t *testing.T) {
 		t.Fatalf("leader without materials = %+v", withoutMaterials)
 	}
 	refused := requestMemberEntry(entry, http.MethodGet, "/api/v1/engines", token)
-	if refused.Code != http.StatusServiceUnavailable || !strings.Contains(refused.Body.String(), "member business service is not ready") {
+	if refused.Code != http.StatusServiceUnavailable || !strings.Contains(refused.Body.String(), `"code":"CLUSTER_MEMBER_NOT_READY"`) {
 		t.Fatalf("leader without materials catalog = %d %s", refused.Code, refused.Body.String())
 	}
 	stillUp := requestMemberEntry(entry, http.MethodGet, "/healthz", "")
@@ -331,7 +333,7 @@ func memberHealthEntry(t *testing.T, st *store.Store, signer *auth.TokenSigner, 
 	t.Helper()
 	member := &App{store: st}
 	member.ha = &memberRuntime{business: member, refusals: refusals}
-	return member, member.memberHandler(api.Router(api.Deps{Store: st, AuthSigner: signer, Health: api.HealthHooks{MemberAnswers: member.memberHealthAnswers()}}))
+	return member, member.memberHandler(api.Router(api.Deps{Store: st, AuthSigner: signer, Health: api.HealthHooks{MemberAnswers: member.memberHealthAnswers(), ClusterClock: member.memberClusterClock()}}))
 }
 
 // A member whose database node has lost the majority answers readyz 503
@@ -438,5 +440,161 @@ func TestMemberHealthFollowsTheReadsVerdict(t *testing.T) {
 		if !got.Live || got.BusinessReady != tc.ready || got.EntryCandidate != tc.ready {
 			t.Errorf("%s: %+v, want business_ready and entry_candidate %t", tc.name, got, tc.ready)
 		}
+	}
+}
+
+// A single-member installation without enrollment omits storage_stalls from
+// /api/v1/healthz; a cluster member includes it (GWKS-791).
+func TestSingleMemberHealthzOmitsStorageStalls(t *testing.T) {
+	previous := storageStallsWarning
+	t.Cleanup(func() { storageStallsWarning = previous })
+	storageStallsWarning = func(func() storagetier.Tier) *cluster.StorageStallsWarning {
+		return &cluster.StorageStallsWarning{
+			Code: messages.ErrorClusterStallsExceedTier,
+			StorageStallsReport: cluster.StorageStallsReport{
+				Firing:          true,
+				Since:           time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC),
+				OverMinutes:     3,
+				WindowMinutes:   15,
+				ElectionTimeout: 150 * time.Millisecond,
+				LogWriteMax:     400 * time.Millisecond,
+			},
+			Tier:          storagetier.Standard,
+			RecordedTier:  storagetier.Standard,
+			Threshold:     120 * time.Millisecond,
+			SuggestedTier: storagetier.SlowStorage,
+			Steps:         []storagetier.Tier{storagetier.SlowStorage},
+		}
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "member.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	single := &App{store: st}
+	single.ha = &memberRuntime{business: single, refusals: newBusinessRefusals()}
+	if ans := single.memberHealthAnswers()(t.Context()); ans.StorageStalls != nil {
+		t.Fatalf("single-member healthz included storage_stalls: %+v", ans.StorageStalls)
+	}
+	clustered := &App{store: st}
+	clustered.ha = &memberRuntime{business: clustered, bundle: &enrollmentBundle{}, refusals: newBusinessRefusals()}
+	if ans := clustered.memberHealthAnswers()(t.Context()); ans.StorageStalls == nil || ans.StorageStalls.Code != messages.ErrorClusterStallsExceedTier {
+		t.Fatalf("cluster-member healthz omitted storage_stalls: %+v", ans.StorageStalls)
+	}
+}
+
+// On a minority or partitioned member whose database leader RPC hangs,
+// authenticated GET /api/v1/healthz answers promptly using the in-memory local
+// database leadership view (and bounds any fallback leader query), reporting
+// live=true, business_ready=false, schedulable=false, entry_candidate=false
+// well within a 4 s probe deadline (GWKS-963).
+func TestMemberHealthOnMinorityMemberAnswersPromptlyWithoutQuorumRPC(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "member.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	var leaderCalls atomic.Int32
+	// Simulate a hanging quorum Leader() RPC that would otherwise block until
+	// the client's 4 s timeout expires.
+	st.SetLocalSchedulingLeader(func(ctx context.Context) (bool, error) {
+		leaderCalls.Add(1)
+		<-ctx.Done()
+		return false, ctx.Err()
+	})
+	signer, token := memberAdminSession(t, st, "minority-healthz")
+	refusals, _ := newTestRefusals(time.Nanosecond)
+	refusals.record(refusalNoKnownLeader)
+	member, entry := memberHealthEntry(t, st, signer, refusals)
+
+	base := time.Now()
+	runtime := member.ha.(*memberRuntime)
+	runtime.forward = &memberForward{readiness: &memberReadiness{
+		node: func() cluster.NodeLeader {
+			return cluster.NodeLeader{Known: false, NoMajority: true, Since: base.Add(-10 * time.Second)}
+		},
+		hold: 2 * time.Second,
+		now:  func() time.Time { return base },
+	}}
+
+	// 1) With local in-memory database leadership known: zero quorum RPCs,
+	// answers immediately with business_ready=false and refusal counts.
+	st.SetDatabaseLocalLeadership(func() cluster.LocalLeadership {
+		return cluster.LocalLeadership{Known: true, Leading: false}
+	})
+	start := time.Now()
+	rec := requestMemberEntry(entry, http.MethodGet, "/api/v1/healthz", token)
+	elapsed := time.Since(start)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("minority healthz = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("minority healthz took %s, want < 500ms", elapsed)
+	}
+	if leaderCalls.Load() != 0 {
+		t.Fatalf("LocalSchedulingLeader called %d times while minority, want 0", leaderCalls.Load())
+	}
+	var body struct {
+		Live             bool              `json:"live"`
+		BusinessReady    bool              `json:"business_ready"`
+		Schedulable      bool              `json:"schedulable"`
+		EntryCandidate   bool              `json:"entry_candidate"`
+		BusinessRefusals map[string]uint64 `json:"business_refusals"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if !body.Live || body.BusinessReady || body.Schedulable || body.EntryCandidate || body.BusinessRefusals[refusalNoKnownLeader] != 1 {
+		t.Fatalf("minority healthz body = %+v, want live=true business_ready=false schedulable=false entry_candidate=false refusals={no_known_leader:1}", body)
+	}
+
+	// 2) Even before nodeLost trips and without DatabaseLocalLeadership, the
+	// fallback LocalSchedulingLeader probe is bounded by healthSchedulingWait
+	// instead of hanging until the 4 s client deadline.
+	saved := healthSchedulingWait
+	t.Cleanup(func() { healthSchedulingWait = saved })
+	healthSchedulingWait = 50 * time.Millisecond
+	st.SetDatabaseLocalLeadership(func() cluster.LocalLeadership {
+		return cluster.LocalLeadership{Known: false}
+	})
+	runtime.forward.readiness.node = func() cluster.NodeLeader { return cluster.NodeLeader{Known: true} }
+	start = time.Now()
+	rec = requestMemberEntry(entry, http.MethodGet, "/api/v1/healthz", token)
+	elapsed = time.Since(start)
+	if rec.Code != http.StatusOK || elapsed > time.Second {
+		t.Fatalf("fallback bounded healthz = %d in %s, want 200 within 1s", rec.Code, elapsed)
+	}
+}
+
+// On a closed gate whose business requests would wait in awaitTransientReopen
+// (3 s), GET /api/v1/healthz reports the closed state immediately like /healthz
+// and /api/v1/readyz (GWKS-963).
+func TestMemberHealthDoesNotWaitForTransientGateReopen(t *testing.T) {
+	now := time.Now().UTC()
+	eligibility := newMaterialEligibility(func() time.Time { return now }, func(context.Context) (bool, error) { return false, nil }, time.Hour)
+	refusals, _ := newTestRefusals(time.Nanosecond)
+	gate := newBusinessHandlerGate()
+	gate.refusals = refusals
+	gate.requireMaterialEligibility()
+	gate.setMaterialEligibility(eligibility)
+	// Start a live background proof worker that blocks so awaitTransientReopen
+	// would hold an ordinary business request for businessTransientReopenWait.
+	workerCtx, cancelWorker := context.WithCancel(t.Context())
+	t.Cleanup(cancelWorker)
+	go eligibility.Run(workerCtx)
+
+	start := time.Now()
+	rec := httptest.NewRecorder()
+	gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil))
+	elapsed := time.Since(start)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("closed gate /api/v1/healthz = %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("closed gate /api/v1/healthz waited %s (transient reopen), want immediate", elapsed)
 	}
 }

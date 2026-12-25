@@ -18,16 +18,17 @@
 | 原因 | 说明 |
 |---|---|
 | 引擎不是 vLLM 或 SGLang | 其他引擎没有平台可驱动的优先级调度 |
-| 加速卡上的引擎构建未验证 | 开启范围：NVIDIA（vLLM、SGLang，已实测）、AMD（vLLM、SGLang）与海光（vLLM）；后两者与上游使用同一份调度器代码，按源码确认，未在真卡上测过。昇腾、PPU、昆仑芯、海光 SGLang 等暂不开启 |
 | 入口或 pipeline 未验证 | SGLang diffusion、未明确为 LLM 的 `sglang serve`、vLLM omni/pipeline、自定义或镜像自带的未知入口、完整手写命令不自动注入；选择已支持的 LLM 入口或关闭此开关 |
 | PD 分离部署 | 暂不支持 |
 | 调度参数冲突 | vLLM 的 `--scheduling-policy` 不是 `priority`；SGLang 的 `--schedule-policy` 不是 `fcfs` 或 `lof`（例如 `lpm`），或写了 `--schedule-low-priority-values-first` |
+
+vLLM 与 SGLang 的优先级调度运行在引擎 CPU 侧调度队列中，与底层加速卡算子无关，平台在各受支持加速卡（NVIDIA、AMD、昇腾、平头哥 PPU、海光、昆仑芯、摩尔线程、Apple Silicon 等）上均默认开放。
 
 冲突来自推理模板时（例如某些模板为了前缀缓存命中用了 `--schedule-policy lpm`），开关旁提供一键操作：把 `--schedule-policy fcfs` 加进自定义参数，覆盖模板的值，评估随后重新判断。这样做会失去原调度策略的优化。冲突来自用户自己写的参数时，由用户自行修改。
 
 ## 优先级类
 
-优先级类是一个名称加一个数值，**数值越大越重要**，范围 -100 到 100。在「设置 → 节点与部署 → 请求优先级」里管理，只有管理员能改。内置五个类：
+优先级类是一个名称加一个数值，**数值越大越重要**，范围 -100 到 100。在「设置 → 推理服务 → 请求优先级」里管理，只有管理员能改。内置五个类：
 
 | 名称 | 数值 | 用途 |
 |---|---|---|
@@ -43,7 +44,7 @@
 
 ## 令牌绑定与客户端指定
 
-管理员可以在 API 令牌页给令牌绑定：
+默认租户的管理员可以在 API 令牌页给本租户的令牌绑定（优先级是平台数据，其他租户的管理员看得到自己令牌的绑定，不能改；它们的令牌没有绑定，请求不指定类时用默认类，客户端仍可用请求头选数值不高于默认类的类，更高的按默认类处理）：
 
 - **优先级**：令牌的请求默认使用的类；不绑定就用默认类。
 - **客户端可否指定**（策略），客户端用请求头 `X-GPUWorks-Priority-Class: <名称>` 指定：
@@ -63,9 +64,43 @@
 
 ## 网关如何写入优先级
 
+请求经过网关时，有效优先级判定、繁忙槽位检查与引擎方向映射按以下流程执行：
+
+```mermaid
+flowchart TD
+  Req["推理请求（可选头 X-GPUWorks-Priority-Class）"] --> Auth{"是否携带 API 令牌？"}
+  Auth -->|"否（匿名访问）"| DefaultCls["忽略请求头，使用默认类"]
+  Auth -->|"是"| CheckHeader{"请求头指定了类？"}
+  CheckHeader -->|"否"| KeyOwn["使用令牌绑定类（未绑定则用默认类）"]
+  CheckHeader -->|"是"| Valid{"类名存在？（不区分大小写）"}
+  Valid -->|"否"| Err400["直接返回 400 PRIORITY_CLASS_UNKNOWN（不转发、不唤醒）"]
+  Valid -->|"是"| Policy{"令牌策略"}
+  Policy -->|"上限内自选（默认）"| CapCeil["取 min(请求类, 上限)"]
+  Policy -->|"固定"| KeyOwn
+  Policy -->|"只降不升"| CapOwn["取 min(请求类, 令牌类)"]
+
+  DefaultCls --> Eff["确定有效优先级类 → 写入响应头 X-GPUWorks-Priority-Class"]
+  KeyOwn --> Eff
+  CapCeil --> Eff
+  CapOwn --> Eff
+
+  Eff --> Busy{"请求声明了繁忙婉拒？"}
+  Busy -->|"是"| SlotCheck["计算副本空位：开启优先级调度只计 ≥ 本优先级的在途请求；未开启计全部在途请求"]
+  Busy -->|"否"| Route["按部署路由策略选定副本"]
+  SlotCheck -->|"无空位"| RejectBusy["返回繁忙婉拒，供上游网关改投"]
+  SlotCheck -->|"有空位"| Route
+
+  Route --> TargetCheck{"目标实例已启用优先级调度且非辅助接口？"}
+  TargetCheck -->|"是"| Strip1["剥离客户端自带 priority 与 X-Vllm-Priority；响应头 X-GPUWorks-Priority-Scheduling: on"]
+  Strip1 --> Engine{"目标引擎"}
+  Engine -->|"vLLM"| VLLM["写入 body.priority = -类数值（数值小优先）"]
+  Engine -->|"SGLang"| SGLang["写入 body.priority = +类数值（数值大优先）"]
+  TargetCheck -->|"否（含 /v1/tokenize 等）"| Off["移除 X-Vllm-Priority，已有 body.priority 改写为 0；响应头 X-GPUWorks-Priority-Scheduling: off"]
+```
+
 网关先决定请求的类，在响应头 `X-GPUWorks-Priority-Class` 里写明，然后：
 
-- 目标实例实际是带着优先级调度启动的（看实例的启动命令；部署要求开启、但落在不允许的加速卡上的实例不算），且请求不是 `/v1/tokenize`、`/v1/detokenize` 这类辅助接口时，把类的数值按引擎方向写进请求体的 `priority`：vLLM 取反（数值小的先处理），SGLang 原值。
+- 目标实例实际是带着优先级调度启动的（看实例的启动命令），且请求不是 `/v1/tokenize`、`/v1/detokenize` 这类辅助接口时，把类的数值按引擎方向写进请求体的 `priority`：vLLM 取反（数值小的先处理），SGLang 原值。
 - 否则（包括 tokenize 等辅助接口）把请求体里已有的 `priority` 改为 `0`，不含时不改动请求体。
 
 响应头 `X-GPUWorks-Priority-Scheduling` 说明是哪一种：第一种为 `on`，第二种为 `off`。

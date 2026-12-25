@@ -48,12 +48,12 @@ var pathHandoverCells = map[string]handoverCells{
 	"gpuworks.db.dqlite/.transport/":    handoverGap("no row checks the transport keys after the event"),
 	"catalog-packages/":                 handoverGap("the matrix installs no catalog package"),
 	"catalog-packages/**/assets/":       handoverGap("the matrix installs no catalog package"),
+	"catalog-packages/received/":        handoverTest("app", "TestNativeACatalogOriginalOutlivesTheLeaderThatInstalledIt"),
 	"images/":                           handoverGap("C8 syncs a registry image to a node; no row imports an offline image"),
 	"benchmark-artifacts/":              handoverGap("K1 runs an estimating benchmark and reads no detail file after the event"),
 	"benchmark-artifacts/tokenizer-*":   handoverGap("K1 names no tokenizer file (GWKS-782)"),
 	"model-logos/":                      handoverGap("no row uploads a model logo"),
 	"ssh-hostkeys.json":                 handoverGap("the matrix drives no SSH, and host-key verification is off"),
-	"compshare-hostkeys.json":           handoverGap("the matrix rents no CompShare instance, and host-key verification is off"),
 	"dl/":                               handoverGap("no row places an agent override"),
 	"batch-files/":                      handoverGap("no row runs a batch across an event"),
 	"material-replicas/":                handoverGap("no row fetches a canonical copy from another member after the event"),
@@ -61,6 +61,10 @@ var pathHandoverCells = map[string]handoverCells{
 	"logs.db":                           handoverTest("app", "TestLogsAndMetricsAnOldLeaderTookInReadOnTheNewLeader"),
 	"metrics.db":                        handoverTest("app", "TestLogsAndMetricsAnOldLeaderTookInReadOnTheNewLeader"),
 	"ux.db":                             handoverTest("app", "TestRequestsAndBundlesAnOldLeaderKeptReadOnTheNewLeader"),
+	"obs-replicas/": {tests: []string{
+		"app.TestClusterBackupRestoreObservabilityEndToEnd",
+		"app.TestClusterLiveObsReplicationSurvivesMemberLoss",
+	}},
 }
 
 // matrixRows reads the row names the handover matrix defines from its source

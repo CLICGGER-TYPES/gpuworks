@@ -76,6 +76,7 @@ export default function useDeployEvaluation({
   form,
   signal,
   profiles,
+  acceptImage,
   buildPayload,
   translate,
   applyFormValues = () => true,
@@ -85,6 +86,7 @@ export default function useDeployEvaluation({
   signal: unknown;
   // Dictionaries own engine-specific automatic sentinels.
   profiles?: EngineProfile[];
+  acceptImage?: (image: string) => void;
   buildPayload: () => Record<string, unknown> | null;
   translate: APIErrorTranslator;
   // Whether the answer's form_values may be written onto the form. A form
@@ -155,7 +157,10 @@ export default function useDeployEvaluation({
         | undefined;
       const manual = overrides?.command_mode === "manual";
       const request = manual ? payload : quickParamsRef.current.prepare(payload);
-      const unset = new Set((request.quick_params_unset ?? []) as string[]);
+      const unset = new Set([
+        ...((request.quick_params_unset ?? []) as string[]),
+        ...((request.quick_params_no_inherit ?? []) as string[]),
+      ]);
       // A user-cleared field remains a tombstone when the server omits it.
       // Clearing it to undefined would let the next template reintroduce it.
       const targetProfile = profiles?.find((profile) => profile.name === payload.engine);
@@ -183,6 +188,7 @@ export default function useDeployEvaluation({
             revision !== revisionRef.current
           )
             return;
+          if (response.image) acceptImage?.(response.image);
           setResult(response);
           setResponseSeq((seq) => seq + 1);
           setError(null);

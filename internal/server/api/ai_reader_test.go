@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Every GET route is either readable by the assistant, and then described
@@ -58,7 +59,7 @@ func TestAIReaderReadsAsTheAskingUser(t *testing.T) {
 
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+token)
-	reader := a.apiReaderFor(ask)
+	reader := a.apiReaderFor(ask, store.AuditByAssistant)
 
 	status, body, err := reader.Get(context.Background(), "/api/v1/monitor/metrics", nil)
 	if err != nil || status != http.StatusOK {
@@ -72,7 +73,7 @@ func TestAIReaderReadsAsTheAskingUser(t *testing.T) {
 		t.Fatalf("body = %s err=%v", body, err)
 	}
 
-	anonymous := a.apiReaderFor(httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil))
+	anonymous := a.apiReaderFor(httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil), store.AuditByAssistant)
 	if status, _, err := anonymous.Get(context.Background(), "/api/v1/monitor/metrics", nil); err != nil || status != http.StatusUnauthorized {
 		t.Fatalf("anonymous read = %d %v", status, err)
 	}
@@ -103,7 +104,7 @@ func TestAIReaderLogsEachReadWithTheAsker(t *testing.T) {
 	a := &apiHandlers{mux: router.(*chi.Mux), d: Deps{Store: st, AuthSigner: signer, Log: log}}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+token)
-	if _, _, err := a.apiReaderFor(ask).Get(context.Background(), "/api/v1/monitor/metrics", url.Values{"x": {"1"}}); err != nil {
+	if _, _, err := a.apiReaderFor(ask, store.AuditByAssistant).Get(context.Background(), "/api/v1/monitor/metrics", url.Values{"x": {"1"}}); err != nil {
 		t.Fatal(err)
 	}
 	var record map[string]any

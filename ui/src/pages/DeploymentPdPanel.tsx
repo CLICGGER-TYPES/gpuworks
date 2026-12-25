@@ -5,6 +5,7 @@ import { Button } from "../components/ui/button";
 import { useTranslation } from "react-i18next";
 import { api, type Deployment, type DeploymentPd } from "../api";
 import DetailSection from "../components/detail/DetailSection";
+import { GPUSelectionText } from "./DeploymentGPUSelection";
 import DeploymentPdScaleModal from "./DeploymentPdScaleModal";
 import { replicaCount } from "./DeploymentReplicaActions";
 import { RoleSleepActions } from "./DeploymentSleepControls";
@@ -53,6 +54,12 @@ export default function DeploymentPdPanel({ dep, onChanged }: { dep: Deployment;
             </Tag>
           ))}
         </Space>
+        {pd.roles.map(({ role, units }) => units.map((unit, unitIndex) => [unit, ...(unit.followers ?? [])].map((rank, rankIndex) => (
+          <div key={`${role}/${unitIndex}/${rankIndex}/${rank.node_uuid}`} className="flex flex-wrap items-center gap-2">
+            <span>{t("detail.placement.gpuSelection.rank", { role: t(`detail.pd.roleLabel.${role}`), unit: unitIndex + 1, rank: rankIndex })}{(rank.node_name || rank.node_uuid) && ` · ${rank.node_name || rank.node_uuid}`}</span>
+            <GPUSelectionText indexes={rank.selected_gpus ?? []} />
+          </div>
+        ))))}
         {pd.roles.map(({ role, units }) => units.map((unit, index) => unit.placement_wait && (
           <DeploymentDetailNotice key={`${role}/${index}`} type="warning"
             message={t("detail.pd.placementWait", { role: t(`detail.pd.roleLabel.${role}`), index: index + 1 })}
@@ -86,6 +93,7 @@ function PdExhaustedUnits({ dep, onChanged }: { dep: Deployment; onChanged: () =
             index: index + 1,
             node: unit.node_name || unit.node_uuid,
             attempts: unit.failed_attempts ?? 0,
+            count: unit.failed_attempts ?? 0,
             reason: attemptFailureText(tCommon, unit.last_runtime_failure, unit.last_failure),
           })}
           retry={() => api.retryDeploymentUnit(dep.id, { role, index })}

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -47,6 +48,10 @@ func (a *apiHandlers) fillRemount(out *dto.Storage, nodes []store.Node) {
 	fill(out.Nodes.All)
 }
 
+func (a *apiHandlers) nodeHasCap(nodeUUID, capability string) bool {
+	return a.d.NodeCaps != nil && slices.Contains(a.d.NodeCaps(nodeUUID), capability)
+}
+
 // remountStorage remounts a storage on the requested nodes and answers every
 // node, in the order asked.
 func (a *apiHandlers) remountStorage(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +77,7 @@ func (a *apiHandlers) remountStorage(w http.ResponseWriter, r *http.Request) {
 	results, err := service.Remount(r.Context(), storage.ID, req.NodeUUIDs)
 	switch {
 	case errors.Is(err, storageremount.ErrNoNodeRPC):
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err)

@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Service) gpuOwnershipDescription(nodeUUID string) (string, error) {
-	node, err := s.store.NodeByUUID(nodeUUID)
+	node, err := s.nodes.NodeByUUID(nodeUUID)
 	if err != nil {
 		return "", err
 	}

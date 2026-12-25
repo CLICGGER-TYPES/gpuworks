@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -166,5 +167,119 @@ func TestAYieldRefusedForAWakeInFlightIsNoFailure(t *testing.T) {
 	e.residency(c.t)
 	if got := w.eventsFor(2); len(got) != 1 || got[0] != "2 AUTO_SLEEP preempt/rank" {
 		t.Fatalf("events = %v, want the yield on the next look", got)
+	}
+}
+
+// GWKS-1041: a new leadership term reconstructs held-back replicas from the
+// claimed occurrence's AUTO_SLEEP events and puts them to sleep once their
+// wake lands (or skips with SLEEP_WAKE_IN_FLIGHT once the catch-up window ends).
+func TestNewTermFinishesScheduledSleepForHeldBackReplicaAcrossFailover(t *testing.T) {
+	w := newFakeWorld()
+	nine := time.Date(2026, 10, 26, 21, 0, 0, 0, shanghai)
+	w.schedules = []Schedule{sleepAtNine(nine)}
+	w.awakeInsts = map[uint][]string{7: {"a", "b"}}
+	w.waking = map[uint][]string{7: {"b"}}
+
+	// Term 1 claims 21:00, sleeps a, and holds b back in memory.
+	e1, _ := newEvaluator(w, nine.Add(time.Minute))
+	e1.Tick()
+	if !slices.Equal(w.events, []string{"7 AUTO_SLEEP"}) {
+		t.Fatalf("term 1 events = %v, want one partial AUTO_SLEEP", w.events)
+	}
+
+	// Leadership failover: Term 2 starts with a brand-new Evaluator (empty memory).
+	e2, c2 := newEvaluator(w, nine.Add(2*time.Minute))
+	e2.Tick()
+	if len(w.events) != 1 || w.orders[len(w.orders)-1] != "sleep 7 L2 b" {
+		t.Fatalf("term 2 while b still wakes: orders %v events %v", w.orders, w.events)
+	}
+
+	// b's wake lands -> Term 2 puts b to sleep and writes the second AUTO_SLEEP.
+	w.waking = nil
+	c2.t = nine.Add(3 * time.Minute)
+	e2.Tick()
+	e2.Tick()
+	if !slices.Equal(w.events, []string{"7 AUTO_SLEEP", "7 AUTO_SLEEP"}) || len(e2.sleepsAwaiting) != 0 {
+		t.Fatalf("term 2 after b woke: events %v awaiting %v", w.events, e2.sleepsAwaiting)
+	}
+	if p := w.params[1]; !slices.Equal(p["instances"].([]string), []string{"b"}) || p["scheduled_at"] != nine.UTC().Format(time.RFC3339) {
+		t.Fatalf("term 2 second AUTO_SLEEP = %v, want b for 21:00", p)
+	}
+}
+
+// GWKS-1041: when every replica was held back before failover (no AUTO_SLEEP
+// written yet) and the wake outlasts the catch-up window on the new term, the
+// new term records SCHEDULE_ACTION_SKIPPED (SLEEP_WAKE_IN_FLIGHT).
+func TestNewTermSkipsAllHeldBackScheduledSleepPastCatchUpWindow(t *testing.T) {
+	w := newFakeWorld()
+	nine := time.Date(2026, 10, 26, 21, 0, 0, 0, shanghai)
+	w.schedules = []Schedule{sleepAtNine(nine)}
+	w.awakeInsts = map[uint][]string{7: {"a"}}
+	w.waking = map[uint][]string{7: {"a"}}
+
+	e1, _ := newEvaluator(w, nine.Add(time.Minute))
+	e1.Tick()
+	if len(w.events) != 0 || !w.fired[1].Equal(nine) {
+		t.Fatalf("term 1: events %v fired %v", w.events, w.fired[1])
+	}
+
+	// Term 2 takes over within catch-up window, restores the pending sleep,
+	// then the wake outlasts catch-up.
+	e2, c2 := newEvaluator(w, nine.Add(time.Hour))
+	e2.Tick()
+	if len(w.events) != 0 {
+		t.Fatalf("term 2 within window: events %v", w.events)
+	}
+	c2.t = nine.Add(DefaultCatchUp + time.Minute)
+	e2.Tick()
+	if !slices.Equal(w.events, []string{"7 SCHEDULE_ACTION_SKIPPED"}) {
+		t.Fatalf("term 2 past catch-up: events %v, want SCHEDULE_ACTION_SKIPPED", w.events)
+	}
+	if p := w.params[0]; p["reason_code"] != ReasonWakeLanding || p["scheduled_at"] != nine.UTC().Format(time.RFC3339) {
+		t.Fatalf("term 2 skip params = %v", p)
+	}
+}
+
+// A transient error from PendingScheduledSleeps (such as a GetDeployment store
+// failure) leaves sleepsRestored false so the next tick retries restoration
+// instead of permanently dropping held-back replicas.
+func TestNewTermRetriesScheduledSleepRestoreAfterTransientError(t *testing.T) {
+	nine := time.Date(2026, 4, 6, 9, 0, 0, 0, time.UTC)
+	w := newFakeWorld()
+	w.schedules = []Schedule{{
+		ID: 1, DeploymentID: 7, Action: "sleep",
+		Weekdays: AllWeekdays, Minute: 9 * 60, Location: time.UTC, SleepLevel: 1,
+		LastFiredAt: nine.Add(-24 * time.Hour),
+	}}
+	w.awakeInsts = map[uint][]string{7: {"a", "b"}}
+	w.waking = map[uint][]string{7: {"b"}}
+
+	e1, _ := newEvaluator(w, nine)
+	e1.Tick()
+	if !slices.Equal(w.orders, []string{"sleep 7 L1"}) {
+		t.Fatalf("term 1 orders = %v", w.orders)
+	}
+
+	// Term 2 starts while PendingScheduledSleeps hits a transient error.
+	w.waking = nil
+	w.orders = nil
+	w.pendingErr = errors.New("transient store read failure")
+	e2, _ := newEvaluator(w, nine.Add(2*time.Minute))
+	e2.Tick()
+	if e2.sleepsRestored {
+		t.Fatal("sleepsRestored became true despite transient PendingScheduledSleeps error")
+	}
+	if len(w.orders) != 0 {
+		t.Fatalf("unexpected orders while restore failed: %v", w.orders)
+	}
+
+	// Next tick succeeds, restores b, and finishes putting b to sleep.
+	w.pendingErr = nil
+	e2.Tick()
+	if !e2.sleepsRestored {
+		t.Fatal("sleepsRestored stayed false after successful restore")
+	}
+	if !slices.Equal(w.orders, []string{"sleep 7 L1 b"}) {
+		t.Fatalf("term 2 retry orders = %v, want [sleep 7 L1 b]", w.orders)
 	}
 }

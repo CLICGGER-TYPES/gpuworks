@@ -34,8 +34,8 @@ func TestNativeUpgradeMigratesSlowlyAndResumes(t *testing.T) {
 
 	const held = 8 * time.Second
 	fail := true
-	head := migrations[len(migrations)-1].Version
-	list := append(append([]migration{}, migrations...),
+	head := plainMigrations[len(plainMigrations)-1].Version
+	list := append(append([]migration{}, plainMigrations...),
 		migration{Version: head + 1, Name: "upgrade_fixture_slow", Apply: func(tx *gorm.DB) error {
 			if err := tx.Exec(`CREATE TABLE upgrade_fixture_slow (id INTEGER PRIMARY KEY)`).Error; err != nil {
 				return err
@@ -72,7 +72,7 @@ func TestNativeUpgradeMigratesSlowlyAndResumes(t *testing.T) {
 		t.Fatalf("the slow migration returned after %s; it holds its transaction for %s", took, held)
 	}
 	status, err := next.status(ctx)
-	if err != nil || status.Applied != len(migrations)+1 || status.AppliedExtensions != 2 {
+	if err != nil || status.Applied != len(plainMigrations)+1 || status.AppliedExtensions != 2 {
 		t.Fatalf("after the failure: core %d extension %d, %v; want the slow migration only", status.Applied, status.AppliedExtensions, err)
 	}
 	if !tableExists(t, st, "upgrade_fixture_slow") || tableExists(t, st, "upgrade_fixture_failing") {

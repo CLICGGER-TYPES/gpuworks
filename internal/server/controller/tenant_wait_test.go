@@ -31,7 +31,7 @@ func tenantController(t *testing.T, name string, replicas int) (*Controller, *st
 	}
 	handler := &recordingInferenceNodeHandler{cloud: true}
 	c := New(st, hub, nil)
-	c.SetLaunchGates(LaunchGates{InferenceNode: handler})
+	c.Configure(WithLaunchGates(LaunchGates{InferenceNode: handler}))
 	return c, st, dep, nodes[0], handler
 }
 
@@ -138,7 +138,7 @@ func TestARollingRestartWaitsWhileTheTenantIsDisabled(t *testing.T) {
 	if err := st.DB().Model(&store.Instance{}).Where("uuid = ?", running).Update("created_at", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	c.SetInstanceViews(fakeDrainProbe{}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{}, nil))
 	if err := st.RequestRollingRestart(dep.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestARollingRestartsDrainReadsTheTenantsRow(t *testing.T) {
 	if err := st.DB().Model(&store.Instance{}).Where("uuid = ?", running).Update("created_at", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	c.SetInstanceViews(fakeDrainProbe{}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{}, nil))
 	if err := st.RequestRollingRestart(dep.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}

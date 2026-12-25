@@ -4,7 +4,12 @@ import (
 	"log/slog"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
+)
+
+type (
+	Store = upgrademodel.Store
+	Node  = upgrademodel.Node
 )
 
 type Config struct {
@@ -25,6 +30,12 @@ type Config struct {
 	// upgrade is dispatched, and DrainPoll is how often the wait looks.
 	DrainTimeout time.Duration
 	DrainPoll    time.Duration
+	// TermIdleWindow is how long a new leadership term waits from its start
+	// (Service.Run) before treating zero gateway in-flight requests as idle
+	// during a node drain: streams started on the previous leader may still
+	// run on its retired data lane (ADR 0096, ADR 0109 decision 2). Zero
+	// disables the wait (single server).
+	TermIdleWindow time.Duration
 	// Slots is how many upgrades hold a slot at once, DefaultSlots when zero.
 	// Only tests set it: N is a server constant (ADR 0090 decision 1).
 	Slots int
@@ -33,6 +44,9 @@ type Config struct {
 	// version is watched before its attempt is settled (see runner.go).
 	UnconfirmedHold  time.Duration
 	OldVersionSettle time.Duration
+	// APIStore serves operator API requests and /dl binary lookups without a
+	// leadership term; nil falls back to the service's worker store.
+	APIStore Store
 }
 
 type Candidate struct {
@@ -93,7 +107,7 @@ type Counts struct {
 }
 
 type RunView struct {
-	Record store.AgentUpgradeRun
+	Record upgrademodel.Run
 	State  string
 	Counts Counts
 	// Slots is the platform's slots: how many upgrades may hold one at
@@ -115,7 +129,7 @@ type RunPage struct {
 	BlockedByItem *Blocker
 }
 type ItemView struct {
-	Record         store.AgentUpgradeItem
+	Record         upgrademodel.Item
 	CurrentVersion string
 	// Wait is why a queued node of a running batch is not dispatched yet;
 	// nil for any other node, and for one the next pass would start.

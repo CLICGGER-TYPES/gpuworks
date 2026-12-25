@@ -28,7 +28,7 @@ func backgroundLoopMarkers() []string {
 		"internal/server/recovery.(*Recoverer).Run(",
 		"internal/server/controller.(*Controller).Run(",
 		"internal/server/app.runPDVerifier(",
-		"internal/server/app.(*opsStats).run(",
+		"internal/server/opsstats.(*Service).Run(",
 		"internal/server/obsingest.(*Pipeline).RunLogs(",
 		"internal/server/obsingest.(*Pipeline).RunSelfLogs(",
 	}

@@ -3,6 +3,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n, dom } from "./helpers/dom.ts";
+import { keepToastsOpen } from "./helpers/stickyToasts.ts";
 import type { ListQuery, ModelBatchDeleteResult, ModelPage } from "../src/api";
 
 const { i18n, locale } = await createI18n(["models"]);
@@ -17,6 +18,8 @@ const { act, cleanup, render, screen, waitFor, within } = await import("@testing
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
 const { FeedbackHost, message } = await import("../src/ui-kit/feedback");
+// The toasts these tests read come after several other waits (helpers/stickyToasts.ts).
+const restoreToasts = keepToastsOpen(message);
 const { default: ModelsPage } = await import("../src/pages/ModelsPage.tsx");
 const { installFleet } = await import("./helpers/fakeFleet.ts");
 
@@ -65,7 +68,7 @@ afterEach(async () => {
   Object.assign(api, originals);
   globalThis.fetch = originalFetch;
 });
-after(() => dom.window.close());
+after(() => { restoreToasts(); dom.window.close(); });
 
 function renderPage() {
   render(<I18nextProvider i18n={i18n}><FeedbackHost /><MemoryRouter initialEntries={["/models"]}><ModelsPage /></MemoryRouter></I18nextProvider>);
@@ -121,6 +124,37 @@ test("checked rows are deleted after a confirmation that names their count, and 
   await waitFor(() => assert.deepEqual(sent.at(-1), { ids: [44], delete_stopped_deployments: true }));
   await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: batch.resultTitle }), null));
   await screen.findByText(tt("models:batch.summary", { deleted: 1, notFound: 0, failed: 0 }));
+});
+
+test("a batch that empties the last page leaves the list on the previous page", async () => {
+  // Models 5..1 are page 3; the deletion takes them all.
+  const gone = new Set<number>();
+  const pages: number[] = [];
+  api.modelsPage = async (query: ListQuery): Promise<ModelPage> => {
+    pages.push(query.page);
+    const live = fleet.filter((m) => !gone.has(m.id));
+    const start = (query.page - 1) * query.page_size;
+    return { items: live.slice(start, start + query.page_size), page: query.page, page_size: query.page_size, total: live.length, summary: { registered: live.length, ready_files: live.length, sources: 2, weight_gib: live.length }, batch_delete_limit: limit, batch_delete_filter_selectable: true } as never;
+  };
+  renderPage();
+  const user = userEvent.setup();
+  await screen.findByText("model-45");
+  await user.click(screen.getByRole("button", { name: tt("common:resourceTable.nextPage") }));
+  await screen.findByText("model-25");
+  await user.click(screen.getByRole("button", { name: tt("common:resourceTable.nextPage") }));
+  await screen.findByText("model-5");
+  await user.click(screen.getByRole("checkbox", { name: tt("common:resourceTable.selectPage") }));
+  const bar = screen.getByRole("group", { name: batch.aria });
+  answers.push({ status: 200, body: result({ total: 5, deleted: 5, items: [5, 4, 3, 2, 1].map((id) => ({ id, name: `model-${id}`, status: "deleted" as const })) }) });
+  hold = Promise.resolve().then(() => { for (const id of [5, 4, 3, 2, 1]) gone.add(id); });
+  await user.click(within(bar).getByRole("button", { name: tt("models:batch.delete", { count: 5 }) }));
+  const dialog = await screen.findByRole("dialog", { name: tt("models:batch.confirmSelected", { count: 5 }) });
+  await user.click(within(dialog).getByRole("button", { name: tt("models:batch.confirmAction", { count: 5 }) }));
+  await waitFor(() => assert.deepEqual(sent, [{ ids: [1, 2, 3, 4, 5] }]));
+  await screen.findByText("model-25");
+  assert.equal(screen.queryByText("model-5"), null);
+  // The emptied page 3 is read, its total says two pages, page 2 is read.
+  assert.deepEqual(pages.slice(-2), [3, 2]);
 });
 
 test("a full page offers the whole filter results, sent as the filter and the count confirmed", async () => {

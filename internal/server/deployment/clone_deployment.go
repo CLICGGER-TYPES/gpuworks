@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -20,7 +21,8 @@ type Cloning struct {
 }
 
 // Clone reads the deployment to copy in the caller's tenant; store.ErrNotFound
-// when there is none, or it is another tenant's.
+// when there is none, or it is another tenant's, and a conflict when it may
+// not be copied (CloneRefusal).
 func (s *Service) Clone(caller Caller, id uint) (*Cloning, error) {
 	if err := caller.check(); err != nil {
 		return nil, err
@@ -29,7 +31,35 @@ func (s *Service) Clone(caller Caller, id uint) (*Cloning, error) {
 	if err != nil {
 		return nil, err
 	}
+	refusal, err := s.CloneRefusalOf(original)
+	if err != nil {
+		return nil, err
+	}
+	if refusal != "" {
+		return nil, conflict(productError(refusal, "a deployment of a market template cannot be cloned; deploy the template again", nil))
+	}
 	return &Cloning{s: s, caller: caller, original: original}, nil
+}
+
+// CloneRefusal is why a deployment cannot be cloned, as it is or modified;
+// "" when it can. A managed one (store.ManagedDeploymentsAcrossTenants) was
+// launched on an evaluation whose risks its owner confirmed. A copy is a new
+// deployment and carries no confirmation, so it is made from the template,
+// where the release is checked and the risks are confirmed again.
+func CloneRefusal(managed bool) string {
+	if managed {
+		return messages.ErrorDeploymentCloneManaged
+	}
+	return ""
+}
+
+// CloneRefusalOf is CloneRefusal of one stored deployment.
+func (s *Service) CloneRefusalOf(dep *store.Deployment) (string, error) {
+	managed, err := s.d.Store.ManagedDeploymentsAcrossTenants([]*store.Deployment{dep})
+	if err != nil {
+		return "", internal(err)
+	}
+	return CloneRefusal(managed[dep.ID]), nil
 }
 
 // Create writes the copy: active and awake, named "<name>-clone" and served
@@ -61,7 +91,7 @@ func (c *Cloning) Create(name string) (*store.Deployment, error) {
 	}
 	// A clone is a new deployment: host access the original states is
 	// judged by the security setting, not kept (ADR 0129 decision 6).
-	if err := c.s.CheckClonedHostAccess(c.original); err != nil {
+	if err := c.s.CheckClonedHostAccess(c.caller.Tenant, c.original); err != nil {
 		return nil, err
 	}
 	reqs, err := c.s.d.Store.DeploymentRequirements(c.original.ID)

@@ -29,10 +29,15 @@ func (a *apiHandlers) downloadBenchmarkReport(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	snapshot := json.RawMessage(run.TargetSnapshot)
+	if !a.readsLaunchSecrets(r) {
+		// The report's own redaction hides one word after a credential flag.
+		snapshot = maskTargetSnapshot(snapshot)
+	}
 	input := benchreport.Run{
 		Error: run.Error, ID: run.ID, Name: run.Name, EvaluationURL: a.managementRequestOrigin(r) + "/evaluations/" + chi.URLParam(r, "id"), State: run.State, Mode: run.Mode, Model: run.Model,
 		TokenizerRef: run.TokenizerRef, PriorityClass: run.PriorityClass, Dataset: json.RawMessage(run.Dataset), Search: json.RawMessage(run.Search),
-		TargetSnapshot: json.RawMessage(run.TargetSnapshot), CreatedAt: run.CreatedAt, AdmittedAt: run.AdmittedAt, StartedAt: run.StartedAt, EndedAt: run.EndedAt,
+		TargetSnapshot: snapshot, CreatedAt: run.CreatedAt, AdmittedAt: run.AdmittedAt, StartedAt: run.StartedAt, EndedAt: run.EndedAt,
 		Verdict: json.RawMessage(run.Verdict), KeepDetail: run.KeepDetail, DetailCapMB: run.DetailCapMB,
 	}
 	var progress struct {
@@ -60,7 +65,12 @@ func (a *apiHandlers) downloadBenchmarkReport(w http.ResponseWriter, r *http.Req
 			AvgTTFT: point.AvgTTFT, AvgTPOT: point.AvgTPOT, AvgLatency: point.AvgLatency,
 			StartedAt: point.StartedAt, EndedAt: point.EndedAt,
 		}
-		row.Details, row.DetailStatus, row.DetailNote = a.readBenchmarkReportDetailsWithin(r.Context(), run, point, detailBudget)
+		var fetchErr error
+		row.Details, row.DetailStatus, row.DetailNote, fetchErr = a.readBenchmarkReportDetailsFetch(r.Context(), run, point, detailBudget)
+		if fetchErr != nil {
+			writeErr(w, http.StatusServiceUnavailable, fetchErr)
+			return
+		}
 		input.Points = append(input.Points, row)
 	}
 	document, err := benchreport.Render(r.URL.Query().Get("format"), input)

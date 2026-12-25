@@ -16,6 +16,25 @@ For step-by-step instructions for managed public cloud clusters (Alibaba Cloud A
 
 A cluster joins as one DaemonSet. One agent runs on each selected node and exchanges the cluster's connect token for its own node token; from then on it is exactly like an ordinary node: scheduling, deployment, gateway, logs, and terminals make no distinction. An instance becomes a Pod pinned to that node (`restartPolicy: Never`, host network, model directories mounted by hostPath at the same path), and `kubectl get pods -n gpuworks-system` shows every instance. Retries and rebuilds remain gpuworks's responsibility; Kubernetes does not restart failed instances.
 
+```mermaid
+sequenceDiagram
+    participant S as GPUWorks Server
+    participant A as Agent DaemonSet
+    participant K as Kubernetes / kubelet
+    participant P as Instance Pod
+    Note over A,K: 1. Enrollment: DaemonSet exchanges connect token for node token
+    S->>A: Send desired deployment state (target GPU)
+    A->>K: Create placeholder Pod (gpuworks-hold-*) for whole card
+    K-->>A: Allocate target GPU (prevents kube-scheduler reuse)
+    A->>P: Launch inference Pod (optional dGPU slicing across instances)
+    P-->>S: Instance ready and registered in gateway
+    Note over A,P: 2. Last instance stops and exceeds "Idle return" window
+    A->>K: Delete placeholder Pod to return GPU to Kubernetes
+```
+
+> [!NOTE]
+> **Borrowing behavior by scheduler mode**: Plain device plugins and ACK GPU sharing cannot request a specific card index, so gpuworks briefly creates one placeholder Pod per idle card on that node, keeps the target card, and returns the rest immediately. HAMi accepts an explicit card UUID/index and borrows only the wanted card.
+
 Each card has only one allocator at a time. When a device plugin (`nvidia.com/gpu` and similar) is installed on the node, the cards belong to the kubelet: for each card gpuworks wants to use, it starts a placeholder Pod (`gpuworks-hold-*`) that requests only one card. After all instances have stopped and the cluster's “Idle return” time has elapsed, the placeholder Pods are deleted and the cards go back to Kubernetes. Cards held by other Pods appear in gpuworks as externally occupied and are not scheduled. When the node has no device plugin, gpuworks uses the node's cards directly. When the cluster uses HAMi, ACK GPU sharing, or another way of splitting a card into several shares, borrowing works differently; see the next section.
 
 ## Coexisting with Other Workloads in the Cluster
@@ -123,11 +142,18 @@ Node registration accepts official HAMi JSON and legacy colon-delimited seven/ni
 
 The device nodes an instance needs (Ascend `/dev/davinci*`, Hygon `/dev/kfd` and `/dev/dri/*`, PPU `/dev/alixpu*`, AMD `/dev/kfd` and `/dev/dri/renderD*`, Kunlunxin `/dev/xpu*` and `/dev/xpuctrl`, and so on) are handed to the instance by the agent's own device plugin: one extended resource per card, `gpuworks.ai/accelerator-<card number>`, and `gpuworks.ai/accelerator-shared` for the control nodes shared by all cards. The instance Pod requests the cards it uses and the shared resource, and the kubelet gives the container only those device nodes, so the instance needs no privileged mode. Which device nodes belong to which card comes from the vendor's own device injection, consistent with docker / nerdctl instances on ordinary nodes. Instances that need devices beyond the plugin (for example InfiniBand `/dev/infiniband`) run privileged.
 
+`--ulimit` and `--security-opt` do not make an instance privileged: unlimited locked memory (`memlock_unlimited`, `--ulimit memlock=-1`) becomes the capability `IPC_LOCK`, and `--security-opt` becomes the Pod's seccomp, AppArmor, SELinux and `allowPrivilegeEscalation` settings. What a Pod cannot state (such as `--ulimit nofile=…`) does not stop the launch: the limits of the node's container runtime apply, and the agent names the option in its log. The full table is in the 2026-12-24 amendment of [ADR 0052](../adr/0052-kubernetes-nodes.md).
+
 The resource a card is borrowed through depends on the vendor: NVIDIA `nvidia.com/gpu`, Ascend `huawei.com/Ascend910` and similar, Hygon `hygon.com/dcu`, PPU `alibabacloud.com/ppu`, AMD `amd.com/gpu`, Kunlunxin `kunlunxin.com/xpu` (`baidu.com/xpu` on Baidu CCE). AMD's device plugin names its devices by the card's PCI address (for example `0000:43:00.0`), and gpuworks matches one to a card by that address (case-insensitive, ignoring the `0000:` domain prefix). A Kunlunxin device ID matches a card only when it contains the card's UUID or ends in the card number (so far verified only with test fixtures, not on a real node with the device plugin). When a card's device injection fails verification (a device node is missing, the card is unhealthy), the agent logs the reason and does not offer that card; the node's other cards stay usable.
 
 The agent uses the node's own DNS (`dnsPolicy: Default`), like an agent installed directly on the host, and does not depend on cluster DNS; the server address must therefore be one the node can resolve, not an in-cluster Service name. The agent runs nerdctl (pulling and importing images, terminals) and `mount` (NFS) in the node's mount namespace, so the containerd socket and registry configuration (the `certs.d` generated from k3s's `registries.yaml`) are used at the node's own locations and need no configuration. When Docker's bundled containerd also runs on the node, the agent identifies the one the kubelet uses from its own container's shim.
 
 ## Connect
+
+> [!IMPORTANT]
+> **Pre-connect pitfalls to avoid**
+> - **Do not share a state directory with a standalone host agent**: If `/opt/gpuworks/gpuworks-agent.conf` already exists on the node, uninstall the host agent first or set a separate state directory (such as `/opt/gpuworks-kube`) under Advanced; otherwise the DaemonSet agent refuses to start with a `GpuworksHostAgentConflict` event.
+> - **Use distinct namespaces for multiple entries of the same cluster**: Applying a second manifest in the same namespace overwrites the first entry's objects and silently moves its nodes.
 
 1. On the “External Platforms” page, click “Add External Platform” at the top right and, under “External platform”, choose “Kubernetes cluster” (a self-managed cluster, and a cluster on a cloud that has no account to connect, both go this way); the “Kubernetes cluster” card under “Quick Connect” (shown to administrators only) opens the same dialog with this already chosen. In the dialog, fill in the name and the “Management node address” (the address the agents in the cluster connect to the GPUWorks management node at; it must be reachable from the cluster's Pods, and is not the Kubernetes API server's address), and optionally the node selector (for example `nvidia.com/gpu.present=true`; empty means all nodes). There is no vendor field: the agent on each node detects its accelerator itself, so one entry is enough for a cluster with nodes from several vendors; nodes with no accelerator, or one of an unsupported vendor, stay in stand-by and do not become platform nodes.
 2. Options under “Advanced”:
@@ -230,15 +256,15 @@ Deleting the DaemonSet deletes the instance Pods and placeholder Pods with it, a
 
 <!-- translation-source-sha256: c107c9747310435f7034ddb2b3d00d1996c7517337d7cddcaca80a26d1fc7cd1 # Connect a Kubernetes Cluster -->
 
-<!-- translation-source-sha256: 11e9890c7d7304cdf9f689086fd1be86f5a1001add2d4d1821c457ee33afd050 ## How It Works -->
+<!-- translation-source-sha256: 6fb917fad52e819e9641160adb2d7cf7fa22467ffb5b5e98cedf3d179f83524f ## How It Works -->
 
 <!-- translation-source-sha256: c3dac868c063bf015effc769d973ca3fbe8a0315b8bdb143f4f466dbc88891c2 ## Coexisting with Other Workloads in the Cluster -->
 
 <!-- translation-source-sha256: 9d63d6c2bef00f832f2a0963b6b368ef62876041afe8d5241733e6f72c3cc083 ## Accelerator Vendor: Detected Automatically -->
 
-<!-- translation-source-sha256: ee5ae6f24d432ac574c798552019a95644537fcf4671396768e1b21ceab9347e ## When the Cluster Uses HAMi, ACK GPU Sharing, or Other Splits -->
+<!-- translation-source-sha256: 61642db85b7cfa05adfba7e6c24029a7b6bdb0d666615f7f8d1cfca6c8e52f78 ## When the Cluster Uses HAMi, ACK GPU Sharing, or Other Splits -->
 
-<!-- translation-source-sha256: b716215663f923794865d5ed60c4a5600447e0e8f913ca081fc662f3213123b4 ## Connect -->
+<!-- translation-source-sha256: b182b781944c29ac0d3c0b855472132332e9ff950a0344ce923594b125b57711 ## Connect -->
 
 <!-- translation-source-sha256: 2cd82a06ab10cbcdbf13958d7e2f92b75b15ca98c8018657e47c1af757310e38 ## Edit a Cluster Entry -->
 
@@ -247,3 +273,5 @@ Deleting the DaemonSet deletes the instance Pods and placeholder Pods with it, a
 <!-- translation-source-sha256: 19553e4acd988f22407a83aa797aa8c672d0a8ebc7974ed4b653c6c426ff23ab ## Day-to-Day Operations -->
 
 <!-- translation-source-sha256: 1f4eb435d659b31009373d29f14146f7923ad4aadb2e8102b102933db8df9e77 ## Limitations -->
+
+<!-- translation-localized-code-block: 702ba1492d003c2690b24a3ebaed7cc83a00c8f20111acd9bb5b42eb058b9cb1 2f91c36a90d95bdde47eeaf96ea687bbbe8049d815e25b622d0376c454cdb99a -->

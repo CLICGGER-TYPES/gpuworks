@@ -183,8 +183,10 @@ func TestBenchmarkAPIExternalCreateAndConflict(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer fixture.Close()
-	defer close(release)
+	// Let withBenchmarkTerm stop and drain the executor before releasing the
+	// request. Otherwise the final curve write races the term's cancellation.
+	t.Cleanup(fixture.Close)
+	t.Cleanup(func() { close(release) })
 	b := bus.New()
 	st, err := store.Open(memdb.DSN(t, "benchmark_api_test"), b)
 	if err != nil {
@@ -220,6 +222,10 @@ func TestBenchmarkAPIExternalCreateAndConflict(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("conflict status=%d body=%s", w.Code, w.Body.String())
+	}
+	refusal := decodeBenchmarkRefusal(t, w)
+	if refusal.Code != ErrorBenchmarkServerActive || refusal.Params["run_id"] != float64(created.ID) {
+		t.Fatalf("expected conflict with active run %d, got %s", created.ID, w.Body.String())
 	}
 }
 
@@ -409,6 +415,17 @@ func TestCancelServerBenchmarkWaitsForInFlightRequestToStop(t *testing.T) {
 	if canceled.Code != http.StatusOK {
 		t.Fatalf("cancel status=%d body=%s", canceled.Code, canceled.Body.String())
 	}
+	var canceledBody map[string]json.RawMessage
+	if err := json.Unmarshal(canceled.Body.Bytes(), &canceledBody); err != nil {
+		t.Fatal(err)
+	}
+	var progress map[string]json.RawMessage
+	if err := json.Unmarshal(canceledBody["progress"], &progress); err != nil {
+		t.Fatal(err)
+	}
+	if string(canceledBody["state"]) != `"canceled"` || string(progress["state"]) != `"canceled"` || string(progress["stop_reason"]) != `"canceled"` {
+		t.Fatalf("cancellation wire response = %s", canceled.Body.Bytes())
+	}
 	select {
 	case <-requestCanceled:
 	case <-time.After(time.Second):
@@ -439,7 +456,9 @@ func TestCancelAgentBenchmarkRequiresExecutionAcknowledgement(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "acknowledged", wantStatus: http.StatusOK},
-		{name: "agent offline", callErr: errors.New("node not connected: agent-1"), wantStatus: http.StatusServiceUnavailable},
+		// The run is marked canceled before the stop is asked for, so a stop
+		// the agent does not confirm is not a 503 (ADR 0147 decision 2).
+		{name: "agent offline", callErr: errors.New("node not connected: agent-1"), wantStatus: http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, err := store.Open(memdb.DSN(t, "benchmark_cancel_agent_"+strings.ReplaceAll(tc.name, " ", "_")), bus.New())
@@ -460,6 +479,11 @@ func TestCancelAgentBenchmarkRequiresExecutionAcknowledgement(t *testing.T) {
 					calls.Add(1)
 					if uuid != "agent-1" || method != proto.RPCBenchCancel || params != (proto.BenchmarkCancelParams{ID: run.ID}) {
 						t.Fatalf("call uuid=%q method=%q params=%#v", uuid, method, params)
+					}
+					// The cancel is committed before the agent is asked to
+					// stop: a stop it does not confirm comes after work.
+					if marked, err := st.GetBenchmarkRun(run.ID); err != nil || marked.State != "canceled" {
+						t.Errorf("the agent was asked to stop before the run was marked canceled: %+v %v", marked, err)
 					}
 					if tc.callErr != nil {
 						return nil, tc.callErr
@@ -525,10 +549,13 @@ func TestBenchmarkListIncludesOnlyPersistedBestPointSummary(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	var body []benchmarkDTO
-	if err := unmarshalList(w.Body.Bytes(), &body); err != nil {
+	var page struct {
+		Items []benchmarkDTO `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
+	body := page.Items
 	if w.Code != http.StatusOK || len(body) != 1 || body[0].BestPoint == nil || body[0].BestPoint.Seq != 2 || body[0].BestPoint.OutputTput != 25 {
 		t.Fatalf("status=%d body=%s parsed=%+v", w.Code, w.Body.String(), body)
 	}
@@ -543,15 +570,6 @@ func TestBenchmarkPointDTOExposesPeakThroughputAndTiming(t *testing.T) {
 	dto := benchmarkPointDTOFromEntity(store.BenchmarkPoint{MaxOutputTput: 42.5, MaxTotalTput: 84.5, StartedAt: &started, EndedAt: &ended})
 	if dto.MaxOutputTput != 42.5 || dto.MaxTotalTput != 84.5 || dto.StartedAt == nil || !dto.StartedAt.Equal(started) || dto.EndedAt == nil || !dto.EndedAt.Equal(ended) {
 		t.Fatalf("dto = %+v", dto)
-	}
-}
-
-func TestInstanceGPUCountUsesPersistedIndexesAndSpecFallback(t *testing.T) {
-	if got := instanceGPUCount(store.Instance{GPUIndexes: `[0,2]`}); got != 2 {
-		t.Fatalf("persisted GPU count=%d, want 2", got)
-	}
-	if got := instanceGPUCount(store.Instance{DesiredStateJSON: `{"gpu_indexes":[1,3,5]}`}); got != 3 {
-		t.Fatalf("spec GPU count=%d, want 3", got)
 	}
 }
 
@@ -737,12 +755,16 @@ func TestDeleteBenchmarkRemovesArtifactAndRejectsActiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	dir := t.TempDir()
-	artifact := filepath.Join(dir, "detail.jsonl.gz")
-	if err := os.WriteFile(artifact, []byte("detail"), 0o600); err != nil {
+	// An earlier writer's absolute path in the artifact directory.
+	dir := filepath.Join(t.TempDir(), "benchmark-artifacts")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	done, _ := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "done"}, store.BenchmarkConflictStart)
+	artifact := filepath.Join(dir, fmt.Sprintf("run-%d-point-1.jsonl.gz", done.ID))
+	if err := os.WriteFile(artifact, []byte("detail"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_ = st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: done.ID, Seq: 1, DetailPath: artifact})
 	active, _ := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
 	signer, _ := auth.NewTokenSigner("benchmark-delete-api", time.Hour)

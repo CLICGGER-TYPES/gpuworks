@@ -85,6 +85,7 @@ func TestAnalyticsScale(t *testing.T) {
 		start = time.Now()
 		g := newHistory(now, loc, retention, sc, inv)
 		g.seedUsage(t, st)
+		g.seedReplicatedStats(t, st)
 		g.seedStats(t, filepath.Join(dir, "stats.db"))
 		t.Logf("history seeded in %v", time.Since(start).Round(time.Second))
 	}
@@ -94,12 +95,17 @@ func TestAnalyticsScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("usage rows: %d hourly, %d daily", uh, ud)
-	for _, kind := range statsdb.Kinds() {
-		h, d, err := stats.RowCount(ctx, kind)
+	for _, kind := range []store.StatsKind{store.StatsKindQuality, store.StatsKindGPU} {
+		h, d, err := st.StatsRowCounts(ctx, kind)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%s rows: %d hourly, %d daily", kind, h, d)
+		t.Logf("replicated %s rows: %d hourly, %d daily", kind, h, d)
+	}
+	if h, d, err := stats.RowCount(ctx, statsdb.KindGPUTime); err != nil {
+		t.Fatal(err)
+	} else {
+		t.Logf("local gpu_time rows: %d hourly, %d daily", h, d)
 	}
 	t.Logf("gpuworks.db %s, stats.db %s", mib(fileSize(filepath.Join(dir, "gpuworks.db"))), mib(stats.SizeBytes()))
 
@@ -225,7 +231,8 @@ func TestAnalyticsScale(t *testing.T) {
 	}
 	yesterday := rollup.DayOf(now.AddDate(0, 0, -1), loc)
 	job("usage roll-up of a day", func() error { return st.RollupUsageDay(ctx, yesterday, loc) })
-	job("stats roll-up of a day", func() error { return stats.RollupDay(ctx, yesterday, loc) })
+	job("replicated stats roll-up of a day", func() error { return st.RollupStatsDay(ctx, yesterday, loc) })
+	job("local stats roll-up of a day", func() error { return stats.RollupDay(ctx, yesterday, loc) })
 	hourCutoff := rollup.HourMS(now.AddDate(0, 0, -retention.UsageHourlyDays))
 	dayCutoff := rollup.DayOf(now.AddDate(0, 0, -retention.UsageDailyDays), loc)
 	var deleted int64
@@ -237,7 +244,15 @@ func TestAnalyticsScale(t *testing.T) {
 	if deleted == 0 {
 		t.Error("usage retention deleted nothing: the history holds no day past the retention")
 	}
-	job("stats retention of a day", func() (err error) {
+	job("replicated stats retention of a day", func() (err error) {
+		deleted, err = st.RetainStats(ctx, hourCutoff, dayCutoff)
+		return err
+	})
+	t.Logf("replicated stats retention deleted %d rows", deleted)
+	if deleted == 0 {
+		t.Error("replicated stats retention deleted nothing: the history holds no day past the retention")
+	}
+	job("local stats retention of a day", func() (err error) {
 		deleted, err = stats.Retain(ctx, hourCutoff, dayCutoff)
 		return err
 	})
@@ -414,24 +429,25 @@ func (g *history) seedUsage(t *testing.T, st *store.Store) {
 	bulk(t, db, `INSERT INTO usage_rolled_days (day) VALUES (?)`, len(g.days), func(i int) []any { return []any{int32(g.days[i])} })
 }
 
-func (g *history) seedStats(t *testing.T, path string) {
+func (g *history) seedReplicatedStats(t *testing.T, st *store.Store) {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	db, err := st.DB().DB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
 	deps := g.inv.deployments
 	q := func(hist, e2e []byte, v rollup.Quality) []any {
 		return []any{v.Requests, v.Completed, v.Length, v.ClientClosed, v.Interrupted, v.Error, hist, e2e, v.OutputTokens, v.DecodeMS}
 	}
-	bulk(t, db, `INSERT INTO quality_hourly VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(g.hours)*len(deps), func(i int) []any {
-		return append([]any{g.hours[i/len(deps)], deps[i%len(deps)]}, q(g.ttft, g.e2e, g.qualityPerHour)...)
-	})
-	bulk(t, db, `INSERT INTO quality_daily VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(g.days)*len(deps), func(i int) []any {
-		return append([]any{int64(g.days[i/len(deps)]), deps[i%len(deps)]}, q(g.ttftDay, g.e2eDay, g.qualityPerDay)...)
-	})
+	qCols := `requests, completed, length, client_closed, interrupted, error, ttft_hist, e2e_hist, output_tokens, decode_ms`
+	bulk(t, db, `INSERT INTO quality_hourly (hour_ms, tenant_id, deployment_id, priority_class, `+qCols+`) VALUES (?, 1, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		len(g.hours)*len(deps), func(i int) []any {
+			return append([]any{g.hours[i/len(deps)], deps[i%len(deps)]}, q(g.ttft, g.e2e, g.qualityPerHour)...)
+		})
+	bulk(t, db, `INSERT INTO quality_daily (day, tenant_id, deployment_id, priority_class, `+qCols+`) VALUES (?, 1, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		len(g.days)*len(deps), func(i int) []any {
+			return append([]any{int32(g.days[i/len(deps)]), deps[i%len(deps)]}, q(g.ttftDay, g.e2eDay, g.qualityPerDay)...)
+		})
 	cards := len(g.inv.nodes) * g.sc.cardsPerNode
 	card := func(i int) []any {
 		c := i % cards
@@ -443,12 +459,38 @@ func (g *history) seedStats(t *testing.T, path string) {
 		return []any{37 * samples, int64(samples), 100.0, 60e9 * samples, int64(samples), 70e9, 80e9, 350 * samples, int64(samples), 60 * samples, int64(samples), 75.0}
 	}
 	perHour, perDay := gpu(240), gpu(240*24)
-	bulk(t, db, `INSERT INTO gpu_hourly VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(g.hours)*cards, func(i int) []any {
-		return append(append([]any{g.hours[i/cards]}, card(i)...), perHour...)
-	})
-	bulk(t, db, `INSERT INTO gpu_daily VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(g.days)*cards, func(i int) []any {
-		return append(append([]any{int64(g.days[i/cards])}, card(i)...), perDay...)
-	})
+	gCols := `util_sum, util_n, util_max, mem_used_sum, mem_used_n, mem_used_max, mem_total, power_sum, power_n, temp_sum, temp_n, temp_max`
+	bulk(t, db, `INSERT INTO gpu_hourly (hour_ms, node_uuid, gpu_index, gpu_uuid, gpu_model, `+gCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		len(g.hours)*cards, func(i int) []any {
+			return append(append([]any{g.hours[i/cards]}, card(i)...), perHour...)
+		})
+	bulk(t, db, `INSERT INTO gpu_daily (day, node_uuid, gpu_index, gpu_uuid, gpu_model, `+gCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		len(g.days)*cards, func(i int) []any {
+			return append(append([]any{int32(g.days[i/cards])}, card(i)...), perDay...)
+		})
+	bulk(t, db, `INSERT INTO stats_rolled_days (day) VALUES (?)`, len(g.days), func(i int) []any { return []any{int32(g.days[i])} })
+	for _, stmt := range []string{
+		`INSERT INTO gpu_node_hourly (hour_ms, node_uuid, gpu_model, ` + gCols + `) SELECT hour_ms, node_uuid, gpu_model, ` + statsSums + ` FROM gpu_hourly GROUP BY hour_ms, node_uuid, gpu_model`,
+		`INSERT INTO gpu_node_daily (day, node_uuid, gpu_model, ` + gCols + `) SELECT day, node_uuid, gpu_model, ` + statsSums + ` FROM gpu_daily GROUP BY day, node_uuid, gpu_model`,
+		`INSERT INTO gpu_model_hourly (hour_ms, gpu_model, ` + gCols + `) SELECT hour_ms, gpu_model, ` + statsSums + ` FROM gpu_hourly GROUP BY hour_ms, gpu_model`,
+		`INSERT INTO gpu_model_daily (day, gpu_model, ` + gCols + `) SELECT day, gpu_model, ` + statsSums + ` FROM gpu_daily GROUP BY day, gpu_model`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (g *history) seedStats(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	deps := g.inv.deployments
+	cards := len(g.inv.nodes) * g.sc.cardsPerNode
 	// Each deployment holds the cards of its share of the nodes, one model.
 	held := float64(len(g.inv.nodes) * g.sc.cardsPerNode / len(deps))
 	model := func(i int) string { return g.inv.models[(i%len(deps))%len(g.inv.models)] }
@@ -467,18 +509,6 @@ func (g *history) seedStats(t *testing.T, path string) {
 		return []any{int64(g.days[i/models]), g.inv.models[i%models], perModel * 86400, perModel * 86400}
 	})
 	bulk(t, db, `INSERT INTO rolled_days (day) VALUES (?)`, len(g.days), func(i int) []any { return []any{int64(g.days[i])} })
-	// The node and model rows are the cards' summed, as AddGPUs and the day
-	// roll-up write them.
-	for _, stmt := range []string{
-		`INSERT INTO gpu_node_hourly SELECT hour_ms, node_uuid, gpu_model, ` + statsSums + ` FROM gpu_hourly GROUP BY hour_ms, node_uuid, gpu_model`,
-		`INSERT INTO gpu_node_daily SELECT day, node_uuid, gpu_model, ` + statsSums + ` FROM gpu_daily GROUP BY day, node_uuid, gpu_model`,
-		`INSERT INTO gpu_model_hourly SELECT hour_ms, gpu_model, ` + statsSums + ` FROM gpu_hourly GROUP BY hour_ms, gpu_model`,
-		`INSERT INTO gpu_model_daily SELECT day, gpu_model, ` + statsSums + ` FROM gpu_daily GROUP BY day, gpu_model`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 // readInventory reads back what seedInventory made.

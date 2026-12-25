@@ -21,6 +21,8 @@ import (
 // the refusals name.
 type ImageKVOffload struct {
 	Image      string
+	Engine     string
+	Vendor     string
 	MemoryTier enginenames.KVTierSupport
 	DiskTier   enginenames.KVTierSupport
 	// NeedsHMAOff: the engine build runs a native tier only with
@@ -33,44 +35,61 @@ type ImageKVOffload struct {
 const (
 	vllmHMAOffFlag = "--disable-hybrid-kv-cache-manager"
 	vllmHMAOnFlag  = "--no-disable-hybrid-kv-cache-manager"
-	// The connector spec vLLM's disk tier is (diskKVTransferObject).
+	// The native connector specs understood by the vLLM adapter.
+	vllmCPUSpec     = "CPUOffloadingSpec"
 	vllmTieringSpec = "TieringOffloadingSpec"
 )
+
+type nativeKVRequest struct {
+	memory, disk bool
+	// A separate connector, a custom spec or an unreadable config is
+	// outside a declaration for the engine's standalone CPU tier.
+	other bool
+}
 
 // nativeKVTiers reports which of vLLM's native tiers a command has in
 // effect: the memory tier through --kv-offloading-size (the native backend)
 // or an OffloadingConnector that keeps KV in CPU memory, the disk tier
 // through an OffloadingConnector with the tiering spec. Every spelling the
 // parser accepts counts, and the last statement of a flag wins.
-func nativeKVTiers(command []string) (memory, disk bool) {
+func nativeKVTiers(command []string) (tiers nativeKVRequest) {
 	args := normalizedFlags(command)
 	backend, _ := lastFlagValue(args, "--kv-offloading-backend")
 	if backend == "" || unquoteArgument(backend) == "native" {
 		if raw, ok := lastFlagValue(args, "--kv-offloading-size"); ok {
 			if size, err := strconv.ParseFloat(unquoteArgument(raw), 64); err == nil && size > 0 {
-				memory = true
+				tiers.memory = true
 			}
 		}
+	} else {
+		tiers.other = true
 	}
 	raw, ok := lastFlagValue(args, "--kv-transfer-config")
 	if !ok {
-		return memory, disk
+		return tiers
 	}
-	var config any
+	var config map[string]any
 	if json.Unmarshal([]byte(unquoteArgument(raw)), &config) != nil {
-		return memory, disk
+		tiers.other = true
+		return tiers
+	}
+	if config["kv_connector"] != "OffloadingConnector" || config["kv_connector_module_path"] != nil || config["kv_role"] != "kv_both" {
+		tiers.other = true
 	}
 	walkOffloadingConnectors(config, func(extra map[string]any) {
-		spec, _ := extra["spec_name"].(string)
+		spec := extra["spec_name"]
 		cpuBytes, _ := extra["cpu_bytes_to_use"].(float64)
 		if spec == vllmTieringSpec {
-			disk = true
-			memory = memory || cpuBytes > 0
+			tiers.disk = true
+			tiers.memory = tiers.memory || cpuBytes > 0
 			return
 		}
-		memory = true
+		tiers.memory = true
+		if cpuBytes <= 0 || (spec != nil && spec != vllmCPUSpec) || extra["spec_module_path"] != nil {
+			tiers.other = true
+		}
 	})
-	return memory, disk
+	return tiers
 }
 
 // nativeKVDiskTierInArgs reports whether a command has vLLM's disk tier in
@@ -78,8 +97,7 @@ func nativeKVTiers(command []string) (memory, disk bool) {
 // --kv-transfer-config. The requested features read it, so the kernel floor
 // an image declares for the tier applies to every spelling of it.
 func nativeKVDiskTierInArgs(command []string) bool {
-	_, disk := nativeKVTiers(command)
-	return disk
+	return nativeKVTiers(command).disk
 }
 
 // walkOffloadingConnectors calls visit with the extra config of every
@@ -150,9 +168,9 @@ func hmaOn(command []string) bool {
 // validateImageKVOffload holds the final command to what its image declares.
 // ValidateTargetFeatures calls it, so evaluation, creation and every launch
 // of a stored deployment reach it.
-func validateImageKVOffload(command []string, p Params) error {
+func validateImageKVOffload(command []string, tiers nativeKVRequest, p Params) error {
 	image := p.ImageKV
-	memory, disk := nativeKVTiers(command)
+	memory, disk := tiers.memory, tiers.disk
 	if !memory && !disk {
 		return nil
 	}
@@ -212,7 +230,7 @@ func vllmImageHMAOff(b *builder, p Params, templateArgs []string) {
 		return
 	}
 	command := append(append(append([]string{}, b.args()...), templateArgs...), p.ExtraArgs...)
-	if memory, disk := nativeKVTiers(command); !memory && !disk {
+	if !nativeKVOffloadInArgs(command) {
 		return
 	}
 	b.injectFlag(vllmHMAOffFlag)

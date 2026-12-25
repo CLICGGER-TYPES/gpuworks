@@ -392,7 +392,7 @@ func TestInstallNodeEndpointRequiresRunner(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/install", bytes.NewReader([]byte(`{}`)))
 	rec := httptest.NewRecorder()
 
-	h.installNode(rec, req)
+	servedOn("POST /api/v1/nodes/install", h.installNode)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -427,7 +427,7 @@ func TestPrecheckNodeEndpointRequiresRunner(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/precheck", bytes.NewReader([]byte(`{}`)))
 	rec := httptest.NewRecorder()
 
-	h.precheckNode(rec, req)
+	servedOn("POST /api/v1/nodes/precheck", h.precheckNode)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}

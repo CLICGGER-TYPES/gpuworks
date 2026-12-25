@@ -13,14 +13,15 @@ import (
 )
 
 // Kind is what a use case's refusal is to its caller: the request is wrong,
-// the cluster's present state refuses it, or the server failed. The API maps
-// it onto an HTTP status; other callers read the ProductError inside.
+// the cluster's present state refuses it, what it acts on does not exist, a
+// limit on the whole server refuses it, a site outside the server gave no
+// usable answer or does not have what it names, or the server failed. The API
+// maps it onto an HTTP status; other callers read the ProductError inside.
 //
-// The three are the statuses create and evaluate have always answered: no
-// path of theirs answers "not found" (a model or node the request names that
-// does not exist is a wrong request). planning.ScaleErrorKind is a separate,
-// older vocabulary for replica scaling, which does answer a deployment gone;
-// the two meet when scaling moves here.
+// Create and evaluate never answer KindNotFound: a model or node the request
+// names that does not exist is a wrong request. planning.ScaleErrorKind is the
+// separate, older vocabulary of the scaling the automation shares;
+// scalingRefused is where it becomes a Kind.
 type Kind int
 
 const (
@@ -31,6 +32,21 @@ const (
 	// KindConflict: the cluster cannot take the request as it stands now
 	// (a stale evaluation, a node gone, a storage that refuses writes).
 	KindConflict
+	// KindNotFound: the deployment, the part of it, the storage, the node or
+	// the model the request acts on does not exist for the caller, or a
+	// registered model's own site says it has no such repository or revision.
+	KindNotFound
+	// KindForbidden: a limit on the whole server refuses the request (the
+	// caller passed the limit's refusal in), or a model's own site refuses
+	// the server access to its repository.
+	KindForbidden
+	// KindUpstream: a site outside the server that the request needs read gave
+	// no usable answer, or the server may read it at no address.
+	KindUpstream
+	// KindUnprocessable: the request is well formed, but the site of the
+	// model it would register says it has no such repository or revision;
+	// the request can insist.
+	KindUnprocessable
 )
 
 // kindError is an error with the Kind its caller should read it as.
@@ -52,6 +68,16 @@ func KindOf(err error) Kind {
 	return KindInternal
 }
 
+// invalidUnlessClassified keeps the status of a typed refusal, and treats
+// unclassified errors at request-validation boundaries as bad requests.
+func invalidUnlessClassified(err error) error {
+	var classified *kindError
+	if errors.As(err, &classified) {
+		return err
+	}
+	return invalid(err)
+}
+
 func withKind(kind Kind, err error) error {
 	if err == nil {
 		return nil
@@ -64,6 +90,19 @@ func invalid(err error) error { return withKind(KindInvalid, err) }
 
 // conflict marks err as refused by the cluster's present state.
 func conflict(err error) error { return withKind(KindConflict, err) }
+
+// notFound marks err as the thing the request acts on not existing.
+func notFound(err error) error { return withKind(KindNotFound, err) }
+
+// forbidden marks err as the refusal of a limit on the whole server.
+func forbidden(err error) error { return withKind(KindForbidden, err) }
+
+// upstream marks err as a site outside the server giving no usable answer.
+func upstream(err error) error { return withKind(KindUpstream, err) }
+
+// unprocessable marks err as what a well-formed request names not being at its
+// own site.
+func unprocessable(err error) error { return withKind(KindUnprocessable, err) }
 
 // internal marks err as the server's own failure, over any Kind a step
 // below gave it.
@@ -102,8 +141,8 @@ func SleepDeclarationError(err error) error {
 	return err
 }
 
-// YieldPolicyViolation is a malformed yield policy as a product error.
-func YieldPolicyViolation(v *yieldpolicy.Violation) error {
+// yieldPolicyViolation is a malformed yield policy as a product error.
+func yieldPolicyViolation(v *yieldpolicy.Violation) error {
 	params := map[string]any{"field": v.Field, "reason": v.Reason}
 	text := fmt.Sprintf("%s is not a valid value", v.Field)
 	switch v.Reason {

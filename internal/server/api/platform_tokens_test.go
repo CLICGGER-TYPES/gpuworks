@@ -22,6 +22,8 @@ type tokenRig struct {
 	st      *store.Store
 	signer  *auth.TokenSigner
 	session string
+	// deps is what the router was built from.
+	deps Deps
 }
 
 func newTokenRig(t *testing.T, with ...func(*Deps)) *tokenRig {
@@ -30,6 +32,12 @@ func newTokenRig(t *testing.T, with ...func(*Deps)) *tokenRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newTokenRigOn(t, st, with...)
+}
+
+// newTokenRigOn is newTokenRig over a store the test opened.
+func newTokenRigOn(t *testing.T, st *store.Store, with ...func(*Deps)) *tokenRig {
+	t.Helper()
 	if _, _, _, err := st.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +57,15 @@ func newTokenRig(t *testing.T, with ...func(*Deps)) *tokenRig {
 	for _, f := range with {
 		f(&deps)
 	}
-	return &tokenRig{t: t, h: Router(deps), st: st, signer: signer, session: session}
+	// What the rig was given no local stand-in for is refused under this
+	// test's name (publicSourceRecorder.forTest).
+	if deps.Outside.Channel == nil {
+		deps.Outside.Channel = publicSources.forTest(t).channel()
+	}
+	if deps.Outside.Community == nil {
+		deps.Outside.Community = publicSources.forTest(t).browser()
+	}
+	return &tokenRig{t: t, h: Router(deps), st: st, signer: signer, session: session, deps: deps}
 }
 
 func (r *tokenRig) do(bearer, method, path, body string) *httptest.ResponseRecorder {

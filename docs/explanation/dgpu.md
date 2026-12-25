@@ -3,7 +3,21 @@
 dGPU（dynamic GPU）把显存预算和必要的运行库注入容器，使同一物理卡上的多个实例互相受到显存上限约束。
 它不是虚拟出两张拥有独立故障域、固定带宽和固定算力的 PCIe 设备。
 
-各后端用的实现与上游：NVIDIA 是 [HAMi-core](https://github.com/Project-HAMi/HAMi-core)（`libvgpu.so`）；昇腾是 openEuler [ubs-virt](https://atomgit.com/openeuler/ubs-virt) 的 vcann-rt（`libvruntime.so`），属于软件层的逻辑限额，不是昇腾 `npu-smi` 的 vNPU 驱动层切分；PPU 与 AMD 分别是 ppu-slicing-shim（拦截 PPU 的 HGGC 运行时与 HGML）和 rocm-slicing-shim（`libvrocm.so`）；海光用驱动原生的 vdev。上游源码版本与本仓库的补丁见 `build/runtime-assets/manifest.json`。
+```mermaid
+flowchart TB
+  gpu["物理加速卡（GPU / NPU / PPU / DCU）"] --> shim
+  subgraph shim["各厂商切片层"]
+    direction LR
+    nv["NVIDIA<br/>HAMi-core (libvgpu.so)"]
+    asc["昇腾<br/>vcann-rt (libvruntime.so)"]
+    ppu["PPU / AMD<br/>slicing-shim + /dev/shm 账本"]
+    hyg["海光<br/>驱动原生 vdev"]
+  end
+  shim --> c1["实例容器 A<br/>只看到分配到的显存上限"]
+  shim --> c2["实例容器 B<br/>只看到分配到的显存上限"]
+```
+
+各后端用的实现与上游：NVIDIA 是 [HAMi-core](https://github.com/Project-HAMi/HAMi-core)（`libvgpu.so`）；昇腾是 openEuler [ubs-virt](https://atomgit.com/openeuler/ubs-virt) 的 vcann-rt（`libvruntime.so`），属于软件层的逻辑限额，不是昇腾 `npu-smi` 的 vNPU 驱动层切分；PPU 与 AMD 分别是 ppu-slicing-shim（拦截 PPU 的 HGGC 运行时与 HGML）和 rocm-slicing-shim（`libvrocm.so`）；海光用驱动原生的 vdev。上游源码版本与本仓库的补丁见 `build/runtime-assets/manifest.json`；HAMi libvgpu 的出处与提取方式见 `build/runtime-assets/libvgpu/README.md`。
 
 - NVIDIA 由 HAMi-core 实现：libvgpu.so 与 CUDA 环境变量；配额是硬显存限制。HAMi 的算力上限按 kernel 发射限流，
   对普通 kernel 是封顶，但 vLLM 默认的 CUDA graph 与 cuBLAS 不受它限制，多个推理实例同卡时不能靠它按比例分配算力，
@@ -23,13 +37,15 @@ dGPU（dynamic GPU）把显存预算和必要的运行库注入容器，使同�
   挂载机制同 PPU：跨进程账本始终在宿主机 `/dev/shm`，只在 Kubernetes 上改经宿主 root 预先创建、
   再以 hostPath 挂进实例 Pod。
 
-server 从硬件事实、资产和行为探针推导 partition capability 的 status/reason；agent 不自行
-宣布 ready。能力不满足时仍可整卡部署，但带 dGPU 显存限额的请求必须明确失败（如调度器返回
-partition_unavailable），不能静默去掉配额。NVIDIA 与 AMD 豁免行为探针，仍须满足资产、架构和运行时条件；昇腾、PPU 与海光须逐卡通过行为探针。平台和环境边界见[支持矩阵](../reference/support-matrix.md)。
+> [!WARNING] 不满足条件时绝不静默退回整卡
+> server 从硬件事实、资产和行为探针推导 partition capability 的 status/reason；agent 不自行宣布 ready。能力不满足时仍可整卡部署，但带 dGPU 显存限额的请求必须明确失败（如调度器返回 `partition_unavailable`），不会静默去掉配额。NVIDIA 与 AMD 豁免行为探针，仍须满足资产、架构和运行时条件；昇腾、PPU 与海光须逐卡通过行为探针。平台和环境边界见[支持矩阵](../reference/support-matrix.md)。
 
-镜像目录标记了 `cann9.2-910b-vllm0.32.0rc1-r1` 不支持 dGPU 显存限额。Ascend 910B4 上，逐卡探针通过，但该镜像的 vLLM worker 仍按 29.49 GiB 设备显存估算预算，8 GiB 限额下实占约 15 GiB。探针校验容器内查询到的限额，无法覆盖推理 worker 的实际分配路径。 [GWKS-666 / PR #374](https://github.com/flitai-io/gpuworks/pull/374) 跟踪此档位的 ACL 显存查询与分配记账。该修复使用新版 agent 和切片库验证了这一档位。保护声明仍覆盖旧 agent；移除前须在受支持的 agent 与库范围内按此镜像档位复测配额内推理和超限拒绝，同时确认逐卡探针与 worker 路径一致。若仍支持旧 agent，先按 agent 和库版本区分准入。
+> [!NOTE] 已知镜像限制：`cann9.2-910b-vllm0.32.0rc1-r1`
+> 镜像目录将该档位标记为不支持 dGPU 显存限额（在旧版 agent 与切片库下，Ascend 910B4 虽可通过逐卡探针，但推理 worker 仍按整卡容量估算预算，可能超出 8 GiB 配额）。目录更新后已运行实例可继续服务；重启、故障恢复、扩容或编辑重建实例时会返回 `DGPU_QUOTA_IMAGE_UNSUPPORTED`，更换镜像或关闭显存限额即可继续创建（同一镜像仍支持整卡部署）。
 
-目录更新后，已运行的实例可以继续服务。重启、故障恢复、扩容或编辑导致创建新实例时，仍使用该镜像和显存限额会被拒绝，返回 `DGPU_QUOTA_IMAGE_UNSUPPORTED`。更换镜像或关闭显存限额后可创建新实例。同一镜像可以用于整卡部署。
+在 PPU 上，容器日志中的 `GPU 0` 表示容器内的第一张卡。排查显存错误时，请用实例分配的宿主机 PPU 编号核对设备 UUID，设备文件名末尾的数字也可能与宿主机编号不同。
+
+使用 HGGC 13 时，除了查看探针结果，还要检查 vLLM 启动日志中 `Free memory on device` 的总量。例如，96 GiB 的卡分给实例 8 GiB 时，引擎看到的总量应为 8 GiB。如果仍显示整卡容量，请升级计算节点的 Agent 并重建实例，让新进程加载更新的显存切片库。
 
 ## 改配额：平台立即生效，引擎看自己
 

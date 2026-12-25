@@ -174,6 +174,10 @@ func checkDropInLines(lines []dropInLine) error {
 		}
 		switch key = strings.TrimSpace(key); key {
 		case "ExecStartPre", "KillMode":
+		case "TimeoutStopSec":
+			if !dropInStopTimeout(strings.TrimSpace(value)) {
+				return refuse("is not one to four digits of whole seconds followed by \"s\", the stop bound a product drop-in writes")
+			}
 		case "Environment":
 			if err := checkDropInEnvironment(strings.TrimSpace(value)); err != nil {
 				return refuse(err.Error())
@@ -183,6 +187,24 @@ func checkDropInLines(lines []dropInLine) error {
 		}
 	}
 	return nil
+}
+
+// dropInStopTimeout reports whether value is a stop bound as
+// StopTimeoutDropIn writes it: a positive whole number of seconds, one to
+// four digits without a leading zero, followed by "s". Zero, which systemd
+// reads as no limit, and a bound long enough to amount to none are refused,
+// as is every other way systemd could read a time span.
+func dropInStopTimeout(value string) bool {
+	digits, ok := strings.CutSuffix(value, "s")
+	if !ok || len(digits) < 1 || len(digits) > 4 || digits[0] == '0' {
+		return false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // checkDropInEnvironment refuses an Environment= value that is not one or

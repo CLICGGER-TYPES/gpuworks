@@ -13,6 +13,27 @@ This guide explains how the platform reschedules the replicas of an offline node
 
 A node counts as lost when it has been offline (counted from when the server last saw its agent) for the deployment's **node-loss rescheduling wait**. The default is 10 minutes, adjustable per deployment, and 0 means never (shown as Off in the console). Nothing moves during the wait: if the node comes back soon, its replicas simply carry on. The server's own downtime does not count: after a restart, offline time is counted from the server's start at the earliest, giving agents the chance to reconnect; the same holds for a multi-node unit's reconnect grace.
 
+```mermaid
+sequenceDiagram
+    participant Old as Original Node (Lost)
+    participant S as GPUWorks Control Plane
+    participant New as Replacement Node
+    Note over Old,S: Agent disconnects -> offline timer starts (server downtime excluded)
+    Note over S: Wait window (default 10 min): placement remains unchanged
+    S->>New: Wait elapsed -> pick candidate (same network & GPU arch, logs NODE_REPLACED)
+    alt Original node returns before new generation runs
+        Old-->>S: Original node reconnects
+        S->>S: Revert placement to original node (logs NODE_REPLACE_REVERTED)
+    else Original node returns after new generation is running
+        New-->>S: New replica ready and serving
+        Old-->>S: Original node reconnects
+        S->>Old: Keep new placement, remove leftover containers on old node
+    end
+```
+
+> [!NOTE]
+> **Three distinct migration paths**: **Node-loss rescheduling** triggers after a node stays offline past the wait window; **Automatic re-pick** handles online nodes that cannot fit a starting multi-node/PD replica immediately; **Node drain** is for planned maintenance and starts a replacement before switching.
+
 Change it in the **Scheduling policy** card in deployment details: click **Edit** and use the **Reschedule on node loss** tab (the card's one-line summary shows the current wait), or use the API:
 
 ```bash
@@ -122,7 +143,7 @@ curl --fail-with-body -sS -X PUT \
 
 <!-- translation-source-sha256: 066b7ea627859de5cc10efcb310f618a79ea2f821103705b72b5dbe70049f0e0 # Reschedule Replicas on Node Loss -->
 
-<!-- translation-source-sha256: 8255b9d3cc2499d3ef5e29b6cd6e82827f9faa73cbe38022ab5331b72edc2812 ## When a Replica Is Rescheduled -->
+<!-- translation-source-sha256: 1652725dcda886c33c518a39a3e456039c7ac9e3b9760719d2f06d9c82b902b0 ## When a Replica Is Rescheduled -->
 
 <!-- translation-source-sha256: db032b3242eb2203ae43422bafc547bec3f86ddea213c0a797608f37353a4b33 ## How Each Kind of Replica Is Rescheduled -->
 
@@ -139,3 +160,5 @@ curl --fail-with-body -sS -X PUT \
 <!-- translation-source-sha256: d0f2e17588ece18831b6555d7b1e29f04f9707f93ce5de1d3285a50471c60f1e ## Timeline Events -->
 
 <!-- translation-source-sha256: 7d74326590dc54b628b509fe6d89b4b547db28262cab019a6b457af6e5445416 ## Limitations -->
+
+<!-- translation-localized-code-block: 0b1f3a8141383b1b51710a81b8e7dea18cecc981e05ec03d9b33261d0447ec08 f1f19020ca504848549c4af9e71114771c822092bd24d59ac17a5611b52c1e39 -->

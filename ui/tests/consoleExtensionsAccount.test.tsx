@@ -32,6 +32,8 @@ Object.defineProperty(globalThis, "sessionStorage", { value: dom.window.sessionS
 const namespaces = fs.readdirSync(new URL("../src/i18n/locales/en/", import.meta.url)).map((file) => file.replace(/\.json$/, ""));
 const { i18n, locale } = await createI18n(["common", ...namespaces.filter((ns) => ns !== "common")]);
 const common = locale.common;
+// The two-step verification entry every account has, after the password one.
+const mfaEntry: string = locale.auth.mfa.menuItem;
 
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
@@ -123,7 +125,10 @@ async function mountApp(path: string) {
 const sideMenu = () => screen.getByRole("complementary", { name: common.header.navigation });
 const topBar = () => document.querySelector<HTMLElement>("header.app-header")!;
 const adminLinks = () => within(within(sideMenu()).getByRole("region", { name: common.navigation.groups.admin })).getAllByRole("link").map((link) => link.textContent);
-const builtInTabs = ["general", "pull", "nodes", "access", "integrations", "data", "diagnostics"].map((key) => locale.settings.page.tabs[key]);
+const builtInTabs = ["general", "access", "inference", "integrations", "pull", "sync", "updates", "data", "diagnostics"].map((key) => locale.settings.page.tabs[key]);
+// The settings page lists its categories in its own menu.
+const settingsNav = () => screen.queryByRole("navigation", { name: locale.settings.page.nav });
+const settingsCategories = () => { const nav = settingsNav(); return nav ? within(nav).getAllByRole("link").map((link) => link.textContent) : []; };
 
 async function openAccountMenu(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: common.header.account.replace("{{name}}", "ops") }));
@@ -136,7 +141,7 @@ test("an administrator gets the account entries between the built-in ones and si
   const user = userEvent.setup();
   await mountApp("/dashboard");
   const menu = await openAccountMenu(user);
-  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, "Manage keys", "Profile", common.header.logout]));
+  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, mfaEntry, "Manage keys", "Profile", common.header.logout]));
   const separator = within(menu).getByRole("separator");
   assert.ok(within(menu).getByRole("menuitem", { name: "Profile" }).compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING, "the entries come before the separator");
   assert.equal(within(sideMenu()).queryByRole("link", { name: "Manage keys" }), null, "account entries are not in the side menu");
@@ -148,7 +153,7 @@ test("an administrator gets the account entries between the built-in ones and si
   await waitFor(() => assert.equal(screen.queryByRole("menu"), null), "selecting an entry closes the menu");
 
   await user.click(within(sideMenu()).getByRole("link", { name: common.navigation.settings }));
-  await waitFor(() => assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), [...builtInTabs, "Keys"]));
+  await waitFor(() => assert.deepEqual(settingsCategories(), [...builtInTabs, "Keys"]));
 });
 
 test("a member sees no admin-only entry and the admin-only page is not found", async () => {
@@ -158,12 +163,12 @@ test("a member sees no admin-only entry and the admin-only page is not found", a
   assert.ok(await screen.findByText(common.notFound.title));
   assert.equal(screen.queryByRole("heading", { name: "Keys" }), null);
   const menu = await openAccountMenu(user);
-  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, "Profile", common.header.logout]));
+  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, mfaEntry, "Profile", common.header.logout]));
   assert.deepEqual(adminLinks(), [common.navigation.apiKeys, common.navigation.logs, common.navigation.settings]);
   assert.equal(within(topBar()).queryByRole("button", { name: "Key alerts" }), null);
   cleanup();
   await mountApp("/settings#keys");
-  await waitFor(() => assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), builtInTabs));
+  await waitFor(() => assert.deepEqual(settingsCategories(), builtInTabs));
   assert.equal(screen.queryByText("keys settings"), null);
 });
 
@@ -174,7 +179,7 @@ test("when the session's user cannot be read, admin-only entries stay hidden", a
   assert.ok(await screen.findByText(common.notFound.title));
   await user.click(screen.getByRole("button", { name: common.header.account.replace("{{name}}", common.header.administrator) }));
   const menu = await screen.findByRole("menu");
-  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, "Profile", common.header.logout]));
+  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, mfaEntry, "Profile", common.header.logout]));
   assert.equal(within(topBar()).queryByRole("button", { name: "Key alerts" }), null);
 });
 
@@ -185,7 +190,7 @@ test("an account entry whose feature is hidden or locked is left out", async () 
     const user = userEvent.setup();
     await mountApp("/dashboard");
     const menu = await openAccountMenu(user);
-    await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, "Manage keys", common.header.logout]), access);
+    await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, mfaEntry, "Manage keys", common.header.logout]), access);
     cleanup();
   }
 });
@@ -214,9 +219,9 @@ test("the account entry is reached with the arrow keys and opened with Enter", a
   screen.getByRole("button", { name: common.header.account.replace("{{name}}", "ops") }).focus();
   await user.keyboard("{Enter}");
   const menu = await screen.findByRole("menu");
-  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, "Manage keys", "Profile", common.header.logout]));
+  await waitFor(() => assert.deepEqual(entryNames(menu), [common.header.changePassword, mfaEntry, "Manage keys", "Profile", common.header.logout]));
   await waitFor(() => assert.equal(document.activeElement?.textContent, common.header.changePassword));
-  await user.keyboard("{ArrowDown}");
+  await user.keyboard("{ArrowDown}{ArrowDown}");
   await waitFor(() => assert.equal(document.activeElement?.textContent, "Manage keys"));
   await user.keyboard("{Enter}");
   await waitFor(() => assert.equal(screen.getByTestId("where").textContent, "/x/keys"));
@@ -228,5 +233,5 @@ test("with no extension the account menu is the built-in one", async () => {
   renderMenu("admin");
   const user = userEvent.setup();
   const menu = await openAccountMenu(user);
-  assert.deepEqual(entryNames(menu), [common.header.changePassword, common.header.logout]);
+  assert.deepEqual(entryNames(menu), [common.header.changePassword, mfaEntry, common.header.logout]);
 });

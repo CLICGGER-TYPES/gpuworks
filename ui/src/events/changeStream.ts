@@ -1,5 +1,7 @@
+import { parseConnectedOrigin, type StreamOrigin } from "../api/memoryScope";
 import { lastSessionChange, subscribeSessionChanges } from "../session";
-import { CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
+import { LIVE_STREAM_NETWORK_RETRY_MS } from "../liveStream";
+import { CHANGE_STREAM_CONNECT_TIMEOUT_MS, CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
 
 type ChangeStream = {
   addEventListener(topic: string, listener: EventListener): void;
@@ -18,20 +20,39 @@ export type ChangeStreamState = "open" | "down";
  * after a growing wait, or at once on retryNow. One that went silent after
  * its keepalive (keepalive.ts) is closed and opened again at once.
  */
-function nativeStream(onError: (response?: Response) => void, onState: (state: ChangeStreamState) => void): ChangeStream {
+function nativeStream(
+  onError: (response?: Response) => void,
+  onState: (state: ChangeStreamState) => void,
+  onOrigin: (origin: StreamOrigin | null) => void,
+): ChangeStream {
   const listeners = new Map<string, Set<EventListener>>();
   let source: EventSource | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = 3_000;
   let closed = false;
   // The silence watchdog: armed by a ping on the current connection and
-  // pushed back by every frame after it.
+  // pushed back by every frame after it. Once a ping has been seen on this
+  // stream, subsequent opens also bound how long EventSource may stay stuck
+  // in CONNECTING before being closed and retried.
+  let seenKeepalive = false;
   let watched = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
+  let connectTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearConnectTimer = () => { clearTimeout(connectTimer); connectTimer = undefined; };
   const stopWatching = () => { watched = false; clearTimeout(idle); idle = undefined; };
+  const nodeOrigin: EventListener = (event) => {
+    if (event.currentTarget !== source) return;
+    const raw = (event as MessageEvent<string>).data;
+    if (typeof raw !== "string") return;
+    const next = parseConnectedOrigin(raw);
+    if (next !== undefined) onOrigin(next);
+  };
   const frame: EventListener = (event) => {
     if (event.currentTarget !== source) return;
-    watched ||= event.type === CHANGE_STREAM_KEEPALIVE_EVENT;
+    if (event.type === CHANGE_STREAM_KEEPALIVE_EVENT) {
+      seenKeepalive = true;
+      watched = true;
+    }
     if (!watched) return;
     clearTimeout(idle);
     idle = setTimeout(() => {
@@ -44,21 +65,39 @@ function nativeStream(onError: (response?: Response) => void, onState: (state: C
   function open() {
     clearTimeout(timer);
     timer = undefined;
+    clearConnectTimer();
     stopWatching();
     source?.close();
     if (closed) return;
     const current = new EventSource("/api/v1/events");
     source = current;
     current.addEventListener(CHANGE_STREAM_KEEPALIVE_EVENT, frame);
+    current.addEventListener("node", nodeOrigin);
     for (const [topic, handlers] of listeners) {
       current.addEventListener(topic, frame);
       for (const handler of handlers) current.addEventListener(topic, handler);
     }
-    current.onopen = () => { delay = 3_000; onState("open"); };
+    if (seenKeepalive) {
+      connectTimer = setTimeout(() => {
+        connectTimer = undefined;
+        if (source !== current || closed || current.readyState === EventSource.OPEN) return;
+        current.close();
+        onState("down");
+        onError();
+        timer = setTimeout(open, LIVE_STREAM_NETWORK_RETRY_MS * (0.8 + 0.2 * Math.random()));
+      }, CHANGE_STREAM_CONNECT_TIMEOUT_MS);
+    }
+    current.onopen = () => {
+      if (source !== current) return;
+      clearConnectTimer();
+      delay = 3_000;
+      onState("open");
+    };
     current.onerror = () => {
       if (source !== current) return;
       // A break or a refusal takes its own way back; the next connection
       // arms the watchdog again with its first ping.
+      clearConnectTimer();
       stopWatching();
       onState("down");
       onError();
@@ -90,6 +129,7 @@ function nativeStream(onError: (response?: Response) => void, onState: (state: C
     close() {
       closed = true;
       clearTimeout(timer);
+      clearConnectTimer();
       stopWatching();
       source?.close();
       source = null;
@@ -98,8 +138,12 @@ function nativeStream(onError: (response?: Response) => void, onState: (state: C
 }
 
 /** Fall back to one native stream per page when the browser cannot run a shared worker. */
-export function openChangeStream(onError: (response?: Response) => void, onState: (state: ChangeStreamState) => void = () => {}): ChangeStream {
-  if (typeof SharedWorker === "undefined") return nativeStream(onError, onState);
+export function openChangeStream(
+  onError: (response?: Response) => void,
+  onState: (state: ChangeStreamState) => void = () => {},
+  onOrigin: (origin: StreamOrigin | null) => void = () => {},
+): ChangeStream {
+  if (typeof SharedWorker === "undefined") return nativeStream(onError, onState, onOrigin);
 
   const listeners = new Map<string, Set<EventListener>>();
   const events = new EventTarget();
@@ -124,7 +168,7 @@ export function openChangeStream(onError: (response?: Response) => void, onState
   function useNative() {
     disconnect();
     if (closed) return;
-    fallback = nativeStream(onError, onState);
+    fallback = nativeStream(onError, onState, onOrigin);
     for (const [topic, handlers] of listeners) for (const handler of handlers) fallback.addEventListener(topic, handler);
   }
   function connect() {
@@ -143,6 +187,10 @@ export function openChangeStream(onError: (response?: Response) => void, onState
         }
         if (data.stream) {
           onState(data.stream === "open" ? "open" : "down");
+          return;
+        }
+        if ("origin" in data) {
+          onOrigin((data.origin as StreamOrigin | null) ?? null);
           return;
         }
         const event = new MessageEvent<string>(data.topic, { data: data.data });

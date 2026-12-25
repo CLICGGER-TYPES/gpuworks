@@ -238,7 +238,7 @@ func TestPDReconcileDrainsInstancesWithoutUnit(t *testing.T) {
 		_ = f.st.SetInstanceState(inst.UUID, proto.InstRunning, "")
 	}
 	probe := fakeDrainProbe{extra: 1}
-	f.ctrl.SetInstanceViews(probe, nil)
+	f.ctrl.Configure(WithInstanceViews(probe, nil))
 	oneEach := fmt.Sprintf(`{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"units":[{"node_uuid":%q,"gpus":[0]}]},"decode":{"units":[{"node_uuid":%q}]}}}}`, f.nodes["n1"].UUID, f.nodes["n2"].UUID)
 	if err := f.st.DB().Model(&store.Deployment{}).Where("id = ?", f.dep.ID).Update("placement", oneEach).Error; err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestPDReconcileDrainsInstancesWithoutUnit(t *testing.T) {
 
 func TestPDDrainGivesUpAfterTheBound(t *testing.T) {
 	c := New(nil, nil, nil)
-	c.SetInstanceViews(fakeDrainProbe{"busy": 5}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{"busy": 5}, nil))
 	excess := []store.Instance{{UUID: "busy"}}
 	if got := c.drainedUnits(1, excess); len(got) != 0 {
 		t.Fatal("removed on first sight")
@@ -292,7 +292,7 @@ func TestPDDrainGivesUpAfterTheBound(t *testing.T) {
 // and go with the deployment.
 func TestDrainClocksFollowTheDrainingInstances(t *testing.T) {
 	c := New(nil, nil, nil)
-	c.SetInstanceViews(fakeDrainProbe{"a": 1, "b": 1}, nil)
+	c.Configure(WithInstanceViews(fakeDrainProbe{"a": 1, "b": 1}, nil))
 	c.drainedUnits(1, []store.Instance{{UUID: "a"}, {UUID: "b"}})
 	c.drainedUnits(2, []store.Instance{{UUID: "c"}})
 	// b left draining some other way (the deployment restarted it at once).
@@ -384,7 +384,23 @@ func TestPickPortsAllocatesDisjointBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(st, nil, nil)
-	c.SetEnginePorts(40000, 40010)
+	mode, ok := pdmode.Lookup("sglang-nvidia-mooncake-rdma")
+	if !ok {
+		t.Fatal("missing Mooncake mode")
+	}
+	for _, multiNode := range []bool{false, true} {
+		// The first free block starts at 40004. Decode TP4 needs 40004 through 40014.
+		size := mode.MasterPorts(pdmode.RoleDecode, 4, multiNode)
+		c.Configure(WithEnginePorts(40000, 40013))
+		if _, rejected := c.pickPorts(node, 1, size); rejected == nil {
+			t.Fatal("overlapping decode rendezvous and ZMQ ports")
+		}
+		c.Configure(WithEnginePorts(40000, 40014))
+		if ports, rejected := c.pickPorts(node, 1, size); rejected != nil || ports[1] != 40004 {
+			t.Fatalf("ports=%v rejection=%v", ports, rejected)
+		}
+	}
+	c.Configure(WithEnginePorts(40000, 40010))
 	got, rejected := c.pickPorts(node, 1, 2, 3)
 	// 40000 is free; the 2-block cannot use 40001 or 40003, so it lands on
 	// 40004-40005; the 3-block follows at 40006.
@@ -561,6 +577,47 @@ func TestPDRebuildIsNotHeldByADifferentImage(t *testing.T) {
 	}
 	if !rebuilt {
 		t.Fatal("the decode unit was not rebuilt on a node whose image id differs")
+	}
+}
+
+func TestPDRejectsStoredIncompatibleImageBeforeCreatingInstances(t *testing.T) {
+	for _, tc := range []struct {
+		mode, engine, framework, vendor, name, arch, reason string
+		mooncake, pdIPC                                     *bool
+	}{
+		{"vllm-mooncake", "vllm", "dtk", "hygon", "K100_AI", "k100", scheduler.ReasonPDMooncakeImageUnsupported, new(false), nil},
+		{"sglang-ppu-mooncake-ipc", "sglang", "hggc", "ppu", "PPU ZW810E", "", scheduler.ReasonPDImageUnsupported, new(true), new(false)},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			f := newPDFixture(t, "pd_image_"+tc.vendor, func(n1, _ string) string {
+				return fmt.Sprintf(`{"pd":{"mode":%q,"roles":{"prefill":{"units":[{"node_uuid":%q,"gpus":[0]}]},"decode":{"units":[{"node_uuid":%q,"gpus":[1]}]}}}}`, tc.mode, n1, n1)
+			})
+			image := "example.com/" + tc.vendor + ":" + tc.engine
+			if _, err := f.st.UpsertImage(&store.Image{ImageRef: image, Engine: tc.engine, Framework: tc.framework, Source: "official", Enabled: true, MooncakeSupported: tc.mooncake, PDIPC: tc.pdIPC}); err != nil {
+				t.Fatal(err)
+			}
+			node := f.nodes["n1"]
+			if err := f.st.DB().Model(&store.Node{}).Where("id = ?", node.ID).Update("gpu_vendor", tc.vendor).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.DB().Model(&store.GPU{}).Where("node_id = ?", node.ID).Updates(map[string]any{
+				"vendor": tc.vendor, "name": tc.name, "arch_id": tc.arch, "compute_capability": "",
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.DB().Model(&store.Deployment{}).Where("id = ?", f.dep.ID).Updates(map[string]any{
+				"node_id": node.ID, "node_ids": fmt.Sprintf("[%d]", node.ID), "image": image, "engine": tc.engine, "quick_params": "{}",
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if insts := f.reconcile(t); len(insts) != 0 {
+				t.Fatalf("created %d instances with an incompatible image", len(insts))
+			}
+			event, found, err := f.st.LatestScheduleEvent(f.dep.ID)
+			if err != nil || !found || !strings.Contains(event.Data, tc.reason) || !strings.Contains(event.Data, image) || !strings.Contains(event.Data, tc.mode) {
+				t.Fatalf("missing image refusal in schedule event: %+v found=%v err=%v", event, found, err)
+			}
+		})
 	}
 }
 

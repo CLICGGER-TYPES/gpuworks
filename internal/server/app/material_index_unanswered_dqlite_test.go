@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -69,23 +70,16 @@ func TestNativeAnUnansweredIndexWriteIsNoVerdict(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = f.stores[1].DB().Callback().Create().Remove(hook) })
 
-	// newBytes makes member 0 hold bytes no peer has yet: a logo another
-	// write just referenced, which its next pass transfers.
-	logos := 0
+	// newBytes makes member 0 hold bytes no peer has yet: a new agent
+	// override, a trust root its next pass pushes. A logo or another data
+	// class is fetched by the members that lack it instead (ADR 0148
+	// decision 2).
+	overrides := 0
 	newBytes := func() {
 		t.Helper()
-		logos++
-		body := []byte("model logo " + string(rune('a'+logos)))
-		name := materialTestDigest(body) + ".jpg"
-		for i, bundle := range f.bundles {
-			if err := os.MkdirAll(filepath.Join(bundle.dataDir, "model-logos"), 0755); err != nil {
-				t.Fatalf("member %d logo directory: %v", i, err)
-			}
-		}
-		if err := os.WriteFile(filepath.Join(f.bundles[0].dataDir, "model-logos", name), body, 0644); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.stores[0].DB().WithContext(ctx).Create(&store.Model{Source: "local", SourceID: "gwks-861/" + name, Revision: "main", Name: name, LogoPath: name}).Error; err != nil {
+		overrides++
+		body := []byte("agent override " + string(rune('a'+overrides)))
+		if err := os.WriteFile(filepath.Join(f.bundles[0].dataDir, "dl", fmt.Sprintf("gwks-861-%d", overrides)), body, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

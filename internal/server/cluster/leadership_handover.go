@@ -33,7 +33,7 @@ const handoverPoll = 20 * time.Millisecond
 // has ended before it starts: the deadline bounds those writes' waits for
 // a leader, and the bound is added after them. The longest stop is
 // therefore the business drain, then the writes within their deadline, then
-// this bound, then the database process's own stop (helperStopWait).
+// this bound, then the database process's own stop (HelperStopWait).
 func handoverBound(tier storagetier.Tier) time.Duration {
 	_, longest := tier.ElectionTimer()
 	return max(longest, handoverFloor)

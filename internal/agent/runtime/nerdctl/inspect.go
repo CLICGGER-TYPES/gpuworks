@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,41 @@ import (
 // reference. This survives later retags, but cannot detect a concurrent retag
 // between inspection and creation by nerdctl.
 const imageTargetLabel = "gpuworks.image-target"
+
+// InspectContainerPIDs reads only the running tasks' host PIDs. Match full
+// IDs: nerdctl also accepts names and prefixes and may return rows out of order.
+func (d *Driver) InspectContainerPIDs(ctx context.Context, ids []string) (map[string]int, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no container IDs to inspect")
+	}
+	args := []string{"container", "inspect", "--format", "{{.ID}} {{.State.Running}} {{.State.Pid}}", "--"}
+	// A successful inspect can also warn on stderr about unrelated fields.
+	out, err := d.commandOutput(ctx, 10*time.Second, append(args, ids...), (*exec.Cmd).Output)
+	if err != nil {
+		return nil, err
+	}
+	pids := make(map[string]int, len(ids))
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[1] != "true" || pids[fields[0]] != 0 {
+			return nil, fmt.Errorf("unexpected container state from nerdctl inspect")
+		}
+		pid, err := strconv.Atoi(fields[2])
+		if err != nil || pid <= 1 {
+			return nil, fmt.Errorf("invalid host PID from nerdctl inspect")
+		}
+		pids[fields[0]] = pid
+	}
+	if len(pids) != len(ids) {
+		return nil, fmt.Errorf("nerdctl inspected %d containers, expected %d", len(pids), len(ids))
+	}
+	for _, id := range ids {
+		if pids[id] == 0 {
+			return nil, fmt.Errorf("no PID for container %s", id)
+		}
+	}
+	return pids, nil
+}
 
 func (d *Driver) InspectWorkload(ctx context.Context, id string) (runtime.WorkloadInspection, error) {
 	out, err := d.output(ctx, 10*time.Second, "container", "inspect", "--format", "{{json .}}", id)
@@ -128,6 +165,7 @@ func nonNilStrings(values []string) []string {
 // Fields from nerdctl image inspect --mode=native for the node platform.
 type nativeImageInspection struct {
 	Image struct {
+		Name   string `json:"name"`
 		Target struct {
 			Digest string `json:"digest"`
 		} `json:"target"`
@@ -147,4 +185,41 @@ type nativeImageInspection struct {
 			Volumes    map[string]any `json:"Volumes"`
 		} `json:"config"`
 	} `json:"ImageConfig"`
+}
+
+func (i *nativeImageInspection) identity() imageIdentity {
+	return imageIdentity{i.Image.Name, i.Image.Target.Digest, i.ImageConfigDesc.Digest}
+}
+
+// Ascend partitioning reads the image environment before Run. Resolve the
+// same pin here, but leave a delegated store's original metadata query intact.
+func (d *Driver) nativeImageConfig(ctx context.Context, image string) (*nativeImageInspection, error) {
+	lookup := image
+	if d.runsContainers {
+		lookup = nativeLookupKey(image)
+	}
+	rows, err := d.nativeImageRows(ctx, lookup, "{{json .}}")
+	if err != nil {
+		return nil, err
+	}
+	var raw nativeImageInspection
+	if err := json.Unmarshal([]byte(rows[0]), &raw); err != nil {
+		return nil, err
+	}
+	// Every alias of one target has the same platform config. For a named
+	// pin we must also establish that one of those aliases belongs to it.
+	if imagePin(image) != "" {
+		ids := []imageIdentity{raw.identity()}
+		for _, row := range rows[1:] {
+			var alias nativeImageInspection
+			if err := json.Unmarshal([]byte(row), &alias); err != nil {
+				return nil, err
+			}
+			ids = append(ids, alias.identity())
+		}
+		if _, err := matchLocalImage(image, ids); err != nil {
+			return nil, err
+		}
+	}
+	return &raw, nil
 }

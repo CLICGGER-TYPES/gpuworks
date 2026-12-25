@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -27,6 +28,79 @@ type inspectingImages struct {
 func (i *inspectingImages) InspectWorkload(_ context.Context, id string) (runtime.WorkloadInspection, error) {
 	i.asked = append(i.asked, id)
 	return i.result, i.err
+}
+
+type pidImages struct {
+	*fakeImages
+	calls [][]string
+	pids  map[string]int
+	err   error
+}
+
+func (i *pidImages) InspectContainerPIDs(_ context.Context, ids []string) (map[string]int, error) {
+	i.calls = append(i.calls, ids)
+	return i.pids, i.err
+}
+
+func TestPartitionRootPIDsResolveOnlyRequestedEngineContainers(t *testing.T) {
+	r := newRig(t, 0)
+	ctx := t.Context()
+	names := []string{"gpuworks-a", "gpuworks-b"}
+	var ids []string
+	for _, name := range []string{"gpuworks-a", "gpuworks-b", "gpuworks-other"} {
+		if _, err := r.d.Run(ctx, spec(name)); err != nil {
+			t.Fatal(err)
+		}
+		pod := r.srv.Pod(testNS, name)
+		ids = append(ids, strings.TrimPrefix(pod.Status.ContainerStatuses[0].ContainerID, "containerd://"))
+	}
+	r.srv.UpdatePod(testNS, names[0], func(p *kubeapi.Pod) {
+		sidecar := p.Status.ContainerStatuses[0]
+		sidecar.Name, sidecar.ContainerID = "sidecar", "containerd://"+strings.Repeat("a", 64)
+		p.Status.ContainerStatuses = append([]kubeapi.ContainerStatus{sidecar}, p.Status.ContainerStatuses...)
+	})
+	images := &pidImages{fakeImages: r.images, pids: map[string]int{ids[1]: 42, ids[0]: 17}}
+	r.d.o.Images = images
+	got, err := r.d.PartitionRootPIDs(ctx, names)
+	if err != nil || !maps.Equal(got, map[string]int{names[0]: 17, names[1]: 42}) {
+		t.Fatalf("engine roots = %v, %v", got, err)
+	}
+	if len(images.calls) != 1 || !slices.Equal(images.calls[0], ids[:2]) {
+		t.Fatalf("expected one lookup of the two engine IDs, got %v", images.calls)
+	}
+	delete(images.pids, ids[1])
+	if got, err := r.d.PartitionRootPIDs(ctx, names); err == nil || got != nil {
+		t.Fatalf("partial containerd result = %v, %v", got, err)
+	}
+	images.err = context.DeadlineExceeded
+	if got, err := r.d.PartitionRootPIDs(ctx, names); !errors.Is(err, context.DeadlineExceeded) || got != nil {
+		t.Fatalf("containerd deadline = %v, %v", got, err)
+	}
+}
+
+func TestPartitionRootPIDsDoNotInspectAnUnconfirmedPod(t *testing.T) {
+	for why, change := range map[string]func(*kubeapi.Pod){
+		"other node":    func(p *kubeapi.Pod) { p.Spec.NodeName = "other" },
+		"hold pod":      func(p *kubeapi.Pod) { p.Metadata.Labels[LabelRole] = RoleHold },
+		"unmanaged":     func(p *kubeapi.Pod) { delete(p.Metadata.Labels, LabelManagedBy) },
+		"terminated":    func(p *kubeapi.Pod) { p.Status.ContainerStatuses[0].State.Running = nil },
+		"no ID":         func(p *kubeapi.Pod) { p.Status.ContainerStatuses[0].ContainerID = "" },
+		"other runtime": func(p *kubeapi.Pod) { p.Status.ContainerStatuses[0].ContainerID = "other://" + strings.Repeat("a", 64) },
+	} {
+		t.Run(why, func(t *testing.T) {
+			r := newRig(t, 0)
+			name, err := r.d.Run(t.Context(), spec("gpuworks-a"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.srv.UpdatePod(testNS, name, change)
+			images := &pidImages{fakeImages: r.images}
+			r.d.o.Images = images
+			if got, err := r.d.PartitionRootPIDs(t.Context(), []string{name}); err == nil || got != nil || len(images.calls) != 0 {
+				t.Fatalf("unexpected inspection: calls %v, roots %v, err %v", images.calls, got, err)
+			}
+		})
+	}
 }
 
 // inspectSpec is an Ascend workload with everything the inspection reports.

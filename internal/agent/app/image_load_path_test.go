@@ -123,7 +123,7 @@ func TestImageLoadPathUsesKubernetesHostFilesystem(t *testing.T) {
 			h := newArchiveLoadHarness(t)
 			driver := kube.New(kube.Options{Images: &kubeArchiveImages{h.driver}})
 			node := NewNodeRuntime(h.node.log, driver, h.node.ModelsRoot())
-			node.send = h.node.send
+			node.link.send = h.node.link.send
 			h.node = node
 			path := filepath.Join(t.TempDir(), "node image.tar")
 			if tc.podFile {

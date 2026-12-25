@@ -404,6 +404,10 @@ func (s *State) applyLocked(b *pstate.Batch, w *tickWork, res pstate.Result, err
 		if errors.Is(err, pstate.ErrTermEnded) {
 			refuse = termEnded
 			s.log.Warn("pushed state not written: this server's leadership term ended", "code", messages.ErrorPluginStateTermEnded, "err", err, "pushes", len(w.pushes), "ops", len(w.ops))
+		} else if errors.Is(err, pstate.ErrMemberStopping) {
+			// What a stop without a majority is expected to do to its last
+			// writes (ADR 0112 decision 9); the store logged which write.
+			s.log.Warn("pushed state not written: this member is stopping and gave the write up", "code", messages.ErrorPluginStateNotSaved, "err", err, "pushes", len(w.pushes), "ops", len(w.ops))
 		} else {
 			s.log.Error("commit pushed state", "err", err, "pushes", len(w.pushes))
 		}

@@ -23,7 +23,10 @@ import (
 func TestNoWriteRouteTakesABodyKeyItDoesNotDeclare(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	useDefaultImage(t, "vllm", "example/vllm:test")
-	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}})
+	deps := Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}}
+	// The catalog sync routes read the channel: a local one, never the public.
+	withPublishedChannel(t)(&deps)
+	r := Router(deps)
 	// Route parameters are all "1": the first node, model and deployment.
 	if _, err := st.RegisterNode("1", store.HashToken("token"), "1"); err != nil {
 		t.Fatal(err)

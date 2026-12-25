@@ -60,7 +60,7 @@ func (s *Service) evaluateImageFacts(env evaluateImageEnv) evaluateImageResult {
 		target := deploymentImageTarget(eng.Name(), targetVendor, nil)
 		target.Override = req.Image
 		target.TrustedOverride = templateOwnsImage(selection, req.Image)
-		resolution := imagecatalog.Resolve(s.d.Store, target)
+		resolution := imagecatalog.Resolve(s.d.Store.ImageCatalogRepo(), target)
 		resp.Image = resolution.Image
 		resp.Warnings = append(resp.Warnings, resolution.Warnings...)
 		if resolution.Blocking {

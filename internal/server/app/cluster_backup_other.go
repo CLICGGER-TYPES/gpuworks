@@ -14,9 +14,11 @@ var errClusterBackupUnsupported = errors.New("cluster backup and restore require
 
 // ClusterBackupOptions says where a backup goes and how long it may take.
 type ClusterBackupOptions struct {
-	Dir        string
-	ConfigFile string
-	Timeout    time.Duration
+	Dir                   string
+	ConfigFile            string
+	Timeout               time.Duration
+	ExcludeObservability  bool
+	ObservabilityMaxBytes int64
 }
 
 // ClusterRestoreOptions bounds a restore.

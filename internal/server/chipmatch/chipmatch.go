@@ -36,6 +36,24 @@ type Predicate struct {
 	ArchID string `json:"arch_id,omitempty"`
 }
 
+// ConstrainsSuppliedFacts reports whether predicate constrains at least one
+// non-vendor GPU attribute that gpu actually supplies (name, arch_id, or
+// NVIDIA compute capability). Callers probing declared spec vendors for a
+// vendorless GPU query use this to ensure vendor-only or unconstrained
+// predicates never match an unknown GPU name via a synthesized vendor.
+func (predicate Predicate) ConstrainsSuppliedFacts(gpu GPU) bool {
+	if strings.TrimSpace(predicate.Name) != "" && strings.TrimSpace(gpu.Name) != "" {
+		return true
+	}
+	if strings.TrimSpace(predicate.ArchID) != "" && strings.TrimSpace(gpu.ArchID) != "" {
+		return true
+	}
+	if strings.TrimSpace(predicate.CC) != "" && normalize(predicate.Vendor) == accelerator.VendorNVIDIA && gpu.CC > 0 {
+		return true
+	}
+	return false
+}
+
 // Spec is the matching subset of a flat inference spec. Indexes returned by
 // Select refer to the caller-provided slice so callers can retain their own
 // catalog model without coupling it to this package.
@@ -140,6 +158,30 @@ type Selection struct {
 	Ambiguous        bool
 }
 
+// Incomplete reports whether missing hardware facts can change a match.
+// A mismatch on any known dimension is already definitive. Use the same
+// dimensions for positive selectors and unsupported rules.
+func Incomplete(gpu GPU, rule Predicate) bool {
+	gpu.Vendor = normalize(gpu.Vendor)
+	if gpu.Vendor == "" {
+		return true
+	}
+	known := rule
+	if strings.TrimSpace(gpu.Name) == "" {
+		known.Name = ""
+	}
+	if strings.TrimSpace(gpu.ArchID) == "" {
+		known.ArchID = ""
+	}
+	if gpu.CC <= 0 && gpu.usesCC() {
+		known.CC = ""
+	}
+	return known != rule && Evaluate(gpu, known).Matched
+}
+
+// Only this vendor uses the compute capability selector.
+func (gpu GPU) usesCC() bool { return gpu.Vendor == accelerator.VendorNVIDIA }
+
 // Evaluate reports whether gpu matches predicate. Invalid predicates are a
 // non-match so an invalid catalog entry can never accidentally become usable.
 // An ArchID selector is exact (case-insensitive); it does not infer architecture
@@ -170,7 +212,7 @@ func Evaluate(gpu GPU, predicate Predicate) Verdict {
 		return Verdict{Reason: err.Error()}
 	}
 	specificity, width := 0, math.Inf(1)
-	if gpu.Vendor == "nvidia" {
+	if gpu.usesCC() {
 		if cc.kind != ccNone && !cc.matches(gpu.CC) {
 			return Verdict{Reason: cc.mismatchReason(gpu.CC)}
 		}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Form, Input, Space, Upload, message } from "antd";
+import { Alert, Button, Form, Input, Space, Upload, message } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { api, type Branding } from "../../api";
@@ -7,6 +7,7 @@ import { apiErrorText } from "../../apiError";
 import { useIsAdmin } from "../../components/useIsAdmin";
 import { BrandMark, DEFAULT_PRODUCT_NAME, setBranding } from "../../branding";
 import LogoCropModal from "./LogoCropModal";
+import SettingsSection from "./SettingsSection";
 
 
 /** BRANDING_ANCHOR is the fragment links to this card use (/settings#branding). */
@@ -56,7 +57,7 @@ export default function BrandingCard() {
   };
 
   return (
-    <Card
+    <SettingsSection
       id={BRANDING_ANCHOR}
       title={t("branding.title")}
       extra={<Button type="primary" loading={saving} disabled={disabled} onClick={() => void save()}>{t("common.save")}</Button>}
@@ -116,6 +117,6 @@ export default function BrandingCard() {
         onCancel={() => setPicked(null)}
         onConfirm={(logo) => { edit({ logo }); setPicked(null); }}
       />
-    </Card>
+    </SettingsSection>
   );
 }

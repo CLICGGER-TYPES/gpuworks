@@ -34,7 +34,7 @@ func evaluateFixtureWorld(t *testing.T) (*apiHandlers, uint) {
 		t.Fatal(err)
 	}
 	// The fixtures are what a started server answers: its system catalog is in place.
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })

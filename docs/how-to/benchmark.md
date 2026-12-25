@@ -9,6 +9,8 @@
 
 ## 创建并完成一轮评测
 
+![评测报告视图：吞吐延迟曲线、Pareto 图与请求会话证据](../assets/screenshots/readme/benchmark.zh.webp)
+
 1. 在**评测**页点**新建评测**，先在**选问题**选择参数扫描、饱和探索或 SLA 搜索。
    参数扫描可比较一组指定并发或到达率；后两者根据目标逐步搜索并发。
 2. 在**定目标**选择被测对象和**发压点**。发压点会改变请求路径，必须先选定再比较结果：
@@ -19,7 +21,7 @@
    | **托管实例**：**发压点**选某个节点 | 直接访问该节点上的实例；PD 选择 decode，不能作为 PD 端到端结果 | 该节点上必须有该部署可服务、未休眠的 rank 0，且 agent 支持评测 |
    | **外部端点**：填写地址、API key，选择**发压点**后点**探测**并选模型 | 从所选发压点访问该外部端点 | 默认从 `Server` 发压，也可选择支持评测的在线节点；网络与鉴权必须从所选位置可用 |
 
-   从 `Server` 测试普通内网或本机回环的外部端点，默认无需白名单；仅当开启严格模式时才需要白名单；平台管理员可在**设置 → 安全与访问 → 出站访问策略**管理，或由主机管理员直接编辑 `server.yaml` 的 `outbound_restrict_private_hosts` 和 `outbound_allow_private_hosts` 授权目标主机。两个字段保存后下一次请求生效，无需重启 server，
+   从 `Server` 测试普通内网或本机回环的外部端点，默认无需白名单；仅当开启严格模式时才需要白名单；平台管理员可在**设置 → 网络与安全 → 出站访问策略**管理，或由主机管理员直接编辑 `server.yaml` 的 `outbound_restrict_private_hosts` 和 `outbound_allow_private_hosts` 授权目标主机。两个字段保存后下一次请求生效，无需重启 server，
    见[出站访问配置](../reference/configuration.md#server-配置文件-serveryaml)。
 
    API 可通过 `instance_uuid` 指定某个实例，此时必须由实例所在节点直连；可服务条件同样要求运行且未休眠。
@@ -27,11 +29,14 @@
 3. 在**调负载**选择**数据集**，填写适用的输入 / 输出长度、并发列表或到达率和每点请求量。
    导入数据集时先上传 JSONL（最大 5 MiB）；多轮对话按会话顺序发请求，输出长度是上限。每条样本会转成对话格式放进评测，
    纯文本行和 `prompt` 行转换后会变大很多，转换后超过评测能接受的大小时，导入就会提示 `BENCHMARK_DATASET_TOO_LARGE`（给出样本数和字节数），请减少样本数后重新导入。
+   通过 API 创建随机定长负载时，`search.isl` / `search.osl` 的显式维度优先；省略的维度使用 `dataset.input_tokens` / `dataset.output_tokens`，再使用产品默认值。多轮语料的输入来自语料，导入数据的长度来自各样本；Agentic 使用自身均值与每轮输出预算。
+   报告中的长度标明来源，优先显示已记录的点位目标；没有点位目标时仅说明保存的搜索或数据集配置，不能据此判断实际 token 数。
    使用随机定长或 Agentic 数据集必须提供可加载的 tokenizer。**自动**依次尝试：推理服务自己的分词接口
    （经网关是 `/v1/tokenize`、`/v1/detokenize`，由 server 发压的托管部署评测经控制台试验场的同名路由，规则相同；直连实例或外部端点时先找 `/v1` 下、再找根路径，vLLM 只在根路径提供；vLLM、SGLang 提供，部署默认开启；用引擎的分词器采样，长度与引擎计数一致，任何 tokenizer 格式都适用），
-   目标机上已有的 `tokenizer.json` 或 `tiktoken.model`，随后使用模板明确声明的 Tokenizer 仓库；未声明时使用权重仓库。
+   目标机上的词表，依次尝试根目录的 `tokenizer.json`、`tiktoken.model` 和子目录中的 `tokenizer/tokenizer.json`。随后使用模板明确声明的 Tokenizer 仓库；未声明时使用权重仓库及其 revision。仓库内也按同一文件顺序查找。
    GGUF 权重仓库可能不含独立 Tokenizer 文件；例如 Strata 模板通过固定版本的 `api.tokenizer_ref` 指向基础模型的 Tokenizer。
    评测保存解析后的引用；手动指定的来源不会被模板覆盖。外部端点的**自动**只用端点自己的分词接口。
+   **自动**在推理服务的分词接口不可用时改用后面的来源，这时评测带 `BENCHMARK_TOKENIZER_ENGINE_FALLBACK` 提示，本地 token 计数来自后备 Tokenizer；每个测点的证据分开记配置的 Tokenizer（`tokenizer_source`）和实际加载的那个（`tokenizer_loaded`：`engine` 是推理服务自己的，`none` 是没有 Tokenizer、按字符估算，其余是加载的引用），旧评测没有记录后者，显示未知。
    也可以只用**推理服务 (de)tokenize 接口**（不可用时在推理前终止，不改用其他来源）、指定模型仓库（填 `org/repo`），
    或上传 `tokenizer.json` / `tiktoken.model`。上传与自动取回的文件按内容命名，返回的引用是 `artifact://<文件名>`，在控制面集群的任一成员上都指同一个文件：执行评测的成员还没收到它时，先从持有它的成员取回。经接口创建、由 server 发压时，文件只能是 `POST /api/v1/benchmarks/tokenizers/import` 返回的引用（或本 server 评测物料目录里已有的上传文件），其他 server 路径回 400 `BENCHMARK_TOKENIZER_NOT_MANAGED`；由节点发压时可以填该节点上的绝对路径，`artifact://` 引用回 400 `BENCHMARK_TOKENIZER_NOT_ON_NODE`，因为节点读不到 server 保存的文件。
 4. 检查**高级设置**中的预热、单请求超时、输出策略、体验门槛和逐请求明细。若要在报告里查看逐条时间线，开启**保留逐请求明细**并设置容量。
@@ -49,6 +54,17 @@
 命令行发压也可用 `gpuworks-agent bench`，必须同时提供 `--url` 和 `--model`，并从运行该命令的机器确认端点可达；
 完整选项见 [CLI 参考](../reference/cli.md#gpuworks-agent-bench)。该方式直接测给定 URL，路径由 URL 决定。
 评测本身不拉取镜像或启动额外容器。
+
+**导入自定义数据集的最小 JSONL 样例**：每行支持 `{"prompt": "..."}`、`{"messages": [...]}`、消息数组或纯文本（文件不超过 5 MiB）。保存为 `sample.jsonl` 上传即可快速验证：
+
+```jsonl
+{"prompt": "用三句话解释什么是 KV Cache。"}
+{"messages": [{"role": "system", "content": "你是简洁的技术顾问。"}, {"role": "user", "content": "比较 vLLM 与 SGLang 的适用场景。"}]}
+{"messages": [{"role": "user", "content": "什么是张量并行？"}, {"role": "assistant", "content": "张量并行将单层权重切分到多张加速卡并行计算。"}, {"role": "user", "content": "它对卡间通信有什么要求？"}]}
+```
+
+> [!TIP]
+> 上传前建议先用少量样本（例如 10–20 条）和低并发（如 `1`、`2`）跑一轮冒烟验证：检查**请求与会话解释**中的请求成功率、实际输入/输出长度与 `finish_reason`，确认无 `BENCHMARK_DATASET_TOO_LARGE` 或格式异常后再扩大样本量与并发梯度。
 
 ## 指标口径
 
@@ -115,6 +131,8 @@ chunk 间隔不等于逐 token 间隔。
 
 长度对账保留输出预算/策略、实际分布和同一请求的输入加输出峰值，并分别列出服务端usage
 与本地估算。自然短输出与固定长度诊断都可保留，通过finish_reason及错误解释差异。
+`finish_reason` 为 `abort` 的应答是引擎中途截断的（被停止、休眠或让出加速卡），即使 HTTP 状态是 200
+也计为失败，错误阶段为 `aborted`，已收到的部分输出、计时和 usage 仍保留在明细里。
 
 缓存覆盖率列出已上报数/全部实际发起数和未知请求数；加权缓存比例只在同时明确上报
 服务端输入和缓存token的请求中计算。旧报告的覆盖率以成功请求为分母，导出中会标明旧口径。

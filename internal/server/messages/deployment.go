@@ -1,6 +1,41 @@
 package messages
 
-import "gpuworks.ai/gpuworks/internal/proto"
+import (
+	"fmt"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+)
+
+const (
+	ErrorDistributedTemplateTPMismatch = "DISTRIBUTED_TEMPLATE_TP_MISMATCH"
+	ErrorDistributedTemplateLayout     = "DISTRIBUTED_TEMPLATE_LAYOUT"
+	ErrorDistributedTemplateResolver   = "DISTRIBUTED_TEMPLATE_RESOLVER"
+	ErrorDistributedTemplateRejected   = "DISTRIBUTED_TEMPLATE_REJECTED"
+)
+
+// DistributedGPUCount reports the capacity of the rank that cannot fit the layout.
+func DistributedGPUCount(node string, available, required int) *ProductError {
+	return NewProductError(ErrorDistributedGPUCount, fmt.Sprintf("node %s has %d GPUs, the parallelism needs %d per node", node, available, required), map[string]any{"node": node, "available": available, "required": required})
+}
+
+// TemplateTPMismatch identifies the degree the placement or the final command
+// would use in place of the template's global tensor-parallel degree.
+func TemplateTPMismatch(required, actual int, source string) *ProductError {
+	return NewProductError(ErrorDistributedTemplateTPMismatch,
+		fmt.Sprintf("the template requires TP%d, but %s provides TP%d", required, source, actual),
+		map[string]any{"required": required, "actual": actual, "source": source})
+}
+
+// TemplateResolverFailure reports an error evaluating a rank's resolver or
+// interpreting its result.
+func TemplateResolverFailure(node string, err error) *ProductError {
+	return NewProductError(ErrorDistributedTemplateResolver, fmt.Sprintf("the template resolver failed on node %s: %s", node, err), map[string]any{"node": node, "reason": err.Error()})
+}
+
+// TemplateRankRejected reports a resolver's explicit refusal of a GPU set.
+func TemplateRankRejected(node, reason string) *ProductError {
+	return NewProductError(ErrorDistributedTemplateRejected, fmt.Sprintf("the template rejected the GPU set on node %s: %s", node, reason), map[string]any{"node": node, "reason": reason})
+}
 
 // Product error codes of the deployment use cases (internal/server/deployment):
 // creating and evaluating a deployment, and the placement, model, image and
@@ -28,12 +63,33 @@ const (
 	ErrorDistributedNodeCount       = "DISTRIBUTED_NODE_COUNT"
 	ErrorDistributedTPRequired      = "DISTRIBUTED_TP_REQUIRED"
 	ErrorMasterPortInvalid          = "MASTER_PORT_INVALID"
-	ErrorDistributedDuplicateNode   = "DISTRIBUTED_DUPLICATE_NODE"
-	ErrorDistributedNodeOffline     = "DISTRIBUTED_NODE_OFFLINE"
+	// ErrorRequestedAPIPortInvalid: the --port a deployment's own command
+	// states is not a TCP port. Params: port, minimum, maximum.
+	ErrorRequestedAPIPortInvalid = "REQUESTED_API_PORT_INVALID"
+	// ErrorRequestedAPIPortAmbiguous: a manual command states several
+	// different API ports, so none is the one the platform reserves.
+	// Params: ports, flag, variable.
+	ErrorRequestedAPIPortAmbiguous = "REQUESTED_API_PORT_AMBIGUOUS"
+	// ErrorRequestedAPIPortTaken: the API port a deployment's own command
+	// states is taken on the node the operator named, and the deployment
+	// runs on that port or not at all. Params: port, node.
+	ErrorRequestedAPIPortTaken = "REQUESTED_API_PORT_TAKEN"
+	// ErrorRequestedAPIPortReplicas: several replicas pinned to one node
+	// would all have to listen on the one API port the command states.
+	// Params: port, replicas.
+	ErrorRequestedAPIPortReplicas = "REQUESTED_API_PORT_REPLICAS"
+	// ErrorAPIPortMultiRank: a multi-node or PD deployment's own command
+	// states its API port, while the platform gives each rank its own; the
+	// ranks would listen where the gateway does not dial. Params: flag,
+	// variable.
+	ErrorAPIPortMultiRank         = "API_PORT_MULTI_RANK"
+	ErrorDistributedDuplicateNode = "DISTRIBUTED_DUPLICATE_NODE"
+	ErrorDistributedNodeOffline   = "DISTRIBUTED_NODE_OFFLINE"
 	// ErrorDistributedVendorMismatch: a manual multi-node replica spans GPU
 	// vendors, so its ranks cannot form one collective group (ADR 0057,
 	// 2026-12-02 revision). Params: rank, node, vendor, expected_vendor.
 	ErrorDistributedVendorMismatch              = "DISTRIBUTED_VENDOR_MISMATCH"
+	ErrorTemplatePlacementNodeLimit             = "TEMPLATE_PLACEMENT_NODE_LIMIT"
 	ErrorDistributedGPUCount                    = "DISTRIBUTED_GPU_COUNT"
 	ErrorDistributedParallelIndivisible         = "DISTRIBUTED_PARALLEL_INDIVISIBLE"
 	ErrorDistributedPartitionBackendUnavailable = "DISTRIBUTED_PARTITION_BACKEND_UNAVAILABLE"
@@ -43,6 +99,8 @@ const (
 	ErrorComputeNetworkMixed                    = "COMPUTE_NETWORK_MIXED"
 	ErrorComputeNetworkMismatch                 = "COMPUTE_NETWORK_MISMATCH"
 	ErrorComputeNetworkNoAddress                = "COMPUTE_NETWORK_NO_ADDRESS"
+	ErrorModelFileChanged                       = proto.ErrorModelFileChanged
+	ErrorModelFileSharedMount                   = proto.ErrorModelFileSharedMount
 	ErrorModelFilePathOccupied                  = "MODEL_FILE_PATH_OCCUPIED"
 	ErrorModelSourceUnavailable                 = "MODEL_SOURCE_UNAVAILABLE"
 	ErrorPreflightMinimumNodes                  = "PREFLIGHT_MINIMUM_NODES"
@@ -56,6 +114,9 @@ const (
 	ErrorPreflightNodeOffline                   = "PREFLIGHT_NODE_OFFLINE"
 	ErrorPreflightNodesNotVisible               = "PREFLIGHT_NODES_NOT_VISIBLE"
 	ErrorStorageDisabled                        = "STORAGE_DISABLED"
+	ErrorCacheRemovalNotStarted                 = "CACHE_REMOVAL_NOT_STARTED"
+	ErrorRetiredCacheUnverified                 = "RETIRED_CACHE_UNVERIFIED"
+	ErrorStorageRemovalPending                  = "STORAGE_REMOVAL_PENDING"
 	ErrorStorageNotWritable                     = "STORAGE_NOT_WRITABLE"
 	ErrorStorageUnavailableOnNode               = "STORAGE_UNAVAILABLE_ON_NODE"
 	ErrorDeploymentNodeInvalid                  = "DEPLOYMENT_NODE_INVALID"
@@ -101,6 +162,13 @@ const (
 	// ErrorAutoPlacementTPRequired: an automatic multi-node request states no
 	// placement.tp, so how many free GPUs each node needs is unknown.
 	ErrorAutoPlacementTPRequired = "AUTO_PLACEMENT_TP_REQUIRED"
+	// ErrorInferenceTemplateNotFound names the missing template_id in a request.
+	ErrorInferenceTemplateNotFound = "INFERENCE_TEMPLATE_NOT_FOUND"
+	// ErrorInferenceSpecNotFound names the unavailable source and spec name.
+	ErrorInferenceSpecNotFound = "INFERENCE_SPEC_NOT_FOUND"
+	// ErrorInferenceSpecsNoMatch reports that a draft's catalog filters exclude
+	// all spec rows. Params: source, engine, scenario.
+	ErrorInferenceSpecsNoMatch = "INFERENCE_SPECS_NO_MATCH"
 	// ErrorTemplateModelMismatch: the request selects a model (model_id)
 	// whose repository id serves none of the template spec's weight sources
 	// (repo_id@revision is the source the spec resolved). The server refuses
@@ -147,3 +215,14 @@ const ErrorDeploymentImageSourcesCurrent = "DEPLOYMENT_IMAGE_SOURCES_CURRENT"
 // ErrorDeploymentDeleting: the deployment is being deleted, so a change to
 // it is refused.
 const ErrorDeploymentDeleting = "DEPLOYMENT_DELETING"
+
+// ErrorDeploymentNotActive: a deployment that is not active ({state}), or
+// one of its instances, cannot be restarted.
+const ErrorDeploymentNotActive = "DEPLOYMENT_NOT_ACTIVE"
+
+// ErrorRestartStrategyInvalid: a restart's strategy ({strategy}) is neither
+// rolling nor all.
+const ErrorRestartStrategyInvalid = "RESTART_STRATEGY_INVALID"
+
+// ErrorNodeRPCUnavailable: this server has no way to call its nodes' agents.
+const ErrorNodeRPCUnavailable = "NODE_RPC_UNAVAILABLE"

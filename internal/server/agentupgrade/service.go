@@ -15,11 +15,16 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/agentupgrade/upgrademodel"
 )
 
+// DefaultDrainTimeout is the default bound on waiting for a node's in-flight
+// requests to finish before dispatching an agent upgrade.
+const DefaultDrainTimeout = 60 * time.Second
+
 type Service struct {
-	st          *store.Store
+	st          upgrademodel.Store
+	apiSt       upgrademodel.Store
 	cfg         Config
 	mu          sync.Mutex
 	maintenance bool
@@ -30,6 +35,7 @@ type Service struct {
 	wake          chan struct{}
 	events        chan Observation
 	running       atomic.Bool
+	termStarted   atomic.Pointer[time.Time]
 	lastRetention time.Time
 	// holds is, per attempt, the gateway preferences its drain took
 	// (drain.go, drain_holds.go).
@@ -39,9 +45,12 @@ type Service struct {
 	sharing sharingCache
 	// attempts are the goroutines carrying claimed upgrades (attempts.go).
 	attempts attempts
+	// errMu guards latestErrors, the per-node last upgrade failure view.
+	errMu        sync.RWMutex
+	latestErrors map[string]string
 }
 
-func New(st *store.Store, cfg Config) (*Service, error) {
+func New(st upgrademodel.Store, cfg Config) (*Service, error) {
 	if st == nil || cfg.Transport == nil || cfg.Gateway == nil || cfg.ArtifactDir == "" {
 		return nil, errors.New("agent upgrade store, transport, gateway and artifact directory are required")
 	}
@@ -70,7 +79,7 @@ func New(st *store.Store, cfg Config) (*Service, error) {
 		cfg.OldVersionSettle = 30 * time.Second
 	}
 	if cfg.DrainTimeout <= 0 {
-		cfg.DrainTimeout = 60 * time.Second
+		cfg.DrainTimeout = DefaultDrainTimeout
 	}
 	if cfg.DrainPoll <= 0 {
 		cfg.DrainPoll = 250 * time.Millisecond
@@ -80,9 +89,55 @@ func New(st *store.Store, cfg Config) (*Service, error) {
 	}
 	// New writes nothing: recovery is the leader's, when Run starts
 	// (beginLeadership).
-	return &Service{st: st, cfg: cfg, wake: make(chan struct{}, 1), events: make(chan Observation, 256)}, nil
+	apiSt := cfg.APIStore
+	if apiSt == nil {
+		apiSt = st
+	}
+	return &Service{
+		st: st, apiSt: apiSt, cfg: cfg,
+		wake: make(chan struct{}, 1), events: make(chan Observation, 256),
+		latestErrors: make(map[string]string),
+	}, nil
+}
+
+func (s *Service) setUpgradeError(uuid, message string) {
+	s.errMu.Lock()
+	defer s.errMu.Unlock()
+	if strings.TrimSpace(message) == "" {
+		delete(s.latestErrors, uuid)
+		return
+	}
+	s.latestErrors[uuid] = message
+}
+
+// UpgradeErrors returns the latest asynchronous upgrade failure by node UUID.
+func (s *Service) UpgradeErrors() map[string]string {
+	s.errMu.RLock()
+	defer s.errMu.RUnlock()
+	out := make(map[string]string, len(s.latestErrors))
+	for k, v := range s.latestErrors {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Service) upgradeErrorUUIDs() []string {
+	s.errMu.RLock()
+	defer s.errMu.RUnlock()
+	if len(s.latestErrors) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.latestErrors))
+	for uuid := range s.latestErrors {
+		out = append(out, uuid)
+	}
+	return out
 }
 func (s *Service) now() time.Time { return s.cfg.Now().UTC() }
+
+// TermIdleWindow returns the leadership-term idle grace window configured for
+// node drains (zero on single-server deployments).
+func (s *Service) TermIdleWindow() time.Duration { return s.cfg.TermIdleWindow }
 func (s *Service) notify() {
 	select {
 	case s.wake <- struct{}{}:
@@ -95,7 +150,7 @@ func (s *Service) notify() {
 // do not: the new batch's nodes wait in its queue for a slot (ADR 0090
 // decision 7).
 func (s *Service) blocker() (*Blocker, error) {
-	queued, err := s.st.AgentUpgradeQueuedBlocker()
+	queued, err := s.apiSt.AgentUpgradeQueuedBlocker()
 	if err != nil || queued == nil {
 		return nil, err
 	}
@@ -112,7 +167,7 @@ func (s *Service) preview(ctx context.Context, uuids []string, seal bool) (Previ
 	if strings.TrimSpace(s.cfg.TargetVersion) == "" || s.cfg.TargetVersion == "dev" {
 		return p, m, &Error{Code: "AGENT_UPGRADE_UNAVAILABLE", Detail: "the server has no identifiable agent target version"}
 	}
-	nodes, err := s.st.ListNodes()
+	nodes, err := s.apiSt.UpgradeNodes()
 	if err != nil {
 		return p, m, err
 	}
@@ -192,14 +247,14 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (RunView, error
 	uuids = slices.Compact(uuids)
 	b, _ := json.Marshal([]any{uuids, req.ExpectedTargetVersion, req.ExpectedManifestFingerprint, req.SourceRunID, req.RequestedBy})
 	requestFingerprint := digest(b)
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return RunView{}, err
 	}
 	for _, r := range runs {
 		if r.IdempotencyKey == req.IdempotencyKey {
 			if r.RequestFingerprint != requestFingerprint {
-				return RunView{}, &Error{Code: "AGENT_UPGRADE_REQUEST_CHANGED", Detail: store.ErrAgentUpgradeRequestChanged.Error()}
+				return RunView{}, &Error{Code: "AGENT_UPGRADE_REQUEST_CHANGED", Detail: upgrademodel.ErrRequestChanged.Error()}
 			}
 			return s.Get(ctx, r.ID)
 		}
@@ -214,10 +269,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (RunView, error
 	if p.Counts["eligible"] == 0 {
 		return RunView{}, &Error{Code: "AGENT_UPGRADE_INVALID_REQUEST", Detail: "no eligible nodes remain"}
 	}
-	run := &store.AgentUpgradeRun{RequestedBy: req.RequestedBy, CreatedAt: s.now(), IdempotencyKey: req.IdempotencyKey, RequestFingerprint: requestFingerprint, TargetVersion: p.TargetVersion, SourceRunID: req.SourceRunID}
-	items := make([]store.AgentUpgradeItem, 0, len(p.Nodes))
+	run := &upgrademodel.Run{RequestedBy: req.RequestedBy, CreatedAt: s.now(), IdempotencyKey: req.IdempotencyKey, RequestFingerprint: requestFingerprint, TargetVersion: p.TargetVersion, SourceRunID: req.SourceRunID}
+	items := make([]upgrademodel.Item, 0, len(p.Nodes))
 	for _, c := range p.Nodes {
-		item := store.AgentUpgradeItem{NodeUUID: c.NodeUUID, Name: c.Name, FromVersion: c.FromVersion, OS: c.OS, Arch: c.Arch, Transport: c.Transport, ArtifactName: proto.AgentBinaryName(c.OS, c.Arch), Phase: "queued"}
+		item := upgrademodel.Item{NodeUUID: c.NodeUUID, Name: c.Name, FromVersion: c.FromVersion, OS: c.OS, Arch: c.Arch, Transport: c.Transport, ArtifactName: proto.AgentBinaryName(c.OS, c.Arch), Phase: "queued"}
 		if a, ok := m[item.ArtifactName]; ok {
 			item.ArtifactSHA256, item.ArtifactSize = a.SHA256, a.Size
 		}
@@ -227,11 +282,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (RunView, error
 		}
 		items = append(items, item)
 	}
-	saved, err := s.st.CreateAgentUpgrade(run, items, s.now())
-	if errors.Is(err, store.ErrAgentUpgradeRequestChanged) {
+	saved, err := s.apiSt.CreateAgentUpgrade(run, items, s.now())
+	if errors.Is(err, upgrademodel.ErrRequestChanged) {
 		return RunView{}, &Error{Code: "AGENT_UPGRADE_REQUEST_CHANGED", Detail: err.Error()}
 	}
-	if errors.Is(err, store.ErrAgentUpgradeConflict) {
+	if errors.Is(err, upgrademodel.ErrConflict) {
 		return RunView{}, &Error{Code: "AGENT_UPGRADE_ACTIVE", Detail: err.Error()}
 	}
 	if err != nil {
@@ -260,7 +315,7 @@ func (s *Service) serverUpgradeBlocker() (*Blocker, error) {
 	if err != nil || queue != nil {
 		return queue, err
 	}
-	holders, err := s.st.AgentUpgradeSlotHolders(s.heldSince())
+	holders, err := s.apiSt.AgentUpgradeSlotHolders(s.heldSince())
 	if err != nil || len(holders) == 0 {
 		return nil, err
 	}
@@ -283,7 +338,7 @@ func (s *Service) serverUpgradeBlocker() (*Blocker, error) {
 // still draining with no deadline yet, the drain limit, the transfer, the
 // confirmation and the hold from its start; unknown, the hold from when it
 // became so.
-func (s *Service) slotHeldUntil(item store.AgentUpgradeItem) time.Time {
+func (s *Service) slotHeldUntil(item upgrademodel.Item) time.Time {
 	switch {
 	case item.Phase == "unconfirmed" && item.FinishedAt != nil:
 		return item.FinishedAt.Add(s.cfg.UnconfirmedHold)
@@ -300,11 +355,11 @@ func (s *Service) slotHeldUntil(item store.AgentUpgradeItem) time.Time {
 // liveQueue is the first batch that will still dispatch nodes (not paused,
 // interrupted or stopped) and how many it has queued, nil when none does.
 func (s *Service) liveQueue() (*Blocker, error) {
-	pending, err := s.st.AgentUpgradePendingItems()
+	pending, err := s.apiSt.AgentUpgradePendingItems()
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.st.AgentUpgradeRuns()
+	runs, err := s.apiSt.AgentUpgradeRuns()
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +367,7 @@ func (s *Service) liveQueue() (*Blocker, error) {
 	for _, r := range runs {
 		live[r.ID] = r.PauseReason == "" && r.InterruptedReason == "" && r.StopRequestedAt == nil
 	}
-	var first *store.AgentUpgradeItem
+	var first *upgrademodel.Item
 	queued := 0
 	for index := range pending {
 		i := &pending[index]

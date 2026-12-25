@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -21,18 +22,18 @@ const debugSessionMaxBytes = 200 << 20
 var debugSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // agentLogDir is where agent.log and the debug session files are.
-func (n *NodeRuntime) agentLogDir() string {
-	if n.logDir != "" {
-		return n.logDir
+func (l *nodeLogs) agentLogDir() string {
+	if dir := l.deps.logDir(); dir != "" {
+		return dir
 	}
-	return n.stateDir
+	return l.deps.stateDir()
 }
 
 // debugSessionDir holds the agent's session files.
-func (n *NodeRuntime) debugSessionDir() string { return filepath.Join(n.agentLogDir(), "debug") }
+func (l *nodeLogs) debugSessionDir() string { return filepath.Join(l.agentLogDir(), "debug") }
 
-func (n *NodeRuntime) rpcDebugStart(raw json.RawMessage) (any, error) {
-	if n.debugLog == nil {
+func (l *nodeLogs) rpcDebugStart(_ context.Context, raw json.RawMessage) (any, error) {
+	if l.debugLog == nil {
 		return nil, errors.New("this agent cannot open a debug session")
 	}
 	var p proto.DebugStartParams
@@ -44,31 +45,31 @@ func (n *NodeRuntime) rpcDebugStart(raw json.RawMessage) (any, error) {
 		return nil, errors.New("debug session deadline has passed")
 	}
 	limit := min(p.MaxBytes, debugSessionMaxBytes)
-	dir := n.debugSessionDir()
+	dir := l.debugSessionDir()
 	debuglog.Sweep(dir, debugSessionKeep, time.Now())
 	path := filepath.Join(dir, p.SessionID+".log")
-	if err := n.debugLog.Start(p.SessionID, path, until, limit); err != nil {
+	if err := l.debugLog.Start(p.SessionID, path, until, limit); err != nil {
 		return nil, err
 	}
-	n.log.Warn("debug session started", "session", p.SessionID, "until", until.UTC().Format(time.RFC3339), "max_bytes", limit)
-	return n.debugSessionResult(), nil
+	l.deps.log().Warn("debug session started", "session", p.SessionID, "until", until.UTC().Format(time.RFC3339), "max_bytes", limit)
+	return l.debugSessionResult(), nil
 }
 
-func (n *NodeRuntime) rpcDebugStop(raw json.RawMessage) (any, error) {
-	if n.debugLog == nil {
+func (l *nodeLogs) rpcDebugStop(_ context.Context, raw json.RawMessage) (any, error) {
+	if l.debugLog == nil {
 		return nil, errors.New("this agent cannot open a debug session")
 	}
 	var p proto.DebugStopParams
 	if err := json.Unmarshal(raw, &p); err != nil || p.SessionID == "" {
 		return nil, errors.New("debug.stop requires session_id")
 	}
-	if n.debugLog.Stop(p.SessionID) {
-		n.log.Warn("debug session stopped", "session", p.SessionID)
+	if l.debugLog.Stop(p.SessionID) {
+		l.deps.log().Warn("debug session stopped", "session", p.SessionID)
 	}
-	return n.debugSessionResult(), nil
+	return l.debugSessionResult(), nil
 }
 
-func (n *NodeRuntime) debugSessionResult() proto.DebugSessionResult {
-	st, _ := n.debugLog.Status()
+func (l *nodeLogs) debugSessionResult() proto.DebugSessionResult {
+	st, _ := l.debugLog.Status()
 	return proto.DebugSessionResult{SessionID: st.ID, Path: st.Path, Open: st.Open, WrittenBytes: st.Written, Ended: st.Ended}
 }

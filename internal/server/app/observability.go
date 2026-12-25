@@ -13,8 +13,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/obsingest"
+	"gpuworks.ai/gpuworks/internal/server/obsreplica"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
+	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	"gpuworks.ai/gpuworks/internal/server/uxstore"
 )
 
 // observability is the server's metrics, log and request stores and their
@@ -24,7 +27,9 @@ import (
 // part (ADR 0120 decision 4.2); the stores themselves are only written here.
 type observability struct {
 	*obsingest.Pipeline
-	fan *obsfan.Reader
+	fan      *obsfan.Reader
+	replicas *obsreplica.Pool
+	guard    *obsreplica.Guard
 }
 
 // openObservability opens the metrics.db, logs.db and ux.db under the data
@@ -34,13 +39,38 @@ func openObservability(dataDir string) (*observability, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newObservability(p), nil
+	return newObservabilityWithReplicas(p, obsreplica.NewPool(dataDir)), nil
 }
 
 // newObservability reads p's stores, this member's alone until
 // reachMembers.
 func newObservability(p *obsingest.Pipeline) *observability {
-	return &observability{Pipeline: p, fan: &obsfan.Reader{Logs: p.Logs(), Metrics: p.TSDB(), Requests: p.UX()}}
+	return newObservabilityWithReplicas(p, nil)
+}
+
+func newObservabilityWithReplicas(p *obsingest.Pipeline, replicas *obsreplica.Pool) *observability {
+	return &observability{
+		Pipeline: p,
+		replicas: replicas,
+		fan:      &obsfan.Reader{Logs: p.Logs(), Metrics: p.TSDB(), Requests: p.UX(), Replicas: replicas},
+	}
+}
+
+// Close stops any subordinate headroom guard worker, closes any cached local
+// shadow-replica handles, and closes the primary stores.
+func (o *observability) Close() {
+	if o == nil {
+		return
+	}
+	if o.guard != nil {
+		o.guard.Stop()
+	}
+	if o.replicas != nil {
+		_ = o.replicas.Close()
+	}
+	if o.Pipeline != nil {
+		o.Pipeline.Close()
+	}
 }
 
 // proxyMetricsSink adapts an Accountant flush batch to the metrics ingest
@@ -87,8 +117,14 @@ func coverageDTO(c memberdata.Coverage) dto.Coverage {
 // hostMemory reads a node's host memory from the members' newest samples
 // by planning.RecentHostMemory, the reader an operator's L1 sleep uses too.
 func (o *observability) hostMemory() planning.HostMemory {
+	return o.hostMemoryContext(context.Background())
+}
+
+// hostMemoryContext is hostMemory bound to ctx so background term workers
+// cancel peer metric fan-out promptly when their term or generation ends.
+func (o *observability) hostMemoryContext(ctx context.Context) planning.HostMemory {
 	return planning.RecentHostMemory(func(metric, node string, sinceMS int64) (float64, bool) {
-		res, err := o.fan.LatestMetrics(context.Background(), metric, map[string]string{"node": node}, sinceMS)
+		res, err := o.fan.LatestMetrics(ctx, metric, map[string]string{"node": node}, sinceMS)
 		if err != nil || len(res.Points) == 0 {
 			return 0, false
 		}
@@ -179,4 +215,37 @@ func agentRejectDTOs(events []hub.RejectEvent) []dto.AgentReject {
 		out = append(out, dto.AgentReject{TokenPrefix: e.TokenPrefix, Reason: e.Reason, Remote: e.Remote, At: e.At})
 	}
 	return out
+}
+
+// opsstats.Observability implementation on *observability.
+
+func (o *observability) HasRequestLog() bool { return o != nil && o.UX() != nil }
+
+func (o *observability) SetRequestLogLimits(maxAge time.Duration, maxBytes int64) {
+	if o != nil && o.UX() != nil {
+		o.UX().SetLimits(maxAge, maxBytes)
+	}
+}
+
+func (o *observability) RetainMetrics(ctx context.Context, cutoffMS int64) error {
+	return o.TSDB().Retain(ctx, cutoffMS)
+}
+
+func (o *observability) RetainLogs(ctx context.Context, cutoffMS int64) error {
+	return o.Logs().Retain(ctx, cutoffMS)
+}
+
+func (o *observability) RetainReplicas(ctx context.Context, policy obsreplica.RetentionPolicy) error {
+	if o.replicas == nil {
+		return nil
+	}
+	return o.replicas.Retain(ctx, policy)
+}
+
+func (o *observability) RequestDays() ([]uxstore.RequestDay, error) {
+	return o.UX().RequestDays()
+}
+
+func (o *observability) ScanRequestDay(ctx context.Context, day string, beforeMS int64, fn func(uxrecord.Request) error) error {
+	return o.UX().ScanDay(ctx, day, beforeMS, fn)
 }

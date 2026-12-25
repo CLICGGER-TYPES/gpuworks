@@ -87,7 +87,7 @@ func TestSeedHistoryWritesAndRollsUp(t *testing.T) {
 	ops, st, obs := newTestOpsStats(t, &now)
 	a := &App{ops: ops, store: st, obs: obs}
 	ctx := context.Background()
-	loc := ops.location()
+	loc := ops.Location()
 	// The day before today's start: a Day is YYYYMMDD, so subtracting one
 	// from the 1st of a month names a day that does not exist.
 	todayStart, _ := rollup.DayOf(now, loc).Bounds(loc)
@@ -113,10 +113,16 @@ func TestSeedHistoryWritesAndRollsUp(t *testing.T) {
 	if len(rows) != 1 || rows[0].Requests != 120 {
 		t.Fatalf("usage rows = %+v", rows)
 	}
-	for _, kind := range []statsdb.Kind{statsdb.KindGPU, statsdb.KindGPUTime, statsdb.KindQuality} {
-		if hourly, daily, err := ops.stats.RowCount(ctx, kind); err != nil || hourly == 0 || daily == 0 {
-			t.Fatalf("%s rows = %d hourly, %d daily, %v", kind, hourly, daily, err)
+	for _, kind := range []store.StatsKind{store.StatsKindGPU, store.StatsKindQuality} {
+		if hourly, daily, err := st.StatsRowCounts(ctx, kind); err != nil || hourly == 0 || daily == 0 {
+			t.Fatalf("replicated %s rows = %d hourly, %d daily, %v", kind, hourly, daily, err)
 		}
+	}
+	if hourly, daily, err := ops.Stats().RowCount(ctx, statsdb.KindGPUTime); err != nil || hourly == 0 || daily == 0 {
+		t.Fatalf("gpu_time rows = %d hourly, %d daily, %v", hourly, daily, err)
+	}
+	if rolled, err := st.StatsDayRolled(ctx, yesterday); err != nil || !rolled {
+		t.Fatalf("stats day rolled = %v, %v", rolled, err)
 	}
 	if rolled, err := st.UsageDayRolled(ctx, yesterday); err != nil || !rolled {
 		t.Fatalf("usage day rolled = %v, %v", rolled, err)
@@ -160,7 +166,7 @@ func TestStatisticsCards(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cards, err := a.StatisticsCards()
+	cards, err := a.StatisticsCards(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type {
+  CompositeFlagParam,
   EngineParamSpec,
   EngineProfile,
   EvaluateResponse,
@@ -83,4 +84,34 @@ export function useEngineDecides(spec: EngineParamSpec): boolean {
     spec.default === null ||
     keys.includes(spec.key)
   );
+}
+
+// Active composite-flag ownership answered by the server: once an evaluation
+// materializes the draft (form_values present), its list is authoritative even
+// when empty (clearing a removed flag); before it, the opened draft's list
+// prevents a blank/disabled flash.
+export function effectiveCompositeFlagParams(
+  result: EvaluateResponse | null | undefined,
+  draftParams: CompositeFlagParam[] = [],
+): CompositeFlagParam[] {
+  if (result) {
+    if (result.composite_flag_params !== undefined) {
+      return result.composite_flag_params;
+    }
+    if (result.form_values !== undefined) {
+      return [];
+    }
+  }
+  return draftParams;
+}
+
+export const CompositeFlagParamsContext = createContext<
+  readonly CompositeFlagParam[]
+>([]);
+
+export function useCompositeFlagParam(
+  key: string,
+): CompositeFlagParam | undefined {
+  const items = useContext(CompositeFlagParamsContext);
+  return items.find((item) => item.key === key);
 }

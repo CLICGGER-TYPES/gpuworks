@@ -2458,7 +2458,7 @@
   "kv_disk_min_kernel": "5.14",
   "pd_modes": [
     {
-      "name": "vllm-nixl",
+      "name": "vllm-nixl-ucx",
       "vendors": [
         "nvidia",
         "amd"

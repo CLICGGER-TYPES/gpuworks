@@ -76,3 +76,13 @@ test("legacy responses do not create an empty diagnostic panel", async () => {
   const view = render(<I18nextProvider i18n={i18n}><View /></I18nextProvider>);
   assert.equal(view.container.textContent, "");
 });
+
+test("a utilization budget check names the control plane as its observer", async () => {
+  const { i18n, locale } = await createI18n(["deploy"], "en");
+  const budget: DiagnosticReport = { checks: [
+    { id: "gpu_memory_utilization", status: "fail", message: { code: "GPU_UTILIZATION_TOO_LOW", params: { observer: "control_plane" }, message: "Insufficient budget" } },
+  ] };
+  render(<I18nextProvider i18n={i18n}><View report={budget} /></I18nextProvider>);
+  assert.ok(screen.getByText(locale.deploy.diagnostics.observer.control_plane));
+  assert.equal(screen.queryByText(locale.deploy.diagnostics.observer.unknown), null);
+});

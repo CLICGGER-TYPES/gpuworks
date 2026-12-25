@@ -28,9 +28,9 @@ func checksNode(t *testing.T) (*NodeRuntime, *pcieHost, *time.Time) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		realNVIDIAProber{&gpu.FixedProber{VendorName: "nvidia", GPUs: pcieCard()}}, nil)
-	n.pcie.reader = pcilink.Reader{Root: h.root}
-	n.pcie.now = func() time.Time { return now }
-	n.checks.now = func() time.Time { return now }
+	n.cards.pcie.reader = pcilink.Reader{Root: h.root}
+	n.cards.pcie.now = func() time.Time { return now }
+	n.cards.checks.now = func() time.Time { return now }
 	return n, h, &now
 }
 
@@ -141,7 +141,7 @@ func TestAVendorProblemHoldsUntilThreeCleanReadings(t *testing.T) {
 	}
 
 	// The problem is kept for whoever asks, after the card recovered.
-	detail := n.checkDetail(cardIdent, accelerator.CheckVendorHealth)
+	detail := n.cardWork().checkDetail(cardIdent, accelerator.CheckVendorHealth)
 	if detail.Last == nil || detail.Last.Status != proto.CheckPass {
 		t.Fatalf("last = %+v", detail.Last)
 	}
@@ -181,7 +181,7 @@ func TestPCIeLinkAndErrorsAreReportedApart(t *testing.T) {
 	if got[accelerator.CheckPCIeErrors].Status != proto.CheckPass {
 		t.Fatalf("errors = %+v", got[accelerator.CheckPCIeErrors])
 	}
-	detail := n.checkDetail(cardIdent, accelerator.CheckPCIeLink)
+	detail := n.cardWork().checkDetail(cardIdent, accelerator.CheckPCIeLink)
 	if detail.Last == nil || len(detail.Last.Evidence) == 0 || !strings.Contains(detail.Last.Probe, "lspci") {
 		t.Fatalf("link detail = %+v", detail.Last)
 	}
@@ -199,7 +199,7 @@ func TestOccupancyWarnsWithTheProcesses(t *testing.T) {
 	if c.Status != proto.CheckWarn || c.Code != proto.CardCheckForeignProcesses {
 		t.Fatalf("taken card = %+v", c)
 	}
-	detail := n.checkDetail(accelerator.CardIdent("GPU-40", "0000:40:00.0"), accelerator.CheckOccupancy)
+	detail := n.cardWork().checkDetail(accelerator.CardIdent("GPU-40", "0000:40:00.0"), accelerator.CheckOccupancy)
 	if detail.Last == nil || len(detail.Last.Evidence) != 1 || detail.Last.Evidence[0].Name != "PID 4242" ||
 		detail.Last.Evidence[0].Value != "python3, 2048 MiB" {
 		t.Fatalf("detail = %+v", detail.Last)
@@ -213,7 +213,7 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 	n, _, now := checksNode(t)
 	var busy bool
 	fail := error(nil)
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try:   func(context.Context, cardsmoke.Card) error { return fail },
 		Busy:  func(cardsmoke.Card) bool { return busy },
@@ -223,7 +223,7 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 		t.Fatalf("before any round = %+v", c)
 	}
 
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	*now = now.Add(2 * time.Minute)
 	c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]
 	if c.Status != proto.CheckPass || c.AgeS != 120 {
@@ -232,11 +232,11 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 
 	busy = true
 	*now = now.Add(15 * time.Minute)
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	if c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]; c.Status != proto.CheckSkip || c.Code != proto.CardCheckSkipBusy {
 		t.Fatalf("serving card = %+v", c)
 	}
-	detail := n.checkDetail(cardIdent, accelerator.CheckRuntime)
+	detail := n.cardWork().checkDetail(cardIdent, accelerator.CheckRuntime)
 	if detail.Last == nil || detail.Last.Status != proto.CheckSkip || detail.LastRan == nil || detail.LastRan.Status != proto.CheckPass {
 		t.Fatalf("detail = %+v, want the skip and the pass before it", detail)
 	}
@@ -246,9 +246,9 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 
 	busy, fail = false, errors.New("cuda runtime smoke failed: cuCtxCreate=999")
 	*now = now.Add(15 * time.Minute)
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	*now = now.Add(15 * time.Minute)
-	n.cardSmoke.Load().runner.RunOnce(context.Background()) // inside the backoff: not asked
+	n.cards.smoke.Load().runner.RunOnce(context.Background()) // inside the backoff: not asked
 	card := reportChecks(n, nil, true)
 	if c := checksOf(card)[accelerator.CheckRuntime]; c.Status != proto.CheckFail || c.Code != accelerator.HealthRuntimeUnusable {
 		t.Fatalf("failing card = %+v", c)
@@ -263,19 +263,19 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 func TestRecheckingACardRecordsItsAnswer(t *testing.T) {
 	n, _, now := checksNode(t)
 	fail := errors.New("cuda runtime smoke failed: cuCtxCreate=999")
-	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
+	n.cards.smoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try:   func(context.Context, cardsmoke.Card) error { return fail },
 		Now:   func() time.Time { return *now },
 	})})
-	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	n.cards.smoke.Load().runner.RunOnce(context.Background())
 	if c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]; c.Status != proto.CheckFail {
 		t.Fatalf("before the recheck = %+v", c)
 	}
 
 	fail = nil
 	*now = now.Add(time.Minute)
-	detail, err := n.recheckCard(context.Background(), cardIdent)
+	detail, err := n.cardWork().recheckCard(context.Background(), cardIdent)
 	if err != nil || detail.Last == nil || detail.Last.Status != proto.CheckPass || detail.LastProblem == nil {
 		t.Fatalf("recheck = %+v, %v", detail, err)
 	}
@@ -284,7 +284,7 @@ func TestRecheckingACardRecordsItsAnswer(t *testing.T) {
 		t.Fatalf("after the recheck = %+v, card %+v", c, card)
 	}
 
-	if _, err := n.recheckCard(context.Background(), "GPU-unknown"); err == nil {
+	if _, err := n.cardWork().recheckCard(context.Background(), "GPU-unknown"); err == nil {
 		t.Fatal("a card this node never listed was rechecked")
 	}
 }
@@ -293,7 +293,7 @@ func TestRecheckingACardRecordsItsAnswer(t *testing.T) {
 // with no runs rather than an error.
 func TestADetailOfACardNeverSeenHasNoRuns(t *testing.T) {
 	n, _, _ := checksNode(t)
-	detail := n.checkDetail("GPU-none", accelerator.CheckRuntime)
+	detail := n.cardWork().checkDetail("GPU-none", accelerator.CheckRuntime)
 	if detail.Last != nil || detail.AgentStartedAt == "" {
 		t.Fatalf("detail = %+v", detail)
 	}

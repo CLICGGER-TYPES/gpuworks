@@ -152,7 +152,7 @@ test("the detail turns the check off and saves a new threshold, and says why a c
   let refuse = false;
   api.setDeploymentHealthCheck = async (id, enabled, threshold = 0) => {
     calls.push([id, enabled, threshold]);
-    if (refuse) throw new Error("the model serves neither chat nor embeddings");
+    if (refuse) throw new Error("the model has no operation supported by health checks");
     return {} as Deployment;
   };
   let changed = 0;
@@ -182,7 +182,7 @@ test("the detail turns the check off and saves a new threshold, and says why a c
 
   refuse = true;
   await user.click(screen.getByRole("switch", { name: "Health check" }));
-  await waitFor(() => assert.ok(dom.window.document.body.textContent?.includes("the model serves neither chat nor embeddings")));
+  await waitFor(() => assert.ok(dom.window.document.body.textContent?.includes("the model has no operation supported by health checks")));
   assert.equal(changed, 2);
 });
 

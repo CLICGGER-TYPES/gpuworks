@@ -1,0 +1,7 @@
+{
+  "image_ref": "harbor.baai.ac.cn/flagrelease-public/qwen4-35b-metax001-gems0.0-tree0.7.0-cxnone-plugin0.3.0-vllm0.32.0-sglangnone-sglangflnone-cp312-pt210-maca39-x64-3.8.1@sha256:ed38012129a7dd777d010e3eed647d2c83ed58792a31e807faea21c950d4616b",
+  "manifest_digest": "sha256:ed38012129a7dd777d010e3eed647d2c83ed58792a31e807faea21c950d4616b",
+  "config_digest": "sha256:c6ea72dcdea98747d856a4dd91712e8fb77fb5f7e311c1cd2511ee9370f797a6",
+  "architecture": "amd64",
+  "interpreter": "/opt/conda/bin/python"
+}

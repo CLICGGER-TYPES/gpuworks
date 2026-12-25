@@ -1,12 +1,14 @@
 package deployment
 
 import (
+	"errors"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // resolveEngineAndModel settles the engine, the image default and the model.
@@ -28,7 +30,11 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 	}
 	// Whether the form may offer a yield policy other than never: the create's
 	// own check, answered even when a field error stops the preview below.
-	yieldEligible := dto.EligibilityOf(planning.DraftYieldPolicyRefusal(r.req.Sleepable, r.eng.Name(), r.req.NNodes, placementPD(r.req) != nil))
+	pd, pdErr := placementPD(r.req)
+	if pdErr != nil {
+		r.errs.add(fieldPDPlacement, pdErr)
+	}
+	yieldEligible := dto.EligibilityOf(planning.DraftYieldPolicyRefusal(r.req.Sleepable, r.eng.Name(), r.req.NNodes, pd != nil))
 	r.resp.YieldPolicyEligible = &yieldEligible
 	if !r.errs.empty() {
 		// A draft with an early field error is what the form must fix before a
@@ -48,10 +54,36 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 	}
 	r.preflightSelection = r.selection
 	r.preflightSelection.Components = append([]deploy.ComponentBinding(nil), r.selection.Components...)
-	r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
+	if r.placementErr != nil {
+		// Resolving a template model can register artifacts. A refused
+		// placement only needs the form and eligibility projections, so it
+		// reads the model identity without persisting weights.
+		r.model, err = r.s.featurePreviewModel(r.req.ModelID, r.selection)
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, store.ErrNotFound):
+			r.errs.add("model_id", err)
+			r.writeFieldErrors()
+		default:
+			r.out.err = internal(err)
+		}
+		return false
+	}
+	if r.storedRecipe != nil {
+		r.model, err = r.s.d.Store.GetModel(r.storedRecipe.ModelID)
+		if r.selection.Spec == nil {
+			applyCurrentModelAPIContract(&r.selection, r.model)
+		}
+	} else {
+		r.model, err = r.s.resolveDeploymentModelFromTemplate(r.ctx, r.req.ModelID, &r.selection, r.req.TemplateID)
+	}
 	if r.errs.add("model_id", err) {
 		r.writeFieldErrors()
 		return false
+	}
+	if r.editing && r.selection.Spec == nil {
+		r.preflightSelection.APIContract = r.selection.APIContract
 	}
 	r.s.noteHealthCheckableOf(&r.resp, &r.selection, r.model)
 	// A quick registration may not have metadata yet. Keep evaluation and
@@ -83,12 +115,20 @@ func (r *evaluateState) materializeLaunch() bool {
 	// read the same object.
 	r.launch, err = materializeDeployRequestWithBase(r.eng.Name(), r.req, r.selection, requestTargetCards(r.profileNode, r.req), r.s.requestEngineVersion(r.eng.Name(), r.req, r.selection, r.targetVendor, r.profileNode), r.base)
 	if r.errs.add(fieldExtraArgs, err) {
+		// Best-effort composite ownership for the form even when materialization
+		// rejected a conflict, so create and edit views keep showing which flag
+		// governs the conflicting controls instead of reverting to blank or stale state.
+		submittedExtra, _ := deploy.ParseArgsText(r.req.ExtraArgs)
+		r.resp.CompositeFlagParams, _ = deploy.CompositeFlagParams(r.eng.Name(), r.selection.ExtraArgs, submittedExtra)
 		// ProductErrors that name a key land on that key's control; the
 		// extra-args parse error is the one that starts on the text box.
 		r.writeFieldErrors()
 		return false
 	}
 	r.quick = r.launch.Quick
+	r.resp.Warnings = append(r.resp.Warnings, r.launch.TaskWarnings...)
+	// Only user tokens round-trip through the editor.
+	formArgs := r.launch.UserResidual[:len(r.launch.UserResidual)-len(r.launch.GeneratedTaskArgs)]
 	// Materialization parsed this text already. Compare the original user
 	// tokens before any flags moved into fields or were derived for a task.
 	submittedExtra, _ := deploy.ParseArgsText(r.req.ExtraArgs)
@@ -97,23 +137,27 @@ func (r *evaluateState) materializeLaunch() bool {
 		storedArgs = &r.base.Args
 	}
 	if command, err := effectiveRequestCommand(r.req, r.selection); err == nil && command.InterpretEngineDialect && !sameStoredExtraArgs(r.eng.Name(), submittedExtra, storedArgs) {
-		r.resp.Warnings = append(r.resp.Warnings, deploy.ExtraArgsEngineWarnings(r.eng.Name(), r.launch.UserResidual)...)
+		r.resp.Warnings = append(r.resp.Warnings, deploy.ExtraArgsEngineWarnings(r.eng.Name(), formArgs)...)
 	}
-	priority := requestPriorityScheduling(r.req, r.eng.Name(), r.targetVendor, placementPD(r.req) != nil, r.launch.TemplateResidual, r.launch.UserResidual, r.selection.Entrypoint)
+	pd, pdErr := placementPD(r.req)
+	if pdErr != nil {
+		r.errs.add(fieldPDPlacement, pdErr)
+		r.writeFieldErrors()
+		return false
+	}
+	priority := requestPriorityScheduling(r.req, r.eng.Name(), r.targetVendor, pd != nil, r.launch.TemplateResidual, r.launch.UserResidual, r.selection.Entrypoint)
 	r.resp.PriorityScheduling = &priority
 	if _, priorityErr := ResolvePriorityScheduling(r.req.PriorityScheduling, priority); r.errs.add("priority_scheduling", priorityErr) {
 		r.writeFieldErrors()
 		return false
 	}
 	r.resp.EffectiveParams = launchConfigMap(r.quick)
-	// FormValues is the same configuration read as a display instruction: the
-	// effective values plus the argument text after the moved flags left it.
-	// The form sets its fields from this and derives nothing itself.
 	formValues := launchConfigMap(r.quick)
-	formValues["extra_args"] = deploy.FormatArgsText(r.launch.UserResidual)
+	formValues["extra_args"] = deploy.FormatArgsText(formArgs)
 	r.resp.FormValues = formValues
 	r.resp.Defaults = &dto.EvaluateDefaults{ModelMount: deploy.DefaultModelMount, MasterPort: deploy.DefaultMasterPort, Engine: deploy.DefaultEngine}
 	r.resp.EngineDecidesParamKeys = r.launch.EngineDecidesParamKeys
+	r.resp.CompositeFlagParams = r.launch.CompositeFlagParams
 	r.resp.Moved = r.launch.Moved
 	r.resp.TemplateParams = r.launch.TemplateParams
 	r.resp.TemplateResidualArgs = r.launch.TemplateResidual
@@ -134,6 +178,11 @@ func (r *evaluateState) materializeLaunch() bool {
 	if fitErr, _ := checkEditPinnedParallelism(r.eng.Name(), r.req, r.launch, r.base.stored()); r.errs.add("placement.tp", fitErr) {
 		r.writeFieldErrors()
 		return false
+	}
+	// Settle the served-name marker for rank evaluation after copying form and
+	// effective params, so the internal empty-string marker never leaks to the UI.
+	if r.req.NNodes > 1 && templatePlacementResolver(r.selection.Placement) != "" {
+		r.servedName = distributedServedName(r.req, r.model, &r.quick)
 	}
 	return true
 }

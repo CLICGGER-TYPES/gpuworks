@@ -102,7 +102,7 @@ func bootstrapMaterialFixture(t *testing.T, fault string, entered chan struct{})
 	bundle := &enrollmentBundle{info: EnrollmentInfo{ClusterID: clusterID, CAFingerprint: pin, Protocol: store.ClusterProtocolVersion, PublicURL: members[0].EnrollmentOrigin}, tls: config, trust: trust}
 	body := []byte("shared immutable master bytes")
 	fileDigest := materialTestDigest(body)
-	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: 11, SourceKey: members[0].KeyFingerprint, Classes: slices.Clone(requiredMaterialClasses), Files: []materialManifestFile{{Class: MaterialMasterSecret, Path: "master.key", SHA256: fileDigest, Bytes: int64(len(body))}}}
+	manifest := materialManifest{Version: materialManifestVersion, ClusterID: clusterID, SourceMemberID: 11, SourceKey: members[0].KeyFingerprint, Classes: slices.Clone(manifestMaterialClasses), Files: []materialManifestFile{{Class: MaterialMasterSecret, Path: "master.key", SHA256: fileDigest, Bytes: int64(len(body))}}}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func bootstrapMaterialFixture(t *testing.T, fault string, entered chan struct{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for file, bytes := range map[string][]byte{filepath.Join(receiver.root, digest[:2], digest): raw, filepath.Join(receiver.root, fileDigest[:2], fileDigest): body, filepath.Join(root, "master.key"): body} {
+		for file, bytes := range map[string][]byte{filepath.Join(receiver.Root(), digest[:2], digest): raw, filepath.Join(receiver.Root(), fileDigest[:2], fileDigest): body, filepath.Join(root, "master.key"): body} {
 			if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -135,7 +135,7 @@ func bootstrapMaterialFixture(t *testing.T, fault string, entered chan struct{})
 			_ = os.Remove(filepath.Join(root, "master.key"))
 		}
 		if i == 0 && fault == "replica-corrupt" {
-			if err := os.WriteFile(filepath.Join(receiver.root, fileDigest[:2], fileDigest), []byte("wrong same-length material bytes"), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(receiver.Root(), fileDigest[:2], fileDigest), []byte("wrong same-length material bytes"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -159,11 +159,11 @@ func bootstrapMaterialFixture(t *testing.T, fault string, entered chan struct{})
 				<-r.Context().Done()
 				return
 			}
-			if err := verifyReceivedMaterial(r.Context(), filepath.Join(receiver.root, digest[:2], digest), digest, int64(len(raw))); err != nil {
+			if err := verifyReceivedMaterial(r.Context(), filepath.Join(receiver.Root(), digest[:2], digest), digest, int64(len(raw))); err != nil {
 				http.Error(w, "manifest unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			if err := verifyReceivedMaterial(r.Context(), filepath.Join(receiver.root, fileDigest[:2], fileDigest), fileDigest, int64(len(body))); err != nil {
+			if err := verifyReceivedMaterial(r.Context(), filepath.Join(receiver.Root(), fileDigest[:2], fileDigest), fileDigest, int64(len(body))); err != nil {
 				http.Error(w, "replica unavailable", http.StatusServiceUnavailable)
 				return
 			}
@@ -172,7 +172,7 @@ func bootstrapMaterialFixture(t *testing.T, fault string, entered chan struct{})
 				return
 			}
 			w.Header().Set("X-Gpuworks-Material-Source", "11")
-			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(receiver.memberID))
+			w.Header().Set("X-Gpuworks-Material-Member", fmt.Sprint(receiver.MemberID()))
 			w.Header().Set("X-Gpuworks-Material-Digest", digest)
 			if fault == "wrong-receipt" {
 				w.Header().Set("X-Gpuworks-Material-Member", "99")

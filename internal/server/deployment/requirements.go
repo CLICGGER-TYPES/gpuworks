@@ -33,7 +33,10 @@ func defaultPlacementMode(req *dto.DeployRequest) {
 	if req == nil || strings.TrimSpace(req.PlacementMode) != "" || req.NNodes > 1 {
 		return
 	}
-	if strings.TrimSpace(req.NodeUUID) != "" || len(req.NodeUUIDs) > 0 || placementPD(req) != nil {
+	if strings.TrimSpace(req.NodeUUID) != "" || len(req.NodeUUIDs) > 0 {
+		return
+	}
+	if pd, err := placementPD(req); err != nil || pd != nil {
 		return
 	}
 	// Cards are named on a node: a request naming cards but no node is the
@@ -93,7 +96,11 @@ func requestPool(req *dto.DeployRequest) (map[string][]string, error) {
 }
 
 func requirementsOf(req *dto.DeployRequest, pinManual bool) (map[string][]string, error) {
-	perRank := req.NNodes > 1 || placementPD(req) != nil
+	pd, err := placementPD(req)
+	if err != nil {
+		return nil, err
+	}
+	perRank := req.NNodes > 1 || pd != nil
 	manual := ""
 	if pinManual && !perRank && !IsAutomaticPlacement(req) {
 		manual = strings.TrimSpace(req.NodeUUID)
@@ -135,7 +142,11 @@ func (s *Service) RequestPlacement(req *dto.DeployRequest) (map[string][]string,
 // check: its candidates are judged by evaluateEligibleNodes. A PD request's
 // nodes are checked where they are read (preparePDDeployRequest).
 func (s *Service) validateRequestNodes(req *dto.DeployRequest, reqs map[string][]string) error {
-	if placementPD(req) != nil {
+	pd, err := placementPD(req)
+	if err != nil {
+		return err
+	}
+	if pd != nil {
 		return nil
 	}
 	uuids := req.NodeUUIDs

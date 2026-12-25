@@ -119,3 +119,18 @@ type BatchMetadata struct {
 	Key     string `gorm:"primaryKey;size:64"`
 	Value   string `gorm:"size:512;not null"`
 }
+
+// BatchResultSegment is one immutable slice of a running batch's partial
+// result file replicated to a majority of the control-plane members as
+// material of class batch-file (ADR 0120 decision 1.4). The replicated byte
+// offset of a batch is the sum of Bytes across its segments in Seq order;
+// FinishBatch deletes them when output and error files replace them
+// (decision 1.6).
+//
+// Ownership: tenant, from Batch.
+type BatchResultSegment struct {
+	BatchID string `gorm:"primaryKey;size:48"`
+	Seq     int    `gorm:"primaryKey"`
+	SHA256  string `gorm:"column:sha256;size:64;not null"`
+	Bytes   int64  `gorm:"not null"`
+}

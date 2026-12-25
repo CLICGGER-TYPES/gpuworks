@@ -133,7 +133,12 @@ const menu = () => screen.getByRole("complementary", { name: common.header.navig
 // The frame's top bar (a page header below it is a banner too).
 const topBar = () => document.querySelector<HTMLElement>("header.app-header")!;
 const adminLinks = () => within(within(menu()).getByRole("region", { name: common.navigation.groups.admin })).getAllByRole("link");
-const builtInTabs = ["general", "pull", "nodes", "access", "integrations", "data", "diagnostics"].map((key) => locale.settings.page.tabs[key]);
+const builtInTabs = ["general", "access", "inference", "integrations", "pull", "sync", "updates", "data", "diagnostics"].map((key) => locale.settings.page.tabs[key]);
+// The settings page lists its categories in its own menu.
+const settingsNav = () => screen.queryByRole("navigation", { name: locale.settings.page.nav });
+const settingsCategories = () => { const nav = settingsNav(); return nav ? within(nav).getAllByRole("link").map((link) => link.textContent) : []; };
+// The category the settings page shows is the menu link marked as the current page.
+const currentCategory = () => { const nav = settingsNav(); return nav ? within(nav).getAllByRole("link").find((link) => link.getAttribute("aria-current") === "page")?.textContent : undefined; };
 
 test("with no extension the frame is the built-in one and reads the manifest once, for its banners", async () => {
   serve(() => Response.json({ edition: "community", features: [], nav: [], banners: [] }));
@@ -153,7 +158,7 @@ test("with no extension the frame is the built-in one and reads the manifest onc
   assert.equal(within(topBar()).queryByRole("button", { name: /Audit alerts/ }), null);
   cleanup();
   await mountApp("/settings");
-  await waitFor(() => assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), builtInTabs));
+  await waitFor(() => assert.deepEqual(settingsCategories(), builtInTabs));
   assert.equal(manifestReads, 1, "the banners read the manifest once and the remount reuses it");
   assert.equal(unexpected.includes("/api/v1/console/manifest"), false);
 });
@@ -174,8 +179,8 @@ test("a full feature adds its page, menu entry, settings tab, top bar control an
   assert.equal(manifestReads, 1, "the frame's readers share one manifest read");
 
   await user.click(within(menu()).getByRole("link", { name: common.navigation.settings }));
-  await waitFor(() => assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), [...builtInTabs, "Audit"]));
-  await user.click(screen.getByRole("tab", { name: "Audit" }));
+  await waitFor(() => assert.deepEqual(settingsCategories(), [...builtInTabs, "Audit"]));
+  await user.click(within(settingsNav()!).getByRole("link", { name: "Audit" }));
   assert.ok(await screen.findByText("audit settings: writable"));
 });
 
@@ -240,7 +245,7 @@ test("a hidden feature, or one the manifest does not list, leaves no trace and i
     assert.equal(within(topBar()).queryByRole("button", { name: /Audit alerts/ }), null);
     cleanup();
     await mountApp("/settings#audit");
-    await waitFor(() => assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), builtInTabs));
+    await waitFor(() => assert.deepEqual(settingsCategories(), builtInTabs));
     cleanup();
   }
 });
@@ -288,7 +293,7 @@ test("a locked server shows its pages under an alert, and every menu entry stays
   const alert = notice.closest("[role='alert']") as HTMLElement;
   assert.ok(alert, "a locked limit is an alert");
   assert.equal(within(alert).getByRole("link", { name: "Renew now" }).getAttribute("href"), "/audit");
-  await waitFor(() => assert.ok(screen.getAllByRole("tab").length > 0, "the page itself shows: a locked server serves reads"));
+  await waitFor(() => assert.ok(settingsCategories().length > 0, "the page itself shows: a locked server serves reads"));
   assert.ok(within(menu()).getByRole("link", { name: common.navigation.nodes }), "every entry stays reachable");
   // On the page that lifts the limit the notice is left out.
   await user.click(within(menu()).getByRole("link", { name: "Audit log" }));
@@ -324,7 +329,7 @@ test("a read-only server shows its pages and says above them that changes are re
   assert.ok(status, "a read-only limit is a status, not an alert");
   // The control that opens the page says what the server says it does.
   assert.equal(within(status).getByRole("link", { name: "Renew now" }).getAttribute("href"), "/audit");
-  await waitFor(() => assert.ok(screen.getAllByRole("tab").length > 0, "the page itself shows"));
+  await waitFor(() => assert.ok(settingsCategories().length > 0, "the page itself shows"));
   assert.ok(within(menu()).getByRole("link", { name: common.navigation.nodes }), "every entry stays reachable");
   // On the page that lifts the limit the notice is left out.
   await user.click(within(menu()).getByRole("link", { name: "Audit log" }));
@@ -338,10 +343,10 @@ test("a console with extensions shows no page before the manifest answers", asyn
   serve(() => new Promise<Response>((resolve) => { answer = resolve; }));
   await mountApp("/settings");
   await waitFor(() => assert.equal(manifestReads, 1));
-  assert.deepEqual(screen.queryAllByRole("tab"), []);
+  assert.equal(settingsNav(), null);
   answer(await limitedManifest({ access: "locked", link: "/audit", message: { code: "PLATFORM_LOCKED", message: "locked" } })());
   assert.ok(await screen.findByText(common.apiError.PLATFORM_LOCKED), "the page shows together with its notice, never before it");
-  await waitFor(() => assert.ok(screen.getAllByRole("tab").length > 0));
+  await waitFor(() => assert.ok(settingsCategories().length > 0));
 });
 
 // Cards an overlay puts on built-in tabs: on General, one behind audit.log and
@@ -352,20 +357,29 @@ function AuditCard({ readOnly }: SlotProps) {
 function AuditAccessCard({ readOnly }: SlotProps) {
   return <section aria-label="Audit access">{readOnly ? "audit access: read-only" : "audit access: writable"}</section>;
 }
+function NodeCard() {
+  return <section aria-label="Node clock">node card</section>;
+}
 function AdminCard() {
   return <section aria-label="Admin clock">admin card</section>;
 }
 const cardsExtension: ConsoleExtension = {
   id: "clock",
   settingsCards: [
-    { tab: "general", key: "audit-clock", component: AuditCard, feature: "audit.log" },
+    { tab: "general", key: "audit-clock", labelKey: "clock:cards.audit", searchKeys: ["clock:fields.skew"], keywords: ["ntp"], component: AuditCard, feature: "audit.log" },
     { tab: "general", key: "admin-clock", component: AdminCard, admin: true },
-    { tab: "access", key: "audit-access", component: AuditAccessCard, feature: "audit.log" },
+    { tab: "access", key: "audit-access", labelKey: "clock:cards.access", component: AuditAccessCard, feature: "audit.log" },
+    { tab: "pull-proxies", key: "node-clock", labelKey: "clock:cards.node", component: NodeCard, admin: true },
   ],
+  locales: {
+    en: { clock: { cards: { audit: "Audit clock", access: "Audit access", node: "Node clock" }, fields: { skew: "Clock skew limit" } } },
+    zh: { clock: { cards: { audit: "审计时钟", access: "审计访问", node: "节点时钟" }, fields: { skew: "时钟偏差上限" } } },
+  },
 };
+registry.registerExtensionLocales(i18n, [cardsExtension]);
 const { BRANDING_ANCHOR } = await import("../src/pages/settings/BrandingCard.tsx");
 
-test("a card's fragment opens the built-in tab it is on, after that tab's own cards, and brings it into view", async () => {
+test("a card's fragment opens the built-in category it is on, after that category's own cards, and brings it into view", async () => {
   const scrolled: string[] = [];
   const original = dom.window.HTMLElement.prototype.scrollIntoView;
   dom.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.id); };
@@ -375,7 +389,7 @@ test("a card's fragment opens the built-in tab it is on, after that tab's own ca
     await mountApp("/settings#audit-clock");
     const card = await screen.findByRole("region", { name: "Audit clock" });
     assert.ok(screen.getByText("audit card: writable"));
-    assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.page.tabs.general);
+    assert.equal(currentCategory(), locale.settings.page.tabs.general);
     await waitFor(() => assert.ok(scrolled.includes("audit-clock"), `scrolled to ${scrolled.join(", ") || "nothing"}`));
     const wrapper = document.getElementById("audit-clock")!;
     assert.ok(wrapper.contains(card), "the console wraps the card under its fragment");
@@ -383,18 +397,18 @@ test("a card's fragment opens the built-in tab it is on, after that tab's own ca
     assert.ok(branding.compareDocumentPosition(wrapper) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "after the tab's own cards");
     const admin = screen.getByRole("region", { name: "Admin clock" });
     assert.ok(wrapper.compareDocumentPosition(admin) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "cards keep their own order");
-    assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), builtInTabs, "a card adds no tab");
+    assert.deepEqual(settingsCategories(), builtInTabs, "a card adds no category");
   } finally {
     dom.window.HTMLElement.prototype.scrollIntoView = original;
   }
 });
 
-test("a read-only card gets readOnly; a locked or hidden one is left out, and its fragment opens the first tab", async () => {
+test("a read-only card gets readOnly; a locked or hidden one is left out, and its fragment opens the first category", async () => {
   registry.setConsoleExtensionsForTest([cardsExtension]);
   serve(manifestWith("read_only"));
   await mountApp("/settings#audit-access");
   assert.ok(await screen.findByText("audit access: read-only"));
-  assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.page.tabs.access, "the card's fragment opens its tab");
+  assert.equal(currentCategory(), locale.settings.page.tabs.access, "the card's fragment opens its category");
   for (const access of ["locked", "hidden"]) {
     cleanup();
     resetConsoleManifestForTest();
@@ -403,8 +417,22 @@ test("a read-only card gets readOnly; a locked or hidden one is left out, and it
     await screen.findByRole("region", { name: "Admin clock" });
     assert.equal(screen.queryByRole("region", { name: "Audit access" }), null, `${access}: no room for the card`);
     assert.equal(screen.queryByRole("region", { name: "Audit clock" }), null, `${access}: no room for the card`);
-    assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.page.tabs.general, `${access}: the fragment is not an anchor, so the first tab opens, not Access`);
+    assert.equal(currentCategory(), locale.settings.page.tabs.general, `${access}: the fragment is not an anchor, so the first category opens, not Access`);
   }
+});
+
+test("a card on a tab of a category with tabs opens that category and tab, after the tab's own cards", async () => {
+  registry.setConsoleExtensionsForTest([cardsExtension]);
+  serve(manifestWith("full"));
+  await mountApp("/settings#node-clock");
+  const card = await screen.findByRole("region", { name: "Node clock" });
+  const pull = locale.settings.pull.tabs;
+  assert.equal(currentCategory(), locale.settings.page.tabs.pull);
+  assert.equal(screen.getByRole("tab", { selected: true }).textContent, pull.proxies, "the card's fragment opens its tab");
+  assert.ok(document.getElementById("node-clock")!.contains(card), "the console wraps the card under its fragment");
+  const proxies = document.getElementById("pull-proxies")!;
+  assert.ok(proxies.compareDocumentPosition(card) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "after the tab's own cards");
+  assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), [pull.rules, pull.proxies, pull.credentials], "a card adds no tab");
 });
 
 test("an admin-only card is not shown to a viewer who is not an administrator", async () => {
@@ -413,6 +441,55 @@ test("an admin-only card is not shown to a viewer who is not an administrator", 
   await mountApp("/settings");
   assert.ok(await screen.findByRole("region", { name: "Audit clock" }));
   assert.equal(screen.queryByRole("region", { name: "Admin clock" }), null);
+});
+
+test("settings search finds placed extension cards by title, terms or fallback key and opens their place; hidden or admin-only ones are omitted", async () => {
+  registry.setConsoleExtensionsForTest([cardsExtension]);
+  serve(manifestWith("full"));
+  const user = userEvent.setup();
+  await mountApp("/settings#access");
+  const searchLabel = (locale.settings.page as Record<string, any>).search.label as string;
+  const searchEmpty = (locale.settings.page as Record<string, any>).search.empty as string;
+  const search = () => screen.getByRole("combobox", { name: searchLabel });
+
+  // Card on a category without tabs: matched by searchKeys and keyword, opens its category and card.
+  await user.type(search(), "Clock skew limit");
+  assert.equal((await screen.findByRole("option", { name: /Audit clock/ })) !== null, true);
+  await user.clear(search());
+  await user.type(search(), "ntp");
+  const auditOpt = await screen.findByRole("option", { name: /Audit clock/ });
+  await user.click(auditOpt);
+  await waitFor(() => assert.equal(currentCategory(), locale.settings.page.tabs.general));
+  assert.equal(screen.queryByRole("region", { name: "Audit clock" }) !== null, true);
+
+  // Card on a built-in tab: opens its category and tab.
+  await user.clear(search());
+  await user.type(search(), "Node clock");
+  const nodeOpt = await screen.findByRole("option", { name: /Node clock/ });
+  await user.click(nodeOpt);
+  await waitFor(() => assert.equal(currentCategory(), locale.settings.page.tabs.pull));
+  assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.pull.tabs.proxies);
+  assert.equal(screen.queryByRole("region", { name: "Node clock" }) !== null, true);
+
+  // Card without labelKey still falls back to its fragment key so every linkable card stays findable.
+  await user.clear(search());
+  await user.type(search(), "admin-clock");
+  assert.equal((await screen.findByRole("option", { name: /admin-clock/ })) !== null, true);
+
+  // Hidden/locked feature or non-admin viewer: omitted from search just as from the page.
+  for (const access of ["hidden", "locked"]) {
+    cleanup();
+    resetConsoleManifestForTest();
+    serve(manifestWith(access), "user");
+    await mountApp("/settings");
+    await user.type(search(), "Audit clock");
+    await screen.findByText(searchEmpty);
+    assert.equal(screen.queryByRole("option", { name: /Audit clock/ }) === null, true);
+    await user.clear(search());
+    await user.type(search(), "Node clock");
+    await screen.findByText(searchEmpty);
+    assert.equal(screen.queryByRole("option", { name: /Node clock/ }) === null, true);
+  }
 });
 
 test("navGroupsFor keeps an entry that needs an action only once the manifest lists it, and an entry that reads only when it lists one of its reads or could not be read", async () => {

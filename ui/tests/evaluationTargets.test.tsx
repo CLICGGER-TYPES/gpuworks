@@ -54,7 +54,7 @@ const { api } = await import("../src/api.ts");
 const { default: EvaluationsPage } = await import("../src/pages/EvaluationsPage.tsx");
 const { default: EvaluationDetailPage } = await import("../src/pages/evaluations/EvaluationDetailPage.tsx");
 import type { BenchmarkMeta, BenchmarkRun, DeploymentListItem, DeploymentPage, ListQuery, Node, NodePage } from "../src/api";
-import { list } from "./helpers/listPage.ts";
+import { benchmarkRunsPage } from "./helpers/listPage.ts";
 
 const meta = {
   modes: [{ value: "saturation", label: { en: "Saturation", zh: "饱和" }, description: { en: "d", zh: "d" } }],
@@ -95,7 +95,7 @@ function stubApi() {
   nodeDetailQueries = [];
   api.deployments = async () => { throw new Error("fetched every deployment"); };
   api.nodes = async () => { throw new Error("fetched every node"); };
-  api.benchmarks = async () => list([run]);
+  api.benchmarksPage = async (query) => benchmarkRunsPage([run], query);
   api.benchmarkMeta = async () => meta;
   api.benchmark = async () => run;
   api.benchmarkCurve = async () => ({ points: [] }) as never;

@@ -26,7 +26,7 @@ func TestPumpInputAppliesLatestResize(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := pumpInput(&frames, &Session{pty: p}); err != io.EOF {
+	if err := pumpInput(&frames, &Session{pty: p}, nil); err != io.EOF {
 		t.Fatalf("pumpInput returned %v, want EOF", err)
 	}
 

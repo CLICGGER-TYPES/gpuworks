@@ -27,6 +27,15 @@ import (
 const (
 	dataLaneBackoffBase = 1 * time.Second
 	dataLaneBackoffMax  = 30 * time.Second
+	// Fast-redial window after a previously-serving data lane drops without a
+	// retire notice (e.g. killed leader or network cut during election,
+	// GWKS-937). The first redial is immediate; transient election failures
+	// (502/503/504 or transport errors) then retry every [500ms, 1000ms) for
+	// up to dropFastRetryWindow so the lane reattaches within <= 3 s once a
+	// new leader appears, before falling back to exponential backoff.
+	dropFastRetryBase   = 500 * time.Millisecond
+	dropFastRetryJitter = 500 * time.Millisecond
+	dropFastRetryWindow = 10 * time.Second
 )
 
 // dataLaneAckWait bounds the wait for the server's one line after the data
@@ -58,14 +67,18 @@ var errServerEndedSession = errors.New("the server holds no session for this con
 // agent to register again (ADR 0110 decision 10.9).
 func (c *Conn) runDataLane(ctx context.Context, endCtrl context.CancelCauseFunc) {
 	attempt := 0
-	// fastUntil ends the quick retries that follow a lane the server retired
-	// (ADR 0096); zero when the last lane did not end that way.
-	var fastUntil time.Time
+	// retireFastUntil ends the quick retries that follow a lane the server
+	// retired (ADR 0096) and gates stale_session (ADR 0110 decision 10.9).
+	// dropFastUntil ends the bounded fast-redial window after a serving lane
+	// drops without a retire notice (GWKS-937); it does not suppress
+	// stale_session ending ctrl.
+	var retireFastUntil time.Time
+	var dropFastUntil time.Time
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		started := time.Now()
+		started := c.nowForRedial()
 		err := c.dialDataLane(ctx)
 		if ctx.Err() != nil {
 			return
@@ -77,7 +90,8 @@ func (c *Conn) runDataLane(ctx context.Context, endCtrl context.CancelCauseFunc)
 			// while the replacement is dialed after a short random wait, so
 			// a fleet notified at once does not dial in lockstep.
 			err, attempt = nil, 0
-			fastUntil = time.Now().Add(retireFastRetryWindow)
+			retireFastUntil = c.nowForRedial().Add(retireFastRetryWindow)
+			dropFastUntil = time.Time{}
 			delay = retireRedialDelay()
 		case err != nil:
 			var rej *RejectError
@@ -92,25 +106,38 @@ func (c *Conn) runDataLane(ctx context.Context, endCtrl context.CancelCauseFunc)
 			// An attempt that started inside a retirement's quick retries
 			// is the cluster settling on its leader, however long the
 			// leader's wait for the session (dataHelloSessionWait) held it.
-			if staleSession(err) && !started.Before(fastUntil) {
+			if staleSession(err) && !started.Before(retireFastUntil) {
 				c.log.Info("the server holds no session for this connection; registering again")
 				c.emitDataConnectionFailure(err, time.Time{})
 				endCtrl(errServerEndedSession)
 				return
 			}
-			delay, attempt = dataLaneRedialDelay(err, attempt, time.Now().Before(fastUntil))
+			now := c.nowForRedial()
+			delay, attempt = dataLaneRedialDelayWithDrop(err, attempt, now.Before(retireFastUntil), now.Before(dropFastUntil))
 		default:
-			// A clean return means the lane served for a while and then closed;
-			// reset backoff so a transient drop recovers promptly.
-			attempt, fastUntil = 0, time.Time{}
+			// A clean return means a serving lane closed without a retire
+			// notice (e.g. killed leader or cut path): retry immediately once
+			// and keep a bounded fast-redial window for transient election
+			// failures (502/503/504/transport) before falling back to
+			// exponential backoff (GWKS-937).
+			attempt = 0
+			retireFastUntil = time.Time{}
+			dropFastUntil = c.nowForRedial().Add(dropFastRetryWindow)
 		}
 		if err != nil {
-			c.emitDataConnectionFailure(err, time.Now().Add(delay))
+			c.emitDataConnectionFailure(err, c.nowForRedial().Add(delay))
 		}
 		if !c.waitRedial(ctx, delay) {
 			return
 		}
 	}
+}
+
+func (c *Conn) nowForRedial() time.Time {
+	if c.redialNow != nil {
+		return c.redialNow()
+	}
+	return time.Now()
 }
 
 // dataLaneRedialDelay is the wait after a failed data-lane attempt and the
@@ -120,14 +147,54 @@ func (c *Conn) runDataLane(ctx context.Context, endCtrl context.CancelCauseFunc)
 // shorter than any Retry-After; a refusal that says to come back later waits
 // what it says and starts the backoff again; anything else backs off.
 func dataLaneRedialDelay(err error, attempt int, inRetireWindow bool) (time.Duration, int) {
+	return dataLaneRedialDelayWithDrop(err, attempt, inRetireWindow, false)
+}
+
+func dataLaneRedialDelayWithDrop(err error, attempt int, inRetireWindow, inDropWindow bool) (time.Duration, int) {
 	if inRetireWindow && retireRetryable(err) {
 		return retireFastRetryDelay(), attempt
+	}
+	if inDropWindow && dropFastRetryable(err) {
+		return dropFastRetryDelay(), attempt
 	}
 	if d, ok := RetryLaterDelay(err); ok {
 		return d, 0
 	}
 	attempt++
 	return dataLaneBackoff(attempt), attempt
+}
+
+func dropFastRetryDelay() time.Duration {
+	return dropFastRetryBase + time.Duration(rand.Int63n(int64(dropFastRetryJitter)))
+}
+
+// dropFastRetryable reports whether a failed redial after a previously-serving
+// data lane dropped without a retire notice is a transient failure during
+// leader election (502/503/504, Retry-After refusals, or transport/dial/timeout
+// errors), rather than a rejection or persistent refusal from the control plane.
+func dropFastRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rej *RejectError
+	if errors.As(err, &rej) {
+		return false
+	}
+	var refused *AnsweredRefusalError
+	if errors.As(err, &refused) {
+		return false
+	}
+	var later *RetryLaterError
+	if errors.As(err, &later) {
+		return later.Status == http.StatusServiceUnavailable
+	}
+	var dial *dataLaneDialError
+	if errors.As(err, &dial) {
+		return dial.status == http.StatusBadGateway ||
+			dial.status == http.StatusServiceUnavailable ||
+			dial.status == http.StatusGatewayTimeout
+	}
+	return true
 }
 
 // waitRedial waits d before the next data-lane attempt; false when ctx ended
@@ -184,7 +251,7 @@ func (c *Conn) dialDataLane(ctx context.Context) (err error) {
 		return err
 	}
 	ws.SetReadLimit(-1)
-	netConn := wsconn.Wrap(websocket.NetConn(context.Background(), ws, websocket.MessageBinary))
+	netConn := wsconn.WrapCloseNow(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), ws.CloseNow)
 	// Until the yamux session owns the connection, this attempt closes it on
 	// return and when the ctrl connection ends.
 	owned := false

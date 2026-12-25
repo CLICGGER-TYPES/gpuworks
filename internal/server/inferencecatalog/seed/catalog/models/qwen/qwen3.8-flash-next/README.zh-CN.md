@@ -2,9 +2,43 @@
 
 [官方 SGLang 配方](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next)。原始 FP8 权重约 185.5 GB；单节点 H200/H20 × 4 或 MI350X/MI355X × 8。使用配方专用镜像。NVIDIA 启用原生 MTP，AMD 使用 AITER 配方。
 
-现有 Apple GGUF 和 NVIDIA Strata 模板保持独立；NVIDIA H200 × 4 配方已在本平台实测（见下），AMD 配方尚未实测。昇腾档位使用 vLLM-Ascend 官方实验性 W8A8-MTP 配方：固定权重 revision `c76aa96a…`，8 个 64 GiB 的 A3 逻辑设备，TP8。910B（A2）另有单机 4 卡档，见下文。不能使用本页 NVIDIA/AMD 的 FP8 模板代替。海光和 PPU 未核实可执行配方。
+现有 Apple GGUF 和 NVIDIA Strata 模板保持独立；NVIDIA H200 × 4 配方已在本平台实测（见下），AMD 配方尚未实测。昇腾档位使用 vLLM-Ascend 官方实验性 W8A8-MTP 配方：固定权重 revision `c76aa96a…`，8 个 64 GiB 的 A3 逻辑设备，TP8。910B（A2）另有单机 4 卡档，见下文。不能使用本页 NVIDIA/AMD 的 FP8 模板代替。海光 K100 AI 的两种四卡 W4A8 原配置已在独立根文件系统中直连引擎测试，GPUWorks Docker 部署仍待验证。
 
 H20 的 96 GB 和 141 GB 版本共用 4 卡配方，资源准入使用节点上报的实际显存。以上指 SGLang 档；H20 的 SGLang 档尚未完成真机推理验证。
+
+## 海光 BW1000 四卡 · SGLang W4A8 / W8A8
+
+镜像为海光发布的 `harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10@sha256:a19a5f25ef700c8fc8f830402eb23dd698a21fc3de49b3652c78391ad177bdd7`。
+
+| 模板 | ModelScope 权重 | 并行 | 上下文 | KV 缓存 | 预填充分块 | 静态显存比例 | 调度间隔 |
+|---|---|---|---:|---|---:|---:|---:|
+| `w4a8-sglang-hygon-bw1000-tp4-ep4` | [hygon/Qwen3.8-Flash-Next-Mixed-w4a8](https://modelscope.cn/models/hygon/Qwen3.8-Flash-Next-Mixed-w4a8) | TP4 + EP4 | 1,000,000 | `bfloat16` | 16,384 | 0.85 | 220 |
+| `int8-sglang-hygon-bw1000-tp4` | [hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8](https://modelscope.cn/models/hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8) | TP4 | 1,000,000 | `fp8_e5m2` | 8,192 | 0.88 | 220 |
+
+单机四卡，使用显存中的 PLE 嵌入。最多同时运行 8 个请求，未启用 Attention DP 或推测解码。解码使用全图，预填充关闭图捕获。每次启动时在实例内应用版本固定的补丁，优化小批量 HC Mix 和 QSA KV 回写。W4A8 还优化了 AITER EP4 的专家路由对齐。补丁只写入当前实例，原始权重和镜像保持不变。
+
+原生上下文为 262,144 token。1,000,000 档使用 [YaRN](https://huggingface.co/Qwen/Qwen3.8-Flash-Next#best-practices) 扩展，因子为 4。上下文包含输入和输出，KV 池由并发请求共享。下表只验证了 100,000 token 输入，未验证满窗口质量或 8 路满窗口容量。
+
+### BW1000 真机实测 (2026-12-16)
+
+单机 4 张 BW1000，架构 `gfx936`，每卡 80 CU、65,520 MiB 显存，卡间 HSW 一跳互联。Hygon C86 主机，实验环境 CPU 配额为 60 核，内存限额为 236 GiB。驱动 `6.3.31-V1.5.3.beta`，主机 DTK 26.04，镜像 DTK 26.04.1，SGLang 0.5.18，PyTorch 2.11.0，Triton 3.6.0。
+
+| 权重量化 | 输入 / 输出（token） | 并发 | 成功 / 实测 | 平均 TTFT（秒） | 平均 TPOT（毫秒/token） | 输出吞吐（token/s） |
+|---|---:|---:|---:|---:|---:|---:|
+| W4A8 | 100,000 / 220 | 1 | 1/1 | 11.570 | 24.494 | 12.990 |
+| W4A8 | 100,000 / 220 | 4 | 4/4 | 34.762 | 23.631 | 14.114 |
+| W8A8 | 100,000 / 220 | 1 | 1/1 | 12.631 | 22.342 | 12.553 |
+| W8A8 | 100,000 / 220 | 4 | 4/4 | 37.277 | 21.004 | 13.300 |
+
+每个并发档预热一轮、正式一轮。使用独立随机文本发送流式请求，按服务上报的 token 数验收。TTFT 包含排队时间。每个请求的 TPOT 为末个输出块与首个输出块的时间差除以 219，再取请求均值。输出吞吐按整轮输出 token 数除以整轮耗时计算。并发 4 表示同时提交 4 个请求，长输入可能排队，平均 TTFT 无法表示每个请求的等待时间。另用两张不同数字图片检查了图片输入。
+
+四卡 W4A8 模板保留前缀缓存。单独的重复前缀检查命中 99,968 / 100,000 个输入 token。对几乎不复用前缀的独立长请求，可移除 `--mamba-radix-cache-strategy extra_buffer`、`--max-mamba-cache-size 128` 和 `--enable-cache-report`，改用 `--disable-radix-cache`。该对照组在相同输入输出长度下，C1 / C4 的 TTFT 为 11.122 / 34.774 秒，TPOT 为 22.898 / 23.362 毫秒。关闭缓存后，多轮对话需要重新计算公共前缀。
+
+启动日志显示，W4A8 的共享 KV 池有 1,454,528 个 token 槽位。W8A8 在静态显存比例 0.85 时只有 828,352 个，调至 0.88 后增至 1,108,352 个。实际可用长度还受框架预留、分块和其他请求影响。更换驱动、卡型或启动参数后，请重新核对日志中的 `max_total_num_tokens`。
+
+## 真武 M890P 单机 8 卡
+
+`fp8-sglang-ppu-m890p-tp8-256k` 使用 TP8 和 256K 上下文。八个进程共享网络命名空间，`NCCL_SOCKET_IFNAME` 和 `GLOO_SOCKET_IFNAME` 均设为 `lo`，避免初始化时选中不可达的网卡。本档拒绝跨节点部署，`lo` 仅供同一网络命名空间内的八个进程通信。
 
 ## vLLM 档（Hopper × 8，TP8）
 
@@ -154,3 +188,50 @@ jemalloc 预加载路径）没有带入。
 
 **运行时**：udocker（proot）下 8 个 rank 的系统调用都经过单线程的 proot，引擎启动 14 分钟以上没有完成；用 Docker 或 nerdctl。
 **主机内存**：每个 rank 各映射一份嵌入表，实测每个 rank 11.9 GiB，8 个 rank 约需 95 GiB 空闲内存，另加权重文件的页缓存。
+
+## 海光 DCU · vLLM · BF16
+
+**待真机验证。** K100_AI、BW1000 和 BW1100 的单机八卡配置均采用[海光官方配方](https://github.com/HYGON-AI/inference-cookbook-das/blob/a6999b7c946c5ea224f82dea5aaed690196b30c6/docs/model-deployment/vllm/qwen3.8.md)。已核对 GPUWorks 生成的启动命令，尚未在这三种机型上完成八卡服务启动和对话推理验证。
+
+仅上报 BW 系列名的节点不会自动匹配。驱动需要上报 BW1000 或 BW1100 的具体型号。
+
+三个规格均使用海光 vLLM 0.28.1 / DTK 26.10、原版 BF16 权重和单机 TP8。K100_AI（64 GiB）使用 Triton MoE，上下文为 131072。BW1000（64 GiB）使用 AITER MoE 和 FP8 E5M2 KV。以上两档都将 PLE 嵌入表卸载到 CPU，需为锁页内存预留充足的主机内存。BW1100（96 GiB）使用 AITER MoE 和 Triton QSA，嵌入表保留在卡上。宿主驱动须兼容 DTK 26.10。
+
+## 海光 K100_AI · vLLM · 四卡量化
+
+**两种 W4A8 原配置仅完成直连引擎测试。当前模板的 GPUWorks Docker 部署均待验证。** 部署时在页面选择模板，或通过 API 指定 `template_spec_name`。两个 W4A8 模板共用权重，仅凭精度无法区分。四卡模板要求单机 4 张 64 GiB 级 K100_AI，仅上报 K100 的设备不会匹配。W4A8 的 DP4 方案和 W8A8 的 TP4 方案参考[海光官方配方](https://github.com/HYGON-AI/inference-cookbook-das/blob/78b132370c998c7bc43f31e62ad2c9a41db79f68/docs/model-deployment/vllm/qwen3.8.md)。W4A8 的 TP4 方案沿用同一官方镜像。
+
+| 模板 | ModelScope 权重 | 并行方式 | 显存利用率参数 |
+| --- | --- | --- | --- |
+| `w4a8-vllm-hygon-k100ai-dp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP1 + DP4，专家分布在四张卡上（EP4） | 引擎默认值 |
+| `w4a8-vllm-hygon-k100ai-tp4-ep4` | `hygon/Qwen3.8-Flash-Next-Mixed-w4a8` | TP4 + EP4 | 0.85 |
+| `int8-vllm-hygon-k100ai-tp4` | `hygon/Qwen3.8-Flash-Next-Channel-INT8-w8a8` | TP4，设置 `--dtype bfloat16` | 0.80 |
+
+旧版 TP4 单个 100K 请求的显存峰值为 64,830 / 65,520 MiB。当前 TP4 配置限制每条序列为 32,768 token，最多同时运行 2 条，单卡准入要求为 60 GiB。以下数据来自旧配置。新上限尚未通过双并发实测，DP4 的容器共享内存也需验证。
+
+宿主驱动需兼容 DTK 26.10。三种四卡方案均使用海光 vLLM 0.28.1、Triton MoE、MTP（3 个草稿 token）和细粒度 Mamba 前缀缓存，默认关闭思考。为保持模型的工具调用和思考内容解析能力，GPUWorks 补充了 `--enable-auto-tool-choice`、`--tool-call-parser qwen3_coder` 和 `--reasoning-parser qwen3`。
+
+W4A8 的 TP4 方案将 PLE 嵌入表保留在显存中，关闭 CPU 预取。其他两种四卡方案将嵌入表卸载到 CPU，容器启用无限制 memlock。启动前请检查卡所在 NUMA 节点的可用主机内存能否容纳锁页分配。
+
+W4A8 DP4 + EP4 和 W8A8 TP4 两个模板中，每个引擎每步最多调度 16384 个 token 和 64 条序列。这两个模板沿用厂商配方，未指定 `--max-model-len`。实际可用上下文取决于模型配置和 KV 缓存容量。
+
+### W4A8 四卡实测
+
+2026-12-18，单机 4 张 K100 AI（gfx928，64 GiB/卡），驱动 `6.3.30-V1.4.1a`，主机内存 409 GiB。使用海光原厂镜像的隔离根文件系统，只读挂载模板指定的权重，直接请求 vLLM。引擎报告上下文上限 262,144。短问答和纯色图片识别通过。
+
+| 模板 | 输入 token | 输出 token | 并发 | TTFT (ms) | TPOT (ms/token) | 端到端 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `w4a8-vllm-hygon-k100ai-dp4-ep4` | 100,000 | 200 | 1 | 84,179.966 | 26.557 | 89,465.040 |
+| `w4a8-vllm-hygon-k100ai-tp4-ep4` | 100,000 | 200 | 1 | 117,353.000 | 24.165 | 122,162.062 |
+
+测试使用不同的随机输入，预热一次、正式测量一次。前缀缓存开启，测试窗口内 vLLM 的前缀命中计数增量为 0。TPOT 为最后一个与第一个输出 token 的时间差除以 199。结果仅覆盖单请求。
+
+这组 100K 请求中，DP4 的首字和 200 token 整体耗时更短。TP4 的逐 token 解码更快，每卡模型显存占用为 32.60 GiB，DP4 为 27.28 GiB。 本次 TP4 长输入结束后，单卡最高已用显存约 64,830 MiB。多请求或图片混合负载上线前应复核显存余量。
+
+## V100（1CatRT 2.0）
+
+2026-12-21 在 4 × Tesla V100-SXM2-32GB（NVLink 全互联，驱动 580.178.04）上经 GPUWorks 部署与网关实测，镜像 `cuda12.8-v100-onecat2.0.0-r1`（1CatRT 2.0.0，原 1Cat-vLLM）。单路 decode 为闲聊 / 代码 / 数学三类提示词、512 token 输出、temperature 0 的范围；32 路为每请求 256 token 的合计输出；冷预填为约 6.6K / 26K token 提示词的输入 tok/s（提示词 token ÷ 首 token 时间）；GSM8K 为测试集前 100 题（关闭思考）。
+
+| 卡数 | 单路 decode（tok/s） | 32 路合计（tok/s） | 冷预填 8K / 32K（tok/s） | GSM8K | 说明 |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 215–546 | 1,203 | 9,294 / 9,666 | 97/100 | `nvfp4-onecat-v100-dflash2`；首次启动连打包 133 GB 权重约 2 分钟 |

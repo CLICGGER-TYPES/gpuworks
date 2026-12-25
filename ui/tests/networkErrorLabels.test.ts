@@ -5,14 +5,17 @@ import { createInstance } from "i18next";
 import { APIError, apiErrorText } from "../src/apiError.ts";
 
 for (const language of ["en", "zh"]) {
-  test(`network refusals name both supported accelerator transports (${language})`, async () => {
+  test(`network refusals name all supported accelerator transports (${language})`, async () => {
     const load = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${language}/${ns}.json`, import.meta.url), "utf8"));
     const i18n = createInstance();
     await i18n.init({ lng: language, resources: { [language]: { common: load("common"), networks: load("networks") } }, defaultNS: "common", interpolation: { escapeValue: false } });
     const t = i18n.getFixedT(language, "common");
+    const unavailable = apiErrorText(t, new APIError("COMPUTE_NETWORK_CARD_UNAVAILABLE", { node: "node-a", card: "npu1", network: "mesh" }, "fallback", 400));
+    for (const value of ["node-a", "npu1", "mesh"]) assert.ok(unavailable.includes(value), value);
     for (const code of ["COMPUTE_NETWORK_ACCELERATOR_REQUIRED", "COMPUTE_NETWORK_NO_CARDS", "PD_NETWORK_ACCELERATOR_REQUIRED", "PD_NETWORK_HOST_REQUIRED", "NETWORK_TYPE_INVALID"]) {
-      const shown = apiErrorText(t, new APIError(code, { node: "node-a", network: "fabric-a", mode: "vllm-ascend-mooncake" }, "fallback", 400));
+      const shown = apiErrorText(t, new APIError(code, { node: "node-a", network: "fabric-a", mode: "vllm-ascend-mooncake-hccl" }, "fallback", 400));
       assert.match(shown, /RDMA/, code);
+      assert.match(shown, /UB/, code);
       assert.match(shown, /HCCS/, `${code} must not direct an HCCS operator to the wrong network type`);
       assert.doesNotMatch(shown, /\$t\(|typeGroup\.|networks:/, "all names must resolve in the actual error translator");
     }

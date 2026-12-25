@@ -263,7 +263,6 @@ export default function CloudProvidersPage() {
       title: <Tooltip content={t("table.help.nodes")}><span className="header-help">{t("table.column.nodes")}</span></Tooltip>,
       label: t("table.column.nodes"),
       width: 96,
-      align: "right",
       render: (_: unknown, row: PlatformRow) => {
         const count = rowNodeCount(row);
         if (count === 0) return "0";

@@ -3,6 +3,7 @@ package gpu_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,6 +126,67 @@ func TestResolvedNetworkThroughEngineAndCapturedKunlun(t *testing.T) {
 			}
 			if got.Env["XPU_VISIBLE_DEVICES"] != "0" {
 				t.Fatalf("container-logical XPU selection = %+v", got.Env)
+			}
+		})
+	}
+}
+
+// The published XRE image defaults its CUDA and XPU selectors to one
+// device. A template override from a saved deployment can do the same.
+func TestKunlunWorkerVisibilityMatchesLocalSelection(t *testing.T) {
+	eng, err := deploy.SelectEngine("vllm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		nodes, rank int
+		indexes     []int
+		want        string
+	}{
+		{"single host, TP8", 1, 0, []int{0, 1, 2, 3, 4, 5, 6, 7}, "0,1,2,3,4,5,6,7"},
+		{"single host, two GPUs", 1, 0, []int{2, 7}, "0,1"},
+		{"second host, one GPU", 2, 1, []int{7}, "0"},
+		{"second host, two GPUs", 2, 1, []int{2, 7}, "0,1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := deploy.ResolveLaunchInput{Engine: eng, Params: deploy.Params{
+				Vendor: "kunlunxin", ModelPath: "/model", AssignedGPUs: len(tc.indexes),
+				TensorParallel: tc.nodes * len(tc.indexes), NNodes: tc.nodes, NodeRank: tc.rank,
+				MasterAddr: "192.0.2.1", MasterPort: 29500,
+				ComputeNetwork: deploy.ComputeNetwork{Type: netplan.TypeHostRDMA, Interface: "bond0", HCAs: []string{"mlx5_1:1"}},
+			}}
+			launch, err := deploy.ResolveLaunch(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			launch.Env["BKCL_RDMA_NICS"] = "bond0,bond0"
+			launch.Env["CUDA_VISIBLE_DEVICES"] = "0"
+			launch.Env["XPU_VISIBLE_DEVICES"] = "0"
+			got, status := driveInjection(t, t.Context(), gpu.CapturedKunlunForTest(t, false, nil), proto.InstanceDesiredState{
+				UUID: "kunlun-rank-mask", DesiredState: "running", Image: "fixture:present", Engine: "vllm",
+				GPUIndexes: tc.indexes, NNodes: tc.nodes, HostNetwork: true, ResolvedLaunch: launch,
+			})
+			if got == nil {
+				t.Fatalf("never reached runtime: %+v", status)
+			}
+			for _, key := range []string{"XPU_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"} {
+				if got.Env[key] != tc.want || launch.Env[key] != "0" {
+					t.Fatalf("%s: runtime=%q want=%q saved=%q", key, got.Env[key], tc.want, launch.Env[key])
+				}
+			}
+			var mappings []string
+			for _, arg := range got.Grant.DockerDeviceArgs() {
+				if strings.HasPrefix(arg, "/dev/xpu") && !strings.HasPrefix(arg, "/dev/xpuctrl") {
+					mappings = append(mappings, arg)
+				}
+			}
+			var wantMappings []string
+			for _, n := range tc.indexes {
+				wantMappings = append(wantMappings, fmt.Sprintf("/dev/xpu%d:/dev/xpu%d:rwm", n, n))
+			}
+			if !reflect.DeepEqual(mappings, wantMappings) {
+				t.Fatalf("physical devices %v, want %v", mappings, wantMappings)
 			}
 		})
 	}

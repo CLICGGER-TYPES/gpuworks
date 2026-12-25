@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,11 +20,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/pkg/modelconfig"
 )
 
 // Input is everything an export is built from. The server reads it from the
-// store (internal/server/app); tests build it directly.
+// store (internal/server/deployment); tests build it directly.
 type Input struct {
 	DeploymentID   uint
 	DeploymentName string
@@ -40,15 +43,31 @@ type Input struct {
 	UserEnv     map[string]string
 	// IncludeEnv names the user env keys the caller asked to keep.
 	IncludeEnv []string
+	// RedactSecrets is set for a caller who may not edit the deployment, so
+	// may not read its launch secrets: every environment value and every
+	// secret in the spec is redacted, and a spec that held one is not
+	// saveable. A secret in the command is redacted for everyone.
+	RedactSecrets bool
 	// Template is the catalog model and spec the deployment was created
 	// from, nil for a deployment made without a template.
 	Template     *inferencecatalog.InferenceModel
 	TemplateSpec *inferencecatalog.InferenceSpec
+	// CatalogSpec is that spec as the catalog holds it now; nil when the
+	// catalog no longer has it or the caller may not read the catalog.
+	CatalogSpec *inferencecatalog.InferenceSpec
+
+	// RuntimeAssets reference the original package that supplied the launch.
+	RuntimeAssets []proto.RuntimeAsset
 	// Model is the deployment's model, for a deployment without a template.
 	Model ModelFacts
-	// GPUs are the cards one running instance holds; GPUCount is how many.
+	// GPUs are the cards held by the verified ranks; GPUCount is their total.
 	GPUs     []GPUFact
 	GPUCount int
+
+	PDPolicy  *pdmode.Policies
+	PDMode    string
+	PDRoles   inferencecatalog.PDRoleShapes
+	MultiNode *parallelism.MultiNodeShape
 	// VRAMLimitBytes is the deployment's dGPU memory limit per card, zero
 	// for whole cards.
 	VRAMLimitBytes int64
@@ -142,6 +161,8 @@ type Export struct {
 	// YAML is Model as a flat catalog document, with comments that state what
 	// was verified and what is missing.
 	YAML string
+	// Package includes the pinned assets when the deployment used them.
+	Package []byte
 	// Checks are the operation checks the export was made with.
 	Checks []Check
 	// Notes are the facts the comments state, for the client to show in its
@@ -162,38 +183,70 @@ type Export struct {
 // Build writes in as a template. It fails only for a deployment that cannot
 // be expressed as a spec at all; everything else becomes a note.
 func Build(in Input) (Export, error) {
+	d, err := prepare(in)
+	if err != nil {
+		return Export{}, err
+	}
+	return d.render(in.Checks), nil
+}
+
+// A draft holds the exact YAML body to publish. Verification contributes
+// comments and evidence only; it cannot change the spec that was tested.
+// SaveDigest binds a successful probe to the exact bytes the client saves,
+// including the pinned assets in a packaged export.
+func (out Export) SaveDigest() string {
+	if !out.Saveable {
+		return ""
+	}
+	raw := out.Package
+	if len(raw) == 0 {
+		raw = []byte(out.YAML)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+type draft struct {
+	input    Input
+	model    inferencecatalog.InferenceModel
+	body     []byte
+	notes    []Note
+	excluded []string
+	redacted bool
+}
+
+func prepare(in Input) (draft, error) {
 	if strings.TrimSpace(in.Engine) == "" {
 		// A deployment stored before the engine was recorded runs the default.
 		in.Engine = deploy.DefaultEngine
 	}
 	if in.GPUCount <= 0 || len(in.GPUs) != in.GPUCount {
-		return Export{}, Unavailable(ReasonNoGPUFacts, nil)
+		return draft{}, Unavailable(ReasonNoGPUFacts, nil)
 	}
-	if in.TemplateSpec != nil && len(in.TemplateSpec.Assets) > 0 {
-		// Assets travel in a catalog package beside the YAML; a plain
-		// document cannot carry them.
-		return Export{}, Unavailable(ReasonTemplateAssets, nil)
+	// Attachments must come from the executed selection. A spec alone
+	// cannot identify the immutable package containing those files.
+	if in.TemplateSpec != nil && len(in.TemplateSpec.Assets) > 0 && len(in.RuntimeAssets) == 0 {
+		return draft{}, Unavailable(ReasonTemplateAssets, nil)
 	}
 	if in.TemplateSpec != nil && len(in.TemplateSpec.Components) > 0 {
 		// A component names another catalog model, which a one-model
 		// document cannot resolve on its own.
-		return Export{}, Unavailable(ReasonComponents, nil)
+		return draft{}, Unavailable(ReasonComponents, nil)
 	}
 	launch, err := deploy.ExportLaunchArgs(in.Engine, in.Quick, in.TemplateArgs, in.UserArgs)
 	if err != nil {
-		return Export{}, err
+		return draft{}, err
 	}
 	gpus, err := Selector(in.GPUs[0])
 	if err != nil {
-		return Export{}, err
+		return draft{}, err
 	}
 	for _, card := range in.GPUs[1:] {
 		selector, err := Selector(card)
 		if err != nil {
-			return Export{}, err
+			return draft{}, err
 		}
 		if selector != gpus {
-			return Export{}, Unavailable(ReasonMixedGPUs, nil)
+			return draft{}, Unavailable(ReasonMixedGPUs, nil)
 		}
 	}
 	env, excluded := exportEnv(in.TemplateEnv, in.UserEnv, in.IncludeEnv)
@@ -206,7 +259,7 @@ func Build(in Input) (Export, error) {
 	} else {
 		model, spec, modelNotes, err = fromModel(in)
 		if err != nil {
-			return Export{}, err
+			return draft{}, err
 		}
 	}
 	spec.Name = specName(in)
@@ -215,28 +268,55 @@ func Build(in Input) (Export, error) {
 	if strings.TrimSpace(in.Image) != "" {
 		spec.Image = in.Image
 	}
+	spec.PDPolicy = in.PDPolicy
+	spec.PDMode, spec.PDRoles, spec.MultiNode = in.PDMode, in.PDRoles, in.MultiNode
 	spec.GPUs = gpus
 	spec.Args = launch.Args
 	spec.Env = env
 	pinned, err := applyCommand(&spec, in.Command, in.SourceManualCommand, in.GPUCount)
 	if err != nil {
-		return Export{}, err
+		return draft{}, err
+	}
+	if len(in.RuntimeAssets) > 0 {
+		spec.Assets = nil
+		for _, asset := range in.RuntimeAssets {
+			if asset.ModelID != model.ModelID || asset.PackageDigest == "" || asset.SHA256 == "" {
+				return draft{}, Unavailable(ReasonTemplateAssets, nil)
+			}
+			spec.Assets = append(spec.Assets, inferencecatalog.Asset{File: asset.File, SHA256: asset.SHA256, SizeBytes: asset.SizeBytes, UnpackTo: asset.UnpackTo})
+		}
 	}
 	model.Specs = []inferencecatalog.InferenceSpec{spec}
-	if in.Command.Stated() {
+	var body []byte
+	if in.Command.Stated() || in.PDMode != "" || in.MultiNode != nil {
 		// The import validates what the command is written into (the
 		// manual command's size and variables, the pinned placement); a
 		// spec it refuses is no template. The script is checked as it ran,
 		// before redaction.
-		if err := importable(model); err != nil {
-			return Export{}, Unavailable(ReasonCommandNotImportable, nil)
+		body, err = marshalSpec(model)
+		if err == nil {
+			_, err = inferencecatalog.ParseYAML(body)
+		}
+		if err != nil {
+			return draft{}, Unavailable(ReasonCommandNotImportable, nil)
 		}
 	}
 	// A command that writes out a deployment env value the export leaves out
 	// would carry it into the catalog anyway: the value is redacted and the
 	// result is not saveable, as for a secret.
 	withheld := withholdEnv(&model.Specs[0], in.UserEnv, excluded)
-	redacted := redactCommand(&model.Specs[0]) || len(withheld) > 0
+	envHidden := in.RedactSecrets && hideEnvValues(&model.Specs[0], in)
+	redacted := redactCommand(&model.Specs[0], in.RedactSecrets) || len(withheld) > 0 || envHidden
+	if in.RedactSecrets && redactLaunch(&model.Specs[0]) {
+		redacted = true
+	}
+
+	if body == nil || redacted {
+		body, err = marshalSpec(model)
+		if err != nil {
+			return draft{}, err
+		}
+	}
 
 	notes := launchNotes(in, launch, excluded, model)
 	if len(withheld) > 0 {
@@ -252,29 +332,26 @@ func Build(in Input) (Export, error) {
 		notes = append(notes, Note{Code: NoteCommandRedacted})
 	}
 	notes = append(notes, modelNotes...)
-	notes = append(notes, checkNotes(in.Checks)...)
+	return draft{input: in, model: model, body: body, notes: notes, excluded: excluded, redacted: redacted}, nil
+}
+
+func marshalSpec(model inferencecatalog.InferenceModel) ([]byte, error) {
+	return inferencecatalog.MarshalYAML(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{model}})
+}
+
+func (d draft) render(checks []Check) Export {
+	notes := append(d.notes, checkNotes(checks)...)
 	verified := true
-	for _, check := range in.Checks {
+	for _, check := range checks {
 		if check.Status == proto.CheckFail {
 			verified = false
 		}
 	}
-	out := Export{Model: model, Checks: in.Checks, Notes: notes, ExcludedEnv: excluded, Verified: verified, Saveable: verified && !redacted}
-	if out.YAML, err = renderYAML(model, in, notes); err != nil {
-		return Export{}, err
+	return Export{
+		Model: d.model, Checks: checks, Notes: notes, ExcludedEnv: d.excluded,
+		Verified: verified, Saveable: verified && !d.redacted,
+		YAML: renderYAML(d.body, d.input, notes), Evidence: renderEvidence(d.input, notes),
 	}
-	out.Evidence = renderEvidence(in, notes)
-	return out, nil
-}
-
-// importable validates model the way the catalog's import does.
-func importable(model inferencecatalog.InferenceModel) error {
-	data, err := inferencecatalog.MarshalYAML(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{model}})
-	if err != nil {
-		return err
-	}
-	_, err = inferencecatalog.ParseYAML(data)
-	return err
 }
 
 // fromTemplate starts the spec from the one the deployment was created from:
@@ -287,7 +364,19 @@ func fromTemplate(template inferencecatalog.InferenceModel, source inferencecata
 	model := template
 	model.Source = "user"
 	model.ReadmeZHCN, model.ReadmeEN = "", ""
+	// Catalog validation normalizes these fields in place. Keep the
+	// original deployment snapshot intact for the post-probe comparison.
+	model.Unsupported = slices.Clone(template.Unsupported)
 	spec := source
+	spec.Weights.Sources = slices.Clone(source.Weights.Sources)
+	if source.Placement != nil {
+		placement := *source.Placement
+		spec.Placement = &placement
+	}
+	if source.API != nil {
+		api := *source.API
+		spec.API = &api
+	}
 	spec.Args = append([]string(nil), source.Args...)
 	return model, spec
 }

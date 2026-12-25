@@ -83,6 +83,8 @@ func TestPutSettingChecksTheTypeOfKeysTheServerReads(t *testing.T) {
 		{"control_plane", `{"name":"no id"}`, "control_plane must have an id", `{"id":"cp-1","name":"site a"}`, `{"id":"cp-1","name":"site a"}`},
 		{"usage_report_last_day", `20261201`, "usage_report_last_day must be a JSON string", `"2026-12-01"`, `"2026-12-01"`},
 		{"official_catalogs", `[]`, "official_catalogs must be a JSON object describing the official catalogs last applied", `{"seeded_build":"b1"}`, `{"seeded_build":"b1"}`},
+		{"auth_policy", `{"local_password":"bad","external_provision":"auto"}`, `local_password "bad" is not one of all, local_admin`, `{"local_password":"local_admin","external_provision":"existing"}`, `{"local_password":"local_admin","external_provision":"existing"}`},
+		{"session_policy", `{"idle_timeout":"0s","max_lifetime":"24h"}`, `idle_timeout "0s" must be a positive duration`, `{"idle_timeout":"2h","max_lifetime":"72h"}`, `{"idle_timeout":"2h","max_lifetime":"72h"}`},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			rec := settingsFencingRequest(t, router, http.MethodPut, "/api/v1/settings/"+tc.key, tc.refused, admin)
@@ -113,6 +115,8 @@ func TestPutSettingChecksTheTypeOfKeysTheServerReads(t *testing.T) {
 		"benchmark_queue":       "benchmark_queue must be a JSON object whose max_wait_s is a whole number of seconds",
 		"usage_report_last_day": "usage_report_last_day must be a JSON string",
 		"control_plane":         "control_plane must have an id",
+		"auth_policy":           "null is not an auth policy",
+		"session_policy":        "null is not a session policy",
 	} {
 		before := st.GetSetting(store.SettingKey(key))
 		rec := settingsFencingRequest(t, router, http.MethodPut, "/api/v1/settings/"+key, "null", admin)
@@ -129,8 +133,8 @@ func TestPutSettingChecksTheTypeOfKeysTheServerReads(t *testing.T) {
 		}
 	}
 	// The readers agree with what was accepted.
-	if !(&apiHandlers{d: Deps{Store: st}}).mcpEnabled() {
-		t.Fatal("mcp.enabled stored as true with a trailing newline does not read as on")
+	if enabled, err := (&apiHandlers{d: Deps{Store: st}}).mcpEnabledContext(t.Context()); err != nil || !enabled {
+		t.Fatalf("mcp.enabled stored as true with a trailing newline = (%v, %v), want (true, nil)", enabled, err)
 	}
 	if got := st.StoragePolicy().ReserveFreeBytes; got != 1024 {
 		t.Fatalf("storage policy reserve = %d, want 1024", got)

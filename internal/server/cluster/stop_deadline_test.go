@@ -303,3 +303,59 @@ func TestStopDeadlineFoundLeaderClearsTheMarkOnlyBeforeTheEnd(t *testing.T) {
 		t.Fatalf("after the end and an answer, a search took %s (cut %t), want given up at once", took, cut())
 	}
 }
+
+// A local-only scheduling StopDeadline observes the cluster-wide StopDeadline's
+// leaderless mark one-way: once cluster-wide pools found no leader anywhere,
+// the local pool gives up immediately past the end with no extra probe, while
+// a follower's local pool finding itself not leader never poisons cluster-wide
+// pools. begunSignal closes as soon as Begin runs.
+func TestStopDeadlineLocalPoolObservesClusterLeaderlessOneWay(t *testing.T) {
+	clusterStop := &StopDeadline{grace: time.Hour, retry: time.Hour}
+	localStop := &StopDeadline{grace: time.Hour, retry: time.Hour, cluster: clusterStop}
+
+	sig := clusterStop.begunSignal()
+	select {
+	case <-sig:
+		t.Fatal("begunSignal closed before Begin")
+	default:
+	}
+
+	past := time.Now().Add(-time.Millisecond)
+	clusterStop.Begin(past.Add(-time.Second), past)
+	localStop.Begin(past.Add(-time.Second), past)
+
+	select {
+	case <-sig:
+	default:
+		t.Fatal("begunSignal did not close on Begin")
+	}
+	select {
+	case <-clusterStop.begunSignal():
+	default:
+		t.Fatal("begunSignal after Begin was not closed")
+	}
+
+	// Local leaderless does not poison clusterStop.
+	localStop.leaderless.Store(true)
+	if clusterStop.isLeaderless() {
+		t.Fatal("local leaderless poisoned clusterStop")
+	}
+	clusterSearch, releaseCluster, cutCluster := clusterStop.boundLeaderWait(context.Background(), true)
+	stillWaiting(t, clusterSearch, StopEndProbe/3, "cluster search after only local marked leaderless")
+	releaseCluster()
+	if cutCluster() {
+		t.Fatal("cluster search was cut immediately by local leaderless")
+	}
+
+	// Cluster leaderless propagates one-way to localStop.
+	localStop.leaderless.Store(false)
+	clusterStop.leaderless.Store(true)
+	if !localStop.isLeaderless() {
+		t.Fatal("localStop did not observe clusterStop leaderless")
+	}
+	localSearch, releaseLocal, cutLocal := localStop.boundLeaderWait(context.Background(), true)
+	defer releaseLocal()
+	if took := waitEnds(t, localSearch, time.Second); took > 2*stopPoll || !cutLocal() {
+		t.Fatalf("local search after cluster leaderless took %s (cut %t), want given up at once", took, cutLocal())
+	}
+}

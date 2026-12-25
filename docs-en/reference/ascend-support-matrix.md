@@ -8,21 +8,25 @@ Updated: 2026-11-13. This document distinguishes three things that are easy to c
 
 ## Current Tested Matrix
 
+> [!WARNING]
+> **Do not extrapolate passing entries to untested chips, CANN versions, or container runtimes.** Outer and inner CANN versions are distinct, and a profile verified under native Docker does not imply `runveil` / PRoot compatibility. Combinations absent from the matrix below require per-node behavioral probes and real-hardware verification.
+
 | Environment | Architecture / NPU | Outer CANN | Inner CANN / Runtime | Highest Level Passed | Conclusion |
 |---|---|---:|---|---|---|
 | Gitee x86_64 | x86_64 / 910B2C | 9.0 | 9.1 (`gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2`) / udocker | Platform full-GPU deployment + `/v1/chat/completions` | Supported (2026-11-13); test explicitly asserts `runtime_driver=udocker`; passed earlier with inner 9.0 |
-| Gitee x86_64 | x86_64 / 910B2C | 8.5.1 | 8.5 / udocker | Platform deployment reaches healthy; dGPU capability probe correctly reports cloud-side denial | Outer 8.5 + inner 8.5 can start; successful chat evidence reproducible in CI is still missing |
+| Gitee x86_64 | x86_64 / 910B2C | 8.5.1 | 8.5 / udocker | Platform deployment reaches healthy; dGPU capability probe correctly reports cloud-side denial | Outer 8.5 + inner 8.5 can start; repeatable successful chat verification evidence is still missing |
 | Gitee ARM | arm64 / 910B2 | 9.0 | 9.1 (`gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2`) / udocker | Platform full-GPU deployment + `/v1/chat/completions` | Supported (2026-11-13); actually prefetches arm64 manifest/layers. This host type ships its shared device nodes as `root:root 0600`; the agent hands them to the `gpuworks-runtime` group and runs the workload as non-root. It previously passed on the 910B1 with an inner 9.0 image; Gitee no longer offers the 910B1 |
 | Gitee ARM | arm64 / 910B1 | 9.0 | 8.5 / udocker | Container starts as far as CANN FE | Failed with the old PRoot because `platform_config` realpath resolution failed. ARM64 `faccessat2` is now fixed; this cloud combination has not yet been retested |
-| Gitee ARM catalog entry | arm64 / 910B1 | 8.5 | Inner environment not reached | Rental prerequisite validation | The cloud marketplace actually returns “image and host do not match,” so this cannot serve as a CI fixture; this does not establish incompatibility between outer 8.5 and inner 8.5 |
+| Gitee ARM catalog entry | arm64 / 910B1 | 8.5 | Inner environment not reached | Rental prerequisite validation | The cloud marketplace actually returns “image and host do not match”; this does not establish incompatibility between outer 8.5 and inner 8.5 |
 | Self-owned pool Docker member | arm64 / 910B4 | 9.0/driver | 9.0 / Docker | Platform API dGPU with two replicas on one card, real inference/chat, overcommit rejection, full-GPU chat | Supported; complete primary acceptance for platform dGPU |
-| Self-owned 910C / Docker | arm64 / 910C | 9.0/driver | A3 images / Docker | Rows marked Docker below completed platform deployment, health/model discovery and real chat | Supports only the individually listed model, topology and runtime combinations; results do not extend to runveil or untested specs. Phy-ID 0 on `910c_1` was excluded by per-die checks |
+| Self-owned 910C / Docker | arm64 / 910C | 9.0/driver | A3 images / Docker | Rows marked Docker below completed platform deployment, health/model discovery and real chat | Supports only the individually listed model, topology and runtime combinations; results do not extend to runveil or untested specs. Unhealthy physical dies on the test host were automatically excluded by per-die checks |
 | Self-owned pool nerdctl member | arm64 / 910B4 | driver-only, 26.1.1 | Embedded probe v2 / nerdctl | Production Engine + Driver maps physical device 1 to container logical device 0 and returns exactly 4 GiB; disabling the hook returns 32 GiB and fails the probe | Node-level dGPU probe passes; this check loads no workload image, model, or inference engine |
 | Temporary Docker daemon on self-owned bare metal | arm64 / 910B4 | driver-only, 26.1.1 | Embedded probe v2 / Docker 27.5.1 + Ascend runtime | Production Engine + Driver maps physical device 1 to container logical device 0; the 4 GiB quota and unhooked 32 GiB negative control both behave as expected | Verifies v2 container-local DSMI mapping; platform inference was not rerun in this check |
 | Passthrough VM / runveil | arm64 / 910B4 | driver-only, 25.5.1 | Embedded probe v2 / runveil, without the vcann-rt hook | Physical device 7 maps to logical device 1, matching production inference injection; HBM queries report the actual 32 GiB card and fail a 4 GiB expectation | Device mapping only; device-share remains False and the driver cannot enable it in the VM, so this is not a dGPU pass |
 | Self-owned bare-metal runveil (physical device IDs 2–7) | arm64 / 910B4 | driver-only, 26.0.rc1 | Embedded probe v2 / runveil | Production Engine + Runner reports 4 GiB on physical device 7; disabling the DSMI hook reports the full 32 GiB and fails the probe | Node-level dGPU probe passes; old v1 reproduces `rc=87 total_kb=0` |
 | Same self-hosted bare-metal runveil node | arm64 / 910B4 | driver-only, 26.0.rc1 | 8.5.1 / vLLM 0.18.0 / runveil | Default agent path: platform API two replicas sharing one card, gateway chat, per-instance over-quota rejection, then whole-GPU deployment and chat | Passed; each quota is 8 GiB and both 9 GiB allocations are denied. Image: `gpuworks/gpuworks-runner:cann8.5-910b-vllm0.18.0-r2`; automatic compatibility applies only to the qualified ARM64 TSD library described below |
 | Same self-owned bare-metal runveil | arm64 / 910B4 | driver-only, 26.0.rc1 | 9.0 / vLLM 0.20.2 / runveil | Production Engine + runveil Driver selects the device automatically; Qwen3-0.6B with an 8 GiB quota returns HTTP 200 for real chat | Single-instance dGPU inference passes. The container reports 8589934592 bytes, a 9 GiB allocation is rejected, and subsequent chat returns `Hello! 😊`. This test did not use the platform API, scheduler, or gateway |
+{.full-width}
 
 “Outer 8.5 and inner 8.5 have been tested” refers to the Gitee x86_64 environment in the table: there is a record of a real platform deployment reaching healthy, but the current repository does not retain a successful chat response, so the matrix does not mark complete chat as passed. The next step is to reuse the same instance in the existing x86_64/CANN8.5 rental test case to add chat verification, avoiding another rental.
 
@@ -30,8 +34,8 @@ Updated: 2026-11-13. This document distinguishes three things that are easy to c
 
 Checks on 2026-10-22 confirmed that a runner image carries operators for only one chip family: running `cann9.0-910b-*` on a 910C die fails in `AclOpKernelInit`, while the corresponding `cann9.0-a3-*` build succeeds. A template's predicate and pinned image must therefore describe the same family. Generational inheritance ([ADR 0009](../adr/0009-flat-spec-catalog.md), item 10) still applies, but the successor has its own spec and image instead of merely broadening the original predicate.
 
-- The catalog currently contains **88 inherited A3 specs** and **111 specs whose predicates match 910C**. Contract tests check the arguments, weights and image relationship between each 910B original and its A3 successor, and verify that every 910C-claiming spec resolves to an A3 image. These are catalog contract counts, **not per-spec real-hardware pass counts**; hardware results are recorded only for the individual rows below.
-- The 950 family does not use this inheritance. The only current 950 spec is the single-card 950PR profile of `qwen/qwen3.8-27b`, using the corresponding 950 image and based on measurements from 2026-10-07. There is no tested 950DT profile.
+- The catalog currently contains **88 inherited A3 specs** and **113 specs whose predicates match 910C**. Contract tests check the arguments, weights and image relationship between each 910B original and its A3 successor, and verify that every 910C-claiming spec resolves to an A3 image. These are catalog contract counts, **not per-spec real-hardware pass counts**; hardware results are recorded only for the individual rows below.
+- The 950 family does not use this inheritance. The catalog currently contains **12 Ascend 950 specs** across 10 models (6 matching `950PR` and 9 matching `950DT`, including 3 MXFP4/MXFP8 specs whose predicate matches both `950DT` and `950PR`), all using dedicated 950 images. Real-hardware measurements on 950PR cover the single-card int8 profile of `qwen/qwen3.8-27b` (2026-10-07) and the single-card 128 GB FP8 / DFlash2 SGLang profiles of `qwen/qwen4-35b-a3b` (2026-12-18); the remaining 950DT / 950PR catalog specs use `cann9.2-950-vllm0.30.0rc2-r1` and are not claimed here as individually hardware-verified.
 - MiniMax-H3's SGLang diffusion path still requires CUDA full-loop denoise, so it declares only 910B4 and does not claim 910C. The Gemma-3-4B-IT and Gemma-3-27B-IT A3 SGLang profiles use `--disable-cuda-graph` to avoid an NPU graph-capture hang; the 4B model also has a working A3 vLLM profile. Both sizes have passed text and real-image chat.
 
 ### Frontier Model Catalog and Real-Hardware Status
@@ -53,7 +57,7 @@ Having a catalog spec means that pinned weights, an image and launch arguments e
 | Qwen3.6-35B-A3B-W8A8 | A3 TP2 W8A8; vLLM 0.30 eager and SGLang profiles | vLLM 0.26 lacked `linear_attn` during KV-cache initialization; the runner vLLM 0.30 profile with graph capture disabled started successfully and returned the exact chat marker. The SGLang profile also passed |
 | QwQ-32B-W8A8 | Original A3 SGLang profile; A3 TP2 vLLM 0.30 eager profile | The original SGLang runner omitted the `quant_linear` keyword; with an idempotent template patch, TP2 startup, graph capture and real chat all passed. The vLLM profile also returned the exact `QwQ32B-VLLM-A3-910C-ok` marker |
 | Qwen3-14B-GGUF | A3 TP2 SGLang with an explicit Q4_K_M checkpoint and eager mode | Health, weight loading, KV cache and chat HTTP 200 passed; the fixed-token prompt still filled the 64 to 96 token budget with reasoning text, so this is an engine and API pass only |
-| Qwen3-1.7B | Newly measured A3 TP1 BF16 SGLang spec | Weights were downloaded on `.29` and peer-copied to `.30`; evaluation, runner startup and an exact-match chat request passed |
+| Qwen3-1.7B | Newly measured A3 TP1 BF16 SGLang spec | Weights distributed via peer sync; evaluation, runner startup and an exact-match chat request passed |
 | Qwen3-4B | Newly measured A3 TP1 BF16 SGLang spec | Evaluation, runner startup and an exact-match chat request passed; the catalog previously had only NVIDIA, PPU and Hygon profiles |
 | PaddleOCR-VL-1.6 | Measured A3 TP1 BF16 vLLM spec | An OCR request against a real 640×220 text image returned both lines verbatim; the template started and served with runner `cann9.1-a3-vllm0.26.0rc1-r2` |
 | Qwen2.5-Coder-0.5B-Instruct | Newly measured A3 TP1 BF16 SGLang spec | Evaluation, runner startup and an exact-match chat request passed; the catalog previously had only NVIDIA and PPU profiles |
@@ -76,6 +80,7 @@ Having a catalog spec means that pinned weights, an image and launch arguments e
 | Gemma-3-27B-IT (910B4) | 910B TP4 BF16 SGLang, eager; nerdctl | 2026-11-20: on the graph path the engine started and all four schedulers crashed at the first generation (`Unsupport run graph with different stream`); with `--disable-cuda-graph` it was running in 2 min 37 s and text chat answered correctly. Only text chat and nerdctl were tested; the same profile on a udocker node did not become ready with four cards (processes slowed under PRoot before weights were loaded), which the template arguments do not affect |
 | Kimi-K2.6-W4A8 | A3 TP4 × DP4, 16 dies; W4A8 + DFlash15 | All 147 files and 499.1 GiB passed full SHA-256 verification. With TP4 declared explicitly, preflight passed, the deployment reached running, and real chat returned the `Kimi-K2.6-910C-ok` marker |
 | Kimi-K3 | None | The upstream minimum recipe uses four A3 nodes; there is no catalog spec |
+{.full-width}
 
 The A3 vLLM profile for Qwen3-VL-8B-Instruct pins `--max-model-len` to
 **196608**, the measured safe value for one 64 GiB 910C die. TP2 and larger
@@ -101,13 +106,17 @@ Every new Ascend template must pin a complete immutable weight snapshot. A per-f
 
 The GLM-5.3-Flash Docker result applies only to the pinned rc2 A3 image under native Docker. Under runveil/PRoot, CANN Fill/Transpose tiling registration failures or thread starvation remain even after bypassing the Python operator and group-initialization issues, so this spec does not claim runveil support. Docker does not inject the PRoot compatibility script. The MiniMax-M3 Docker result likewise does not extend to runveil.
 
-Shared Ascend container device nodes (`davinci_manager`, `devmm_svm`, `hisi_hdc`, `ummu` and `uburma`) are passed through only when present on the host; directory-shaped device trees (such as `/dev/uburma/*` and `/dev/ummu/tid` on 950DT) are recursively expanded to concrete device paths (empty directories are skipped and directory read errors are logged as warnings). Every selected `/dev/davinciN` must be passed to the container. When `/usr/lib64/urma` exists on the host, `nerdctl`, `kube` and `udocker` also bind-mount it read-only; hosts without it skip the mount, and Docker continues to delegate to `ascend-docker-runtime`. Multi-node specs do not hardcode interface names. The agent discovers the interface from the node's advertised IP and fills the collective-communication variables, while explicit settings retain precedence.
+Shared Ascend container device nodes (`davinci_manager`, `devmm_svm`, `hisi_hdc`, `ummu` and `uburma`) are passed through only when present on the host; directory-shaped device trees (such as `/dev/uburma/*` and `/dev/ummu/tid` on 950DT) are recursively expanded to concrete device paths (empty directories are skipped and directory read errors are logged as warnings). Every selected `/dev/davinciN` must be passed to the container. Docker uses layered runtime selection: when the Docker daemon registers the `ascend` runtime and it launches cleanly, Docker uses `ascend-docker-runtime`; when that runtime is absent, unregistered, or fails container creation due to an Ascend runtime/hook error, Docker is not blocked and automatically falls back to `--runtime runc` with direct device passthrough and read-only host driver/DCMI mounts. When `/usr/lib64/urma` exists on the host, the direct-passthrough paths (Docker `runc` fallback, `nerdctl` and `kube`) and `udocker` also bind-mount it read-only; hosts without it skip the mount, and Docker running on the `ascend` runtime continues to delegate to `ascend-docker-runtime`. Multi-node specs do not hardcode interface names. The agent discovers the interface from the node's advertised IP and fills the collective-communication variables, while explicit settings retain precedence.
 
 Ascend does not offer vLLM's CPU weight offload (`cpu_offload_gb` / `--cpu-offload-gb` above 0): vllm-ascend exits while loading the weights with `get_accelerator_view_from_cpu_tensor is currently not supported in: npu`. Evaluate and create judge the effective command, whether the value comes from a quick parameter, template arguments, extra arguments or a hand-written JSON argv, and answer `ACCELERATOR_FEATURE_UNSUPPORTED` (`feature` is `cpu_weight_offload`); the scheduler refuses Ascend cards with the same reason, and the agent refuses a launch that carries the feature. A hand-written command the platform cannot read still runs, and the engine reports its weight offload itself. Kunlunxin and Apple do not offer this feature either.
 
 Nodes with host CANN check each die by creating an ACL context and allocating 4 KiB. Only failure explicitly attributable to that die marks it `RUNTIME_UNUSABLE`. A driver-only node without `libascendcl.so` skips the check rather than treating a missing tool as a hardware fault. See [Runtime-Unusable Cards](../how-to/troubleshooting.md#某张卡运行时不可用或驱动初始化失败) for failure classification, backoff and diagnosis.
 
-Ascend does not offer the LMCache KV offload backend. Its connector is imported from the lmcache package in the inference image, no Ascend runner image ships that package, and an instance that selected it exits at start with `ModuleNotFoundError`. The deploy form does not list LMCache on Ascend cards, and evaluate, create and launch return `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET` (`backend` is `lmcache`). vLLM's native memory and disk tiers are not offered on Ascend either, so Ascend has no KV offload to choose today ([ADR 0069](../adr/0069-kv-offload-backends.md), "Amendment (2026-12-07)").
+Ascend does not offer the LMCache KV offload backend. Its connector is imported from the lmcache package in the inference image, no Ascend runner image ships that package, and an instance that selected it exits at start with `ModuleNotFoundError`. The deploy form does not list LMCache on Ascend cards, and evaluate, create and launch return `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET` (`backend` is `lmcache`, see [ADR 0069](../adr/0069-kv-offload-backends.md)).
+
+Native vLLM CPU KV offload requires a CANN vLLM image whose system catalog entry explicitly declares `memory_tier: supported`.
+The bundled catalog currently has no such Ascend declaration. Images without a declaration, custom images, the disk tier and offload combined with PD remain blocked.
+An image version alone cannot establish support. See [image declarations for native tiers](../dev/kv-offload-backends.md#镜像对原生层的声明).
 
 ## Coverage Levels
 
@@ -172,15 +181,6 @@ A passing node behavioral probe proves only that the “node + runtime + this SO
 
 Use the real-hardware matrix above as the basis for support conclusions.
 
-## CI Ownership
-
-- `l4-gitee-ascend-partition-capability`: rents an x86_64/CANN8.5 instance to verify node capability detection and known device-share restrictions, without downloading workload models.
-- `l4-gitee-ascend-deploy-chat`: explicitly runs full-GPU deployments and real chat on x86_64/CANN9 and arm64/CANN9 at low frequency.
-- `l4-ascend-pool-partition-inference`: treats `.31/.32` as a capability pool rather than fixed nodes; verifies platform API dGPU inference/full-GPU chat, nerdctl device injection, and the embedded behavioral probe.
-- The nerdctl helper is an approximately 9 MiB gzipped arm64 asset in the repository. CI and GPU nodes do not run `go build`; when updating it, build only on the internal build machine (see `secrets/test-environments.md`) and then check it in.
-
-For failure debugging, preserve the last environment by default: use `GPUWORKS_CLOUD_KEEP_ON_FAILURE=1` for cloud rentals and `GPUWORKS_KEEP_ON_FAILURE=1` for the nerdctl helper. After identifying the cause, clean up the exact instances, containers, and temporary directories from that run.
-
 ## Cards and Chips: Identification and Numbering
 
 Each chip is an independent device with its own `/dev/davinciN`, PCIe function, HBM, and health status. GPUWorks reports and schedules by chip.
@@ -195,7 +195,7 @@ The basis for using Phy-ID consistently as the device number is read-only verifi
 
 | Use | Numbering |
 |---|---|
-| `/dev/davinciN`, `ASCEND_VISIBLE_DEVICES` (Ascend Docker Runtime), nerdctl `--device` | Phy-ID |
+| `/dev/davinciN`, `ASCEND_VISIBLE_DEVICES` (Ascend Docker Runtime), Docker `runc` / nerdctl `--device` | Phy-ID |
 | `npu-smi info -t topo` matrix | `Phy-ID<n>` rows and columns (`SIO` between chips and `HCCS_SW` between cards; both treated as high-speed interconnects) |
 | `hccn_tool -i` | Phy-ID (zstack-utility `fedf490a2` also switches to physical IDs) |
 | `npu-smi info -t health/board/device-share -i <npu> -c <chip>` | NPU ID + Chip ID, converted from the table by the agent |
@@ -207,13 +207,13 @@ For 910B, NPU ID equals Phy-ID, so single-chip cards continue to use NPU ID.
 
 <!-- translation-source-sha256: cc5f8a23e276bde71455b1efc96d341b916254f7e901a2e12c40ead2872c0fd1 # Ascend Support Matrix -->
 
-<!-- translation-source-sha256: 71844888282348cd1ac3cc7e5a5eea094dfd2a8a2fe7c061ce9882439f62e938 ## Current Tested Matrix -->
+<!-- translation-source-sha256: e18ba2883f619f142d11f897bacb8967c8e4591b6333e0f81c972fdb9b3d7f57 ## Current Tested Matrix -->
 
-<!-- translation-source-sha256: 83d1e244e13fbb288f180fc28f61a423e705e2fa051561081e6133ef42e938e2 ## 910C Catalog Contracts and Tested Boundaries -->
+<!-- translation-source-sha256: 0a53d2be9a7a96658b25210a97fa67d990a1f68b2740cf4a051d68dfb6607b37 ## 910C Catalog Contracts and Tested Boundaries -->
 
-<!-- translation-source-sha256: a6eec493830998b2bac7278ce2f091cbdf17f36b6da1c6f6e7cd8cdca4e175aa ### Frontier Model Catalog and Real-Hardware Status -->
+<!-- translation-source-sha256: 1f41f0b04d1e8462b5e9a7d1ca5faa3fc3342f91148bc64ef93c7fda13694d6a ### Frontier Model Catalog and Real-Hardware Status -->
 
-<!-- translation-source-sha256: b0a06fbcea9f23fababd12005d0b1598b006db8d56aa1855c7b6ae1d77b3227b ### Startup and Runtime Boundaries -->
+<!-- translation-source-sha256: c5060cd1e4e81139316631c5a5206e98fc8b5e888b35cdcb52d1008ce67c60d5 ### Startup and Runtime Boundaries -->
 
 <!-- translation-source-sha256: 80af016178533396533c80c1b86f6b843bd8223c2b71de645111efe1e8fb2f8c ## Coverage Levels -->
 
@@ -229,6 +229,4 @@ For 910B, NPU ID equals Phy-ID, so single-chip cards continue to use NPU ID.
 
 <!-- translation-source-sha256: f103b2b35128a56370424727e085e07f492c64c50b2d7f4380b6ac02d2740039 ### `libvruntime.so` Is Distinguished Only by CPU Architecture -->
 
-<!-- translation-source-sha256: 26b0ba9bd986b2e593b1e28cfde7f4c90437b07b6a51eaa5c2080c6c17da77a0 ## CI Ownership -->
-
-<!-- translation-source-sha256: 901b3e502aa4599a7553190bab14138227a95f50045751c355885dcedcbb3bc0 ## Cards and Chips: Identification and Numbering -->
+<!-- translation-source-sha256: 2b78148ba5ae8547c9750da298b6da6e6370a7962be8de818b4ae5e55fc3d192 ## Cards and Chips: Identification and Numbering -->

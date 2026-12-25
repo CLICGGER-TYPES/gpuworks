@@ -15,7 +15,7 @@ import (
 
 // schemaV3 adds the scheduling activity's tables. A reason is
 // store.ActivityReason's key; a deployment row is one of a deployment that
-// shares cards (store.ListedInSharing), whose deletion and name are read
+// shares cards (activitymodel.ListedInSharing), whose deletion and name are read
 // from the main database, not kept here.
 var schemaV3 = []string{
 	`CREATE TABLE sched_reason_hourly (

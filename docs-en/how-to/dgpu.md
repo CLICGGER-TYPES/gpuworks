@@ -7,7 +7,7 @@ This guide explains how to check a GPU's available dGPU capabilities, create a d
 **Prerequisites**:
 
 - The node is connected and reports GPUs (see [Connect Nodes](connect-nodes.md)).
-- NVIDIA: x86_64, glibc ≥ 2.17, and shared libraries provided by the host driver (`libcuda.so.1`, `libnvidia-ml.so.1`).
+- NVIDIA: amd64 and arm64, glibc ≥ 2.17, and shared libraries provided by the host driver (`libcuda.so.1`, `libnvidia-ml.so.1`); the arm64 limit has been verified on a GB10.
 - Ascend: host device-share permissions meet vcann-rt requirements, and the selected inference image provides glibc ≥ 2.33. Being able to connect the node and run on a whole card does not mean the host permits dGPU device sharing.
 - PPU: quotas combine a GPU memory limit with weighted QoS under contention. A 20/80 configuration specifies relative throughput weights under contention, not hard SM partitions. Docker and Kubernetes nodes are both supported (tested on Kubernetes with PPU-ZW810E).
 - AMD: x86_64, Docker, nerdctl, runveil or Kubernetes, rocm-slicing-shim (libvrocm.so) enforces a hard GPU memory limit; there is no compute (SM/CU) limit. Tested on MI300X and MI325X (gfx942), the MI325X on Kubernetes.
@@ -45,6 +45,8 @@ to let automatic placement use such a card too, expand it in the node detail's G
 scheduling uses cards without such processes first. Sharing a card isolates memory only; compute and bandwidth are shared, and the instance panel shows a shared-card note. See
 [Card Is in Use by Processes Outside the Platform](troubleshooting.md#卡被平台外进程占用).
 
+When vcann-rt on Ascend rejects an allocation, GPUWorks checks the byte counts in the log. It reports `DGPU_MEMORY_LIMIT_EXCEEDED` when the memory already in use plus the requested allocation exceeds the quota. The cause includes the requested allocation in `params.requested_bytes`, the sum in `params.needed_bytes`, and the slice quota in `params.limit_bytes`. Older agents may report only the last two fields. For example, if 4082 MiB of a 4096 MiB quota is already in use, a 20 MiB request has 14 MiB available and falls short by 6 MiB. This shortfall applies to that allocation. Later model loading and inference may require more memory.
+
 ## Adjust dGPU Quotas
 
 This action changes the quota of the **deployment that owns the slice**. It supports only single-node deployments with an existing dGPU quota. Whole-card, multi-node, and PD deployments cannot be adjusted here.
@@ -78,13 +80,13 @@ Rejections (the original quota remains unchanged):
 | `DGPU_QUOTA_NOT_EDITABLE` | Multi-node or PD deployments place each rank separately; their quotas cannot be changed here |
 | `DGPU_QUOTA_INVALID` | The limit is not a positive number |
 
-For a GPUWorks-managed NVIDIA vLLM launch with a known weight size, evaluation and creation compare estimated startup memory per GPU with the dGPU quota multiplied by the configured GPU memory utilization. A refusal reports the estimate, quota, and effective budget. Lowering utilization reduces the budget while the weights and startup overhead still need to fit. Explicit KV cache sizes, CPU weight offload, and custom launch commands retain the existing admission rules.
+For a GPUWorks-managed NVIDIA vLLM or SGLang launch with a known weight size, evaluation and creation compare estimated startup memory per GPU with the dGPU quota multiplied by the configured GPU memory utilization (deducting any per-GPU CPU weight offload allowance from the GPU-resident weight estimate). A refusal reports the estimate, quota, and effective budget. Lowering utilization reduces the budget while the weights and startup overhead still need to fit. Explicit KV cache sizes and custom launch commands retain the existing admission rules.
 
 The deployment timeline records “dGPU memory limit A → B” with the counts of instances updated immediately and those awaiting restart. When an instance exits because usage reaches its limit, the failure reason is
 `dGPU memory limit reached on GPU N: the engine needed X GiB, its limit is Y GiB`.
 
-<!-- translation-source-sha256: 0e22cc20e3de958312968368f2eaf8a7fa31c5cd0400e049731d93766c0e0457 # Enable and Troubleshoot dGPU -->
+<!-- translation-source-sha256: 310cab77bfe22f0a7c60575b78db149ea66582729d3dfa5f4e5ca6558d99b772 # Enable and Troubleshoot dGPU -->
 
-<!-- translation-source-sha256: e35c0f7afb3c5d31efab3a4f42b4bdaf8f6f70d466917c2e2fd79dbd3c8a8ec5 ## Check Capabilities and Deploy -->
+<!-- translation-source-sha256: 24a4564c66e27fc50e9090e3093ae8c5f27d475dc6891822823d05da7f3ae2c5 ## Check Capabilities and Deploy -->
 
-<!-- translation-source-sha256: 77459e6997e30868907847181b3df78abdd93a92b646a9c8612ce91b0a9cb076 ## Adjust dGPU Quotas -->
+<!-- translation-source-sha256: 9195605e9e9983950d89906ad1d44030b41177315555b43f280bb989d75e150d ## Adjust dGPU Quotas -->

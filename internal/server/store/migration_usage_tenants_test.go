@@ -40,10 +40,20 @@ func usageRebuild() ownedRebuild {
 			"idx_usage_hourly_key":         "(`api_key_id`,`hour_ms`)",
 			"idx_usage_daily_key":          "(`api_key_id`,`day`)",
 		},
+		// Migration 324 (metering_facts) widens the per-tenant indexes to
+		// the order a metering page goes in.
+		headIndexes: map[string]string{
+			"usage_hourly":                 "PRIMARY KEY (`hour_ms`,`tenant_id`,`api_key_id`,`user_id`,`deployment_id`,`source`)",
+			"usage_daily":                  "PRIMARY KEY (`day`,`tenant_id`,`api_key_id`,`user_id`,`deployment_id`,`source`)",
+			"idx_usage_hourly_tenant_page": "(`tenant_id`,`hour_ms`,`api_key_id`,`user_id`,`deployment_id`,`source`)",
+			"idx_usage_daily_tenant_page":  "(`tenant_id`,`day`,`api_key_id`,`user_id`,`deployment_id`,`source`)",
+			"idx_usage_hourly_key":         "(`api_key_id`,`hour_ms`)",
+			"idx_usage_daily_key":          "(`api_key_id`,`day`)",
+		},
 		rewritten: []int{170},
 		plans: []ownedPlan{
-			{`SELECT * FROM usage_hourly WHERE tenant_id = ? AND hour_ms >= ? AND hour_ms < ? ORDER BY hour_ms`, "idx_usage_hourly_tenant_hour", []any{DefaultTenantID, 0, 1}},
-			{`SELECT * FROM usage_daily WHERE tenant_id = ? AND day >= ? AND day < ? ORDER BY day`, "idx_usage_daily_tenant_day", []any{DefaultTenantID, 0, 1}},
+			{`SELECT * FROM usage_hourly WHERE tenant_id = ? AND hour_ms >= ? AND hour_ms < ? ORDER BY hour_ms`, "idx_usage_hourly_tenant_page", []any{DefaultTenantID, 0, 1}},
+			{`SELECT * FROM usage_daily WHERE tenant_id = ? AND day >= ? AND day < ? ORDER BY day`, "idx_usage_daily_tenant_page", []any{DefaultTenantID, 0, 1}},
 		},
 		apply: addUsageTenants,
 	}

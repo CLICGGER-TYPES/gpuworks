@@ -4,7 +4,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"gpuworks.ai/gpuworks/internal/server/materials"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +15,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
+	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -41,8 +49,12 @@ func newWaitingJoinedApp(runtime *memberRuntime) (*App, error) {
 		return nil, err
 	}
 	if candidate, ok := session.(interface{ AwaitingMembershipProof() bool }); ok && candidate.AwaitingMembershipProof() {
-		if notice := joinedDatabaseListenNotice(cfg.DBPath + ".dqlite"); notice != "" {
-			log.Warn("joined database will not listen", "reason", notice)
+		dbPath := cfg.DBPath
+		if dbPath == "" && cfg.DataDir != "" {
+			dbPath = filepath.Join(cfg.DataDir, "gpuworks.db")
+		}
+		if notice := joinedDatabaseListenNotice(dbPath + ".dqlite"); notice != "" {
+			log.Info("joined database awaiting live spare membership proof before starting", "reason", notice)
 		}
 	}
 	a := newWaitingClosedMemberApp(runtime, session)
@@ -58,7 +70,7 @@ func (a *App) prepareClosedFactsListener(bundle *enrollmentBundle) error {
 	if strings.TrimSpace(bundle.info.ListenAddress) == "" || strings.TrimSpace(bundle.info.PublicURL) == "" {
 		return nil
 	}
-	server, err := newClosedFactsEnrollmentServer(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch())
+	server, err := newClosedFactsEnrollmentServerWithBuild(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch(), a.headroomObservation(), a.memberBuildObservation, a.memberRouteObservation())
 	if err != nil {
 		return err
 	}
@@ -87,12 +99,20 @@ func newWaitingClosedMemberApp(runtime *memberRuntime, session joinedRaftSession
 		http: &http.Server{Handler: listenerEntry(notServedAnswer(proxies, log, member.cfg.DataDir), gate)}}
 	a.joinedClosed, a.legacyClosed = true, true
 	a.joinedRaft, a.businessHTTP = session, gate
+	// Each generation reads this App's material service pointers through
+	// the runtime (memberMaterialPointers), never a copy of its own.
+	runtime.material = a.materialPointers()
+	runtime.eligibility = a.currentClosedMaterialEligibility
 	gate.grace = &a.proofGrace
 	if source, ok := session.(clusterUpgradeProgressSource); ok {
 		gate.upgradeProgress = newClusterUpgradeProgress(source)
 		gate.upgradeProgress.hold = runtime.upgradeHold
 	}
 	gate.followMemberRoute(runtime.route)
+	if responder := runtime.ensureEntryProofResponder(gate, proxies); responder != nil {
+		gate.entryProof = responder
+	}
+	wireClusterUpgradeLaunchConfigNormalization(session)
 	return a
 }
 
@@ -162,15 +182,20 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	if err := os.MkdirAll(replicaDir, 0700); err != nil {
 		return err
 	}
-	if err := syncMaterialDir(root); err != nil {
+	if err := materials.SyncDir(root); err != nil {
 		return err
 	}
-	receiver, err := newMaterialReceiver(replicaDir, route.ID)
+	receiver, err := materials.NewReceiver(replicaDir, route.ID)
 	if err != nil {
 		return err
 	}
-	receiver.log = log
-	if err := recoverOrphanedMaterialTransfers(ctx, receiver); err != nil {
+	receiver.SetLog(log)
+	receiver.SetDigests(materials.NewDigestCache(receiver, log, processMaterialProofTiming()))
+	receiver.SetRepairs(&a.materials.Replicas)
+	if runtime, ok := a.ha.(*memberRuntime); ok {
+		receiver.Holders().SetClosure(runtime.materialHolderClosure)
+	}
+	if err := materials.RecoverOrphanedTransfers(ctx, receiver); err != nil {
 		return err
 	}
 	router := chi.NewRouter()
@@ -181,20 +206,95 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 			next.ServeHTTP(w, r)
 		})
 	})
-	requests := newMaterialRequestTracker()
+	var requests *materials.RequestTracker
+	if a.enrollment != nil && a.enrollment.materialRequests != nil {
+		requests = a.enrollment.materialRequests
+	} else {
+		requests = materials.NewRequestTracker()
+	}
 	if a.joinedRaft != nil {
-		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch()); err != nil {
+		materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
+		var headroom func() *enrollment.ClusterStorageHeadroom
+		if rt, ok := a.ha.(*memberRuntime); ok && rt.headroom != nil {
+			headroom = rt.headroom.enrollmentAnswer
+		}
+		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials, a.memberBuildObservation, a.memberRouteObservation(), headroom); err != nil {
 			return err
 		}
 	} else {
+		var headroom func() *enrollment.ClusterStorageHeadroom
+		if rt, ok := a.ha.(*memberRuntime); ok && rt.headroom != nil {
+			headroom = rt.headroom.enrollmentAnswer
+		}
 		registerClusterDiagnostics(router, bundle, requests, a.cfg, log)
+		registerClusterObservabilitySnapshot(router, bundle, requests, a.cfg, log, headroom)
+		registerClosedMemberExtensions(router, bundle, requests, a.cfg, log)
 	}
-	registerEnrollmentMaterialReceiver(router, bundle, st, receiver, requests)
-	registerEnrollmentOriginWithChange(router, bundle, st, func() { a.invalidateCandidateMaterialEligibility(closeOriginRegistered) })
+	materials.RegisterEnrollmentReceiver(router, bundle.materialBundle(), st.MaterialRepo(), receiver, requests)
+	registerEnrollmentOriginWithChange(router, bundle, st, func(reqCtx context.Context, key string) {
+		if isKeyLiveClusterMember(reqCtx, st, bundle.info.ClusterID, key) {
+			a.invalidateCandidateMaterialEligibility(closeOriginRegistered)
+		}
+	})
 	// A closed member still renews the others' certificates: a leader whose
 	// business is closed must not let theirs run out.
 	registerCertificateRenewal(router, bundle, st, log)
-	enrollment, err := newEnrollmentServer(bundle.info.ListenAddress, router, bundle.tls, log)
+	// Management and join bootstrap routes belong to the control plane, not
+	// to a business generation: they stay mounted across business open/close
+	// transitions (ADR 0109 decision 19).
+	router.Post(enrollment.SecretsPath, authorizeEnrollmentMaterial(bundle, st, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(enrollment.BootstrapSecrets{
+			ClusterID: bundle.info.ClusterID, Protocol: bundle.info.Protocol,
+			CACertificatePEM: string(bundle.ca), CAKeyPEM: string(bundle.caKey), MasterSecret: []byte(bundle.master),
+		})
+	}))
+	catalogPackages, err := packages.New(filepath.Join(root, "catalog-packages"))
+	if err != nil {
+		return err
+	}
+	registerEnrollmentCatalog(router, bundle, st, catalogPackages)
+	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, func() bool {
+		watch := a.generationWatch()
+		return watch != nil && watch.Err() != nil
+	})
+	registerEnrollmentTransportAuthorization(router, bundle, st)
+	registerEnrollmentMembership(router, bundle, st)
+	memberSvc := clusterMembershipService(st, bundle)
+	registerClusterMemberRoutes(router, bundle, st, memberSvc, receiver, a.managementClosure)
+	if bundle.issuer != nil && bundle.master != "" {
+		signer, err := auth.NewTokenSigner(bundle.master, 24*time.Hour)
+		if err != nil {
+			return err
+		}
+		var membership api.ClusterMembership
+		if memberSvc != nil {
+			membership = memberSvc
+		}
+		liveMembers := clusterLiveMemberReader(st)
+		var checkInUse func(context.Context, string, time.Time) (bool, error)
+		if memberSvc != nil {
+			checkInUse = memberSvc.IsAdmissionInUse
+		}
+		management, err := api.ClusterEnrollmentRouter(ctx, api.ClusterEnrollmentDeps{
+			Store:                   st,
+			Signer:                  signer,
+			Issuer:                  bundle.issuer,
+			PublicURL:               bundle.info.PublicURL,
+			StorageTier:             bundle.info.StorageTier,
+			Membership:              membership,
+			ReleaseExpiredAtAddress: clusterExpiredAddressReleaser(memberSvc),
+			LiveMembers:             liveMembers,
+			CheckAdmissionInUse:     checkInUse,
+			Closure:                 a.managementClosure,
+			ClusterClock:            a.memberClusterClock(),
+		})
+		if err != nil {
+			return err
+		}
+		router.Mount("/", management)
+	}
+	server, err := newEnrollmentServer(bundle.info.ListenAddress, accessLogHandler(log, router), bundle.tls, log)
 	if err != nil {
 		return err
 	}
@@ -205,30 +305,54 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 			return err
 		}
 	}
-	enrollment.materialRequests = requests
-	enrollment.materialReceiver = receiver
-	return a.replaceClosedEnrollment(ctx, enrollment)
+	server.materialRequests = requests
+	server.materialReceiver = receiver
+	return a.replaceClosedEnrollment(ctx, server)
 }
 
-// Keep the previous owner reachable until its listener and tracked handlers
-// actually finish. A timeout leaves that owner available for later cleanup.
-func (a *App) replaceClosedEnrollment(ctx context.Context, prepared *enrollmentServer) error {
-	old := a.enrollment
-	if old != nil {
-		if old.addr != prepared.addr {
-			return errors.New("closed enrollment replacement changed listener address")
-		}
-		drain, cancel := context.WithTimeout(ctx, enrollmentShutdownTimeout)
-		err := old.Close(drain)
-		cancel()
-		if err != nil {
-			return err
-		}
+func (a *App) managementClosure() *messages.Refusal {
+	if a == nil {
+		return nil
 	}
+	if runtime, ok := a.ha.(*memberRuntime); ok {
+		return runtime.managementClosure()
+	}
+	return nil
+}
+
+// replaceClosedEnrollment swaps the closed enrollment router, TLS config, and
+// material receiver onto the existing running listener without closing or
+// reopening the TCP socket (ADR 0109 decision 19). When no listener is running
+// yet, it replaces the unstarted server directly.
+func (a *App) replaceClosedEnrollment(ctx context.Context, prepared *enrollmentServer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	old := a.enrollment
+	if old != nil {
+		old.mu.Lock()
+		running := old.run != nil
+		old.mu.Unlock()
+		if running {
+			oldReceiver, err := old.replaceClosedHandler(prepared)
+			if err != nil {
+				return err
+			}
+			a.installMaterialService(prepared.materialReceiver)
+			if oldReceiver != nil && oldReceiver != prepared.materialReceiver {
+				a.releaseMaterialDigests(&enrollmentServer{materialReceiver: oldReceiver})
+			}
+			return nil
+		}
+		if old.addr != prepared.addr {
+			return errors.New("closed enrollment replacement changed listener address")
+		}
+		if old.materialReceiver != prepared.materialReceiver {
+			a.releaseMaterialDigests(old)
+		}
+	}
 	a.enrollment = prepared
+	a.installMaterialService(prepared.materialReceiver)
 	return nil
 }
 
@@ -263,7 +387,7 @@ func (a *App) startClosedMaterialEligibility(ctx context.Context) error {
 		return nil
 	}
 	if a.store != nil {
-		eligibility.setOnInvalidated(a.closeBusinessAdmission)
+		eligibility.SetOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -271,7 +395,7 @@ func (a *App) startClosedMaterialEligibility(ctx context.Context) error {
 	a.materialEligibilityCancel = cancel
 	a.materialEligibilityDone = done
 	if a.businessHTTP != nil {
-		eligibility.setUpgradeHold(a.businessHTTP.upgradeHold())
+		eligibility.SetUpgradeHold(a.businessHTTP.upgradeHold())
 		a.businessHTTP.setMaterialEligibility(eligibility)
 	}
 	go func() {
@@ -323,15 +447,23 @@ func (a *App) stopClosedMaterialEligibility(ctx context.Context) error {
 // immediately; the background worker will perform the next full proof. New
 // material arriving, installed or published is not a verdict (GWKS-800).
 func (a *App) invalidateCandidateMaterialEligibility(cause admissionCloseCause) {
+	a.invalidateCandidateMaterialEligibilityOutcome(cause, true)
+}
+
+// invalidateCandidateMaterialEligibilityOutcome closes admission immediately
+// and notifies the upgrade hold of a verdict only when isVerdict is true.
+// Unclassified safe-default closes still close admission without clearing an
+// active post-upgrade reopening hold (GWKS-763).
+func (a *App) invalidateCandidateMaterialEligibilityOutcome(cause admissionCloseCause, isVerdict bool) {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility
 	a.materialEligibilityMu.Unlock()
 	if eligibility != nil {
 		// Latch ineligibility before BeginStop can wait on an activation phase.
 		// Its callback closes Store admission and withdraws the old routes.
-		eligibility.Invalidate(cause)
+		eligibility.InvalidateWithVerdict(cause, isVerdict)
 	}
-	a.closeBusinessAdmission(cause)
+	a.closeBusinessAdmissionVerdict(cause, isVerdict)
 }
 
 // installClosedBusinessWriteBarrier keeps ordinary target writes closed until
@@ -340,7 +472,7 @@ func (a *App) invalidateCandidateMaterialEligibility(cause admissionCloseCause) 
 func (a *App) installClosedBusinessWriteBarrier() error {
 	a.materialEligibilityMu.Lock()
 	if a.materialEligibility != nil {
-		a.materialEligibility.setOnInvalidated(a.closeBusinessAdmission)
+		a.materialEligibility.SetOnInvalidatedVerdict(a.closeBusinessAdmissionVerdict)
 	}
 	a.materialEligibilityMu.Unlock()
 	// A write the database refused because this member is no longer admitted
@@ -379,7 +511,7 @@ func (a *App) closedTransportAuthorizationRefresh(refresh func(context.Context) 
 		undecided := store.GrantUndecided.Unanswered(err)
 		closes := errors.Is(ctxErr, context.Canceled) || !undecided
 		if closes {
-			a.invalidateCandidateMaterialEligibility(closeTransportRefused)
+			a.invalidateCandidateMaterialEligibilityOutcome(closeTransportRefused, !errors.Is(ctxErr, context.Canceled))
 		}
 		if a.log != nil {
 			message := "closed transport refresh kept material eligibility after an undecided failure"

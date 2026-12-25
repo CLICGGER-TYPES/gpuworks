@@ -30,10 +30,17 @@ export interface LiveStreamOptions {
   onOpen?: () => void;
   /**
    * How long to wait after a refusal that carries no Retry-After, by the
-   * number of such refusals in a row (1 for the first); null gives up. By
-   * default such a refusal ends the stream.
+   * number of such refusals in a row (1 for the first) and the refusal
+   * response; null gives up. By default such a refusal ends the stream.
    */
-  refusedDelay?: (refusals: number) => number | null;
+  refusedDelay?: (refusals: number, response?: Response) => number | null;
+  /**
+   * Maximum time to wait for fetch() to return response headers before
+   * aborting the attempt and retrying. Prevents a half-open or blackholed TCP
+   * connection (e.g. killed member or moved VIP) from hanging until the OS
+   * TCP timeout.
+   */
+  connectTimeoutMs?: number;
   /**
    * A connection that has delivered an `event` frame (the server's keepalive)
    * and then delivers no frame for idleMs is dropped and asked again at once,
@@ -136,12 +143,30 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
     const current = new AbortController();
     controller = current;
     let response: Response;
+    // Per-attempt timer so a superseded connect() settling late can never
+    // cancel the active attempt's connect deadline.
+    let attemptTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearAttemptTimer = () => {
+      if (attemptTimer !== undefined) {
+        clearTimeout(attemptTimer);
+        attemptTimer = undefined;
+      }
+    };
+    if (options.connectTimeoutMs && options.connectTimeoutMs > 0) {
+      attemptTimer = setTimeout(() => {
+        attemptTimer = undefined;
+        if (controller === current && !closed) current.abort();
+      }, options.connectTimeoutMs);
+      current.signal.addEventListener("abort", clearAttemptTimer, { once: true });
+    }
     try {
       response = await fetch(options.url, { credentials: "include", headers: { Accept: "text/event-stream" }, signal: current.signal });
     } catch {
+      clearAttemptTimer();
       if (controller === current) again();
       return;
     }
+    clearAttemptTimer();
     if (controller !== current || closed) return;
     if (!response.ok || !response.body) {
       const wait = response.status === 503 || response.status === 429 ? retryAfterMs(response.headers.get("Retry-After")) : null;
@@ -151,7 +176,7 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
         return;
       }
       refusals++;
-      const delay = options.refusedDelay?.(refusals) ?? null;
+      const delay = options.refusedDelay?.(refusals, response) ?? null;
       if (delay === null) {
         set("failed", response);
         return;
@@ -188,7 +213,7 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
           return;
         }
         options.onEvent(event, data);
-      });
+      }, { signal: current.signal });
     } catch {
       // A reset or an abort ends the read like the end of the body.
     }

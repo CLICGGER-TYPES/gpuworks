@@ -35,6 +35,20 @@ NODES = "/api/v1/nodes"
 SETTINGS_TERMINAL = "/api/v1/settings/terminal"
 
 
+def settings_access(page, settings):
+    """Open the Network & security settings category through its menu entry; return the terminal card.
+
+    The card is the settings section whose heading is the terminal title.
+    """
+    menu = page.get_by_role("navigation", name=settings["page"]["nav"], exact=True)
+    access = menu.get_by_role("link", name=settings["page"]["tabs"]["access"], exact=True)
+    access.click()
+    expect(access).to_have_attribute("aria-current", "page")
+    expect(page).to_have_url(re.compile(r"/settings#access$"))
+    return page.locator("section.settings-section").filter(
+        has=page.get_by_role("heading", name=settings["terminal"]["title"], exact=True))
+
+
 def strings(locale):
     nodes = json.loads((ROOT / "ui/src/i18n/locales" / locale / "nodes.json").read_text())
     settings = json.loads((ROOT / "ui/src/i18n/locales" / locale / "settings.json").read_text())
@@ -160,8 +174,7 @@ def exercise_localization(page, server, nodes, settings, auth, node, open_termin
 
     # Form: the terminal settings card renders the zh terminal title.
     page.goto(server.base + "/settings")
-    page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True).click()
-    card = page.locator(".ant-card").filter(has_text=settings["terminal"]["title"]).first
+    card = settings_access(page, settings)
     expect(card).to_be_visible()
     card_text = card.inner_text()
     check(_internal_identifiers(card_text) == [],
@@ -252,11 +265,8 @@ def test_terminal_host(page, context, server, artifacts, report, locale, node,
 
     page.goto(server.base + "/settings")
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
-    access_tab = page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True)
-    access_tab.click()
-    expect(access_tab).to_have_attribute("aria-selected", "true")
+    card = settings_access(page, settings)
     report["last_step"] = "terminal-settings-loaded"
-    card = page.locator(".ant-card").filter(has_text=settings["terminal"]["title"]).first
     switch = card.get_by_role("switch")
     expect(switch).to_be_checked()
     switch.click()
@@ -276,10 +286,7 @@ def test_terminal_host(page, context, server, artifacts, report, locale, node,
     terminal.close()
 
     page.goto(server.base + "/settings")
-    access_tab = page.get_by_role("tab", name=settings["page"]["tabs"]["access"], exact=True)
-    access_tab.click()
-    expect(access_tab).to_have_attribute("aria-selected", "true")
-    card = page.locator(".ant-card").filter(has_text=settings["terminal"]["title"]).first
+    card = settings_access(page, settings)
     switch = card.get_by_role("switch")
     expect(switch).not_to_be_checked()
     switch.click()

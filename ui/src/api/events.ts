@@ -2,6 +2,7 @@ import { openChangeStream, type ChangeStreamState } from "../events/changeStream
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { apiResponseError } from "../apiError";
 import { isSessionExpired, subscribeSessionChanges } from "../session";
+import type { MemoryScope, StreamOrigin } from "./memoryScope";
 
 // All hooks share one EventSource. Opening one connection per hook exhausts the
 // browser's per-origin HTTP/1.1 connection pool and leaves ordinary API
@@ -9,13 +10,24 @@ import { isSessionExpired, subscribeSessionChanges } from "../session";
 let sharedEventSource: ReturnType<typeof openChangeStream> | null = null;
 let sharedEventSubscribers = 0;
 let eventSessionCheck: Promise<void> | null = null;
-// Whether the shared stream is reconnecting, for the console's notice.
-let streamState: ChangeStreamState = "open";
+// Whether the shared stream is reconnecting and the current leader term origin,
+// for the console's notice and the settings.
+let streamSnapshot: { state: ChangeStreamState; origin: StreamOrigin | null } = { state: "open", origin: null };
 const streamStateListeners = new Set<() => void>();
-function setStreamState(next: ChangeStreamState) {
-  if (next === streamState) return;
-  streamState = next;
+function notifyStreamListeners() {
   for (const listener of streamStateListeners) listener();
+}
+function setStreamState(next: ChangeStreamState) {
+  if (next === streamSnapshot.state) return;
+  streamSnapshot = { ...streamSnapshot, state: next };
+  notifyStreamListeners();
+}
+function setStreamOrigin(next: StreamOrigin | null) {
+  const last = streamSnapshot.origin;
+  if (next?.since === last?.since && next?.since_reason === last?.since_reason &&
+    next?.leader_change?.at === last?.leader_change?.at && next?.leader_change?.code === last?.leader_change?.code) return;
+  streamSnapshot = { ...streamSnapshot, origin: next };
+  notifyStreamListeners();
 }
 
 function acquireEventSource(): ReturnType<typeof openChangeStream> {
@@ -29,7 +41,7 @@ function acquireEventSource(): ReturnType<typeof openChangeStream> {
         .then(async (response) => { if (!response.ok) await apiResponseError(response, ""); })
         .catch(() => { /* A network failure does not establish session expiry. */ })
         .finally(() => { eventSessionCheck = null; });
-    }, setStreamState);
+    }, setStreamState, setStreamOrigin);
   }
   sharedEventSubscribers += 1;
   return sharedEventSource;
@@ -40,21 +52,23 @@ function releaseEventSource(source: ReturnType<typeof openChangeStream>) {
   if (sharedEventSubscribers === 0 && sharedEventSource === source) {
     source.close();
     sharedEventSource = null;
-    setStreamState("open");
+    streamSnapshot = { state: "open", origin: null };
+    notifyStreamListeners();
   }
 }
 
 /**
  * useChangeStreamState is "down" while the console's change stream is
  * reconnecting (pages then show data that no longer updates by itself), else
- * "open". retryNow asks it to reconnect at once.
+ * "open", together with the origin and the leader change the server sends.
+ * retryNow asks it to reconnect at once.
  */
-export function useChangeStreamState(): { state: ChangeStreamState; retryNow: () => void } {
-  const state = useSyncExternalStore(
+export function useChangeStreamState(): { state: ChangeStreamState; origin: StreamOrigin | null; retryNow: () => void } {
+  const snapshot = useSyncExternalStore(
     (listener) => { streamStateListeners.add(listener); return () => { streamStateListeners.delete(listener); }; },
-    () => streamState,
+    () => streamSnapshot,
   );
-  return { state, retryNow: () => sharedEventSource?.retryNow() };
+  return { state: snapshot.state, origin: snapshot.origin, retryNow: () => sharedEventSource?.retryNow() };
 }
 
 // useEvents subscribes to the shared SSE stream and invokes onChange whenever
@@ -68,7 +82,7 @@ export function useEvents(topic: string, onChange: () => void) {
   }, [topic]);
 }
 
-export interface ChangeEvent {
+export interface ChangeEvent extends MemoryScope {
   key?: string;
   reason?: string;
 }

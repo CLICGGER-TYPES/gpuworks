@@ -206,7 +206,7 @@ func TestSGLangPPUIPCRoleLaunch(t *testing.T) {
 	for _, role := range []string{"prefill", "decode"} {
 		launch := engine.Build(Params{ModelPath: "/model", APIPort: 30000, TensorParallel: 1,
 			ComputeNetwork: ComputeNetwork{Type: netplan.TypeHostEthernet, Interface: "eth1"},
-			PD:             &PDLaunch{Mode: "sglang-ppu-ipc", Role: role, SideChannelHost: "10.0.0.5", SideChannelPort: 30001}})
+			PD:             &PDLaunch{Mode: "sglang-ppu-mooncake-ipc", Role: role, SideChannelHost: "10.0.0.5", SideChannelPort: 30001}})
 		argv := launch.Entrypoint
 		if argValue(t, argv, "--disaggregation-mode") != role || argValue(t, argv, "--disaggregation-transfer-backend") != "mooncake" || countFlag(argv, "--disable-overlap-schedule") != 1 {
 			t.Fatalf("%s argv = %v", role, argv)
@@ -225,7 +225,7 @@ func TestSGLangPPUIPCRoleLaunch(t *testing.T) {
 		}
 	}
 	stated := engine.Build(Params{ModelPath: "/model", APIPort: 30000, TensorParallel: 1, TemplateArgs: []string{"--disable-overlap-schedule"},
-		PD: &PDLaunch{Mode: "sglang-ppu-ipc", Role: "decode"}})
+		PD: &PDLaunch{Mode: "sglang-ppu-mooncake-ipc", Role: "decode"}})
 	if countFlag(stated.Entrypoint, "--disable-overlap-schedule") != 1 {
 		t.Fatalf("argv = %v", stated.Entrypoint)
 	}
@@ -397,6 +397,51 @@ func TestVLLMPDLaunchesStayPDWithKVOffload(t *testing.T) {
 					t.Fatalf("%s %s %+v: requested features %+v", name, role, quick, f)
 				}
 			}
+		}
+	}
+}
+
+func TestMooncakeImageAdmissionRequiresExplicitNegativeEvidence(t *testing.T) {
+	const image = "example/runner:custom"
+	for _, tc := range []struct {
+		mode    string
+		support *bool
+		reject  bool
+	}{
+		{"", new(false), false},
+		{"vllm-nixl", new(false), false},
+		{"vllm-mooncake", nil, false},
+		{"vllm-mooncake", new(true), false},
+		{"vllm-mooncake", new(false), true},
+		{"sglang-mooncake", new(false), true},
+		{"vllm-ppu-mooncake", new(false), true},
+		{"sglang-ppu-mooncake", new(false), true},
+		{"vllm-ascend-mooncake", new(false), true},
+		{"sglang-ppu-mooncake-ipc", new(false), true},
+		{"sglang-nixl", new(false), false},
+	} {
+		var pd *PDLaunch
+		if tc.mode != "" {
+			pd = &PDLaunch{Mode: tc.mode}
+		}
+		err := ValidateImageMooncake(image, ImageCapabilities{MooncakeSupported: tc.support}, pd)
+		if (err != nil) != tc.reject {
+			t.Errorf("mode %q: want rejection %t, got %v", tc.mode, tc.reject, err)
+		}
+	}
+}
+
+func TestPPUIPCRefusalIsScopedToTheTransfer(t *testing.T) {
+	c := ImageCapabilities{PDIPC: new(false)}
+	for _, pd := range []*PDLaunch{nil, {Mode: "sglang-ppu-mooncake"}, {Mode: "vllm-ppu-mooncake"}} {
+		if err := ValidateImageMooncake("test:runner", c, pd); err != nil {
+			t.Errorf("unrelated launch %+v: %v", pd, err)
+		}
+	}
+	for _, role := range []string{"prefill", "decode"} {
+		pd := &PDLaunch{Mode: "sglang-ppu-mooncake-ipc", Role: role}
+		if ValidateImageMooncake("test:runner", c, pd) == nil {
+			t.Errorf("accepted %s on an image without the IPC patch", role)
 		}
 	}
 }

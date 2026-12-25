@@ -32,7 +32,7 @@ func (a *apiHandlers) peerTransferSnapshot(w http.ResponseWriter, r *http.Reques
 	}
 	source, ok := a.d.NodeStreams.(peerTransferSnapshots)
 	if !ok {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorPeerTransferObservationUnavailable, "peer transfer observations are unavailable", nil)
+		writeUnavailable(w, ErrorPeerTransferObservationUnavailable, "peer transfer observations are unavailable", nil)
 		return
 	}
 	var snapshot dto.PeerTransferSnapshot
@@ -50,5 +50,6 @@ func (a *apiHandlers) peerTransferSnapshot(w http.ResponseWriter, r *http.Reques
 		}
 		snapshot.Active = selected
 	}
+	snapshot.MemoryScope = a.memoryScope()
 	writeJSON(w, http.StatusOK, snapshot)
 }

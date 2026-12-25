@@ -21,8 +21,8 @@
   },
   "crud": {
     "create": "covered as setup: twenty-one runs are created through the real POST /api/v1/benchmarks route and the server's benchmark executor really runs them; sixteen complete and five fail on a missing tokenizer",
-    "read": "covered: the list page, its total text, its pagination, the compare control's own count and the ?ids= it emits, plus an independent GET /api/v1/benchmarks readback of the row set and states",
-    "update": "covered: checkbox selection state, the column filter menus, the page size preference and the pagination controls all change what the table shows",
+    "read": "covered: the list page, its total text, its pagination, the compare control's own count and the ?ids= it emits, plus an independent, page-by-page GET /api/v1/benchmarks readback of the row set and states",
+    "update": "covered: checkbox selection state, the status column's filter menu (evaluated by the server), the page size preference and the pagination controls all change what the table shows",
     "delete": "covered: one selected run is deleted through the API while it stays in the selection set, and the comparison reports the server's not found reason"
   },
   "fields": [

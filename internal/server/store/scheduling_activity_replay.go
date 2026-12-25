@@ -6,22 +6,14 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/schedactivity/activitymodel"
 )
 
 // ActivityReplay is how the scheduling activity is filled from the event log
 // once, when the server starts: every event it counts from Since up to
 // ThroughID, as the store would have handed it over (ObservedEvent).
-type ActivityReplay struct {
-	Since     time.Time
-	ThroughID uint
-	// Scheduling takes a page of scheduling events, in id order.
-	Scheduling func([]ObservedEvent)
-	// Residency takes the state, sleep and removal events of a group of
-	// deployments' instances, in the order they happened: the newest before
-	// Since (dated Since) and those after it. An instance no event describes
-	// is given its row's state, dated when it began to count.
-	Residency func([]ObservedEvent)
-}
+type ActivityReplay = activitymodel.ActivityReplay
 
 // activityReplayPage bounds the scheduling events one read returns.
 const activityReplayPage = 5000
@@ -35,6 +27,52 @@ func (s *Store) LastEventID() (uint, error) {
 	var id uint
 	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").Scan(&id).Error
 	return id, err
+}
+
+// LastEventIDBefore is the highest event id whose created_at is strictly
+// before before (with eventClockSkew widening around the newest such timestamp,
+// matching historyIDRange), 0 when none exists. When the newest event by id
+// already precedes before, its id is returned directly (O(1) PK lookup) so a
+// catch-up window after a forward-then-back leader clock jump includes every
+// post-rollback row without scanning; otherwise both queries read through the
+// covering idx_instance_events_created_at index.
+func (s *Store) LastEventIDBefore(before time.Time) (uint, error) {
+	db := acrossTenants(s.reader()).db
+	var newest InstanceEvent
+	if res := db.Select("id", "created_at").Order("id DESC").Limit(1).Find(&newest); res.Error != nil {
+		return 0, res.Error
+	} else if res.RowsAffected == 0 {
+		return 0, nil
+	} else if newest.CreatedAt.UTC().Before(before.UTC()) {
+		return newest.ID, nil
+	}
+	var last InstanceEvent
+	res := db.Select("created_at").
+		Where("created_at < ?", before.UTC()).
+		Order("created_at DESC, id DESC").Limit(1).
+		Find(&last)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return 0, res.Error
+	}
+	var maxID uint
+	err := db.Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").
+		Where("created_at >= ? AND created_at < ?", last.CreatedAt.UTC().Add(-eventClockSkew), before.UTC()).
+		Scan(&maxID).Error
+	return maxID, err
+}
+
+// OldestEventTime returns the earliest created_at in instance_events, or
+// false when the table is empty.
+func (s *Store) OldestEventTime() (time.Time, bool, error) {
+	var row struct {
+		CreatedAt time.Time
+	}
+	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).
+		Select("created_at").Order("created_at ASC").Limit(1).Scan(&row).Error
+	if err != nil || row.CreatedAt.IsZero() {
+		return time.Time{}, false, err
+	}
+	return row.CreatedAt.UTC(), true, nil
 }
 
 // ReplaySchedulingActivity reads back what the scheduling activity counts
@@ -187,7 +225,7 @@ func (s *Store) observedPage(rows []InstanceEvent, removed map[string]instancePl
 
 // replayResidency hands over the residency of a group of deployments.
 func (s *Store) replayResidency(r ActivityReplay, ids []uint, replayed map[string]bool) error {
-	insts, events, err := s.ResidencyInputsOf(ids, r.Since)
+	insts, events, err := s.residencyInputsOfWindow(ids, r.Since, r.Until)
 	if err != nil {
 		return err
 	}
@@ -257,9 +295,36 @@ func seedEvents(uuid string, dep uint, at time.Time, state, phase string, level 
 	}
 }
 
-// sortObserved puts events in the order they happened: by time, then by id
-// (a seed, id 0, before the events of its own time).
+// sortObserved puts events in the order they happened: per-instance persisted
+// events first have their timestamps normalized monotonically in id order
+// (suffix-minimum) so a forward-then-back leader clock jump never replays a
+// newer event of an instance before an older one, then all events are ordered
+// by (time, id) with synthetic seeds (id 0) before persisted events of the
+// same instant.
 func sortObserved(evs []ObservedEvent) {
+	byInst := map[string][]int{}
+	for i := range evs {
+		if evs[i].ID != 0 {
+			byInst[evs[i].InstanceUUID] = append(byInst[evs[i].InstanceUUID], i)
+		}
+	}
+	for _, idxs := range byInst {
+		sort.Slice(idxs, func(a, b int) bool { return evs[idxs[a]].ID < evs[idxs[b]].ID })
+		minAt := evs[idxs[len(idxs)-1]].At
+		for k := len(idxs) - 2; k >= 0; k-- {
+			i := idxs[k]
+			if evs[i].At.Before(minAt) {
+				minAt = evs[i].At
+			} else if evs[i].At.After(minAt) {
+				evs[i].At = minAt
+				if evs[i].Residency != nil {
+					cp := *evs[i].Residency
+					cp.At = minAt
+					evs[i].Residency = &cp
+				}
+			}
+		}
+	}
 	sort.SliceStable(evs, func(i, j int) bool {
 		if !evs[i].At.Equal(evs[j].At) {
 			return evs[i].At.Before(evs[j].At)

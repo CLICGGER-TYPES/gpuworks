@@ -27,11 +27,11 @@ func TestCreatePreflightWithoutANodeSkipsRuntimeRules(t *testing.T) {
 		AllowUnresolved: true,
 	}
 	imageFor := func(*store.Node) string { return base.Image }
-	if err := preflightCreateRuntimes(base, nil, nil, "/model", nil, nil, nil, imageFor, nil); err != nil {
+	if err := preflightCreateRuntimes(base, nil, nil, "/model", nil, nil, nil, imageFor, nil, deploy.CatalogSelection{}, nil, nil); err != nil {
 		t.Fatalf("unpinned create was refused: %v", err)
 	}
 	pinned := &store.Node{UUID: "tpl-node", RuntimeDriver: "udocker"}
-	err = preflightCreateRuntimes(base, nil, nil, "/model", pinned, nil, nil, imageFor, nil)
+	err = preflightCreateRuntimes(base, nil, nil, "/model", pinned, nil, nil, imageFor, nil, deploy.CatalogSelection{}, nil, nil)
 	var product *messages.ProductError
 	if !errors.As(err, &product) || product.Code() != messages.ErrorAscendV1CompatPreStart {
 		t.Fatalf("pinned udocker create = %v, want %s", err, messages.ErrorAscendV1CompatPreStart)
@@ -41,7 +41,7 @@ func TestCreatePreflightWithoutANodeSkipsRuntimeRules(t *testing.T) {
 	base.Image = ""
 	err = preflightCreateRuntimes(base, nil, nil, "/model", pinned, nil, nil, func(*store.Node) string {
 		return "quay.io/ascend/vllm-ascend:v0.30.0rc2-a3"
-	}, nil)
+	}, nil, deploy.CatalogSelection{}, nil, nil)
 	if !errors.As(err, &product) || product.Code() != messages.ErrorAscendV1CompatPreStart {
 		t.Fatalf("create with a resolved compat image = %v, want %s", err, messages.ErrorAscendV1CompatPreStart)
 	}
@@ -54,7 +54,7 @@ func TestOmniImageFindingAllowsEvaluatedDeployment(t *testing.T) {
 	// Read the same manifest an installed server imports, including the
 	// compatible template version and the selected plain version.
 	seed := imagecatalog.SeedJSON()
-	if _, err := imagecatalog.ImportManifest(st, seed); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), seed); err != nil {
 		t.Fatal(err)
 	}
 	catalog.Specs[0].Image, catalog.Specs[0].Args = compatible, `["--omni"]`
@@ -107,7 +107,7 @@ func TestOmniImageFindingAllowsEvaluatedDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := imagecatalog.ImportManifest(st, body); err != nil {
+	if _, err := imagecatalog.ImportManifest(st.ImageCatalogRepo(), body); err != nil {
 		t.Fatal(err)
 	}
 	again, err := svc.Evaluate(t.Context(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})

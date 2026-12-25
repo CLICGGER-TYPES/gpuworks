@@ -5,9 +5,20 @@ import (
 	"errors"
 	"fmt"
 
+	"gpuworks.ai/gpuworks/internal/server/imagecatalog/catalogmodel"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/manifest"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// CatalogStore is the narrow store slice required to import system image
+// catalog manifests.
+type CatalogStore interface {
+	ImageSeriesByName(name string) (catalogmodel.ImageSeries, error)
+	ImageByRef(ref string) (catalogmodel.Image, error)
+	UpsertImageSeries(*catalogmodel.ImageSeries) error
+	UpsertImage(*catalogmodel.Image) error
+	UpsertLegacyCatalogImage(*catalogmodel.Image) error
+	ReconcileMissingOfficialImages(seen map[string]struct{}, since string) (int, int, error)
+}
 
 // seedJSON is the system image manifest generated from the gpuworks-runner
 // build matrix (cmd/gpuworks-image-manifest). Every release publishes the same
@@ -39,7 +50,7 @@ func SeedJSON() []byte { return append([]byte(nil), seedJSON...) }
 // archive URLs survive, and system rows the seed no longer lists are deleted
 // or, while something references them, deprecated. An entry that collides
 // with a community or custom row is skipped and reported, never fatal.
-func SyncSeed(st *store.Store) (manifest.Result, error) {
+func SyncSeed(st CatalogStore) (manifest.Result, error) {
 	m, err := Seed()
 	if err != nil {
 		// The seed ships inside the binary; failing to parse it is a build
@@ -52,7 +63,7 @@ func SyncSeed(st *store.Store) (manifest.Result, error) {
 // ImportManifest parses a system catalog manifest and applies it. This is the
 // operator path ("check for updates", an uploaded manifest): a conflict with a
 // community or custom row fails the whole import before anything is written.
-func ImportManifest(st *store.Store, body []byte) (manifest.Result, error) {
+func ImportManifest(st CatalogStore, body []byte) (manifest.Result, error) {
 	m, err := manifest.Parse(body)
 	if err != nil {
 		return manifest.Result{}, fmt.Errorf("%w: %v", ErrManifestInvalid, err)

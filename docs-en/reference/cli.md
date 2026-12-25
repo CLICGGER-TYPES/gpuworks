@@ -168,12 +168,12 @@ Key behavior:
 - Local builds (`dev` or `-dirty`) are rejected unless `--force` is supplied.
 - The edition does not change: the distribution channel accepts only signed indexes of this edition (an index that names no edition is community), and before the service is stopped the new binary is asked for its edition with the `edition` subcommand (an older release that does not know it counts as community). If it differs from the installed binary, the upgrade is refused and nothing is changed; with `--allow-edition-change` it is installed, followed by a reminder to run the new binary's `install` once more so its own install steps are applied. Console upgrades have no such switch and always refuse another edition (`SERVER_EDITION_MISMATCH`).
 - `--source`, `--base-url`, and `--archive` are mutually exclusive. `--channel` can only be used with release channels (the default or `--source`).
-- If the channel version is older than the current build (for example, when switching from nightly to release), do not downgrade; print a message and exit with code 0. Supply `--force` to install it. Migrations only go forward: when the database holds a core version marker the target release does not know (such as `tenancy`, once accounts carry a tenant, or `account_states`, once accounts can be locked: the database may hold locked accounts, which a release that does not know the marker would let sign in; once tenants can be disabled it is at version 2, and a release that knows only version 1 is refused too), the target refuses to start with `PLUGIN_STATE_TOO_NEW` and the upgrade rolls back automatically when its health probe fails; to downgrade, restore the snapshot as in [rollback in upgrade and compatibility](../how-to/upgrade-and-compatibility.md#回滚). Once a second tenant has existed (`tenancy` at version 2 or above), a target older than v26.12.0 (a nightly build by its build time, before 2026-11-26) reads no marker and would start as usual, so it is refused before the service is stopped (`SERVER_RELEASE_TOO_OLD_FOR_DATA`), `--force` and `--check` alike; it is refused too when the database's markers cannot be read (a single-member replicated database cannot be read while the service runs: run `./gpuworks stop` first), and not when there is no database. A build with the cluster runtime serves the replicated database; when it upgrades a single server still on SQLite, the version markers are read, read-only, from that SQLite file, which is the file this upgrade converts; a file SQLite cannot read counts as markers that cannot be read and is refused the same way, not taken as having no markers.
+- If the channel version is older than the current build (for example, when switching from nightly to release), do not downgrade; print a message and exit with code 0. Supply `--force` to install it. Migrations only go forward: when the database holds a core version marker the target release does not know (such as `tenancy`, once accounts carry a tenant, or `account_states`, once accounts can be locked: the database may hold locked accounts, which a release that does not know the marker would let sign in; once tenants can be disabled it is at version 2, and a release that knows only version 1 is refused too; or `mfa`, once accounts can enroll a second factor: a release that does not know it would let such accounts sign in with their password alone), the target refuses to start with `PLUGIN_STATE_TOO_NEW` and the upgrade rolls back automatically when its health probe fails; to downgrade, restore the snapshot as in [rollback in upgrade and compatibility](../how-to/upgrade-and-compatibility.md#回滚). Once a second tenant has existed (`tenancy` at version 2 or above), a target older than v26.12.0 (a nightly build by its build time, before 2026-11-26) reads no marker and would start as usual, so it is refused before the service is stopped (`SERVER_RELEASE_TOO_OLD_FOR_DATA`), `--force` and `--check` alike; once the database keeps audit events (the `audit` marker) such a target is refused the same way, however many tenants there are; it is refused too when the database's markers cannot be read (a single-member replicated database cannot be read while the service runs: run `./gpuworks stop` first), and not when there is no database. A build with the cluster runtime serves the replicated database; when it upgrades a single server still on SQLite, the version markers are read, read-only, from that SQLite file, which is the file this upgrade converts; a file SQLite cannot read counts as markers that cannot be read and is refused the same way, not taken as having no markers.
 - Release channels: request `<channel>/index.json` from all sources simultaneously and use the first one whose signature passes verification (ed25519, with the public key compiled into the binary; the source itself does not need to be trusted). Download the archive from that source first. On failure or no new data for 30 seconds, switch to the next source and resume using Range. Finally, verify the size and sha256 against the index. The output identifies the source used. Built-in sources are Alibaba Cloud OSS (`https://gpuworks-dl.oss-cn-shanghai.aliyuncs.com`), Huawei Cloud OBS (`https://gpuworks-dl.obs.cn-east-3.myhuaweicloud.com`), and Cloudflare R2 (`https://dl.gpuworks.ai`). An edition other than community that configures no sources of its own has no release channel: an upgrade without `--source` queries no source and fails, pointing to `--archive` or `--source`.
 - `--base-url`: the release site's manifest is unsigned; trust comes from the site's TLS. Verify the archive against the sha256 in the manifest. This mode is for internal release sites.
 - `--archive`: extract `gpuworks` from the archive to `<dir>/tmp/`, run its `version` once, and use the release ID in the output as the target version. Subsequent steps match the online path. Before stopping the service, reject archives that cannot be extracted, have the wrong architecture (check the ELF header first rather than attempting execution, so hosts with qemu binfmt installed are also protected), cannot run, or do not report a release ID (local builds). Keep the release archive unchanged. Integrity relies on gzip's built-in check; after copying the archive to the host, verify sha256 yourself against the release's `SHA256SUMS`.
 - Use `<dir>/.upgrade.lock` for mutual exclusion; concurrent upgrades fail immediately. Backups include the database (the SQLite file set, or the single-member replicated database directory `gpuworks.db.dqlite` as a whole), `master.key`, `server.yaml`, the database helper `gpuworks-dqlite` (when there is one beside the binary), and binary; a rollback puts the helper back with the binary. Before stopping the service, it checks that the snapshot fits (the replica counts as the sum of its files); the replica is copied only once the service and the database helper have stopped and both locks are held. A rollback first stops the new version that did not come up and then restores; if it cannot be stopped, nothing is restored or started.
-- If the restore of a replica during an earlier rollback was interrupted, the data directory holds the restore journal `.restore-in-progress`: `upgrade` installs nothing, finishes the restore from the journal, hands the tree back, starts the service, and exits.
+- If the restore of a replica during an earlier rollback was interrupted, the data directory holds the restore journal `.restore-in-progress`: `upgrade` installs nothing, finishes the restore from the journal, hands the tree back, starts the service, and exits. A start by the service account also finishes the restore; but when the installation directory is the old shared root (`/opt/gpuworks`, whose binary and directory still belong to root) the service account cannot do the last step and the start exits non-zero, so root runs `sudo <install dir>/gpuworks upgrade --dir <install dir>` to finish it. A binary on disk from an older release that does not know restore journals (the command-line `upgrade` does not check the target release) refuses to start but does not finish the restore; run this command with a binary from a release that knows them.
 - Rollback restores the pre-upgrade snapshot, losing writes made during the upgrade window. The backup path is still printed after rollback. Each installation/upgrade appends an audit entry to `<data>/install-history.jsonl`; a failure to write it is only a warning and does not change the upgrade's result.
 - Only the control plane is upgraded; agents on nodes are not automatically upgraded with it.
 
@@ -209,13 +209,22 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 
 Before uninstalling, use `--dry-run --json` to inspect the `checklist`. Each item has a stable `id`, a `status`, a summary, evidence details, and a suggested action. Statuses are `pass`, `warn`, `blocked`, or `unknown`. Completing a preview does not mean that every check passed.
 
-When `server.database` is `unknown`, some items also carry a `code`. Scripts tell the reasons apart by it rather than by parsing the summary:
+When `server.database` is `unknown` it carries a `code`, some with `params` (a limit, a count), and the reason in `details`; scripts tell the reasons apart by the `code` rather than by parsing the summary. The text output writes the `code` in brackets after the item's id:
 
 | `code` | Meaning |
 |---|---|
 | `UNINSTALL_DATABASE_IN_USE` | The main database is replicated and a running server holds it. Run `gpuworks stop --dir <installation>` and uninstall again, or pass `--keep-resources` explicitly; `uninstall` does not stop the server to read the checklist |
 | `UNINSTALL_DATABASE_NEEDS_CLUSTER_RUNTIME` | The main database is replicated and the build being run cannot read it; run the installed `gpuworks`, built with the cluster runtime |
-| `UNINSTALL_DATABASE_NOT_READ` | The replicated database could not be read for another reason, given in `details` |
+| `UNINSTALL_DATABASE_CHANGING` | The main database is SQLite and every one of the `params.attempts` attempts to copy it met a write: a running server keeps writing to it. Run `gpuworks stop --dir <installation>` and uninstall again, or pass `--keep-resources` explicitly |
+| `UNINSTALL_DATABASE_ROLLBACK_JOURNAL` | A rollback journal lies beside the SQLite database (a write did not finish), so a copy of it would not be consistent. Let the write finish, or start and stop the server once, and try again |
+| `UNINSTALL_DATABASE_TOO_LARGE` | The SQLite database file itself (`params.size_mib`) is over the limit of the read-only snapshot (`params.limit_mib`). Stopping the server does not make it smaller: list the deployments, nodes and cloud accounts in the console or through the API first, then pass `--keep-resources` explicitly |
+| `UNINSTALL_DATABASE_WAL_TOO_LARGE` | The SQLite database's WAL file (`params.size_mib`) is over the limit of the read-only snapshot (`params.limit_mib`). Stop the server (which writes the WAL back into the database) and uninstall again |
+| `UNINSTALL_DATABASE_SNAPSHOT_TIMEOUT` | The SQLite database was not copied and read in the time allowed (`params.seconds` seconds). Try again when the host or its disk is less busy, or stop the server first |
+| `UNINSTALL_DATABASE_NOT_READ` | The main database could not be read for another reason (no such file, no read permission, a temporary directory that cannot be written, and so on), given in `details` |
+| `UNINSTALL_DATABASE_NOT_INSPECTED` | This uninstall had no way to read the main database, so its resources were not checked |
+| `UNINSTALL_DATABASE_NO_OBSERVATIONS` | Reading the main database returned no checklist item at all, which is not the same as no resources |
+
+The checklist of a SQLite database is read from a private copy; the database files of the installation are not touched. The snapshot's limits are 256 MiB for the database or the WAL file and 10 seconds in all. While the server is still running, a copy now and then meets one write (a heartbeat, a checkpoint): it is then taken again after a short pause, up to 5 times and all within those 10 seconds; only meeting a write every time is reported as `UNINSTALL_DATABASE_CHANGING`.
 
 The checklist distinguishes local services and autostart, listening ports, installation/data/backup/log paths and retained items, and deployment, instance, node, and cloud records in the database. Persisted records do not prove that remote processes stopped, GPUs were released, or cloud billing ended. By default, active workloads or unavailable critical resource evidence block uninstallation before services stop or files are deleted. `--yes` skips interaction, not resource checks. Resources are checked again after confirmation and before stopping the service.
 
@@ -280,7 +289,7 @@ Run migrations and seed the built-in catalogs in the main database (including sy
 | `--db PATH` | `<data>/gpuworks.db` | Main database path; a replicated database is the `<PATH>.dqlite` directory beside it |
 
 - SQLite: a missing database is created. Replicated: a missing database is refused, not created; the server creates it when it first starts.
-- After the migrations it makes the same check as the server's start: a core version marker this build does not know (written by a newer build) is refused with `PLUGIN_STATE_TOO_NEW`, and the command exits. `reset-password`, the `plugin` subcommands (except `compat`), `support-bundle` and extension commands make the same check after opening the database (which first applies missing migrations); when they refuse they exit, and the change the command was to make does not happen.
+- After the migrations it makes the same check as the server's start: a core version marker this build does not know (written by a newer build) is refused with `PLUGIN_STATE_TOO_NEW`, and the command exits; a database that keeps audit events is refused with `AUDIT_REQUIRED` when this build records none. `reset-password`, the `plugin` subcommands (except `compat`), `support-bundle` and extension commands make the same check after opening the database (which first applies missing migrations); when they refuse they exit, and the change the command was to make does not happen.
 
 ## gpuworks reset-password
 
@@ -295,10 +304,27 @@ Reset a user's password by modifying the database directly, without going throug
 
 - Without `--data`, the data directory is, in order: `data_dir` from the `server.yaml` next to the binary, `data_dir` from the default installation (`/opt/gpuworks/server/server.yaml`; `~/gpuworks/server/server.yaml` on macOS), then `./data`. The installation's database is therefore found regardless of the current working directory.
 - The database file must already exist: if it does not, the command reports the path it used and where that path came from, then exits without creating an empty database.
+- It also removes all of the user's [two-factor](api.md#两步验证) methods (the way back in after losing an authenticator); the user then signs in with the new password alone and enrolls again if needed.
 - When the user is an administrator, the command also restores its local administrator floor (`users.local_admin`, see [Installable extensions](../dev/extensions.md#本地管理员兜底)), so it can sign in and manage plugins even with every plugin down; another user's flag is left as it was.
 - On success, if the `initial-credentials` beside the database records this user, the command tries to delete it, since its password no longer works; a failure only prints a warning and does not affect the reset.
 - On a SQLite main database, run as the operator; `sudo` is not required. If database permissions are insufficient, the operation fails with the database's own permission error. For a replicated database see [Maintenance commands on a replicated database](#副本库上的维护命令): stop the server, and run with `sudo` or as the service account.
 - Do not write passwords or keys to shell history or logs.
+
+## gpuworks admin-session
+
+Request a short-lived (15-minute, non-renewable) platform administrator session as root on a control-plane cluster member host from the running local server, so an operator without an existing session can list, remove, or replace members and issue invitations through the enrollment management routes while cluster business is closed ([ADR 0109](../adr/0109-member-serving-state.md) decision 19).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--user USER` | `admin` | Existing default-tenant platform administrator username |
+| `--data DIR` | Same as `reset-password` | Data directory |
+
+- Must be run as root on the member host (the server enforces peer uid 0 via `SO_PEERCRED`); otherwise exits with `ADMIN_SESSION_ROOT_REQUIRED`.
+- Applies only to cluster-runtime builds on a cluster member data directory; otherwise exits with `ADMIN_SESSION_NOT_A_MEMBER` (use `reset-password` on a standalone server).
+- Connects to the running server over `<data>/admin-session.sock` (addressed through an open directory fd so `--data` paths longer than 108 bytes work); if the server is not running, exits with `ADMIN_SESSION_SERVER_NOT_RUNNING`.
+- The account must be an existing, enabled, unlocked platform administrator in the default tenant; otherwise exits with `ADMIN_SESSION_USER_REFUSED` (`reason`: `not_found`, `not_admin`, `disabled`, `locked`).
+- Refuses when the member's management plane is closed due to superseded data (`CLUSTER_DATA_SUPERSEDED`), clock skew (`CLUSTER_CLOCK_SKEW`), revocation/non-admission, or an own trust-root negative verdict (`CLUSTER_UNAVAILABLE` with `reason`), or if a database write majority cannot commit within 10 seconds (`CLUSTER_UNAVAILABLE`).
+- Prints the session credential to stdout only (never to logs or files); the server writes an `audit=true` `local_admin_session` audit log line without the credential.
 
 ## gpuworks plugin
 
@@ -568,8 +594,18 @@ First use `--dry-run` (or `--dry-run --json`) to inspect installation/state owne
 By default, active workloads and critical unknowns must be addressed before confirmation and uninstallation. Critical resources are checked again after confirmation. Unknown GPU observations are shown explicitly and cannot establish that GPUs were released. Binaries, models, and logs remain; success means that the selected component was removed.
 
 - On Linux, if the unit's state directory matches this directory, first run `disable --now gpuworks-agent.service`, then stop `run` processes with the same binary and explicit `--state` directory (including nohup), and wait for them to exit. Then delete `/etc/systemd/system/gpuworks-agent.service` and run `daemon-reload`. Finally, delete `<state>/identity.json`, the PID file, and `<state>/gpuworks-agent.conf` (which contains the token). If the unit belongs to another state directory (another agent on the same host), leave it untouched and stop only this directory's processes. Refuse to execute if the state directory cannot be read from the unit.
+- On restricted container nodes without `CAP_SYS_PTRACE` (such as Vast containers), reading `/proc/<pid>/exe` may fail with a permission error. When a candidate process's command line matches the current binary and `--state`, its `Name` in `/proc/<pid>/status` matches, and `<state>/agent.lock` holds an active exclusive flock recording that PID, uninstall verifies ownership through the lock and completes shutdown and cleanup normally. When `/proc/<pid>/fd` is permission-denied, `agent.listeners.observation` degrades to `warn` instead of blocking uninstallation.
 - On macOS, remove the LaunchDaemon and the executor's LaunchAgent (under `sudo`, the user who invoked sudo), and delete `identity.json` and `gpuworks-agent.conf` from their respective state directories. If a LaunchDaemon exists but root permissions are unavailable, report an error and exit with 1.
 - Exit with a nonzero status if stopping or cleanup fails or times out. Retain binaries, models, logs, and the state directory.
+
+On Linux, when `agent.safety.processes` is `unknown`, it carries a `code` (and optional `params.pid`), the sanitized OS error class in `details`, and manual stop/cleanup fallback steps in `action`; `--keep-resources` does not bypass installation safety checks:
+
+| `code` | Meaning |
+|---|---|
+| `UNINSTALL_AGENT_PROC_DIR_UNREADABLE` | `/proc` itself could not be listed, so running agent processes could not be inventoried |
+| `UNINSTALL_AGENT_PROCESS_CMDLINE_UNREADABLE` | `/proc/<pid>/cmdline` of process `params.pid` could not be read and `/proc/<pid>/status` could not rule it out as this installation's agent |
+| `UNINSTALL_AGENT_PROCESS_EXE_UNREADABLE` | `/proc/<pid>/exe` of candidate process `params.pid` could not be read and ownership could not be confirmed from an active exclusive flock on `<state>/agent.lock` |
+| `UNINSTALL_AGENT_EXECUTABLE_UNAVAILABLE` | The running uninstall binary's own executable path could not be resolved |
 
 ## Node Installation Script install.sh
 
@@ -611,7 +647,7 @@ and the CI `release-publish` job. rclone handles uploads; this tool does not hol
 
 | Subcommand | Description |
 |---|---|
-| `assemble -channel C -dist DIR -out DIR [-commit SHA] [-built-at TIME] [-release-id ID]` | Read `gpuworks-<id>-<os>-<arch>.tar.gz` from `DIR` (all packages must have the same release ID; do not read the separate `release.json` files from the two build jobs), and write a new directory tree containing these packages and the image catalog and inference template catalog packages embedded in the current checkout. Sign `<C>/index.json` with the ed25519 seed in the `GPUWORKS_DIST_SIGNING_KEY` environment variable (change the variable name with `-key-env`), and write `<C>/latest`, `<C>/manifest.json` (the same file as the image catalog), and `releases/<id>/SHA256SUMS`. Refuse to proceed if `-out` already exists |
+| `assemble -channel C -dist DIR -out DIR [-commit SHA] [-built-at TIME] [-release-id ID]` | Read `gpuworks-<id>-<os>-<arch>.tar.gz` from `DIR` (all packages must have the same release ID; do not read the separate `release.json` files from the two build jobs), and write a new directory tree containing these packages and the image catalog and inference template catalog packages embedded in the current checkout. Sign `<C>/index.json` with the ed25519 seed in the `GPUWORKS_DIST_SIGNING_KEY` environment variable (change the variable name with `-key-env`), and write `<C>/latest`, `<C>/manifest.json` (the same schema 3 projection referenced by `image_catalog` in the index), and `releases/<id>/SHA256SUMS`. Refuse to proceed if `-out` already exists |
 | `release-id -dist DIR` | Print the release ID of the release packages in `DIR` (the same rules as `assemble` apply) |
 | `adopt -dir DIR -release-id ID` | Verify `releases/<id>/` copied back from a source: each package must match `SHA256SUMS` and belong to `ID`. Print the build time recorded in the package's `INSTALL.txt`; exit with a nonzero status on a mismatch |
 | `verify -channel C -source URL … [-release-id ID] [-index FILE] [-full]` | Read the index from each source and verify its signature, check the release ID, and send a HEAD request for each file to check its size. With `-full`, download the files and check their sha256 instead. With `-index`, use a local, unpublished signed index to verify files on each source (without reading the source's own index), for checks before switching channels. Exit with a nonzero status if any source fails |
@@ -620,20 +656,20 @@ and the CI `release-publish` job. rclone handles uploads; this tool does not hol
 
 ### gpuworks-image-manifest
 
-Generate the system image catalog
-manifest (schema 3) from the gpuworks-runner build matrix (`build/runner-images/matrix.yaml`). The same output serves as the server's embedded seed, `internal/server/imagecatalog/catalog-seed.json`, and is included in every release through the
-[release channel](#gpuworks-dist). For the format and import rules, see [Image Catalog](image-families.md#manifest-格式).
+Generate the schema 10 system image catalog from `build/runner-images/matrix.yaml`. The server embeds it as `internal/server/imagecatalog/catalog-seed.json`.
+At release time, `image_catalog_v10.path` in the signed index points to this full catalog, including `download_size_bytes` for measured versions. Older servers read the projection for schema 3, 4, 5, 6, 7, 8 or 9 according to the schema they support. For the format and import rules, see [Image Catalog](image-families.md#manifest-格式).
 
 | Flag | Default | Description |
 |---|---|---|
 | `-in PATH` | None (required) | Build matrix `matrix.yaml` |
 | `-out PATH` | `-` (stdout) | Output manifest JSON |
-| `-registry REPO` | `gpuworks/gpuworks-runner` | Canonical repository written to `image_ref` |
+| `-registry REPO` | `gpuworks/gpuworks-runner` | Default repository for the primary reference. The public mirror check for the current matrix accepts only this default |
 | `-date YYYY-MM-DD` | Current date (UTC) | Date portion of `catalog_version`; `catalog_version` = `<date>.<first-8-characters-of-content-hash>` |
 | `-verify PATH` | None | Instead of generating a manifest, check that every reference in this manifest can be pulled in full; see below |
 
-Each matrix entry produces one version, `<registry>:<id>-<revision>`. Its `registry_sources` are the same tag in the three registries:
-quay.io, swr.cn-southwest-2.myhuaweicloud.com, and registry.zstack.ai. The engine, engine version, framework, and
+Each catalogued version has a fixed tag, `<id>-<revision>`. The default primary reference is `gpuworks/gpuworks-runner:<tag>`, with the same tag on Quay and Huawei SWR as alternate sources.
+When a `builder: prebuilt` entry explicitly sets `registry_sources`, its primary reference uses the repository before the digest in `artifact` together with the fixed tag.
+The list supplies its alternate sources. An empty list (`registry_sources: []`) leaves the primary reference as the only source. Omitting the field keeps the default primary reference and mirrors. The engine, engine version, framework, and
 framework version are parsed from the ID. Architectures come from the entry's `platforms` (or the matrix defaults if omitted). The tool exits with an error if an ID does not match the grammar,
 if `ENGINE_VERSION`/`FRAMEWORK_VERSION` declared in the matrix do not match the ID, or if a platform combination is unsupported. Output is sorted by family name and then by
 `image_ref` for reproducible diffs. Unit tests ensure that the embedded seed and the output generated from the matrix are byte-for-byte identical.
@@ -699,19 +735,21 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 9acc4b0b80dab92dd448889f72d6ed540ed36ee615a635ca31df508492127fcd ## gpuworks install -->
 
-<!-- translation-source-sha256: 0afaa21fa8c1d263ddadf671c1e1c3636f374e5a4a0d4c277bb4fb40a6b1ebf7 ## gpuworks upgrade -->
+<!-- translation-source-sha256: 368068f525772fda7121fbd2dc717e3d2cbba86f60bd6869c5c059f8ae2312b3 ## gpuworks upgrade -->
 
 <!-- translation-source-sha256: acdfdd24ced9d56ffb3601439abb32c569b8332987987b23c805f001994acd27 ## gpuworks restart -->
 
-<!-- translation-source-sha256: f59aea9ba0fb73d5c7aa3e7b0ec67c9c183cbaee100b9ad0a4e6a776cdefa42b ## gpuworks uninstall -->
+<!-- translation-source-sha256: f0463666dab9395a30709e6e7bca76932d1ae78d72d0be0eb0ec148ca132445b ## gpuworks uninstall -->
 
 <!-- translation-source-sha256: 79661a67f302a7a9b9e9329d2a0612cda8bd0b8f999fe7181b7c232ade5603a6 ## gpuworks stop -->
 
 <!-- translation-source-sha256: cbb992b64ad03aede3a5133878992ab0c28eecb41f8427845209e69388bfc07e ## gpuworks expose -->
 
-<!-- translation-source-sha256: a7440977cfb6892fcf1580b60c634f6fb932767e4764644dd177eb34ccf4cf05 ## gpuworks migrate -->
+<!-- translation-source-sha256: 589eccaf7a61583a09397b2ebd09e5e221fa58f395f87ca928264511bec22a78 ## gpuworks migrate -->
 
-<!-- translation-source-sha256: c643479e1e3e395cafd4a2c8a0a10aca48aa13cc4a48dcc91882302a99da085e ## gpuworks reset-password -->
+<!-- translation-source-sha256: 5c69344d93c43707d42a46ca45c3fe05cdad010c7a4dd439604c40a489990018 ## gpuworks reset-password -->
+
+<!-- translation-source-sha256: 807ea698f63ce244c7e347ac5e48c14578464e1c18a0fd24dc4bbdcdfa054eb4 ## gpuworks admin-session -->
 
 <!-- translation-source-sha256: 8ab3f76bb3608709747109c3fb952e6731feca704604241b677e3f0880f4862a ## gpuworks plugin -->
 
@@ -739,15 +777,15 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 0c79f8b4998ff2bb1ced5f353f8a7c76d56a7bbc77a8d693c96e77bc57e33df5 ## gpuworks-agent install-service -->
 
-<!-- translation-source-sha256: aa89e7ece65dcf45b5f9ce4f83bb37d845cef29a98bd1654d77df1cb861fc91f ## gpuworks-agent uninstall -->
+<!-- translation-source-sha256: bc8710d1cea435e16659d05c0350b81cfd7e57cd7cb33546e81b4bf71b03c47a ## gpuworks-agent uninstall -->
 
 <!-- translation-source-sha256: 1e41be4970bd2d73ce3f79aab2fd5cfe961379c19d28f17b30f480c49798ee94 ## Node Installation Script install.sh -->
 
 <!-- translation-source-sha256: a9d985c3ad4b30c8ba55f100bd0c05aed9ffe6938bcf955647daec83001aabf6 ## Other CLIs -->
 
-<!-- translation-source-sha256: 1aef641cd1b21706e2407379a8c7a698a092304e66f3b046047608156466ce3c ### gpuworks-dist -->
+<!-- translation-source-sha256: 01fb616b12ff6cfcb58afa0327de1f85ecf47769dd74679aadc960e01cb8aec9 ### gpuworks-dist -->
 
-<!-- translation-source-sha256: d7ac91dc2d516e46436bfc8c681d71ffda1fc25f77efaf669b999ef6604e6643 ### gpuworks-image-manifest -->
+<!-- translation-source-sha256: 82c736353186310bcfa28e7bd20098283d89102f2a3f19c5217713e73127c822 ### gpuworks-image-manifest -->
 
 <!-- translation-source-sha256: 08e8efd3ebc6584b3186f57ac2f417e31199000da630e50f46ae83751d306a8f ### template-probe -->
 

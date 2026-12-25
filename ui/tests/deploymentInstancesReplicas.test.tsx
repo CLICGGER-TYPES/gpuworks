@@ -30,6 +30,17 @@ test("an ordinary replica that gave up is named with its failure, and Retry targ
   assert.deepEqual(calls[1], { id: 1, unit: { role: "", index: 1 } });
 });
 
+test("a replica that gave up after one failed attempt says so in the singular", async () => {
+  const exhausted = deployment({ instances: [instance("inst-a", { replica: { index: 0 } })], retry_exhausted: { index: 1, failed_attempts: 1, last_failure: "engine exited" } });
+  stub("deploymentsPage", async () => listPage([exhausted]));
+  stub("deployment", async () => exhausted);
+  await openDetail();
+  const overview = screen.getByRole("heading", { name: locale.detail.serviceOverview }).closest("section")!;
+  const alert = within(within(overview).getByText(locale.detail.state).closest("tr")! as HTMLElement).getByRole("alert");
+  assert.ok(within(alert).getByText("A replica stopped being rebuilt after 1 failed attempt: engine exited"));
+  assert.equal(within(alert).queryByText(/failed attempts/), null);
+});
+
 test("a deployment without a give-up shows no retry notice", async () => {
   stub("deploymentsPage", async () => listPage([deployment()]));
   stub("deployment", async () => deployment());

@@ -2,11 +2,9 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"io"
-	"net/http"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -78,24 +76,4 @@ func allSettingsWithReadRetry(ctx context.Context, backend store.RuntimeBackend,
 		}
 		backoff = min(backoff*2, 400*time.Millisecond)
 	}
-}
-
-// lostDatabaseConnection reports a driver failure caused by leadership loss or
-// a dropped replicated-database connection.
-func lostDatabaseConnection(backend store.RuntimeBackend, err error) bool {
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) ||
-		backend.ReplicatedLeaderUnavailable(err)
-}
-
-// settingsStoreErrorStatus is the status for a settings read or write the
-// store failed after its bounded retry. A connection still lost then means
-// this member cannot reach a leader: 503 lets the edge, which retries only
-// 502 and 503, send the request to another member. The write is safe to send
-// again because the same key and value converge. Anything else stays 500.
-func settingsStoreErrorStatus(backend store.RuntimeBackend, err error) int {
-	if lostDatabaseConnection(backend, err) {
-		return http.StatusServiceUnavailable
-	}
-	return http.StatusInternalServerError
 }

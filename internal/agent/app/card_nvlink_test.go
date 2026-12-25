@@ -33,7 +33,7 @@ func TestADownNVLinkIsRaisedAfterTwoReadingsAndRefreshesTheTopology(t *testing.T
 			p.at = p.at.Add(5 * time.Minute)
 		}
 		cards := []proto.GPUInfo{{Index: 0, UUID: "GPU-a", Vendor: "nvidia", PCIeBDF: "0000:10:00.0", Healthy: true, HealthStatus: accelerator.HealthOK}}
-		n.applyNVLinkFindings(context.Background(), cards)
+		n.cardWork().applyNVLinkFindings(context.Background(), cards)
 		return cards[0]
 	}
 	read(18, false) // the most this card has had

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Descriptions, Form, Input, InputNumber, Space, Switch, Tag, Typography, message } from "antd";
+import { Alert, Button, Descriptions, Form, Input, InputNumber, Space, Switch, Tag, Typography, message } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import { OutboundHostAccess, useOutboundHostAccess } from "../../components/Outb
 import { resetTraceLinkCache } from "../monitor/useTraceLink";
 import type { TelemetryExport, TelemetryExportTest, TelemetryExportUpdate } from "../../telemetryApi";
 import { HelpTip } from "../../ui-kit/HelpTip";
+import SettingsSection from "./SettingsSection";
 
 const { Text, Paragraph } = Typography;
 
@@ -139,7 +140,7 @@ export default function TelemetryCard() {
 
   return (
     <div id={TELEMETRY_ANCHOR}>
-      <Card
+      <SettingsSection
         title={t("telemetry.title")}
         extra={
           <Space>
@@ -278,7 +279,7 @@ export default function TelemetryCard() {
             </Descriptions>
           )}
         </Space>
-      </Card>
+      </SettingsSection>
     </div>
   );
 }

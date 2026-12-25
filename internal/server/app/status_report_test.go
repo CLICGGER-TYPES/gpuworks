@@ -164,7 +164,7 @@ func TestStatusReadsLocalListenersAndClosedBusiness(t *testing.T) {
 		if r.URL.Path != "/api/v1/readyz" {
 			t.Errorf("business probe path %s", r.URL.Path)
 		}
-		http.Error(w, "member business service is not ready", http.StatusServiceUnavailable)
+		answerNotReady(w)
 	}))
 	defer business.Close()
 	root := writeStatusRaft(t, statusIdentity(7, database, 0), statusMembers(statusIdentity(7, database, 0)), map[string]string{

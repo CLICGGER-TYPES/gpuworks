@@ -344,6 +344,7 @@ func TestUninstallMissingConfigRefusesOrphanProgram(t *testing.T) {
 	if err := os.Remove(h.layout.ConfigPath()); err != nil {
 		t.Fatal(err)
 	}
+	_ = os.Remove(h.layout.Dir + "/server.yaml")
 	_, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, Yes: true, Purge: true}, nil)
 	if err == nil || !strings.Contains(err.Error(), "without configuration") {
 		t.Fatalf("orphan program treated as safely absent: %v", err)

@@ -5,21 +5,15 @@ package api
 // out as an operator's own orders.
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
-	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
-	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -29,16 +23,27 @@ const (
 	scheduleNextHorizonDays = 8
 )
 
-func (a *apiHandlers) listSchedule(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
+// deploymentSchedule is the schedule of the deployment the path names, read
+// in the request's tenant; it writes the response when there is none. The
+// schedule use cases need the store alone, so they are built apart from
+// a.deployments, which reaches the agent sessions (ADR 0126 decision 3).
+func (a *apiHandlers) deploymentSchedule(w http.ResponseWriter, r *http.Request) (*deployment.Schedule, bool) {
+	schedule, err := deployment.NewSchedules(a.inTenant(r), a.d.Store).Of(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeUseCaseErr(w, err)
+		return nil, false
+	}
+	return schedule, true
+}
+
+func (a *apiHandlers) listSchedule(w http.ResponseWriter, r *http.Request) {
+	schedule, ok := a.deploymentSchedule(w, r)
+	if !ok {
 		return
 	}
-	rows, err := tenant.LifecycleSchedules(dep.ID)
+	rows, err := schedule.List()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
 	items := make([]dto.LifecycleSchedule, 0, len(rows))
@@ -49,155 +54,56 @@ func (a *apiHandlers) listSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) createSchedule(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
-	row, ok := a.scheduleFromRequest(w, r, dep)
+	schedule, ok := a.deploymentSchedule(w, r)
 	if !ok {
 		return
 	}
-	if err := a.d.Store.CreateLifecycleSchedule(row); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+	var req dto.LifecycleScheduleRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	row, err := schedule.Create(req)
+	if err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, scheduleDTO(*row, time.Now().UTC()))
 }
 
 func (a *apiHandlers) updateSchedule(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
-	id := parseUint(chi.URLParam(r, "sid"))
-	if _, err := tenant.LifecycleSchedule(dep.ID, id); err != nil {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
-	row, ok := a.scheduleFromRequest(w, r, dep)
+	schedule, ok := a.deploymentSchedule(w, r)
 	if !ok {
 		return
 	}
-	row.ID = id
-	if err := a.d.Store.UpdateLifecycleSchedule(row); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, err)
+	// The order is looked up before the body is read: one that does not
+	// exist is a 404 whatever the body says.
+	order, err := schedule.Order(parseUint(chi.URLParam(r, "sid")))
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	var req dto.LifecycleScheduleRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	row, err := order.Replace(req)
+	if err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, scheduleDTO(*row, time.Now().UTC()))
 }
 
 func (a *apiHandlers) deleteSchedule(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+	schedule, ok := a.deploymentSchedule(w, r)
+	if !ok {
 		return
 	}
-	if err := a.d.Store.DeleteLifecycleSchedule(dep.ID, parseUint(chi.URLParam(r, "sid"))); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, err)
+	if err := schedule.Delete(parseUint(chi.URLParam(r, "sid"))); err != nil {
+		writeUseCaseErr(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// scheduleFromRequest reads and validates one schedule order for dep,
-// writing the response when it is refused.
-func (a *apiHandlers) scheduleFromRequest(w http.ResponseWriter, r *http.Request, dep *store.Deployment) (*store.LifecycleSchedule, bool) {
-	var req dto.LifecycleScheduleRequest
-	if !decodeJSONBody(w, r, &req) {
-		return nil, false
-	}
-	invalid := func(field, reason string) (*store.LifecycleSchedule, bool) {
-		writeProductError(w, http.StatusBadRequest, messages.ErrorScheduleInvalid, fmt.Sprintf("schedule %s: %s", field, reason), map[string]any{"field": field, "reason": reason})
-		return nil, false
-	}
-	row := &store.LifecycleSchedule{DeploymentID: dep.ID, Action: req.Action, Timezone: strings.TrimSpace(req.Timezone), Enabled: req.Enabled == nil || *req.Enabled}
-	if req.Role != "" && req.Action != store.ScheduleActionReplicas {
-		return invalid("role", "only a replicas order names a role")
-	}
-	if len(req.Weekdays) == 0 {
-		return invalid("weekdays", "name at least one day")
-	}
-	for _, day := range req.Weekdays {
-		if day < 0 || day > 6 {
-			return invalid("weekdays", "days are 0 (Sunday) to 6 (Saturday)")
-		}
-		if row.Weekdays&(1<<day) != 0 {
-			return invalid("weekdays", "a day is named twice")
-		}
-		row.Weekdays |= 1 << day
-	}
-	minute, ok := parseScheduleTime(req.Time)
-	if !ok {
-		return invalid("time", "use HH:MM, 00:00 to 23:59")
-	}
-	row.Minute = minute
-	if _, err := automation.ScheduleLocation(row.Timezone); err != nil {
-		writeProductError(w, http.StatusBadRequest, messages.ErrorScheduleTimezoneUnknown, "the server does not know this time zone", map[string]any{"timezone": row.Timezone})
-		return nil, false
-	}
-	switch req.Action {
-	case store.ScheduleActionSleep, store.ScheduleActionWake:
-		if req.Replicas != nil {
-			return invalid("replicas", "only a replicas order sets a replica count")
-		}
-		if code := planning.SleepEligibility(dep); code != "" {
-			writeSleepRefusal(w, http.StatusBadRequest, &planning.SleepRefusal{Code: code, Params: map[string]any{"engine": dep.Engine}})
-			return nil, false
-		}
-		if req.Action == store.ScheduleActionWake {
-			if req.SleepLevel != nil {
-				return invalid("sleep_level", "only a sleep order sets a level")
-			}
-			break
-		}
-		if req.SleepLevel == nil || (*req.SleepLevel != proto.SleepLevelL1 && *req.SleepLevel != proto.SleepLevelL2) {
-			return invalid("sleep_level", "a sleep order sleeps at level 1 or 2")
-		}
-		row.SleepLevel = *req.SleepLevel
-	case store.ScheduleActionReplicas:
-		if req.SleepLevel != nil {
-			return invalid("sleep_level", "only a sleep order sets a level")
-		}
-		role := strings.TrimSpace(req.Role)
-		if err := planning.ScheduledReplicasRefusal(dep, role); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return nil, false
-		}
-		lowest, highest := planning.ReplicaBounds(dep, role)
-		if req.Replicas == nil || *req.Replicas < lowest || *req.Replicas > highest {
-			return invalid("replicas", fmt.Sprintf("a replica count is %d to %d", lowest, highest))
-		}
-		row.Replicas = *req.Replicas
-		row.Role = role
-	default:
-		return invalid("action", "an order is sleep, wake or replicas")
-	}
-	return row, true
-}
-
-// parseScheduleTime reads HH:MM into minutes after midnight.
-func parseScheduleTime(raw string) (int, bool) {
-	hh, mm, ok := strings.Cut(strings.TrimSpace(raw), ":")
-	if !ok || len(hh) != 2 || len(mm) != 2 {
-		return 0, false
-	}
-	h, errH := strconv.Atoi(hh)
-	m, errM := strconv.Atoi(mm)
-	if errH != nil || errM != nil || h < 0 || h > 23 || m < 0 || m > 59 {
-		return 0, false
-	}
-	return h*60 + m, true
 }
 
 // automationSchedule is deployment.AutomationSchedule as the API shows an
@@ -234,34 +140,23 @@ func scheduleDTO(row store.LifecycleSchedule, now time.Time) dto.LifecycleSchedu
 }
 
 // endWakeWaiting withdraws every wake of the deployment that waits for room.
+// The deployment is looked up before the lock is taken, which is then held
+// until the answer.
 func (a *apiHandlers) endWakeWaiting(w http.ResponseWriter, r *http.Request) {
-	tenant := a.inTenant(r)
-	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
+	orders := a.sleepOrders(r, nil)
+	dep, err := orders.Find(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	defer a.orders().Lock()()
-	insts, err := tenant.InstancesForDeployment(dep.ID)
+	turn := orders.Lock()
+	defer turn.Unlock()
+	ended, err := turn.EndWakeWaiting(dep)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeUseCaseErr(w, err)
 		return
 	}
-	var waiting []string
-	for _, in := range insts {
-		if in.WakeWaitingSince != nil {
-			waiting = append(waiting, in.UUID)
-		}
-	}
-	if err := a.d.Store.EndWakeWaiting(dep.ID, waiting); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	slices.Sort(waiting)
-	if waiting == nil {
-		waiting = []string{}
-	}
-	writeJSON(w, http.StatusOK, dto.List[string]{Items: waiting, Total: len(waiting)})
+	writeJSON(w, http.StatusOK, dto.List[string]{Items: ended, Total: len(ended)})
 }
 
 // scheduleCapabilitiesDTO is what a deployment's schedule may order, as the

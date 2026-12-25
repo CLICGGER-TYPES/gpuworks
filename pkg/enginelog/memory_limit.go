@@ -16,8 +16,7 @@ func limitTolerance(limitBytes int64) int64 {
 	return max(limitBytes/50, 16<<20)
 }
 
-// limitShape is one way an engine reports running out of memory that, on an
-// instance with a dGPU memory limit, is the limit: the interposer shows the
+// limitShape recognizes evidence of a dGPU limit refusal. The interposer shows the
 // engine a device as large as the limit, and where it refused nothing itself
 // (or prints nothing when it does) the engine's own error is all the output
 // says. Without a limit the same line is a different failure
@@ -69,7 +68,7 @@ var limitShapes = []limitShape{
 		// What is already held inside the limit plus what the engine asked
 		// for: the same quantity the interposer's refusal states.
 		c.NeededBytes = total - free + desired
-		return true
+		return free < desired && c.NeededBytes > limitBytes
 	}},
 	{match: torchOOMRE, read: func(line string, _ []string, limitBytes int64, c *Cause) bool {
 		capacity, ok := firstSize(torchCapacityRE, line)
@@ -82,6 +81,11 @@ var limitShapes = []limitShape{
 		tried, hasTried := firstSize(torchTriedRE, line)
 		free, hasFree := firstSize(torchFreeRE, line)
 		if hasTried && hasFree {
+			// A slice can report ample free memory while the physical card
+			// cannot satisfy the allocation. Capacity alone does not prove a refusal.
+			if free > capacity || tried <= free || capacity-free+tried <= limitBytes {
+				return false
+			}
 			c.NeededBytes = capacity - free + tried
 		}
 		return true
@@ -139,10 +143,8 @@ func firstSize(re *regexp.Regexp, line string) (int64, bool) {
 
 // MatchWithLimit is Match for the output of an instance whose dGPU memory
 // limit is limitBytes (0: it has none, and this is Match). The interposer's
-// own refusal is the limit wherever it prints. Where it does not, an
-// engine's report of running out of memory on a device as large as the limit
-// is the limit too: it is reported as CodeDGPUMemoryLimit, with the numbers
-// the line gives, in place of the out-of-memory cause the same lines show.
+// own refusal takes precedence. An allocator OOM cannot establish a
+// quota refusal when the request fits in the reported free space.
 // A KV cache that did not fit keeps its own cause after the limit.
 func MatchWithLimit(lines []string, limitBytes int64) []Cause {
 	causes := Match(lines)

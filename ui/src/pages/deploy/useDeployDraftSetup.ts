@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormInstance } from "antd";
 import type { DeploymentDraft, EngineProfile } from "../../api";
-import { draftToFormValues } from "./deployDraftValues";
+import { draftOmittedParamKeysField, draftToFormValues } from "./deployDraftValues";
 
 // useDeployDraftSetup finishes the form a draft opened. The draft alone
 // cannot say which dictionary keys the deployment leaves unstated - that is
 // the engine profile's list - so once the profile and the model's
 // modalities are in, each published key absent from the stored fields and
-// the template and custom arguments is set to "" (cleared, so the
-// server adds no default). Until then the page is not
-// ready and nothing is evaluated: an evaluation of the half-filled form would
-// state the defaults. Answers true when the form is complete.
+// the template and custom arguments is set to "" (and recorded as draft-omitted,
+// so the server adds no default while still accepting newly added extra_args).
+// Until then the page is not ready and nothing is evaluated: an evaluation of
+// the half-filled form would state the defaults. Answers true when the form is complete.
 export default function useDeployDraftSetup({
   form,
   draft,
@@ -36,6 +36,9 @@ export default function useDeployDraftSetup({
     const blanks: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(baseline))
       if (value === "" && !(key in quick) && current[key] === undefined) blanks[key] = "";
+    const omitted = baseline[draftOmittedParamKeysField];
+    if (JSON.stringify(current[draftOmittedParamKeysField] ?? null) !== JSON.stringify(omitted ?? null))
+      blanks[draftOmittedParamKeysField] = omitted;
     if (Object.keys(blanks).length) form.setFieldsValue(blanks);
     setFilledFor(stamp);
   }, [form, settled, stamp]);

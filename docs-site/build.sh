@@ -6,6 +6,7 @@ repo_root=$(cd "$site_root/.." && pwd)
 hugo_bin=${HUGO_BIN:-hugo}
 output_dir=${HUGO_DEST:-"$site_root/public"}
 theme_repo=${WEBSITE_REPO:-https://github.com/flitai-io/gpuworks_website.git}
+theme_subdir=${OINK_THEME_SUBDIR:-oink-1.9}
 # DOCS_BASE_URL overrides hugo.yaml's baseURL for the production build only
 # (Read the Docs serves the site from the project root instead of /docs/). It
 # is not exported as HUGO_BASEURL because the site tests run their own Hugo.
@@ -14,8 +15,9 @@ if [ -n "${DOCS_BASE_URL:-}" ]; then
 	base_url_args=(--baseURL "$DOCS_BASE_URL")
 fi
 
-# The oink theme lives in the public gpuworks_website repository; this
-# repository carries no theme files. Fetch it once when it is missing.
+# The OINK v1.9.1 theme lives in the public gpuworks_website repository under
+# oink-1.9/ (keeping oink/ untouched for older release branches); this repository
+# carries no theme files. Fetch it once when it is missing.
 # WEBSITE_REPO points the clone at another copy, such as a mirror for a
 # builder without access to github.com.
 if [ ! -d "$site_root/themes/oink" ]; then
@@ -23,7 +25,7 @@ if [ ! -d "$site_root/themes/oink" ]; then
 	trap 'rm -rf "$tmp"' EXIT
 	git clone --depth 1 "$theme_repo" "$tmp/website"
 	mkdir -p "$site_root/themes"
-	cp -R "$tmp/website/oink" "$site_root/themes/oink"
+	cp -R "$tmp/website/$theme_subdir" "$site_root/themes/oink"
 fi
 
 python3 -m unittest discover -s "$site_root" -p 'test_*.py'
@@ -72,4 +74,16 @@ test -s "$output_dir/tutorials/getting-started/index.html"
 test -s "$output_dir/offline-search-index.zh."*.json
 test -s "$output_dir/en/index.html"
 test -s "$output_dir/offline-search-index.en."*.json
+python3 - "$site_root" "$output_dir" <<'PY'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import export_pdf
+
+output = Path(sys.argv[2])
+for rel in ("handbook/index.html", "en/handbook/index.html"):
+    stats = export_pdf.validate_handbook_html(output / rel, require_images=True)
+    print(f"validated {rel}: {stats['articles']} articles, {stats['images']} images")
+PY
 printf 'built docs at %s from %s\n' "$output_dir" "$short_commit"

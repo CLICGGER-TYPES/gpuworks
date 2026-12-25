@@ -133,3 +133,41 @@ test("first visible content is shown beside TTFT and reasoning-only requests are
   const first = screen.getAllByText("First turns")[0].closest("tr")!;
   assert.equal(within(first).getAllByText("Unknown").length >= 1, true);
 });
+
+// The value beside an evidence description's label.
+const described = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+
+test("the configured tokenizer and the one that was loaded are shown apart; evidence without the latter says unknown", async () => {
+  // An engine reference with a fallback reads the same in the plan whichever counted the tokens.
+  const fallback = evidence();
+  fallback.execution.tokenizer_source = "engine:artifact://tokenizer-1f2e.json";
+  fallback.execution.tokenizer_loaded = "artifact://tokenizer-1f2e.json";
+  await show(fallback);
+  assert.equal(described("Tokenizer configured"), "engine:artifact://tokenizer-1f2e.json");
+  assert.equal(described("Tokenizer loaded"), "artifact://tokenizer-1f2e.json");
+  cleanup();
+
+  const engine = evidence();
+  engine.execution.tokenizer_source = "engine:artifact://tokenizer-1f2e.json";
+  engine.execution.tokenizer_loaded = "engine";
+  await show(engine);
+  assert.equal(described("Tokenizer loaded"), "The inference service's own");
+  cleanup();
+
+  const estimate = evidence();
+  estimate.execution.tokenizer_source = "";
+  estimate.execution.tokenizer_loaded = "none";
+  await show(estimate);
+  // The configured row says what was configured and nothing about how tokens were counted.
+  assert.equal(described("Tokenizer configured"), "None");
+  assert.equal(described("Tokenizer loaded"), "None");
+  assert.equal(screen.queryByText(/character estimate/i), null);
+  cleanup();
+
+  // Evidence recorded before the loaded tokenizer was kept: unknown, not the configured reference.
+  const older = evidence();
+  older.execution.tokenizer_source = "engine:artifact://tokenizer-1f2e.json";
+  await show(older);
+  assert.equal(described("Tokenizer configured"), "engine:artifact://tokenizer-1f2e.json");
+  assert.equal(described("Tokenizer loaded"), "Unknown");
+});

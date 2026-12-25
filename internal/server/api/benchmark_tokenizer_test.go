@@ -87,10 +87,6 @@ func (f *fakeNodeStreams) OpenLogtail(context.Context, string, string) (net.Conn
 	return nil, errors.New("logtail is not part of this test")
 }
 
-func (*fakeNodeStreams) UpgradeAgent(string, string, string) (bool, error) {
-	return false, errors.New("fakeNodeStreams does not upgrade agents")
-}
-
 func (f *fakeNodeStreams) OpenLargeFileRead(_ context.Context, nodeUUID, path string) (net.Conn, error) {
 	if f.fixture.laneOffline {
 		return nil, errors.New("node " + nodeUUID + " has no data lane for a file transfer")
@@ -487,7 +483,7 @@ func TestCreateBenchmarkTokenizerSourceContract(t *testing.T) {
 	// finished before the next create can be admitted.
 	settle := func(t *testing.T) {
 		t.Helper()
-		runs, err := f.admission.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+		runs, _, err := f.admission.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,7 +1,13 @@
 import type { TFunction } from "i18next";
 
-import type { EvaluateResponse } from "../../api";
+import type { EligibleNode, EvaluateResponse } from "../../api";
 import { diskRegistrationModelID, placementRefusalText } from "./deploySchedule";
+
+// Evaluation supplies the decision for this mode. Older responses only
+// carry the original eligibility field.
+export function nodeSelectable(node: EligibleNode) {
+  return node.selectable ?? node.eligible;
+}
 
 // A node the automatic placement looked at and turned down, with the reason
 // the scheduler gave, already in the viewer's language.
@@ -75,9 +81,9 @@ export function nodeConditionSummary(result: EvaluateResponse | null | undefined
   const nodes = result?.eligible_nodes;
   if (!nodes?.length || nodes.some((node) => typeof node.requirements_match !== "boolean")) return null;
   const matched = nodes.filter((node) => node.requirements_match);
-  const hardwareOnly = matched.length > 0 && matched.every((node) => !node.eligible && node.reasons?.length && node.reasons.every((reason) =>
+  const hardwareOnly = matched.length > 0 && matched.every((node) => !nodeSelectable(node) && node.reasons?.length && node.reasons.every((reason) =>
     typeof reason !== "string" && (reason.code === "chip_mismatch" || reason.code === "vendor_mismatch")));
-  const eligible = new Set(matched.filter((node) => node.eligible).map((node) => node.uuid));
+  const eligible = new Set(matched.filter(nodeSelectable).map((node) => node.uuid));
   // Placement can stop at its trial budget or first success. An absent
   // candidate was not evaluated, so it cannot count as a failed plan.
   const planned = new Map((result?.candidates ?? []).filter((node) => eligible.has(node.node_uuid)).map((node) => [node.node_uuid, node]));

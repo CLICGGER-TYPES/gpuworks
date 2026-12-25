@@ -100,8 +100,7 @@ flowchart LR
 a fixed IP, NAT port mapping, or a TCP tunnel. Do not choose this mode when the default `agent_dial` works.
 
 **Difference from agent_dial**: The direction is reversed. An agent running in `server_dial` mode listens on a port. The server initiates a TCP connection
-to it, authenticates with an HMAC challenge based on the node token, and then multiplexes the connection with yamux. This uses a **single channel**, without
-separate ctrl / data connections. SSH is used only for installation, preflight checks, and out-of-band recovery; it does not carry application traffic.
+to it, authenticates with an HMAC challenge based on the node token, and then multiplexes the connection with yamux. When the agent has the data lane enabled (the default), the server likewise dials a second data channel (dual ctrl / data lanes, matching the [Architecture Overview](architecture.md#连接与流)); only older agents or those explicitly disabling the data lane (`--data-lane=false`) use a single channel. SSH is used only for installation, preflight checks, and out-of-band recovery; it does not carry application traffic.
 
 **Ports and directions**:
 
@@ -193,7 +192,7 @@ flowchart LR
 **Use cases**: Nodes have multiple network interfaces or RDMA adapters, and you want to separate traffic types: keep large model and image transfers from competing with application traffic,
 use RDMA for multi-node inference collective communication, and let the gateway connect directly to instances. Small clusters with a single network interface do not need this.
 
-**Concepts**: A network is a first-class object with **roles** (storage-sync, compute, and serving; multiple roles allowed) and a **type** (Host Ethernet, Host RDMA, or Accelerator RDMA). It attaches to nodes or
+**Concepts**: A network is a first-class object with **roles** (storage-sync, compute, and serving; multiple roles allowed) and a **type** (Host Ethernet, Host RDMA, Accelerator RDMA, Accelerator HCCS, or Accelerator UB). It attaches to nodes or
 node labels. Each node ultimately uses one network per role; connectivity is determined by whether nodes share the same network object. Every node also belongs to the built-in **management network**:
 its address is the local address the node uses to connect to the server, reported automatically and not editable or removable. The management network takes over any role without a dedicated network (serving uses the agent tunnel).
 For design tradeoffs, see [ADR 0030](../adr/0030-network-objects.md) (network objects), [ADR 0026](../adr/0026-network-module-boundary.md)
@@ -205,16 +204,14 @@ For design tradeoffs, see [ADR 0030](../adr/0030-network-objects.md) (network ob
 |---|---|---|---|
 | Management network | Node → server | `listen.agent` address | Same as b; the management network address is the local address the agent uses to connect to the server |
 | Storage-sync network | Source node → destination node | Temporary port on the destination node | The destination listens only on the selected network's IP, and the source connects from its own IP on that network. If the endpoints share no network and the management network is not allowed to take over, automatic source selection skips that node; manual selection returns `NO_STORAGE_PATH` |
-| Serving network | server (gateway) → node | `19443/tcp` (TLS) on the serving IP | The agent starts forwarding on the serving IP, and the gateway connects using the instance token. **Nodes on a serving network use only that network and do not fall back to the tunnel**: before starting an instance, the server dials this port and completes a TLS handshake; failure makes the instance fail |
-| Compute network | Node ↔ node | Bidirectional TCP between nodes (bootstrap, NCCL / Gloo; master port defaults to `29500`); RDMA networks also require fabric connectivity | See f for details |
+| Serving network | server (gateway) → node | `19443/tcp` (TLS) on the serving IP | The agent starts forwarding on the serving IP, and the gateway connects using the instance token; before starting an instance, the server first verifies connectivity with a TLS handshake |
+| Compute network | Node ↔ node | Bidirectional TCP between nodes (bootstrap, NCCL / Gloo; master port defaults to `29500`); RDMA / HCCS / UB networks also require fabric connectivity | See f for details |
 
-The serving network forwarding port is fixed at `19443`. Allow `19443/tcp` from the server to the nodes' serving IPs in the firewall. When the management network handles serving, it uses the agent tunnel
-and does not enable this forwarding.
+> [!WARNING]
+> **Nodes on a serving network use only that network and never fall back to the tunnel**: before starting an instance, the server dials `19443/tcp` on the node's serving IP and completes a TLS handshake; if unreachable, the instance fails immediately. Allow `19443/tcp` from the server to the nodes' serving IPs in the firewall. When the management network handles serving, it uses the agent tunnel and does not enable this forwarding.
 
-**RDMA networks**: Each node's HCA (rail) and bootstrap address are inferred automatically from the network inventory reported by the agent; you can make manual additions or removals on the node.
-RDMA compute networks require IB transport. If the container has no verbs devices, startup fails immediately instead of silently falling back to TCP. Host RDMA compute networks target
-NVIDIA and cannot be used on runveil nodes. Communication between Ascend accelerators uses their built-in RoCE ports, represented by a third network type, “Accelerator RDMA”:
-the network only declares that the accelerators' network ports on these nodes are connected. The bootstrap address used for handshakes is still on a host network interface. Multi-node Ascend deployments must use this type.
+**RDMA and accelerator networks**: Each node's HCA (rail) and bootstrap address are inferred automatically from the network inventory reported by the agent; you can make manual additions or removals on the node.
+RDMA compute networks require IB transport. If the container has no verbs devices, startup fails immediately instead of silently falling back to TCP. Host RDMA compute networks target host-side RDMA NICs (such as NVIDIA, AMD, PPU, Hygon, and Kunlunxin) and cannot be used on runveil nodes. Ascend nodes must share one accelerator network. Accelerator RDMA uses the built-in RoCE ports on 910B/910, Accelerator HCCS uses LingQu HCCS/HIXL links on A3/910C, and Accelerator UB uses direct 1DMESH endpoints within one SuperPod. Handshakes still use a host interface address. See [Configure Node Networks](../how-to/configure-networks.md).
 
 **How to configure**: [Configure Node Networks](../how-to/configure-networks.md) (networks and attachments, how each role takes effect, network monitoring, and internal tests).
 
@@ -238,7 +235,7 @@ flowchart LR
   D <-->|"Compute network: NCCL"| F
 ```
 
-The diagram shows the sequential handoff used by `vllm-nixl`. The `sglang-nixl` mode sends prefill and decode requests concurrently; see [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
+The diagram shows the sequential handoff used by `vllm-nixl-ucx`. The `sglang-nvidia-nixl-ucx` mode sends prefill and decode requests concurrently; see [ADR 0028](../adr/0028-pd-disaggregated-deployment.md).
 
 **Use cases**: Models that do not fit on a single node (multi-node inference), or services with long prompts and high concurrency (PD disaggregation). You can combine the two: an instance for one PD role
 can itself span multiple nodes, with a leader serving requests and the others acting as followers.
@@ -248,7 +245,7 @@ can itself span multiple nodes, with a leader serving requests and the others ac
 - **Inference requests**: Clients use the same service name. For PD deployments, the gateway selects decode first (using the deployment's routing policy), then prefill, and handles
   the two-stage handoff. Engine ports are not exposed externally; gateway-to-instance traffic uses the serving network or agent tunnel described in e.
 - **KV transfer**: In NVIDIA mode, decode pulls KV from prefill over the **compute network**. RDMA is fastest; Ethernet works but requires an extra
-  KV copy per request. P and D on the same node use local TCP, suitable for verification. In Ascend mode, KV uses the selected accelerator fabric: RoCE ports on 910B/910 or HCCS on A3/910C. Cross-node transfer must use an accelerator RDMA or accelerator HCCS network
+  KV copy per request. P and D on the same node use local TCP, suitable for verification. In Ascend mode, KV uses the selected accelerator fabric: RoCE ports on 910B/910, HCCS on A3/910C, or direct UB links within one SuperPod. Cross-node transfer requires a shared Accelerator RDMA, HCCS or UB network
   (`PD_NETWORK_ACCELERATOR_REQUIRED`), and the NPUs hosting prefill and decode must be mutually reachable over the NPU network.
 - **Collective communication**: Communication between ranks of multi-node instances (NCCL / Gloo) also uses the compute network.
 
@@ -279,7 +276,7 @@ flowchart LR
   S -.->|"server_dial optional"| V
 ```
 
-**Use cases**: You have no GPU machines available or need compute capacity only temporarily. Configure provider credentials (RunPod, CompShare, AutoDL, Vast,
+**Use cases**: You have no GPU machines available or need compute capacity only temporarily. Configure provider credentials (Alibaba Cloud, DigitalOcean, RunPod, CompShare, AutoDL, Vast,
 or ZStack) on the External Platforms page. List instances and confirm the model, card count, region, and price, then create the instance, run SSH preflight checks, and install the agent.
 
 **Ports and directions**:
@@ -324,15 +321,15 @@ or ZStack) on the External Platforms page. List instances and confirm the model,
 
 <!-- translation-source-sha256: 0061d86b8e688dee9a0b03d4efe415e5487d6b7be398e6b5e6dc05a996198f56 ## b. One Control Plane and Multiple Directly Connected GPU Nodes (agent_dial) -->
 
-<!-- translation-source-sha256: 2006b409331e0d725d900217f020a2c90d2ff89368d106b80508cdb4ee3685ec ## c. Nodes Behind NAT with server_dial -->
+<!-- translation-source-sha256: 16973eb47134aede9167181bfaa89fdd4af33e70d8792524e0d5479213b1a9b5 ## c. Nodes Behind NAT with server_dial -->
 
 <!-- translation-source-sha256: a665d106c474d16645b8160b092d329879dbecee5a7155d7053aec0e3f9931a7 ## d. Reverse Proxy / Public Exposure with a Gateway -->
 
-<!-- translation-source-sha256: 0cd9dc0e72486f9e00c759691157fc63068788fd2fd2082a706bad176094dbf5 ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
+<!-- translation-source-sha256: 876883cf7a4b8ae3ff2b277e6b593fe09b01dc6f6eece20278272ed5c212e90a ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
 
-<!-- translation-source-sha256: c9db31760a642fc8fc789f33122d2d01016107246e213ab2a9b7593fd62d3bd7 ## f. Multi-Node Inference and PD Disaggregation -->
+<!-- translation-source-sha256: 2e6c6c5a0ee1d80de3234d48667fc7be8df993b23becf41b6332d439579ac532 ## f. Multi-Node Inference and PD Disaggregation -->
 
-<!-- translation-source-sha256: 010010873b27f74db02ec2569d7c167bac148ca69a82991580e15a981a4c42ec ## g. Connect Rented Cloud Instances -->
+<!-- translation-source-sha256: 09ffedefc84ec7a0d4c2b59ee13631bfeb133473d1f643dd4e3d53482886cc72 ## g. Connect Rented Cloud Instances -->
 
 <!-- translation-source-sha256: 344b66b6898a837656ec658d08ddfbd8a0c45eb068ce1e6e4f9a4c4086e57b0a ## Port Quick Reference -->
 

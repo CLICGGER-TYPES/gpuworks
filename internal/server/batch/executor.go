@@ -46,6 +46,7 @@ type run struct {
 	b   Batch
 	h   *handle
 	p   *partial
+	seg *segmenter
 }
 
 func (r *run) log(msg string, args ...any) {
@@ -66,33 +67,72 @@ func (r *run) execute(ctx context.Context) {
 		}
 		r.b = fresh
 	}
-	p, err := openPartial(s.partialPath(r.b.ID), r.b.CheckpointOffset)
+	p, err := r.openOrRestorePartial(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		r.fail(now, "results_unreadable", "the partial results cannot be read: "+err.Error())
 		return
 	}
 	r.p = p
+	if r.b.ErrorCode == HeldResultsLagging {
+		if err := s.repo.Hold(r.b.ID, "", ""); err != nil {
+			r.log("clear lagging hold", "err", err)
+		}
+	}
 
-	status, dispatchErr := r.dispatchUntilStopped(ctx)
-	if dispatchErr == nil && ctx.Err() == nil && status == StatusExpired {
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	r.seg = newSegmenter(ctx, r, cancelRun)
+	r.seg.start()
+	// ADR 0120 (existing rows): a member resuming a running batch whose
+	// partial file pre-dates segment replication seals it as the first
+	// segment right away.
+	if len(r.b.ResultSegments) == 0 && r.p.offsetNow() > 0 {
+		r.seg.sealIfUnsealed()
+	}
+
+	status, dispatchErr := r.dispatchUntilStopped(runCtx)
+	if dispatchErr == nil && runCtx.Err() == nil && status == StatusExpired {
 		dispatchErr = r.expireRest()
 	}
-	// The last checkpoint is what the next term resumes from; it is written
-	// within FinalCheckpoint even when the term has ended, so a leader cut
-	// off from its database still lets its term end.
+	if ctx.Err() != nil || r.seg.conflicted() {
+		r.seg.stop()
+		if !r.seg.conflicted() {
+			// The last checkpoint is what the next term resumes from; it is written
+			// within FinalCheckpoint even when the term has ended, so a leader cut
+			// off from its database still lets its term end.
+			final, cancelFinal := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.FinalCheckpoint)
+			r.checkpoint(final)
+			cancelFinal()
+		}
+		_ = p.close()
+		return
+	}
+	if dispatchErr != nil {
+		r.seg.stop()
+		final, cancelFinal := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.FinalCheckpoint)
+		r.checkpoint(final)
+		cancelFinal()
+		_ = p.close()
+		r.fail(s.cfg.Clock.Now(), "input_file_unreadable", "the input file cannot be read: "+dispatchErr.Error())
+		return
+	}
 	final, cancelFinal := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.FinalCheckpoint)
 	r.checkpoint(final)
 	cancelFinal()
-	_ = p.close()
-
-	switch {
-	case ctx.Err() != nil:
-		return // the service is stopping; the checkpoint is where a restart resumes
-	case dispatchErr != nil:
-		r.fail(s.cfg.Clock.Now(), "input_file_unreadable", "the input file cannot be read: "+dispatchErr.Error())
-	default:
-		r.finish(ctx, status)
+	if r.seg.hasAny() {
+		r.seg.sealIfUnsealed()
+		if !r.seg.drain(ctx) {
+			_ = p.close()
+			return
+		}
+	} else {
+		r.seg.stop()
 	}
+	_ = p.close()
+	r.finish(ctx, status)
 }
 
 // dispatchUntilStopped decides whether the batch can start and how dispatch
@@ -122,6 +162,7 @@ func (r *run) dispatchUntilStopped(ctx context.Context) (string, error) {
 		dispatchErr = r.dispatch(dispCtx, sendCtx)
 	})
 	workers.Go(func() { r.checkpointLoop(ctx, finished) })
+	workers.Go(func() { r.seg.sealLoop(ctx, finished) })
 
 	status := r.watch(finished, expiry)
 	switch status {
@@ -214,10 +255,19 @@ func (r *run) dispatch(dispCtx, sendCtx context.Context) error {
 				return jerr
 			}
 			if !r.p.has(l.CustomID) {
-				select {
-				case slots <- struct{}{}:
-				case <-dispCtx.Done():
-					return nil
+				for {
+					if !r.seg.waitNotLagging(dispCtx) {
+						return nil
+					}
+					select {
+					case slots <- struct{}{}:
+					case <-dispCtx.Done():
+						return nil
+					}
+					if !r.seg.isLagging() {
+						break
+					}
+					<-slots
 				}
 				lines.Add(1)
 				go func() {
@@ -317,7 +367,9 @@ func withModel(body []byte, model string) []byte {
 func (r *run) record(customID string, line []byte, succeeded bool) {
 	if err := r.p.append(customID, line, succeeded); err != nil {
 		r.log("write a result", "err", err)
+		return
 	}
+	r.seg.maybeSealOnAppend()
 }
 
 // finish ends the batch: it splits the results into the output and error

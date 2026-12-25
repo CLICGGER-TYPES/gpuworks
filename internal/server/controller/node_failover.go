@@ -14,8 +14,8 @@ import (
 
 // Timeline events of node replacement, on the deployment.
 const (
-	EventNodeReplaced            = "NODE_REPLACED"
-	EventNodeReplaceReverted     = "NODE_REPLACE_REVERTED"
+	EventNodeReplaced            = store.EventNodeReplaced
+	EventNodeReplaceReverted     = store.EventNodeReplaceReverted
 	EventNodeReplaceNoCandidate  = "NODE_REPLACE_NO_CANDIDATE"
 	nodeReplaceEventKind         = store.EventKindAutomation
 	nodeReplacedMessage          = "its node was offline beyond the replacement wait; replaced on another node"
@@ -207,15 +207,32 @@ func (c *Controller) failoverPoolReplicas(deployment *unitDeployment, insts []st
 	if len(lost) == 0 || !c.anotherNodeMayRun(deployment, lost) {
 		return insts, nil
 	}
+	uuids := make([]string, 0, len(lost))
+	events := make([]store.EventRecord, 0, len(lost))
+	for _, inst := range lost {
+		node := nodes[inst.NodeID]
+		uuids = append(uuids, inst.UUID)
+		events = append(events, store.EventRecord{
+			Kind: nodeReplaceEventKind,
+			Code: EventNodeReplaced,
+			Params: map[string]any{
+				"from": node.DisplayName(), "instances": []string{inst.UUID}, "after_sec": dep.NodeReplaceAfterSec,
+				store.EventParamNodeUUIDs: []string{node.UUID},
+			},
+		})
+	}
+	if err := c.store.RetireInstancesWithEvents(dep, uuids, nodeReplacedMessage, events); err != nil {
+		if !staleTerm(err) {
+			c.q.addAfter(depKey(dep.ID), c.retryBackoff)
+		}
+		return insts, err
+	}
 	for _, inst := range lost {
 		node := nodes[inst.NodeID]
 		c.log.Warn("replica's node lost; replacing it on another node", "dep", dep.ID, "instance", inst.UUID, "node", node.UUID)
-		c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, nodeReplaceEventKind, EventNodeReplaced, map[string]any{
-			"from": node.DisplayName(), "instances": []string{inst.UUID}, "after_sec": dep.NodeReplaceAfterSec,
-			store.EventParamNodeUUIDs: []string{node.UUID},
-		})
 	}
-	if err := c.retire(dep, insts, lost, nodeReplacedMessage); err != nil {
+	c.q.addAfter(depKey(dep.ID), c.retryBackoff)
+	if err := c.pushRemoveOnline(insts, uuids); err != nil {
 		return insts, err
 	}
 	out := append([]store.Instance(nil), insts...)
@@ -256,8 +273,9 @@ func (c *Controller) anotherNodeMayRun(deployment *unitDeployment, lost []store.
 
 // failoverNamedUnits moves the ranks of a multi-node or PD deployment off
 // lost nodes, and undoes a move whose lost node came back before the unit
-// ran on its new one. It reports whether it rewrote the placement: the pass
-// then ends, and the next one reconciles the new placement.
+// ran on its new one. It reports whether the placement was rewritten, by it
+// or by another write meanwhile (placementMoved): the pass then ends, and the
+// next one reconciles the new placement.
 func (c *Controller) failoverNamedUnits(ctx context.Context, deployment *unitDeployment, match planning.UnitMatch) (bool, error) {
 	dep := deployment.dep
 	if len(deployment.units) == 0 || deployment.units[0].Pool() {
@@ -290,23 +308,29 @@ func (c *Controller) failoverNamedUnits(ctx context.Context, deployment *unitDep
 	if err != nil || plan == nil {
 		return false, err
 	}
-	if err := c.writeUnits(ctx, dep, deployment, plan.units); err != nil {
-		if staleTerm(err) {
-			return false, err
-		}
-		c.log.Warn("node replacement could not be written", "dep", dep.ID, "err", err)
-		return false, nil
-	}
-	moves := c.failover.get(dep.ID)
+	events := make([]store.EventRecord, 0, len(plan.moves))
 	for _, move := range plan.moves {
-		move.MovedAt = now
-		moves = append(moves, move)
 		params := map[string]any{"from": c.nodeName(deployment, move.From), "to": c.nodeName(deployment, move.To), "after_sec": dep.NodeReplaceAfterSec, "unit": move.Unit + 1, "rank": move.Rank,
 			store.EventParamNodeUUIDs: nodeUUIDList(move.From, move.To)}
 		if move.Role != "" {
 			params["role"] = move.Role
 		}
-		c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, nodeReplaceEventKind, EventNodeReplaced, params)
+		events = append(events, store.EventRecord{Kind: nodeReplaceEventKind, Code: EventNodeReplaced, Params: params})
+	}
+	if err := c.writeUnits(ctx, dep, deployment, plan.units, events...); err != nil {
+		if c.placementMoved(dep, err) {
+			return true, nil
+		}
+		if !staleTerm(err) {
+			c.log.Warn("node replacement could not be written", "dep", dep.ID, "err", err)
+			c.q.addAfter(depKey(dep.ID), c.retryBackoff)
+		}
+		return false, err
+	}
+	moves := c.failover.get(dep.ID)
+	for _, move := range plan.moves {
+		move.MovedAt = now
+		moves = append(moves, move)
 		c.log.Warn("rank's node lost; unit moved to another node", "dep", dep.ID, "role", move.Role, "unit", move.Unit, "rank", move.Rank, "from", move.From, "to", move.To)
 	}
 	c.failover.set(dep.ID, moves)
@@ -318,14 +342,16 @@ func (c *Controller) failoverNamedUnits(ctx context.Context, deployment *unitDep
 // moved unit has not run on its new node yet, and forgets a move once the
 // unit runs there; an undone move is forgotten once the unit runs on its
 // node again, or what it starts with is edited (returnedLaunch). It reports
-// whether it rewrote the placement.
+// whether the placement was rewritten, as failoverNamedUnits does.
 func (c *Controller) revertFailovers(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, match planning.UnitMatch) (bool, error) {
 	var pd *planning.PDPlacement
 	if deployment.pd != nil {
 		pd = deployment.pd.placement
 	}
 	units := placedUnits(dep, deployment, pd)
-	c.restoreFailovers(dep, deployment, units)
+	if err := c.restoreFailovers(dep, deployment, units); err != nil {
+		return false, err
+	}
 	moves := c.failover.get(dep.ID)
 	if len(moves) == 0 {
 		return false, nil
@@ -353,13 +379,27 @@ func (c *Controller) revertFailovers(ctx context.Context, dep *store.Deployment,
 		c.failover.set(dep.ID, keep)
 		return false, nil
 	}
-	if err := c.writeUnits(ctx, dep, deployment, units); err != nil {
-		if staleTerm(err) {
-			return false, err
+	events := make([]store.EventRecord, 0, len(reverted))
+	for _, move := range reverted {
+		params := map[string]any{"from": c.nodeName(deployment, move.To), "to": c.nodeName(deployment, move.From), "unit": move.Unit + 1, "rank": move.Rank,
+			store.EventParamNodeUUIDs: nodeUUIDList(move.To, move.From)}
+		if move.Role != "" {
+			params["role"] = move.Role
 		}
-		c.log.Warn("node replacement could not be undone", "dep", dep.ID, "err", err)
-		c.failover.set(dep.ID, append(keep, reverted...))
-		return false, nil
+		events = append(events, store.EventRecord{Kind: nodeReplaceEventKind, Code: EventNodeReplaceReverted, Params: params})
+	}
+	if err := c.writeUnits(ctx, dep, deployment, units, events...); err != nil {
+		if c.placementMoved(dep, err) {
+			// The next pass undoes the moves whose units are still there.
+			c.failover.set(dep.ID, append(keep, reverted...))
+			return true, nil
+		}
+		if !staleTerm(err) {
+			c.log.Warn("node replacement could not be undone", "dep", dep.ID, "err", err)
+			c.failover.set(dep.ID, append(keep, reverted...))
+			c.q.addAfter(depKey(dep.ID), c.retryBackoff)
+		}
+		return false, err
 	}
 	written, writtenUnits := c.writtenUnits(dep.ID, deployment)
 	for _, move := range reverted {
@@ -369,12 +409,6 @@ func (c *Controller) revertFailovers(ctx context.Context, dep *store.Deployment,
 			returned.undone = returnedLaunchOf(written, list[move.Unit])
 		}
 		keep = append(keep, returned)
-		params := map[string]any{"from": c.nodeName(deployment, move.To), "to": c.nodeName(deployment, move.From), "unit": move.Unit + 1, "rank": move.Rank,
-			store.EventParamNodeUUIDs: nodeUUIDList(move.To, move.From)}
-		if move.Role != "" {
-			params["role"] = move.Role
-		}
-		c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, nodeReplaceEventKind, EventNodeReplaceReverted, params)
 	}
 	c.failover.set(dep.ID, keep)
 	c.q.add(depKey(dep.ID))

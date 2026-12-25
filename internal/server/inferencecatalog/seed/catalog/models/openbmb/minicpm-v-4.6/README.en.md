@@ -1,5 +1,9 @@
 # MiniCPM-V 4.6
 
+## NVIDIA SGLang sampling
+
+The MiniCPM-V 4.6 and Thinking NVIDIA SGLang profiles use OpenAI sampling defaults. The default `top_k` is `-1` and the default temperature is `1.0`. Send `temperature: 0.7` to use the checkpoint's temperature. The measurements below predate this change.
+
 ## GPUWorks benchmark results
 
 ### Ampere+ · BF16 (`bf16-sglang-nvidia-general`) · GeForce RTX 3090 × 1 (24.0 GiB per device)

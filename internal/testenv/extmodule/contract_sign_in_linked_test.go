@@ -46,7 +46,7 @@ func TestASignInWithoutProvisioningRefusesAnUnlinkedIdentity(t *testing.T) {
 	if signedIn(t, e, c) {
 		t.Fatal("the refused browser holds a session")
 	}
-	if _, _, err := e.Store().LinkedAccount("acme", "stranger"); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", "stranger"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the refused sign-in left a link: %v", err)
 	}
 	if got := accountCount(); got != before {
@@ -71,7 +71,7 @@ func TestASignInWithoutProvisioningRefusesAnUnlinkedIdentity(t *testing.T) {
 	if status != http.StatusFound || location != "/" || !signedIn(t, e, c) {
 		t.Fatalf("a linked sign-in without provisioning = %d %q", status, location)
 	}
-	u, _, err := e.Store().LinkedAccount("acme", "corp:7")
+	u, _, err := e.Store().InTenant(store.DefaultTenantID).LinkedAccount("acme", "corp:7")
 	if err != nil || u.Username != "erin" || u.DisplayName != "Erin" {
 		t.Fatalf("the linked account after the sign-in = %+v, %v; want it unchanged", u, err)
 	}

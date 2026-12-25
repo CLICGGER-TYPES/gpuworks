@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/assets"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
@@ -28,6 +29,9 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 	if err := ensureFakeImage(t, root); err != nil {
+		if os.Getenv("GPUWORKS_TEST_STRICT") == "1" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	registerFakeEngine(t, false)
@@ -52,6 +56,9 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.backend == accelerator.BackendNVIDIALogical && !assets.LibvgpuAvailable() {
+				t.Fatalf("NVIDIA partition mounts require embedded libvgpu.so on Linux amd64; test target is %s/%s", runtime.GOOS, runtime.GOARCH)
+			}
 			if len(tt.files) > 0 {
 				assetRoot := t.TempDir()
 				assetDir := filepath.Join(assetRoot, tt.name, "linux-"+runtime.GOARCH, tt.framework+"-"+tt.version)

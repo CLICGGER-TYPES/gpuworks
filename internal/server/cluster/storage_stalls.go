@@ -42,9 +42,19 @@ const (
 // wait). A read that waits on the database has no bound of its own and can
 // stretch that gap; a gap longer than a minute and 15 s ends the exclusion
 // early, and the upgrade's stalls after that count.
+// stallsCleanAfterStart: a member that just started drops its own records
+// during stallsStartGrace (90 s from firstLeader). Because the database
+// process's 60 s health ticker starts at process launch rather than
+// firstLeader, the ticker phase relative to firstLeader is arbitrary and the
+// first countable post-grace interval record can arrive up to
+// stallsStartGrace + 60 s (2 m 30 s) after firstLeader. Adding the same 15 s
+// margin as stallsUpgradeGrace (2 m 45 s total) guarantees a full post-grace
+// interval has had a chance to report before the peer is treated as a clean
+// stall-handover target.
 const (
-	stallsStartGrace   = 90 * time.Second
-	stallsUpgradeGrace = time.Minute + 15*time.Second
+	stallsStartGrace      = 90 * time.Second
+	stallsCleanAfterStart = stallsStartGrace + time.Minute + 15*time.Second
+	stallsUpgradeGrace    = time.Minute + 15*time.Second
 )
 
 // stallsSlot is one minute of the window. minute is the slot's minute since
@@ -64,10 +74,10 @@ type storageStalls struct {
 	now func() time.Time
 	log func() *slog.Logger
 
-	// startGrace and upgradeGrace are stallsStartGrace and
-	// stallsUpgradeGrace; the tests that only check where a started
-	// process's records go set startGrace to zero.
-	startGrace, upgradeGrace time.Duration
+	// startGrace, cleanAfterStart and upgradeGrace are stallsStartGrace,
+	// stallsCleanAfterStart and stallsUpgradeGrace; the tests that only check
+	// where a started process's records go set startGrace to zero.
+	startGrace, cleanAfterStart, upgradeGrace time.Duration
 
 	mu              sync.Mutex
 	base            time.Time
@@ -75,6 +85,12 @@ type storageStalls struct {
 	electionTimeout time.Duration
 	firing          bool
 	since           time.Time
+	// processStarted and firstLeader track the current database process's
+	// startup lifecycle: while a started process has not yet seen a leader or
+	// has not completed its first post-grace interval since firstLeader, its
+	// stall window is still unobserved for stall-handover target selection.
+	processStarted time.Time
+	firstLeader    time.Time
 	// awaitedUpgrade is when this member last said it waits for a cluster
 	// upgrade: records within upgradeGrace of it do not count. The exclusion
 	// lasts until upgradeGrace after that last mark, so it outlasts the wait
@@ -93,18 +109,20 @@ type storageStalls struct {
 	leaderStalls *func(StallPastElection)
 }
 
-// StallPastElection is one record the window counted whose stall, the
-// longer of its log write and its main loop's lateness, was longer than the
-// election timeout it was measured against: for that long this member's
-// database neither wrote nor answered, and a leader that does so keeps its
-// followers waiting rather than letting them elect another (ADR 0125
-// decision 9).
+// StallPastElection is one record the window counted whose stall — the
+// longer of its log write, its main loop's lateness, and any local process
+// CPU starvation or scheduling pause — was longer than the election timeout
+// it was measured against: for that long this member neither wrote nor served
+// promptly, and a leader that does so keeps its followers waiting rather than
+// letting them elect another (ADR 0125 decision 9).
 type StallPastElection struct {
-	LogWrite, LoopLate, ElectionTimeout time.Duration
+	LogWrite, LoopLate, ProcessStall, ElectionTimeout time.Duration
 }
 
-// Stall is the longer of the two measures.
-func (s StallPastElection) Stall() time.Duration { return max(s.LogWrite, s.LoopLate) }
+// Stall is the longest of the stall measures.
+func (s StallPastElection) Stall() time.Duration {
+	return max(s.LogWrite, s.LoopLate, s.ProcessStall)
+}
 
 func newStorageStalls(now func() time.Time, log func() *slog.Logger) *storageStalls {
 	if log == nil {
@@ -112,7 +130,7 @@ func newStorageStalls(now func() time.Time, log func() *slog.Logger) *storageSta
 	}
 	return &storageStalls{
 		now: now, log: log, base: now(),
-		startGrace: stallsStartGrace, upgradeGrace: stallsUpgradeGrace,
+		startGrace: stallsStartGrace, cleanAfterStart: stallsCleanAfterStart, upgradeGrace: stallsUpgradeGrace,
 	}
 }
 
@@ -128,6 +146,35 @@ func stallsWindow(given *storageStalls) *storageStalls {
 // startedAt is the instant a database process that files here starts, on
 // the window's clock.
 func (s *storageStalls) startedAt() time.Time { return s.now() }
+
+// noteProcessStart marks the start of a database process that files into this
+// window and clears its firstLeader until it sees a leader.
+func (s *storageStalls) noteProcessStart() time.Time {
+	s.mu.Lock()
+	now := s.now()
+	s.processStarted = now
+	s.firstLeader = time.Time{}
+	s.mu.Unlock()
+	return now
+}
+
+// noteFirstLeader records when the current database process first saw a leader
+// (quorum formed), anchoring its startup grace and handover-cleanliness window
+// on staggered starts.
+func (s *storageStalls) noteFirstLeader() time.Time {
+	s.mu.Lock()
+	now := s.now()
+	if s.firstLeader.IsZero() {
+		if now.Before(s.processStarted) {
+			s.firstLeader = s.processStarted
+		} else {
+			s.firstLeader = now
+		}
+	}
+	at := s.firstLeader
+	s.mu.Unlock()
+	return at
+}
 
 // StorageStallsAwaitUpgrade tells this server process's window that the
 // member waits for a cluster upgrade now: records until stallsUpgradeGrace
@@ -147,9 +194,13 @@ func (s *storageStalls) awaitUpgrade() {
 var processStorageStalls = newStorageStalls(time.Now, nil)
 
 // stallWindow is the window a database process started with this
-// configuration files its stall records into: the one the configuration
-// names, else the window of this server process.
+// configuration files its stall records into: nil when disabled for a
+// single-member database, the one the configuration names, else the window of
+// this server process.
 func (c DatabaseConfig) stallWindow() *storageStalls {
+	if c.disableStalls {
+		return nil
+	}
 	return stallsWindow(c.stalls)
 }
 
@@ -218,6 +269,45 @@ func (s *storageStalls) observeAs(fields []roleField, started time.Time, leads b
 	}
 }
 
+// observeProcessStall records a local process CPU starvation or scheduling
+// pause longer than the election timeout. Unlike observeAs, it does not mark
+// the storage-tier warning slots (changing the storage tier does not fix CPU
+// starvation), but it updates pastElection so peers pass over this member as a
+// handover target and hands the stall to leaderStalls while this member leads.
+// It returns true when leaderStalls was invoked.
+func (s *storageStalls) observeProcessStall(stall, electionTimeout time.Duration, leads, notifyLeader bool) bool {
+	if stall <= 0 || electionTimeout <= 0 || stall <= electionTimeout {
+		return false
+	}
+	s.mu.Lock()
+	now := s.now()
+	if s.withinStartupGraceLocked(now) || within(now, s.awaitedUpgrade, s.upgradeGrace) {
+		s.mu.Unlock()
+		return false
+	}
+	s.pastElection = now
+	var stalled func(StallPastElection)
+	if leads && notifyLeader && s.leaderStalls != nil {
+		stalled = *s.leaderStalls
+	}
+	s.mu.Unlock()
+	if stalled != nil {
+		stalled(StallPastElection{ProcessStall: stall, ElectionTimeout: electionTimeout})
+		return true
+	}
+	return false
+}
+
+func (s *storageStalls) withinStartupGraceLocked(now time.Time) bool {
+	if s.processStarted.IsZero() || s.startGrace <= 0 {
+		return false
+	}
+	if s.firstLeader.IsZero() {
+		return true
+	}
+	return now.Sub(s.firstLeader) < s.startGrace
+}
+
 // sincePastElection is how long ago the window last counted a record past
 // the election timeout; false when it has not since it began.
 func (s *storageStalls) sincePastElection() (time.Duration, bool) {
@@ -227,6 +317,37 @@ func (s *storageStalls) sincePastElection() (time.Duration, bool) {
 		return 0, false
 	}
 	return max(s.now().Sub(s.pastElection), 0), true
+}
+
+// peerStatus reports this window's stall handover status: whether it has
+// counted a stall past the election timeout, how long ago, and whether its
+// record is currently unobserved (in startup or upgrade exclusion grace, or
+// before its first countable interval after seeing a leader).
+func (s *storageStalls) peerStatus() PeerStalls {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	var out PeerStalls
+	if !s.pastElection.IsZero() {
+		out.Stalled = true
+		out.Since = max(now.Sub(s.pastElection), 0)
+	}
+	out.Unobserved = s.unobservedLocked(now)
+	return out
+}
+
+func (s *storageStalls) unobservedLocked(now time.Time) bool {
+	if within(now, s.awaitedUpgrade, s.upgradeGrace) {
+		return true
+	}
+	if s.processStarted.IsZero() || s.startGrace <= 0 {
+		return false
+	}
+	if s.firstLeader.IsZero() {
+		return true
+	}
+	cleanAfter := max(s.startGrace, s.cleanAfterStart)
+	return now.Sub(s.firstLeader) < cleanAfter
 }
 
 // watchLeaderStalls has stalled receive the window's records past the
@@ -254,6 +375,13 @@ func (s *storageStalls) watchLeaderStalls(stalled func(StallPastElection)) (stop
 // stallsUpgradeGrace).
 func SinceStallPastElection() (time.Duration, bool) {
 	return processStorageStalls.sincePastElection()
+}
+
+// StallHandoverStatus is this server process's stall status for peer stall
+// handover queries: whether it stalled past the election timeout, how long ago,
+// and whether its window is currently unobserved (startup or upgrade grace).
+func StallHandoverStatus() PeerStalls {
+	return processStorageStalls.peerStatus()
 }
 
 // within reports that now is less than grace after at (never for a zero at).

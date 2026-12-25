@@ -165,3 +165,49 @@ int main(void) {
 		})
 	}
 }
+
+// Exercise the shipped libraries without PPU hardware. A passing HGML
+// probe alone does not show what a worker loading HGGC by handle sees.
+func TestPPURuntimeUsesSliceThroughExplicitDriverHandle(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("Linux amd64 PPU runtime")
+	}
+	dir, cc := ppuFixture(t)
+	compile := func(args ...string) {
+		t.Helper()
+		if out, err := exec.CommandContext(t.Context(), cc, append([]string{"-Wall", "-Wextra", "-Werror"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("compile fixture: %v\n%s", err, out)
+		}
+	}
+	const src = "testdata/ppu_driver_fixture.c"
+	compile("-shared", "-fPIC", "-DDRIVER", src, "-o", filepath.Join(dir, "libhggc.so"))
+	libs, err := filepath.Abs("bin/runtime-assets/ppu/linux-amd64/hggc-13.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("libhggc.so", filepath.Join(dir, "libhggc.so.1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"libhggcrt.13.0.so", "libcuda.so.1", "unrelated"} {
+		t.Run(name, func(t *testing.T) {
+			bin := filepath.Join(dir, name)
+			compile(src, "-ldl", "-o", bin)
+			cmd := exec.CommandContext(t.Context(), bin)
+			if name == "libcuda.so.1" {
+				cmd.Args = append(cmd.Args, "versioned")
+			} else if name == "unrelated" {
+				cmd.Args = append(cmd.Args, "expect-physical-card")
+			}
+			cmd.Env = []string{
+				"LD_LIBRARY_PATH=" + dir,
+				"LD_PRELOAD=" + filepath.Join(libs, "hgml_dlsym_hook.so") + ":" + filepath.Join(libs, "hggc_quota.so"),
+				"HGGC_DEVICE_MEMORY_LIMIT_0=8192",
+				"HGGC_DEVICE_SM_LIMIT_0=100",
+				"HGGC_LEDGER_PATH=" + filepath.Join(t.TempDir(), "ledger"),
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("worker memory view and allocation: %v\n%s", err, out)
+			}
+		})
+	}
+}

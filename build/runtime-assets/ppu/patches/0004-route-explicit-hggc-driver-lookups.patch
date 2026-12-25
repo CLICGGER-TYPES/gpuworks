@@ -1,0 +1,75 @@
+--- a/hgml/hgml_dlsym_hook.c
++++ b/hgml/hgml_dlsym_hook.c
+@@ -349,6 +349,58 @@
+     return (void *)hook_get_memory_info;
+ }
+
++static const char *object_name(void *pc)
++{
++    Dl_info info;
++    if (!dladdr(pc, &info) || !info.dli_fname) {
++        return "";
++    }
++    const char *slash = strrchr(info.dli_fname, '/');
++    return slash ? slash + 1 : info.dli_fname;
++}
++
++typedef int (*device_total_fn)(size_t *, int);
++static device_total_fn real_device_total;
++
++static int device_total(size_t *bytes, int device)
++{
++    device_total_fn get = __atomic_load_n(&real_device_total, __ATOMIC_ACQUIRE);
++    int rc = get(bytes, device);
++    if (rc == 0 && bytes != NULL) {
++        unsigned long long limit = vppu_quota_memory_bytes(device);
++        if (limit && limit < *bytes) {
++            *bytes = (size_t)limit;
++        }
++    }
++    return rc;
++}
++
++/* HGGC 13 and its CUDA compatibility library resolve the driver on an
++ * explicit handle. Only redirect lookups from these runtimes. In particular
++ * hggc_quota.so must still reach the underlying driver on that same handle. */
++static void *driver_entry(void *handle, const char *symbol, void *caller)
++{
++    void *real = real_dlsym(handle, symbol);
++    const char *driver = real ? object_name(real) : "";
++    if (strncmp(driver, "libhggc.so", 10) != 0 || (driver[10] != '\0' && driver[10] != '.')) {
++        return real;
++    }
++    const char *name = object_name(caller);
++    if (strncmp(name, "libhggcrt.", 10) != 0 && strncmp(name, "libcuda.so", 10) != 0) {
++        return real;
++    }
++    if (strcmp(symbol, "hgDeviceTotalMem_v2") == 0) {
++        __atomic_store_n(&real_device_total, (device_total_fn)real, __ATOMIC_RELEASE);
++        return (void *)device_total;
++    }
++    void *entry = real_dlsym(RTLD_DEFAULT, symbol);
++    if (entry == NULL) {
++        dlerror();
++        return real;
++    }
++    return strcmp(object_name(entry), "hggc_quota.so") == 0 ? entry : real;
++}
++
+ void *dlsym(void *handle, const char *symbol)
+ {
+     resolve_real_dlsym();
+@@ -366,6 +418,13 @@
+
+     /* No NULL check on `symbol`: glibc declares it __nonnull, so the comparison is dead
+      * code the compiler rejects under -Wnonnull-compare. */
++    if (handle != RTLD_DEFAULT && handle != RTLD_NEXT &&
++        symbol[0] == 'h' && symbol[1] == 'g' && symbol[2] >= 'A' && symbol[2] <= 'Z') {
++        in_dlsym = true;
++        void *entry = driver_entry(handle, symbol, __builtin_return_address(0));
++        in_dlsym = false;
++        return entry;
++    }
+     bool v2 = strcmp(symbol, "hgmlDeviceGetMemoryInfo_v2") == 0;
+     if (!v2 && strcmp(symbol, "hgmlDeviceGetMemoryInfo") != 0) {
+         return real_dlsym(handle, symbol);

@@ -126,3 +126,122 @@ func TestImageCopyFromASourceWhoseSessionEndsFailsWithItsCode(t *testing.T) {
 		t.Fatalf("row = %+v err=%v, want the source disconnection code and the session error", row, err)
 	}
 }
+
+// A send the source refuses because of its own copy carries the source's
+// code to the copy's error, with the source's text as its fallback
+// (GWKS-1060): a model the source no longer holds whole, and a file that
+// stopped reading once the send was under way.
+//
+// go test ./internal/server/hub -run '^TestModelCopyRefusedForTheSourcesOwnCopyCarriesItsCode$' -count=1
+func TestModelCopyRefusedForTheSourcesOwnCopyCarriesItsCode(t *testing.T) {
+	for code, text := range map[string]string{
+		proto.ErrorPeerSourceUnavailable: "lstat /models/m: no such file or directory",
+		proto.ErrorPeerSourceReadFailed:  "stream model archive: open /models/m/model-2.safetensors: no such file or directory",
+	} {
+		t.Run(code, func(t *testing.T) {
+			h, _, source, target := imageStallFixture(t, "model_source_copy_"+strings.ToLower(code))
+			peerSessions(t, h, source, target, proto.RPCModelSyncListen, func() rpcResponse {
+				return rpcResponse{Error: text, Code: code, Params: map[string]any{"reason": text}}
+			})
+			_, err := h.CopyModelPath(context.Background(), proto.ModelSyncCopyRequest{TransferID: "transfer", Key: "1", SourceNodeUUID: source.UUID, SourcePath: "/models/m", TargetNodeUUID: target.UUID, TargetPath: "m"})
+			if err == nil {
+				t.Fatal("a refused copy succeeded")
+			}
+			if got := messages.PeerTransferFailureCode(err); got != code {
+				t.Fatalf("code = %q for %v, want %s", got, err, code)
+			}
+			if !strings.Contains(err.Error(), text) {
+				t.Fatalf("fallback %q lost the source's text %q", err.Error(), text)
+			}
+		})
+	}
+}
+
+// An image copy whose source could not save the image fails with the
+// source's code and its error as the reason (GWKS-1060).
+//
+// go test ./internal/server/hub -run '^TestImageCopyRefusedForTheSourcesOwnCopyFailsWithItsCode$' -count=1
+func TestImageCopyRefusedForTheSourcesOwnCopyFailsWithItsCode(t *testing.T) {
+	for code, text := range map[string]string{
+		proto.ErrorPeerSourceUnavailable: "stream model archive: docker save: exit status 1",
+		proto.ErrorPeerSourceReadFailed:  "stream model archive: docker save: write: input/output error",
+	} {
+		t.Run(code, func(t *testing.T) {
+			h, image, source, target := imageStallFixture(t, "image_source_copy_"+strings.ToLower(code))
+			h.SetNetworks(imageEpochNetworks{})
+			if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: source.ID, State: store.ImageStatePresent, SizeBytes: 42}); err != nil {
+				t.Fatal(err)
+			}
+			peerSessions(t, h, source, target, proto.RPCImageSyncListen, func() rpcResponse {
+				return rpcResponse{Error: text, Code: code, Params: map[string]any{"reason": text}}
+			})
+			if _, err := h.SyncImageFromRate(context.Background(), image.ID, target.UUID, source.UUID, 0); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, 3*time.Second, func() bool {
+				row, err := h.store.ImageNode(image.ID, target.ID)
+				return err == nil && row.State == store.ImageStateFailed
+			}, "failed copy")
+			row, err := h.store.ImageNode(image.ID, target.ID)
+			if err != nil || row.TransferErrorCode != code || !strings.Contains(row.Message, text) {
+				t.Fatalf("row = %+v err=%v, want %s and the source's error", row, err, code)
+			}
+		})
+	}
+}
+
+// The source's account of its own copy is the image copy's ending when the
+// target's report of the same attempt reached the server first and only said
+// the archive stopped arriving; a cause the target knows stays (GWKS-1060).
+//
+// go test ./internal/server/hub -run '^TestImageCopyKeepsTheSourcesAccountWhenTheTargetReportedFirst$' -count=1
+func TestImageCopyKeepsTheSourcesAccountWhenTheTargetReportedFirst(t *testing.T) {
+	const sourceText = "stream model archive: docker save: write: input/output error"
+	for _, tc := range []struct {
+		name, reported, reportText string
+		wantCode, wantText         string
+	}{
+		{"the target only saw the archive stop", proto.ErrorPeerReceiveInterrupted, "the archive stopped arriving", proto.ErrorPeerSourceReadFailed, sourceText},
+		{"the target knows a cause of its own", proto.ErrorPeerTargetDiskFull, "no space left on device", proto.ErrorPeerTargetDiskFull, "no space left on device"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, image, source, target := imageStallFixture(t, "image_target_first_"+strings.ToLower(tc.reported))
+			h.SetNetworks(imageEpochNetworks{})
+			if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: source.ID, State: store.ImageStatePresent, SizeBytes: 42}); err != nil {
+				t.Fatal(err)
+			}
+			answered := make(chan struct{})
+			peerSessions(t, h, source, target, proto.RPCImageSyncListen, func() rpcResponse {
+				defer close(answered)
+				// The target's report is applied before the source's
+				// refusal is read.
+				row, err := h.store.ImageNode(image.ID, target.ID)
+				if err != nil || row.TransferID == "" {
+					t.Errorf("no syncing attempt to report on: %+v %v", row, err)
+					return rpcResponse{Error: "fixture"}
+				}
+				if err := h.store.ApplyImageNodeStatus(image.ID, target.ID, proto.ImageNodeStatus{State: store.ImageStateFailed, TransferID: row.TransferID, Source: "peer", Message: tc.reportText, TransferErrorCode: tc.reported}); err != nil {
+					t.Error(err)
+				}
+				return rpcResponse{Error: sourceText, Code: proto.ErrorPeerSourceReadFailed, Params: map[string]any{"reason": sourceText}}
+			})
+			if _, err := h.SyncImageFromRate(context.Background(), image.ID, target.UUID, source.UUID, 0); err != nil {
+				t.Fatal(err)
+			}
+			<-answered
+			waitFor(t, 3*time.Second, func() bool {
+				row, err := h.store.ImageNode(image.ID, target.ID)
+				return err == nil && row.State == store.ImageStateFailed && row.TransferErrorCode == tc.wantCode
+			}, "the copy's ending")
+			// The copy's goroutine has written all it will once the owner
+			// is released.
+			waitFor(t, 3*time.Second, func() bool {
+				return h.transferSvc().ActiveOwnerCount() == 0
+			}, "the copy to finish")
+			row, err := h.store.ImageNode(image.ID, target.ID)
+			if err != nil || row.State != store.ImageStateFailed || row.TransferErrorCode != tc.wantCode || !strings.Contains(row.Message, tc.wantText) {
+				t.Fatalf("row = %+v err=%v, want failed %s with %q", row, err, tc.wantCode, tc.wantText)
+			}
+		})
+	}
+}

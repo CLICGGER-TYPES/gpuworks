@@ -13,7 +13,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/priority"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
-	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
@@ -274,7 +273,7 @@ func (p *Proxy) targetRunsPriority(tgt target) bool {
 
 // runsPriority reports whether in, an instance of dep, was launched with the
 // engine's priority scheduling for a deployment that asks for it.
-func runsPriority(dep *store.Deployment, in *store.Instance) bool {
+func runsPriority(dep *plane.Deployment, in *plane.Instance) bool {
 	return dep.PriorityScheduling && deploy.SpecRunsPriority(in.DesiredStateJSON)
 }
 
@@ -290,7 +289,7 @@ func priorityClassFrom(ctx context.Context) string {
 // routedDeployment is the deployment the route table holds under id, nil
 // when the table has not caught up with it (the request then runs at the
 // neutral level).
-func (p *Proxy) routedDeployment(id uint) *store.Deployment {
+func (p *Proxy) routedDeployment(id uint) *plane.Deployment {
 	if p.routes == nil {
 		return nil
 	}

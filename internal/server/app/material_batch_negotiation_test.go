@@ -53,7 +53,7 @@ func TestMaterialBatchNegotiationReadsEveryByteWithFewerRequests(t *testing.T) {
 				t.Fatalf("request%d count=%d want%d", i, len(requests[i]), want)
 			}
 		}
-		metrics := recorder.snapshot()
+		metrics := recorder.Snapshot()
 		if metrics.RemoteBatch.Calls != 4 || metrics.RemoteBatch.VerifiedBytes != allBytes {
 			t.Fatalf("complete proof accounting: %+v want bytes%d", metrics.RemoteBatch, allBytes)
 		}
@@ -160,6 +160,8 @@ func TestMaterialBatchNegotiationRequiresCompleteSuccessfulResponse(t *testing.T
 func TestMaterialBatchNegotiatedHandlerKeepsFiniteBounds(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	files := negotiatedMaterialItems(t, f, 129)
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.source(11, files)
 	// Seven-digit size is the maximum for any individual batch entry. This
 	// deterministic serialized bound is conservative even before aggregate checks.
 	worst := make([]materialBatchItem, 128)

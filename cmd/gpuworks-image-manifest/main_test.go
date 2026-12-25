@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,14 +84,34 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 	if strings.Join(names, ",") != wantSeries {
 		t.Fatalf("series = %v", names)
 	}
-	if len(versions) != 63 {
-		t.Fatalf("versions = %d, want 63", len(versions))
+	if len(versions) != 71 {
+		t.Fatalf("versions = %d, want 71", len(versions))
+	}
+	if v, ok := versions["rocm10.0-vllm0.33.0-r2"]; !ok || v.AutoSelect != "manual" || v.RegistryDigest != "sha256:6445d0621ea84a3a3c205b2ded4cecf83f3cb68f320af35716326f16c03cdc11" {
+		t.Fatalf("rocm10.0-vllm0.33.0-r2 = %+v (ok=%v), want the pinned manual catalog entry", v, ok)
+	}
+	if _, ok := versions["rocm10.0-llama.cpp-b13559-r2"]; ok {
+		t.Fatal("rocm10.0-llama.cpp-b13559-r2 is catalog: false and must stay out of the seed")
+	}
+	if v, ok := versions["cann9.3-910b-vllm0.34.0rc1-r1"]; !ok || v.AutoSelect != "manual" {
+		t.Fatalf("cann9.3-910b-vllm0.34.0rc1-r1 = %+v (ok=%v), want manual catalog entry", v, ok)
+	}
+	if v, ok := versions["cann9.3-910b-vllm0.35.0.dev1-r1"]; !ok || v.AutoSelect != "manual" || v.RegistryDigest != "sha256:f1fb0bd533108eff2ad282735fd8c7a63173b2c4bcc93a4206a5dce79d03678f" {
+		t.Fatalf("cann9.3-910b-vllm0.35.0.dev1-r1 = %+v (ok=%v), want pinned manual catalog entry", v, ok)
 	}
 	if v, ok := versions["dtk26.04-sglang0.5.23-r3"]; !ok || v.AutoSelect != "manual" {
 		t.Fatalf("dtk26.04-sglang0.5.23-r3 = %+v (ok=%v), want manual catalog entry", v, ok)
 	}
 	if v, ok := versions["dtk26.04-sglang0.5.12-r2"]; !ok || v.AutoSelect != "" {
 		t.Fatalf("dtk26.04-sglang0.5.12-r2 = %+v (ok=%v), want automatic default catalog entry", v, ok)
+	}
+	for name, want := range map[string]bool{
+		"dtk26.04-vllm0.18.1-r2": false,
+		"dtk26.04-vllm0.21.0-r4": true,
+	} {
+		if got := versions[name].Capabilities.Mooncake; got == nil || *got != want {
+			t.Errorf("%s: want explicit capabilities.mooncake=%t", name, want)
+		}
 	}
 	for name, version := range versions {
 		dgpu := version.Capabilities.DGPU
@@ -102,7 +123,23 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 			t.Errorf("%s: want capabilities.dgpu absent", name)
 		}
 	}
+	for name, want := range map[string]bool{"hggc13.0-sglang0.5.13-r3": true, "hggc13.0-sglang0.5.23-r1": false, "hggc13.0-sglang0.5.23-r6": false} {
+		if got := versions[name].Capabilities.PDIPC; got == nil || *got != want {
+			t.Errorf("%s: want explicit capabilities.pd_ipc=%t", name, want)
+		}
+	}
 	checkTemplateRunnerSelection(t, matrix, versions)
+	const h20 = "cuda13.0-sglang0.5.23.dsv41.h20-r2"
+	if _, listed := versions[h20]; listed {
+		t.Fatal("H20 runner was offered as a general engine")
+	}
+	plan, err := publicationPins(matrix, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(plan.templateVersions, func(v manifest.ManifestVersion) bool { return v.Name == h20 && v.Arch == "amd64" }) {
+		t.Fatal("H20 release is missing from registry verification")
+	}
 	// Out of the catalog: sglang 0.5.23 serves MiniCPM-V 4.6 models with a
 	// crash (GWKS-505). The build and the published tags stay; the catalog
 	// does not offer the image.
@@ -194,7 +231,7 @@ func checkTemplateRunnerSelection(t *testing.T, data []byte, versions map[string
 		if item.ManualOnly {
 			continue
 		}
-		version, _, err := versionFromItem(item, matrix.Defaults.Platforms, DefaultRegistry)
+		version, _, err := matrix.versionFromItem(item, DefaultRegistry)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -627,6 +664,22 @@ func TestRunnerRejectsConflictingOmniDeclarations(t *testing.T) {
 `)
 	_, err := generate(matrix, options{Date: "2026-12-03"})
 	if err == nil || !strings.Contains(err.Error(), "requires omni") {
+		t.Fatalf("conflicting declarations: got %v", err)
+	}
+}
+
+func TestRunnerRejectsConflictingPPUIPCDeclarations(t *testing.T) {
+	matrix := []byte(`items:
+  - id: hggc13.0-sglang0.5.13
+    revision: r3
+    backend: hggc
+    platforms: [linux/amd64]
+    requires: [ppu_pd]
+    capabilities:
+      pd_ipc: false
+`)
+	_, err := generate(matrix, options{Date: "2026-12-03"})
+	if err == nil || !strings.Contains(err.Error(), "requires ppu_pd") {
 		t.Fatalf("conflicting declarations: got %v", err)
 	}
 }

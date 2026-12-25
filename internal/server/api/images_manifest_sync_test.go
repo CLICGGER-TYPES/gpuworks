@@ -39,7 +39,7 @@ func newImageManifestRun(t *testing.T) *imageManifestRun {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	// A started server: the embedded system catalog is in place.
-	if _, err := imagecatalog.SyncSeed(st); err != nil {
+	if _, err := imagecatalog.SyncSeed(st.ImageCatalogRepo()); err != nil {
 		t.Fatal(err)
 	}
 	signer, admin := roleTestToken(t, st, "admin")
@@ -411,40 +411,54 @@ func TestSyncImageForceReachesThePullUnsourced(t *testing.T) {
 	}
 }
 
-func TestChannelUsesSelectionAwareCatalogForStatusAndSync(t *testing.T) {
+func TestChannelUsesMeasuredCatalogForStatusAndSync(t *testing.T) {
 	run := newImageManifestRun(t)
 	c := newTestChannel(t)
 	c.publishImageCatalog(imagecatalog.SeedJSON())
-	c.index.ImageCatalogV4 = c.index.ImageCatalog
+	c.index.ImageCatalogV10 = c.index.ImageCatalog
 	want := c.imagePath
+	v9, err := manifest.PDIPCCatalog(imagecatalog.SeedJSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.publishImageCatalog(v9)
+	c.index.ImageCatalogV9 = c.index.ImageCatalog
 	c.publishImageCatalog([]byte(upstreamManifest))
 	run.useChannel(c)
 	status := getUpdateStatus(t, run)
-	if status.ImageCatalog.Latest != c.index.ImageCatalogV4.Version || !status.ImageCatalog.UpdateAvailable {
+	if status.ImageCatalog.Latest != c.index.ImageCatalogV10.Version || !status.ImageCatalog.UpdateAvailable {
 		t.Fatalf("channel status %+v", status.ImageCatalog)
 	}
 	rec := run.do(http.MethodPost, "/api/v1/images/sync", "", "")
 	if rec.Code != http.StatusOK || !slices.Contains(c.requested(), want) {
 		t.Fatalf("sync %d, requested %v", rec.Code, c.requested())
 	}
-	if applied := getUpdateStatus(t, run); applied.ImageCatalog.Current != c.index.ImageCatalogV4.Version || applied.ImageCatalog.UpdateAvailable {
+	if applied := getUpdateStatus(t, run); applied.ImageCatalog.Current != c.index.ImageCatalogV10.Version || applied.ImageCatalog.UpdateAvailable {
 		t.Fatalf("after sync: %+v", applied.ImageCatalog)
 	}
 	row, err := run.store.ImageByRef("gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4")
-	if err != nil || row.AutoSelect != "arm64" || !strings.Contains(row.RegistrySources, "swr.") {
+	if err != nil || row.DownloadBytes == 0 || row.AutoSelect != "arm64" || !strings.Contains(row.RegistrySources, "swr.") {
 		t.Fatalf("template row %+v: %v", row, err)
 	}
 }
 
 func TestUploadLegacyProjectionLeavesActiveCatalogUntouched(t *testing.T) {
-	for name, project := range map[string]func([]byte) ([]byte, error){"schema 3": manifest.LegacyCatalog, "schema 4": manifest.SelectionCatalog, "schema 5": manifest.KVOffloadCatalog} {
+	for name, project := range map[string]func([]byte) ([]byte, error){
+		"schema 3": manifest.LegacyCatalog,
+		"schema 4": manifest.SelectionCatalog,
+		"schema 5": manifest.KVOffloadCatalog,
+		"schema 6": manifest.OmniCatalog,
+		"schema 7": manifest.CapabilitiesCatalog,
+		"schema 8": manifest.MooncakeCatalog,
+		"schema 9": manifest.PDIPCCatalog,
+	} {
 		t.Run(name, func(t *testing.T) { uploadLegacyProjection(t, project) })
 	}
 }
 
 // A projection for older servers leaves out what they cannot read: applied
-// here it would drop the selection policy or the KV offload declarations
-// (KV offload or Omni), so it is refused and the upload is pointed at the full one.
+// here it could drop selection policy, capabilities or measurements, so
+// the server refuses it and points the caller to the full catalog.
 func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) {
 	run := newImageManifestRun(t)
 	if err := run.store.RecordImageCatalogImport("before", false); err != nil {
@@ -463,7 +477,7 @@ func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) 
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v7.path" {
+	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v10.path" {
 		t.Fatalf("rejection %d: %s", rec.Code, rec.Body.String())
 	}
 	state, err := run.store.OfficialCatalogState()

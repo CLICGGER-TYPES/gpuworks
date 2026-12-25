@@ -69,7 +69,10 @@ func HoldsCardsAwake(in *store.Instance) bool {
 // sharingByID are the deployments that share cards by yield policy
 // (store.Store.SharingDeployments, cached), by id; nil when there are none
 // or they cannot be read.
-func sharingByID(st *store.Store) map[uint]*store.Deployment {
+func sharingByID(st SharingDeploymentsReader) map[uint]*store.Deployment {
+	if isNilReader(st) {
+		return nil
+	}
 	sharing, err := st.SharingDeployments()
 	if err != nil || len(sharing) == 0 {
 		return nil
@@ -108,8 +111,8 @@ func instancesOnCards(candidates []*store.Instance, plan *scheduler.Plan) []*sto
 // replica. The launching deployment's own instances (launching, zero for a
 // newcomer) give way to nothing of their own: a replica never waits for its
 // sibling, so they are neither holders nor counted asleep.
-func launchYield(st *store.Store, node *store.Node, insts []store.Instance, launching uint, policy string, req scheduler.Request, dtypeOK bool, dtypeReason string, view ledgerView) *LaunchYield {
-	if policy == "" || policy == yieldpolicy.Never {
+func launchYield(st launchYieldReader, node *store.Node, insts []store.Instance, launching uint, policy string, req scheduler.Request, dtypeOK bool, dtypeReason string, view ledgerView) *LaunchYield {
+	if isNilReader(st) || policy == "" || policy == yieldpolicy.Never {
 		return nil
 	}
 	shares := sharingByID(st)

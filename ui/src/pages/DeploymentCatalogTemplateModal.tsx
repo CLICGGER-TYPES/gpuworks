@@ -5,10 +5,12 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { api, type CatalogTemplateExport, type ProductWarning } from "../api";
+import { saveBlob } from "../apiFiles";
 import { APIError, apiErrorText, productMessageText } from "../apiError";
 import { CheckStatusBadge } from "../checkStatus";
 import { useCopy } from "../components/CopyButton";
 import { useIsAdmin } from "../components/useIsAdmin";
+import { Textarea } from "../components/ui/textarea";
 import { yamlModelID } from "./inferenceTemplateFlat";
 
 // CodeMirror needs requestAnimationFrame; environments without it (test
@@ -42,6 +44,7 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
   const [keepEnv, setKeepEnv] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [savedModel, setSavedModel] = useState<string>();
   const [savedYAML, setSavedYAML] = useState<string>();
   const saved = savedYAML !== undefined && savedYAML === yaml;
   const generation = useRef(0);
@@ -49,7 +52,7 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
 
   const exportErrorText = useCallback((reason: unknown): string => {
     if (reason instanceof APIError && reason.code === TEMPLATE_EXPORT_UNAVAILABLE) {
-      const why = String(reason.params?.reason ?? "");
+      const why = String(reason.params?.topology_issue ?? reason.params?.reason ?? "");
       return t(`catalogTemplate.reason.${why}`, { defaultValue: apiErrorText(tCommon, reason) });
     }
     return apiErrorText(tCommon, reason);
@@ -74,6 +77,7 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
       setExported(answer);
       setYAML(answer.yaml);
       setSavedYAML(undefined);
+      setSavedModel(undefined);
     } catch (reason) {
       if (generation.current !== current) return;
       setExported(undefined);
@@ -91,24 +95,24 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
 
   const download = () => {
     if (!exported) return;
-    const blob = new Blob([yaml], { type: "application/yaml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${exported.model_id.replace(/[^a-z0-9._-]+/gi, "_")}.${exported.spec_name}.yaml`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const file = templateFile(exported, yaml);
+    saveBlob(file, file.name);
   };
 
   const save = async () => {
+    if (!exported) return;
     const current = generation.current;
     const submittedYAML = yaml;
     setSaving(true);
     setSaveError("");
     try {
-      await api.importInferenceTemplates(new File([submittedYAML], "catalog-template.yaml", { type: "application/yaml" }), false);
+      const file = templateFile(exported, submittedYAML);
+      const result = exported.managed
+        ? await api.saveDeploymentCopy(deploymentID, file, exported.save_token ?? "")
+        : await api.importInferenceTemplates(file, false);
       if (generation.current !== current) return;
       setSavedYAML(submittedYAML);
+      setSavedModel(result?.model_id ?? (yamlModelID(submittedYAML) === exported.model_id ? exported.model_id : undefined));
       message.success(t("catalogTemplate.saved"));
     } catch (reason) {
       if (generation.current !== current) return;
@@ -129,9 +133,9 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
   );
 
   const footer = !loading && exported ? [
-    <Button key="download" icon={<DownloadOutlined />} onClick={download}>{t("catalogTemplate.download")}</Button>,
+    !exported.managed && <Button key="download" icon={<DownloadOutlined />} onClick={download}>{t(exported.package_base64 ? "catalogTemplate.downloadPackage" : "catalogTemplate.download")}</Button>,
     <Button key="evidence" icon={<CopyOutlined />} onClick={() => void copy(exported.evidence, { success: t("catalogTemplate.evidenceCopied") })}>{t("catalogTemplate.copyEvidence")}</Button>,
-    isAdmin && <Button key="save" type="primary" icon={<SaveOutlined />} loading={saving} disabled={!exported.saveable || saved} onClick={() => void save()}>{t("catalogTemplate.save")}</Button>,
+    isAdmin && <Button key="save" type="primary" icon={<SaveOutlined />} loading={saving} disabled={!exported.saveable || saved || (exported.managed && !exported.save_token)} onClick={() => void save()}>{t("catalogTemplate.save")}</Button>,
   ].filter(Boolean) : [<Button key="close" onClick={onClose}>{t("catalogTemplate.close")}</Button>];
 
   return (
@@ -169,13 +173,27 @@ export default function DeploymentCatalogTemplateModal({ deploymentID, onClose }
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void run(keepEnv)}>{t("catalogTemplate.rebuild")}</Button>
           </Space>
         </section>}
-        {editor}
+        {exported.managed || exported.package_base64 ? <>
+          <p className="text-fg-muted">{t(exported.managed ? "catalogTemplate.managed" : "catalogTemplate.packaged")}</p>
+          <Textarea aria-label={t("catalogTemplate.yaml")} value={yaml} readOnly rows={12} className="font-mono" />
+        </> : editor}
         {!isAdmin && <Typography.Text type="secondary">{t("catalogTemplate.saveNeedsAdmin")}</Typography.Text>}
         {saveError && <Alert type="error" showIcon message={t("catalogTemplate.saveFailed")} description={saveError} />}
-        {saved && <Alert type="success" showIcon message={<Link to={yamlModelID(savedYAML) === exported.model_id ? `/inference-templates/${exported.model_id.split("/").map(encodeURIComponent).join("/")}` : "/inference-templates"}>{t("catalogTemplate.openTemplate")}</Link>} />}
+        {saved && <Alert type="success" showIcon message={<Link to={savedModel ? `/inference-templates/${savedModel.split("/").map(encodeURIComponent).join("/")}` : "/inference-templates"}>{t("catalogTemplate.openTemplate")}</Link>} />}
       </Space>}
     </Modal>
   );
+}
+
+// A packaged export is immutable. Saving and downloading must use identical
+// bytes including the launch assets, never the read-only YAML preview.
+function templateFile(exported: CatalogTemplateExport, yaml: string) {
+  const name = `${exported.model_id.replace(/[^a-z0-9._-]+/gi, "_")}.${exported.spec_name}`;
+  if (exported.package_base64) {
+    const bytes = Uint8Array.from(atob(exported.package_base64), character => character.charCodeAt(0));
+    return new File([bytes], `${name}.gpuworks-catalog.tar.gz`, { type: "application/gzip" });
+  }
+  return new File([yaml], `${name}.yaml`, { type: "application/yaml" });
 }
 
 // noteText renders a note the server sends by code, in the reader's language.

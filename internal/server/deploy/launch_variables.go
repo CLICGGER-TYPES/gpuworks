@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	placementeval "gpuworks.ai/gpuworks/internal/server/placement"
 )
 
@@ -17,9 +18,9 @@ import (
 //
 // An unresolved preview has no GPU count or degree yet: those two stay absent
 // so the preview shows them symbolically instead of a placeholder value. The
-// master address and port, and this rank's own address, exist only for a
-// distributed launch; a template that references them on a single node fails
-// rather than dialing nothing.
+// master address and port are available to distributed ranks and to a
+// single-node Decode rank when DecodeDPPorts is enabled. Other single-node
+// launches leave these variables unset.
 //
 // SERVED_MODEL_NAME is the name the gateway and the health check send as the
 // request's model. Only vLLM and SGLang have that request rewritten to the
@@ -66,15 +67,17 @@ func launchVariables(engine Engine, params Params, modelMount string, placement 
 	variables[placementeval.VarNNodes] = int64(nnodes)
 	variables[placementeval.VarNodeRank] = int64(params.NodeRank)
 	variables[placementeval.VarHeadless] = headless
-	if nnodes > 1 {
-		if params.NodeAddress != "" {
-			variables[placementeval.VarNodeAddr] = params.NodeAddress
-		}
+	if nnodes > 1 || (params.PD != nil && params.PD.Role == pdmode.RoleDecode && params.PD.mode().DecodeDPPorts) {
 		if params.MasterAddr != "" {
 			variables[placementeval.VarMasterAddr] = params.MasterAddr
 		}
 		if params.MasterPort > 0 {
 			variables[placementeval.VarMasterPort] = int64(params.MasterPort)
+		}
+	}
+	if nnodes > 1 {
+		if params.NodeAddress != "" {
+			variables[placementeval.VarNodeAddr] = params.NodeAddress
 		}
 		// The path is the same on every rank, so it is a fact of any
 		// multi-node launch, not only of one whose peers are already known:

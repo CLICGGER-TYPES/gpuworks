@@ -26,6 +26,29 @@ controller 都经 `planning.PlanLaunch` 调它，产物是 `proto.ResolvedLaunch
 
 ## 各层一览
 
+```mermaid
+flowchart TB
+    subgraph Server["控制面合并点: deploy.ResolveLaunch（预览 == 下发）"]
+        direction TB
+        L1["1-3. 引擎基线 + 参数字典 + GPU 方言补缺"]
+        L2["4-5. 调度推导值 + 推理模板档位（args / env / shm / docker_args）"]
+        L3["6-7. 拓扑注入（多机 / PD / RDMA，平台所有）+ 引擎收尾"]
+        L4["8-9. 用户输入（字段 / extra_args）+ 容器覆盖（env / mounts / shm / 命令模式）"]
+        L1 --> L2 --> L3 --> L4
+    end
+    Spec["proto.ResolvedLaunch\n（写入 Instance.DesiredStateJSON）"]
+    subgraph Node["计算节点侧执行"]
+        direction TB
+        L10["10. Agent 注入: 模型挂载 / 准备脚本包装 / 设备与 dGPU env（覆盖一切）"]
+        L11["11. 运行时拼装: docker run 固定标志（--name / --restart / --network 等）"]
+        L10 --> L11
+    end
+    L4 --> Spec --> L10
+```
+
+> [!TIP]
+> **一眼记住覆盖顺序**：普通参数与环境变量按 **用户覆盖 > 推理模板档位 > 引擎基线** 生效（冲突直接报 `LAUNCH_CONFIG_CONFLICT`）；**拓扑 PD connector、Agent 设备/dGPU 环境变量与运行时固定标志**归平台所有，不可被模板或用户改写。
+
 按合并顺序列出。通常后面的层覆盖前面的层；表中标明「补缺」或「平台所有」的项按各自规则处理：
 「补缺」只在该项尚未设置时生效；「平台所有」的覆盖限制以对应行说明为准。
 
@@ -202,12 +225,12 @@ sleep、LoRA、投机解码、KV 卸载等特性只在对应字典字段被声�
 |---|---|---|---|
 | `engine`（默认） | 引擎生成；覆盖 entrypoint > 模板 entrypoint | 引擎参数 + 模板剩余 + 用户剩余 | 系统 → 模板 → 用户 |
 | `image-entry` | 空（使用镜像 ENTRYPOINT），可覆盖 | 覆盖命令（若有）+ 引擎参数向量 | 系统 → 模板 → 用户 |
-| `manual`（手写命令） | `/bin/sh -c`，整段脚本由用户写 | 带 `GPUWORKS_` 前缀的平台变量按 rank 展开；`--port`、`--served-model-name` 会被改写成平台分配值 | 单机非 PD **不含系统层**，只有模板 → 用户；多机 rank 与 PD 实例为系统 → 模板 → 用户 |
+| `manual`（手写命令） | `/bin/sh -c`，整段脚本由用户写 | 带 `GPUWORKS_` 前缀的平台变量按 rank 展开；单机非 PD 写成数字的 `--port` 是指定的端口，其他情况 `--port` 改写成平台分配值；配置了引擎别名时改写 `--served-model-name` | 单机非 PD **不含系统层**，只有模板 → 用户；多机 rank 与 PD 实例为系统 → 模板 → 用户 |
 
 手写命令勾选「命令已包含准备脚本」后，模板的准备脚本不再执行，避免重复。多机与 PD 的手写命令由所有 rank 共用，
 必须引用能区分 rank 的变量，否则评估与创建返回 `MANUAL_COMMAND_RANK_BLIND`，见
-[多机与 PD 的手工命令](../explanation/launch-config.md#多机与-pd-的手工命令)。手写命令要写 `--port ${GPUWORKS_API_PORT}`；没写端口或写的端口已被占用时，
-评估分别给出 `MANUAL_COMMAND_PORT_UNSTATED`、`MANUAL_COMMAND_PORT_TAKEN` 提醒，见[手工命令的端口与平台变量](../explanation/launch-config.md#手工命令的端口与平台变量)。
+[多机与 PD 的手工命令](../explanation/launch-config.md#多机与-pd-的手工命令)。手写命令要写 `--port ${GPUWORKS_API_PORT}`，没写端口时评估给出 `MANUAL_COMMAND_PORT_UNSTATED` 提醒，见[手工命令的端口与平台变量](../explanation/launch-config.md#手工命令的端口与平台变量)；
+写成数字是指定端口，被占用的节点放不了副本，见[指定 API 端口](../explanation/launch-config.md#指定-api-端口)。
 
 ### 容器覆盖字段
 
@@ -220,7 +243,7 @@ sleep、LoRA、投机解码、KV 卸载等特性只在对应字典字段被声�
 | `docker_args` | 按顺序追加到 `docker run`，排在模板档位自己的 `docker_args` 之后；最终的参数里还有平台追加的 RDMA 选项，以及模板档位 `memlock_unlimited` 带来的 `--ulimit memlock=-1:-1`，见「docker run 参数的三层顺序」 | 见下表 |
 | `entrypoint_display`、`cmd_display`、`command_mode`、`command_includes_preparation` | 见命令模式 | — |
 
-额外挂载写在 `container_overrides.extra_mounts`。若 NFS 已挂载到计算节点，用 `host_path` 填节点上的绝对路径，用 `container_path` 填容器内的路径。
+额外挂载写在 `container_overrides.extra_mounts`。若 NFS 已挂载到计算节点，用 `host_path` 填节点上的绝对路径，用 `container_path` 填容器内的路径。`host_path` 与 `volume` 只有默认租户的部署能写，见[取得宿主访问的项](#取得宿主访问的项)。
 预检、创建和编辑会以 `REQUEST_FIELD_MISPLACED` 拒绝 `container_overrides.mounts` 或挂载行的 `storage`，`params.field` 和 `params.use` 分别指明原字段和正确位置。编辑旧部署时，草稿会去掉这些无效字段，保留实际生效的挂载配置。
 
 ### `/dev/shm` 大小
@@ -230,6 +253,17 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 容器的 `/dev/shm` 比它小，引擎启动就以 `Insufficient space in /dev/shm` 退出，所以 `ResolveLaunch`
 按下面的规则推导大小，`--kv-transfer-config` 里的 `cpu_bytes_to_use` 与这里读的是同一个值
 （`deploy.KVCPUTierBytes`）：
+
+```mermaid
+flowchart LR
+    IPC{"docker_args 含\n--ipc=host?"}
+    IPC -->|是| Host["沿用宿主机 /dev/shm\n（不下发 --shm-size）"]
+    IPC -->|否| Explicit{"部署显式填了\nshm_bytes?"}
+    Explicit -->|是| Check{"shm_bytes >=\nCPU 内存层?"}
+    Check -->|否| Err["拒绝: SHM_BELOW_KV_CPU_TIER"]
+    Check -->|是| UseExp["使用部署填写的值"]
+    Explicit -->|否| Derive["取较大值:\nmax(16 GiB + CPU 内存层, 模板 shm_bytes)"]
+```
 
 | 情况 | `/dev/shm` |
 |---|---|
@@ -257,10 +291,13 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 
 - 最终参数里 `memlock` 至多一条，由 `deploy/memlock.go` 的 `launchDockerArgs` 统一决定。
 - 这一项在 `ResolveLaunch` 里生成，所以部署页的「运行规格」预览（评估接口的 `docker_args`）和实例详情的运行时信息显示的就是容器真正会带的参数。
-- 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit。
+- 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit；Kubernetes 的 Pod 没有 ulimit，这一项变成能力 `IPC_LOCK`，其他 `--ulimit` 用节点容器运行时的上限（[ADR 0052](../adr/0052-kubernetes-nodes.md) 2026-12-24 的修订）。
 - 档位的值随部署的档位快照保存，之后改模板不影响已有部署。
 
 ### 容器 CPU 与内存上限
+
+> [!NOTE]
+> **三层回退与哨兵值语义**：按 **部署 (`container_resources`) > 模板档位快照 > 站点默认（每卡 × 卡数）> 不限** 依次取值。每层中 `0` 表示沿用下一层，`-1` 表示显式不限；请勿在 `docker_args` 中手写 `--cpus` / `--memory`（会被 `DOCKER_ARG_USE_RESOURCE_FIELD` 拒绝）。
 
 容器的 CPU 上限（CFS 配额，单位毫核，不是绑核）与内存硬上限各自取第一个给出值的层：部署 > 模板档位快照 > 站点默认 > 不限（[ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)）。每层 `0` 表示沿用下一层，`-1` 表示明确不限，小于 `-1` 报 `CONTAINER_LIMIT_INVALID`（`params.resource` 为 `cpu` 或 `memory`；模板档位在导入时就报 `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID`）。部署层是创建与编辑请求的 `container_resources`（编辑时不写就保持，见 [API 参考](api.md)），模板层是档位的 `cpu_limit_millis`、`memory_limit_bytes`，站点默认是设置项 `container_resources` 的每卡值乘以实例的卡数，没有卡的实例按 1 张算。评估响应的 `resources` 给出解析结果。
 
@@ -303,10 +340,18 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 | `-v`、`--volume`、`--mount` | `DOCKER_ARG_USE_MOUNT_FIELD` | 挂载行 |
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | entrypoint 覆盖 |
 | `--cpus`、`--cpu-quota`、`--cpu-period`、`-m`/`--memory`、`--memory-swap`、`--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | CPU 与内存上限字段（绑核 `--cpuset-cpus` 不受限） |
+| 既不是选项、也不是选项的值的参数，如多出来的一个词或 `--` | `DOCKER_ARG_NOT_AN_OPTION` | 去掉；是某个选项的值时，用 `=` 写在该选项后面 |
+| 取值的选项写在本层最后、后面没有值，如 `["--hostname"]` | `DOCKER_ARG_VALUE_MISSING` | 写上它的值，或去掉 |
 | `--ipc=host` 且同一层自己的 `shm_bytes` 非零 | `SHM_SIZE_WITH_HOST_IPC` | 清空该层 `shm_bytes`，或去掉 `--ipc=host` |
 
+判断的是启动时实际执行的参数：以选项开头的一行在第一个空格处拆成两个参数，所以 `--init --network=host` 里的 `--network` 同样拒绝；拆出来的后一半确定是选项的值时不算（`--ulimit memlock=-1:-1`），但 `--gpus`、`--runtime`、`--device` 写成值也算，因为 agent 按文本找它们。错误里的 `arg` 是原文那一行。已有部署存着这类项的，编辑时要去掉，否则拒绝，克隆也拒绝；写在行中、以前没有被发现的，重启、唤醒、扩缩照旧执行。行中的 `--ipc=host` 与 `shm_bytes` 同时存着的同样处理，启动时不写共享内存大小。
+
+既不是选项、也不是选项的值的参数，docker 不会读成选项，所以拒绝（`arg` 是原文那一行，`argument` 是那个参数）。平台认识的选项按 docker 的读法：`--init x` 里的 `x` 拒绝，`--label x` 里的 `x` 是值。平台不认识的选项可能取值，所以紧跟着的一个词按值接受，再后面的词拒绝；紧跟着的 `--` 仍然拒绝。已有部署存着这类参数的照旧启动，编辑时要去掉，克隆拒绝。
+
+平台认识的取值选项写在一层的最后、又没有值时，会把后一层或平台追加的下一个参数当成自己的值，所以拒绝（`arg` 是原文那一行，`option` 是那个选项）。每一层单独判断：模板层最后的 `--hostname` 不会用部署层的第一个参数作值。平台不认识的选项写在最后时，分不清是开关还是缺了值，照常接受。已有部署与已存下的模板按上一段同样处理。
+
 评估接口一次给出全部不合规的项，挂在部署表单的 docker 参数或共享内存控件旁；创建接口返回 400。udocker 运行时只解析其中的 `--device`。
-模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。
+模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。以前导入、不合规的项写在行中的模板仍然可以读取，集群成员之间照常复制。
 
 ### 取得宿主访问的项
 
@@ -316,6 +361,7 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 | 项 | 什么时候算 |
 |---|---|
 | `--privileged` | 除了 `--privileged=false` |
+| `--use-api-socket`（docker 把节点的 API socket 和镜像仓库凭据挂进容器） | 除了 `--use-api-socket=false` |
 | `--pid` | 任何值 |
 | `--ipc` | `host`、`container:<名字>` |
 | `--uts`、`--userns`、`--cgroupns` | `host` |
@@ -329,12 +375,24 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 | `--annotation`，以及 `--label`/`-l`（nerdctl 把 label 作为注解交给运行时） | 键名请求 CDI 设备：第一个 `/` 之前的前缀以 `cdi.k8s.io` 结尾，如 `cdi.k8s.io/<名字>`、`nvidia.cdi.k8s.io/<名字>`，不分大小写 |
 | 挂载行的 `host_path` | 按字面清理后等于、在里面或者是这些目录的上级：`/etc`、`/root`、`/boot`、`/proc`、`/sys`、`/dev`、`/run`、`/var/run`、`/var/lib`、`/usr`、`/bin`、`/sbin`、`/lib`、`/lib32`、`/lib64`、`/libx32`、`/opt/gpuworks`（`/opt/gpuworks/models` 及其下面不算） |
 
+- 与上一节一样按启动时实际执行的参数判断：`--init --privileged` 写在一行里也算，`arg` 是原文那一行。
 - 拒绝时评估把 `DOCKER_ARG_HOST_ACCESS_REFUSED`（`arg`、`option`）报在 docker 参数控件旁、`MOUNT_HOST_PATH_HOST_ACCESS_REFUSED`（`host_path`、`protected`）报在挂载行旁，一次列出全部；创建、编辑、克隆返回 400，码与参数相同。
 - 接受时的警告是 `DOCKER_ARG_HOST_ACCESS` 与 `MOUNT_HOST_PATH_HOST_ACCESS`。
 - 模板档位自己的 `docker_args` 写了这些项不拒绝，只警告：模板只有平台管理员能写。平台自己加的参数（RDMA、memlock）不算。
 - 已经带着这些项的部署照常运行，重启、唤醒等不再判断；编辑可以保留部署已有的项（换一种写法也算同一项），新加的按开关判断；克隆按新部署判断。
 - 挂载只按路径字面判断，节点上的符号链接不解析。
 - 其他注解不拒绝，部署层和模板层都给警告 `DOCKER_ARG_ANNOTATION`（`arg`）。请求 CDI 设备的注解按上表处理：节点的运行时读这类注解时（nvidia 运行时、containerd 的 CRI），一行 `cdi.k8s.io/<名字>=nvidia.com/gpu=all` 就能让容器拿到整机的 GPU，见 ADR 0129 决策 2。
+
+**默认租户之外的部署**：开关不放行，编辑也不沿用（[ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 9）。除了上表的每一项，还拒绝任何 `host_path`、任何命名卷，值里写了节点路径的其他 docker 参数（路径在容器里的 `--workdir`、`--tmpfs`、`--health-cmd` 不算），以及不在已知安全清单里的 docker 选项（`--ulimit`、`--security-opt`、`--link` 与不认识的选项都在此列；`--log-opt` 只接受清单里的键），还有既不是选项、也不是选项的值的参数。
+
+| 项 | 码 | 参数 |
+|---|---|---|
+| docker 参数 | `DOCKER_ARG_HOST_ACCESS_TENANT_REFUSED` | `arg`、`option` |
+| 挂载行的 `host_path` | `MOUNT_HOST_PATH_TENANT_REFUSED` | `host_path` |
+| 挂载行的 `volume` | `MOUNT_VOLUME_TENANT_REFUSED` | `volume` |
+| 下一节的设备开关 | `ENV_HOST_ACCESS_TENANT_REFUSED` | `key` |
+
+按 `model_id` 挂载已注册的模型、模板档位自己的参数照常可用。
 
 ### 厂商运行时读取的环境变量
 
@@ -411,7 +469,7 @@ agent 不重建目录、镜像或命令语义，只做以下节点事实相关�
    - PPU：`/dev/alixpu*` 设备、`NVIDIA_VISIBLE_DEVICES=void`、`CUDA_VISIBLE_DEVICES`
    - 昆仑芯：Linux amd64 / Docker 整卡 TP；逐卡重新核对 UUID/BDF/minor 与 sysfs 后，注入所选 `/dev/xpuN` 和一个 `/dev/xpuctrl`。设备占用由公共计算进程清单上报，不以显存用量替代占用检查。模板参数遵循公共管理员契约，不另设厂商专属 Docker 参数过滤器。多机原生通信依赖见[厂商支持矩阵](support-matrix.md)。
    - `--runtime runc` 让默认运行时是某家厂商的节点不能再按环境变量加卡；Kubernetes 的 pod 不带它（kubelet 的默认运行时本来就是 runc）。
-   - 该厂商的设备开关与平台自管的键，启动配置里没写时，由运行时驱动在启动容器时写关闭值（docker、nerdctl、Kubernetes；不进工作负载的 env），盖过镜像自带的：NVIDIA 的 `NVIDIA_GDS`、`NVIDIA_MOFED`、`NVIDIA_NVSWITCH`、`NVIDIA_GDRCOPY` 写 `disabled`，`NVIDIA_IMEX_CHANNELS` 写 `void`；昇腾的 `ASCEND_VNPU_SPECS`、`ASCEND_RUNTIME_OPTIONS` 写空值。见[厂商运行时读取的环境变量](#厂商运行时读取的环境变量)。
+   - 该厂商的设备开关与平台自管的键，启动配置里没写时，由运行时驱动在启动容器时写关闭值（docker、nerdctl、Kubernetes；不进工作负载的 env），盖过镜像自带的：NVIDIA 的 `NVIDIA_GDS`、`NVIDIA_MOFED`、`NVIDIA_NVSWITCH`、`NVIDIA_GDRCOPY` 写 `disabled`，`NVIDIA_IMEX_CHANNELS` 写 `void`；昇腾的 `ASCEND_VNPU_SPECS`、`ASCEND_RUNTIME_OPTIONS` 不写，启动配置里写的空值也从组装后的启动配置中去掉，镜像自带的值保留（ascend-docker-runtime 在它已设置且同时指定 `ASCEND_VISIBLE_DEVICES` 时会创建任务失败，GWKS-965）。见[厂商运行时读取的环境变量](#厂商运行时读取的环境变量)。
 8. **dGPU 分区**：服务端只下发显存上限、算力百分比与后端名，注入全部在 agent：
    - HAMi-core：挂载 `libvgpu.so`，`LD_PRELOAD`、`CUDA_DEVICE_MEMORY_LIMIT_<i>`，以及部署带算力百分比时的 `CUDA_DEVICE_SM_LIMIT`（部署请求目前不接受算力百分比，见 [dGPU 说明](../explanation/dgpu.md)）。启动配置里 HAMi-core 读来定限额的键先去掉，再写平台的值：显存上限（`CUDA_DEVICE_MEMORY_LIMIT` 与 `_<i>`）、共享缓存路径 `CUDA_DEVICE_MEMORY_SHARED_CACHE`、`CUDA_REDIRECT` 总是去掉，算力的键（`CUDA_DEVICE_SM_LIMIT` 与 `_<i>`、`GPU_CORE_UTILIZATION_POLICY`）只在平台限制算力时去掉。部署或模板写了前一组键，而部署是 NVIDIA 切片（带显存上限，后端为 `nvidia-dgpu` 或未指定）时，评估与编辑预览警告 `ENV_PARTITION_LIMIT_IGNORED`（`key`）
    - vcann-rt：挂载 `libvruntime.so` 等，`ENPU_DSMI_HOOK=1`、`LD_LIBRARY_PATH`

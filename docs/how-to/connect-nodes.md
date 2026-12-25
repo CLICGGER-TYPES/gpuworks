@@ -25,6 +25,20 @@
 
 ### agent_dial 与 server_dial
 
+```mermaid
+flowchart LR
+    subgraph A["agent_dial（默认 · 节点主动外连）"]
+        direction LR
+        NA["计算节点 Agent<br/>（可在 NAT 后，无需入站端口）"] -->|"?lane=ctrl（控制 / 终端）"| SA["控制面 Server<br/>:8800"]
+        NA -->|"?lane=data（隧道 / 日志 / 同步）"| SA
+    end
+
+    subgraph B["server_dial（服务端主动直连）"]
+        direction LR
+        SB["控制面 Server"] -->|"HMAC 认证 · ctrl + data 双通道"| NB["计算节点 Agent<br/>:18800（需放行入站 TCP）"]
+    end
+```
+
 在**添加节点 → 连接方向**中，按网络条件选择：
 
 | 连接方向 | 网络条件 | 填写内容 |
@@ -51,7 +65,7 @@ Server 发起连接时，安全组或防火墙需为 server 放行入站 TCP。�
 4. 在**高级**中核对**安装目录**和**通过 systemd 启动**，点击**开始预检查**。按报告处理网络、目录和设备权限问题，再点击**安装 Agent**。
 5. 查看安装结果；出现已有 agent 的替换确认时，先核对将受影响的节点。**安装命令已执行**不等于节点已在线，继续[确认接入结果](#确认接入结果)。
 
-平台公钥也可在设置页的**SSH 密钥**中查看。授权命令中的 `<平台公钥>` 应替换为页面提供的完整公钥：
+平台公钥也可在**设置 → 网络与安全**的**SSH 密钥**卡片中查看。授权命令中的 `<平台公钥>` 应替换为页面提供的完整公钥：
 
 ```sh
 mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '<平台公钥>' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
@@ -78,6 +92,8 @@ mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '<平台公钥>' >> ~/.ssh/authorize
 ### 确认接入结果
 
 回到**计算节点**，确认节点从**连接中**变为**在线**，进入详情核对加速卡型号、数量和运行时。节点仍未连接时，检查安装报告、节点的 `agent.log` 和[网络条件](#节点与-server-网络不通)，不要重复创建节点。
+
+![节点详情页：查看在线状态、加速卡型号、运行时与网络信息](../assets/screenshots/node-detail.png)
 
 **在线**表示当前 server 进程已完成该节点的 Token 认证，并持有有效控制连接。server 重启后，数据库上次记为在线、尚未重新连接的节点显示为**连接中**；重新认证后才计入在线节点。已明确断连的节点仍显示**离线**，带外恢复中的节点沿用恢复状态提示。旧在线记录若一直未恢复，会由现有心跳过期检查转为离线。
 
@@ -144,9 +160,12 @@ SSH 向导上传 agent 和安装脚本，不要求 Mac 从 server 下载。预�
 
 ### 为什么 udocker（runveil）节点的安装目录不能放在网络卷上
 
-runveil 将镜像层和解包文件放在安装目录下。RunPod `/workspace` 这类不支持冒号文件名的网络卷无法保存 `sha256:<hex>` 等镜像文件，会报 `Invalid argument`；不能因为它是持久卷就把运行时放在那里。
+> [!WARNING]
+> **runveil 安装目录必须位于支持冒号（`:`）文件名的本地文件系统上。** RunPod `/workspace` 等网络卷不支持 `sha256:<hex>` 文件名，会直接导致镜像解包失败（`Invalid argument`）；而放在默认容器盘（如 `/opt/gpuworks`）时，容器重建会清空 agent 和本地缓存，需要重新接入与下载。
 
-没有兼容的持久卷时，使用容量足够的本地容器盘，例如默认 `/opt/gpuworks`。镜像解包通常需要数十 GiB，还需容纳模型权重；**容器重建会丢失 agent 和缓存，需要重新接入、重新下载**。有可用 Docker 时，镜像由 dockerd 保存，不受安装目录的这些镜像文件名限制。
+runveil 将镜像层和解包文件放在安装目录下。不能仅因为网络卷具有持久性就把 runveil 运行时放在不支持冒号文件名的卷上。
+
+没有兼容的持久卷时，使用容量足够的本地容器盘，例如默认 `/opt/gpuworks`。镜像解包通常需要数十 GiB，还需容纳模型权重。有可用 Docker 时，镜像由 dockerd 保存，不受安装目录的这些镜像文件名限制。
 
 ### 加速卡设备权限（非 root 安装）
 
@@ -173,7 +192,10 @@ Linux 上以非 root 用户运行 agent 时，使用 runveil 需要该用户能�
 - **更新原节点**：沿用原 Token、安装目录和 state 目录。Linux systemd 安装使用同一个 `gpuworks-agent` 服务，换用其他节点的 Token 会替换原 agent，使原节点离线。
 - **新增独立节点**：Linux 上选择不同安装目录并关闭**通过 systemd 启动**（命令行使用 `--no-systemd`），使用独立 state 目录和 Token。其他目录的 agent 与已有 systemd 服务保持运行。SSH 向导可记录自定义目录，便于之后恢复。
 
-预检查中的**已有 agent** 和**已有节点**会提示已有 agent 或同地址节点。SSH 安装在需要替换时要求确认；nohup 模式只确认同一安装目录内的冲突。**手工安装命令和离线包不会等待确认**，替换另一个 server 的 agent 时只输出 `WARNING`，执行前务必核对。
+> [!WARNING]
+> **手工安装命令和离线包不会等待替换确认**：如果主机上已经装有旧的或属于另一个 server 的 `gpuworks-agent` systemd 服务，直接执行手工命令或离线包会仅打印一条 `WARNING` 就直接覆盖，导致原节点离线。执行前务必核对目标主机和安装目录。
+
+预检查中的**已有 agent** 和**已有节点**会提示已有 agent 或同地址节点。SSH 安装在需要替换时要求确认；nohup 模式只确认同一安装目录内的冲突。
 
 替换后另一个 server 的节点会离线，其带外恢复会报 `AGENT_INSTALL_FOREIGN_SERVER`，不会自动抢回。处理方式见[排障](troubleshooting.md)。
 

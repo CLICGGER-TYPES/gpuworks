@@ -5,36 +5,49 @@ import (
 	"sort"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
-// parseTopoJSON parses accelerator topology output and returns the serialized
-// topoparse.Topology (empty on failure — best-effort).
-func parseTopoJSON(raw string, reported ...[]proto.GPUInfo) string {
-	topo, err := topoparse.ParseAuto(raw)
-	if err != nil || topo == nil {
+// TopologyParserFunc parses raw vendor topology CLI output and optional
+// reported card NUMA info into the persisted topology JSON document (empty on
+// failure).
+type TopologyParserFunc func(raw string, reported []proto.GPUInfo) string
+
+// SetTopologyParser registers the domain parser that turns raw accelerator
+// topology output into persisted topology JSON during node status updates.
+func (s *Store) SetTopologyParser(fn TopologyParserFunc) {
+	if s == nil {
+		return
+	}
+	if fn == nil {
+		s.topologyParser.Store(nil)
+		return
+	}
+	s.topologyParser.Store(&fn)
+}
+
+func (s *Store) parseTopoJSON(raw string, reported []proto.GPUInfo) string {
+	if s == nil {
 		return ""
 	}
-	if len(reported) > 0 {
-		numaByIndex := make(map[int]int, len(reported[0]))
-		for _, g := range reported[0] {
-			numaByIndex[g.Index] = g.NUMANode
-		}
-		topo.NUMAGroups = map[int][]int{}
-		for i := range topo.GPUs {
-			if numa, ok := numaByIndex[topo.GPUs[i].Index]; ok && numa >= 0 {
-				topo.GPUs[i].NUMANode = numa
-			}
-			if topo.GPUs[i].NUMANode >= 0 {
-				topo.NUMAGroups[topo.GPUs[i].NUMANode] = append(topo.NUMAGroups[topo.GPUs[i].NUMANode], topo.GPUs[i].Index)
-			}
-		}
-	}
-	b, err := json.Marshal(topo)
-	if err != nil {
+	fn := s.topologyParser.Load()
+	if fn == nil || *fn == nil {
 		return ""
 	}
-	return string(b)
+	return (*fn)(raw, reported)
+}
+
+type storedTopoGPU struct {
+	Index       int
+	CPUAffinity string
+	NUMANode    int
+}
+
+type storedTopo struct {
+	GPUs          []storedTopoGPU
+	Matrix        []json.RawMessage
+	FastCliques   [][]int
+	NVLinkCliques [][]int
+	NUMAGroups    map[int][]int
 }
 
 // numaOnlyTopoJSON is the topology the reported cards' NUMA nodes alone give,
@@ -42,13 +55,13 @@ func parseTopoJSON(raw string, reported ...[]proto.GPUInfo) string {
 // and NUMA table, older hy-smi has no --showtopo): the cards and their NUMA
 // groups, with no matrix. Empty when no card's NUMA node is known.
 func numaOnlyTopoJSON(reported []proto.GPUInfo) string {
-	topo := topoparse.Topology{NUMAGroups: map[int][]int{}}
+	topo := storedTopo{NUMAGroups: map[int][]int{}}
 	known := false
 	for _, g := range reported {
 		if g.Index < 0 { // not a card the vendor tool lists
 			continue
 		}
-		topo.GPUs = append(topo.GPUs, topoparse.GPU{Index: g.Index, NUMANode: g.NUMANode})
+		topo.GPUs = append(topo.GPUs, storedTopoGPU{Index: g.Index, NUMANode: g.NUMANode})
 		if g.NUMANode >= 0 {
 			known = true
 			topo.NUMAGroups[g.NUMANode] = append(topo.NUMAGroups[g.NUMANode], g.Index)
@@ -74,22 +87,18 @@ func topoJSONHasMatrix(stored string) bool {
 	if stored == "" {
 		return false
 	}
-	var t topoparse.Topology
+	var t struct {
+		Matrix []json.RawMessage
+	}
 	return json.Unmarshal([]byte(stored), &t) == nil && len(t.Matrix) > 0
 }
 
-// NodeTopology returns the parsed topology for a node, or nil if none stored.
-func (s *Store) NodeTopology(nodeID uint) *topoparse.Topology {
+// NodeTopologyJSON returns the stored topology JSON for a node, or "" if none
+// is stored. Callers parse it with topoparse.ParseJSON.
+func (s *Store) NodeTopologyJSON(nodeID uint) string {
 	var n Node
 	if err := s.db.Select("topo_json").First(&n, nodeID).Error; err != nil {
-		return nil
+		return ""
 	}
-	if n.TopoJSON == "" {
-		return nil
-	}
-	var t topoparse.Topology
-	if err := json.Unmarshal([]byte(n.TopoJSON), &t); err != nil {
-		return nil
-	}
-	return &t
+	return n.TopoJSON
 }

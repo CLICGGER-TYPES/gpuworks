@@ -111,6 +111,23 @@ type ResolvedLaunch struct {
 	// amendment of 2026-12-06). The server decides it; the agent follows it.
 	// An agent that predates the field prewarms as before.
 	SkipSleepPrewarm bool `json:"skip_sleep_prewarm,omitempty"`
+
+	// EngineAPIKey is the key the launch tells its engine to demand on its
+	// API (--api-key, or vLLM's VLLM_API_KEY), "" for none. The server reads
+	// it from the command once, so the agent never parses a shell script;
+	// the agent sends it as a bearer token on every request it makes to the
+	// engine (EngineAuthorization). An agent that predates the field calls
+	// without it, as before.
+	EngineAPIKey string `json:"engine_api_key,omitempty"`
+}
+
+// EngineAuthorization is the Authorization header value a request to the
+// launch's engine carries, "" when the engine demands no key.
+func (l ResolvedLaunch) EngineAuthorization() string {
+	if l.EngineAPIKey == "" {
+		return ""
+	}
+	return "Bearer " + l.EngineAPIKey
 }
 
 // InstanceDesiredState is the desired state for one concrete inference instance. The
@@ -196,10 +213,13 @@ type InstanceDesiredState struct {
 	// cache discarded; waking reloads the weights from the model directory).
 	// Sleepable enables the dev-mode endpoints + prewarm. SleepMode is what the
 	// engine does with requests it is still serving when told to sleep: "wait"
-	// finishes them first, "abort" cuts them off; empty means wait.
+	// finishes them first, "abort" cuts them off; empty means wait. SleepGen is
+	// the monotonic generation of the sleep/wake order carried in DesiredSleep;
+	// an agent advertising CapSleepOrderGen echoes it in InstanceStatus.SleepGen.
 	Sleepable    bool   `json:"sleepable,omitempty"`
 	DesiredSleep int    `json:"desired_sleep,omitempty"`
 	SleepMode    string `json:"sleep_mode,omitempty"`
+	SleepGen     uint64 `json:"sleep_gen,omitempty"`
 
 	// dGPU: per-GPU memory limit for GPU-sharing. 0 = whole GPU.
 	VRAMLimitBytes int64 `json:"vram_limit_bytes,omitempty"`
@@ -399,6 +419,10 @@ type InstanceStatus struct {
 	// it to roll the deployment intent back only when the failed order is still
 	// the current intent.
 	SleepTarget *int `json:"sleep_target,omitempty"`
+	// SleepGen echoes InstanceDesiredState.SleepGen for the sleep/wake order
+	// this report answers (0 before any order or from an agent predating
+	// CapSleepOrderGen).
+	SleepGen uint64 `json:"sleep_gen,omitempty"`
 	// SleepResidueBytes is the largest per-GPU memory the engine still held on
 	// its cards right after a sleep it applied, read when the instance had
 	// those cards to itself; 0 when it was not measured. The server's ledger

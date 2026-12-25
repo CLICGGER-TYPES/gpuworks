@@ -65,7 +65,7 @@ func TestL4StorageModelCacheCopyNFS(t *testing.T) {
 	task := copyTask("nfs-readonly", source)
 	task.RateLimitKBs = 1024
 	task.TransferID = "readonly-nfs"
-	n.copyModelDir(context.Background(), task, target, target)
+	n.modelWork().copyModelDir(context.Background(), task, target, target)
 	mu.Lock()
 	result := last
 	mu.Unlock()

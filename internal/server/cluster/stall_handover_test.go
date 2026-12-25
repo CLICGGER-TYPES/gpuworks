@@ -159,6 +159,24 @@ func TestStallHandoverPicksAVotingMemberWithACleanRecord(t *testing.T) {
 			},
 			members: `members="2=stalled,3=stalled"`,
 		},
+		{
+			name: "stalled peer and freshly started unobserved peer keep leadership",
+			answers: map[uint64]func(context.Context) (PeerStalls, error){
+				2: func(context.Context) (PeerStalls, error) {
+					return PeerStalls{Stalled: true, Since: 20 * time.Second}, nil
+				},
+				3: func(context.Context) (PeerStalls, error) { return PeerStalls{Unobserved: true}, nil },
+			},
+			members: `members="2=stalled,3=unobserved"`,
+		},
+		{
+			name: "unobserved peer is passed over for an observed clean peer",
+			answers: map[uint64]func(context.Context) (PeerStalls, error){
+				2: func(context.Context) (PeerStalls, error) { return PeerStalls{Unobserved: true}, nil },
+				3: func(context.Context) (PeerStalls, error) { return PeerStalls{}, nil },
+			},
+			want: []uint64{3}, members: `members="2=unobserved,3=clean"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &handoverNode{leader: 1}

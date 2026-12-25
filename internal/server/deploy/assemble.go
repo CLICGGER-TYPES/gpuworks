@@ -103,6 +103,8 @@ type ResolveLaunchInput struct {
 	// memlock_unlimited: the container starts with --ulimit memlock=-1:-1
 	// unless the deployment's own docker args state a memlock ulimit.
 	TemplateMemlockUnlimited bool
+	// TemplateDockerBridge keeps the workload off the host network.
+	TemplateDockerBridge bool
 	// TemplateDockerArgs is the selected template spec's own docker_args: a
 	// template layer applied before the deployment's own docker args and the
 	// platform's (compute network, memlock), the same position shm_bytes and
@@ -119,6 +121,9 @@ type ResolveLaunchInput struct {
 	// from (ADR 0121): the deployment's, its template snapshot's and the
 	// site default per card, resolved for Params.AssignedGPUs cards.
 	Resources ResourceLayers
+
+	// stated is filled in for ResolveStatedLaunch, nil for any other caller.
+	stated *StatedLaunch
 }
 
 // ResolveLaunch is the only public path that merges catalog facts, image
@@ -135,6 +140,9 @@ func ResolveLaunch(input ResolveLaunchInput) (ResolvedLaunch, error) {
 func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []messages.Warning, error) {
 	if input.Engine == nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: engine is required")
+	}
+	if err := validateLaunchNetwork(input); err != nil {
+		return ResolvedLaunch{}, nil, err
 	}
 	overrides := input.ContainerOverrides
 	command, err := ResolveEffectiveCommand(overrides, input.Entrypoint)
@@ -161,7 +169,13 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 		}
 	}
+	if input.TemplateDockerBridge && params.Host == "" {
+		params.Host = "0.0.0.0"
+	}
 	variables := launchVariables(input.Engine, params, modelMount, input.PlacementVariables, input.AllowUnresolved)
+	if input.stated != nil {
+		variables[placementeval.VarModelPath] = params.ModelPath
+	}
 	expand := func(values []string) ([]string, error) {
 		if params.Symbolic {
 			// The rank-owned names stay ${NAME}: the manual script they end
@@ -211,7 +225,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	mode := command.Mode
-	manualScript := manualScriptOf(overrides)
+	manualScript := ManualScript(overrides)
 	var commandArgv []string
 	if manualScript == "" {
 		commandArgv, err = parseOptionalCommand(ParamFieldContainerCmd, overrides.CmdDisplay)
@@ -235,6 +249,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 		commandArgv = expandManualCommand(commandArgv, variables)
 	}
+	if input.stated != nil {
+		input.stated.Script = manualScript
+	}
 	launch := AssembleCommand(input.Engine, built, ImageCommand{
 		Mode:          mode,
 		Entrypoint:    finalEntrypoint,
@@ -252,10 +269,13 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	for key, value := range overrides.Env {
 		launch.Env[key] = value
 	}
+	// An empty value states nothing, and Ascend's runtime fails when its
+	// platform-owned keys are set at all (GWKS-965).
+	dropEmptyPlatformOwnedEnv(launch.Env)
 	if err := validateVLLMSleepableEnv(input.Engine.Name(), params, launch.Env); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
-	if overrides.CmdDisplay != "" {
+	if strings.TrimSpace(overrides.CmdDisplay) != "" {
 		launch.Argv = append([]string(nil), commandArgv...)
 		if mode == CommandManual && manualScript == "" && len(launch.Entrypoint) == 0 && len(commandArgv) > 0 {
 			launch.Entrypoint = append([]string(nil), commandArgv[:1]...)
@@ -263,7 +283,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	if mode == CommandEngine && len(finalEntrypoint) > 0 {
-		if overrides.CmdDisplay != "" {
+		if strings.TrimSpace(overrides.CmdDisplay) != "" {
 			// A deployment command override is the complete argv. Replacing the
 			// executable must not re-extract parameters from the adapter command
 			// and overwrite that explicit argv.
@@ -301,6 +321,9 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	launch.CommandMode = string(mode)
 	launch.PreStartArgv = preStartArgv
 	launch.PreStartScript = preStartScript
+	if input.stated != nil {
+		input.stated.PreStartScript = preStartScript
+	}
 	launch.RuntimeAssets = append([]proto.RuntimeAsset(nil), input.RuntimeAssets...)
 	launch.EnvLayers = proto.LaunchEnvLayers{
 		System:   cloneEnv(built.Env),
@@ -318,7 +341,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	// The CPU KV tier lives in /dev/shm, so the size follows the tier the
 	// command was built with; see launchShmBytes for the rule.
 	kvCPUTier := launchKVCPUTierBytes(input.Engine, params.Quick, command, overrides)
-	launch.ShmBytes, err = launchShmBytes(shmDefault, input.TemplateShmBytes, input.TemplateDockerArgs, overrides, kvCPUTier)
+	launch.ShmBytes, err = launchShmBytes(shmDefault, input.TemplateShmBytes, input.TemplateDockerArgs, overrides, kvCPUTier, input.StoredLaunch)
 	if err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
@@ -379,18 +402,28 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	compat := ascendRuntimeCompatFor(input.Engine.Name(), input.Image, params.RuntimeDriver, launch.Env)
 	preCompatScript := launch.PreStartScript
 	launch.PreStartScript = appendAscendRuntimeCompatibilityScript(compat, launch.PreStartScript)
-	if err := rejectUnrunnableLaunch(launch, input.Image, compat, preCompatScript); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	// A launch that is only judged never starts, and its variables may be
+	// references or values for other cards.
+	if input.stated == nil {
+		if err := rejectUnrunnableLaunch(launch, input.Image, compat, preCompatScript); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
+		// A create request with automatic placement has no GPU count yet. Validate
+		// the concrete topology after scheduling; applying the temporary builder TP
+		// of one here would reject a valid multi-GPU template before placement.
+		if err := checkDistributedTemplateTP(input, launch, mode); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
 	}
-	// A create request with automatic placement has no GPU count yet. Validate
-	// the concrete topology after scheduling; applying the temporary builder TP
-	// of one here would reject a valid multi-GPU template before placement.
 	if !(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
 		if err := validateEngineTopology(input.Engine, launch, params, !input.StoredLaunch); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 		}
 	}
 	if err := validateKVBackendLaunch(input.Engine, params); err != nil {
+		return ResolvedLaunch{}, nil, err
+	}
+	if err := ValidateImageMooncake(input.Image, params.ImageCapabilities, params.PD); err != nil {
 		return ResolvedLaunch{}, nil, err
 	}
 	if err := ValidateImageDGPUMemoryQuota(input.Image, params.ImageCapabilities, params.VRAMLimitBytes); err != nil {
@@ -400,7 +433,11 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	var targetErr error
 	if input.TargetValidation == CollectTargetCapabilities {
 		targetErr = nil
-	} else if input.TargetValidation == ValidateTargetCapabilities {
+	} else if input.TargetValidation == ValidateTargetCapabilities ||
+		(input.AllowUnresolved && params.AssignedGPUs <= 0 && params.TensorParallel <= 0) {
+		// A preview the scheduler has not placed has no cards to state yet.
+		// Asking for them here would answer with "select devices" in place of
+		// the schedule's own reason; a placed launch is still checked below.
 		targetErr = ValidateTargetFeatures(input.Engine.Name(), launch, params)
 	} else {
 		targetErr = ValidateTargetLaunch(input.Engine.Name(), launch, params)
@@ -416,8 +453,12 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		launch.APIPortUnstated = true
 		warnings = append(warnings, messages.NewWarning(messages.WarningManualCommandPortUnstated, ManualCommandPortFix()))
 	}
-	if err := resolveStartupBudget(input, &launch); err != nil {
-		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	launch.EngineAPIKey = EngineAPIKey(input.Engine.Name(), launch)
+	warnings = append(warnings, EngineAPIKeyWarnings(input.Engine.Name(), launch)...)
+	if input.stated == nil {
+		if err := resolveStartupBudget(input, &launch); err != nil {
+			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+		}
 	}
 	return launch, warnings, nil
 }

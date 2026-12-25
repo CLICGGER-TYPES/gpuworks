@@ -182,7 +182,7 @@ func TestBenchmarkAdmissionFlagsEachKindOfOverlap(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			stale, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+			stale, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -230,7 +230,7 @@ func TestBenchmarkAdmissionRefusesThenAdmitsOnRequest(t *testing.T) {
 	if !reflect.DeepEqual(body.Params, want) {
 		t.Fatalf("params=%v", body.Params)
 	}
-	if runs, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns(); err != nil || len(runs) != 1 {
+	if runs, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200); err != nil || len(runs) != 1 {
 		t.Fatalf("a refused create must persist nothing: runs=%d err=%v", len(runs), err)
 	}
 
@@ -344,7 +344,7 @@ func TestBenchmarkConflictPolicies(t *testing.T) {
 			t.Fatalf("%s allow=%v: %d %s, want 400 %s", tc.policy, tc.allow, rec.Code, rec.Body, tc.code)
 		}
 	}
-	runs, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+	runs, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 	if err != nil {
 		t.Fatal(err)
 	}

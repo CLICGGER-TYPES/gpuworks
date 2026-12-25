@@ -82,6 +82,14 @@ func (s *Store) reconcileDroppedNotifications(ctx context.Context, db *gorm.DB, 
 // key, then acknowledges exactly the revision it read. A caller that finished
 // an older write may safely invoke this after a newer write has committed.
 func (s *Store) publishCommittedNotification(key string) error {
+	return s.publishOwnedNotification(key, 0)
+}
+
+// publishOwnedNotification is publishCommittedNotification for a notice of a
+// row tenant owns; 0 for platform data. The notice itself does not record
+// the tenant, so one the scanner replays (ReconcileDroppedNotifications)
+// names none, and the event stream sends it without its key.
+func (s *Store) publishOwnedNotification(key string, tenant TenantID) error {
 	if s.Bus == nil || s.db == nil || key == "" {
 		return nil
 	}
@@ -93,7 +101,7 @@ func (s *Store) publishCommittedNotification(key string) error {
 	if err != nil || note.Published {
 		return err
 	}
-	s.Bus.PublishChange(note.Topic, note.ResourceID, note.Reason)
+	s.publishOwned(tenant, note.Topic, note.ResourceID, note.Reason)
 	// The bus is process-local. A follower, or a leader check that did not
 	// answer, leaves the replicated notice pending for the leader's scanner.
 	local, leaderErr := s.LocalSchedulingLeader(context.Background())

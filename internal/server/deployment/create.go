@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -55,6 +56,40 @@ func validateReplicaShape(req *dto.DeployRequest, kept int) error {
 	}
 	if req.NNodes > 1 && req.Replicas != 1 && req.Replicas != kept {
 		return productError(messages.ErrorDistributedReplicaCount, "distributed deployments support exactly one replica", map[string]any{"required": 1})
+	}
+	// Edits keep their stored units, including placements admitted before this check.
+	if req.NNodes > 1 && kept == 0 && req.Placement != nil && len(req.Placement.Units) > 0 {
+		for index, unit := range req.Placement.Units {
+			if ranks := 1 + len(unit.Followers); ranks != req.NNodes {
+				return productError(messages.ErrorReplicaUnitRanks,
+					fmt.Sprintf("replica %d has %d ranks, the deployment runs %d per replica", index+1, ranks, req.NNodes),
+					map[string]any{"index": index, "replica": index + 1, "ranks": ranks, "want": req.NNodes,
+						"field": fmt.Sprintf("placement.units[%d].followers", index)})
+			}
+		}
+		if len(req.Placement.Units) != 1 {
+			return productError(messages.ErrorDistributedReplicaCount, "distributed deployments support exactly one replica", map[string]any{"required": 1})
+		}
+		return validateNewReplicaNodes(req)
+	}
+	return nil
+}
+
+func validateNewReplicaNodes(req *dto.DeployRequest) error {
+	seen := make(map[string]bool)
+	for i, rank := range req.Placement.Units[0].Ranks() {
+		field := "placement.units[0]"
+		if i > 0 {
+			field += fmt.Sprintf(".followers[%d]", i-1)
+		}
+		if len(rank.GPUIndexes) > 0 {
+			return productError(messages.ErrorReplicaUnitGPUs, "a multi-node replica does not pin GPUs", map[string]any{"index": 0, "replica": 1, "field": field + ".gpus"})
+		}
+		id := rank.NodeUUID
+		if len(req.NodeUUIDs) != req.NNodes || strings.TrimSpace(id) == "" || seen[id] || id != req.NodeUUIDs[i] {
+			return productError(messages.ErrorReplicaUnitNode, "explicit replica ranks must match distinct manually selected nodes in order", map[string]any{"index": 0, "replica": 1, "node": id, "field": field + ".node_uuid"})
+		}
+		seen[id] = true
 	}
 	return nil
 }
@@ -109,8 +144,44 @@ func (s *Service) create(ctx context.Context, caller Caller, req dto.DeployReque
 	if err := caller.check(); err != nil {
 		return nil, err
 	}
+	var confirmation *confirmedLaunch
+	if req.CommunityConfirmation != nil {
+		attempt, err := deploymentAttempt(caller, req)
+		if err != nil {
+			return nil, err
+		}
+		cached, err := s.d.Store.InTenant(caller.Tenant).DeploymentResult(ctx, attempt)
+		if err != nil {
+			return nil, launchRefusal(err, internal)
+		}
+		if cached != nil {
+			return &CreatedDeployment{Deployment: cached}, nil
+		}
+		confirmation = &confirmedLaunch{request: cloneRequest(req), attempt: attempt}
+	}
+	scoped, err := s.forTemplate(ctx, caller, &req)
+	if err != nil {
+		return nil, err
+	}
+	s = scoped
 	defaultPlacementMode(&req)
-	if !leavesNodeToServer(&req) {
+	autoNode, err := leavesNodeToServer(&req)
+	if s.review == nil && (err != nil || !autoNode) {
+		return s.createOnce(ctx, caller, req)
+	}
+	if err != nil {
+		return nil, invalid(err)
+	}
+	if s.review != nil {
+		s.confirmation = confirmation
+		plan, err := s.recheckDeployment(ctx, caller)
+		if err != nil {
+			return nil, err
+		}
+		// A managed create may only use the placement the user reviewed.
+		if autoNode {
+			req.NodeUUID = plan.ranks[0].Node
+		}
 		return s.createOnce(ctx, caller, req)
 	}
 	for attempt := 1; ; attempt++ {
@@ -196,6 +267,8 @@ type createState struct {
 	launch          deploy.Materialized
 	dp              int
 	distNodes       []*store.Node
+	rankVariables   []map[string]any
+	preflightName   string
 	preflight       launchPreflight
 	modelMount      string
 	componentMounts []proto.MountSpec
@@ -249,6 +322,7 @@ func (c *createState) persist() error {
 		Image:                    c.req.Image,
 		QuickParams:              LaunchConfigJSON(c.quick),
 		ExtraArgs:                c.userExtraArgs,
+		GeneratedTaskArgs:        deploy.FormatArgsText(c.launch.GeneratedTaskArgs),
 		ContainerOverrides:       jsonStr(c.req.ContainerOverrides),
 		Placement:                jsonStr(StoredPlacement(c.req.Placement, IsAutomaticPlacement(c.req) && c.req.NNodes <= 1 && c.pdReq == nil)),
 		PlacementStrategy:        c.strategy,
@@ -300,6 +374,17 @@ func (c *createState) persist() error {
 		}
 	}
 	tenant, rowError := c.s.deploymentInserts(c.caller.Tenant)
+	if c.s.review != nil {
+		review, err := c.reviewedLaunch(dep)
+		if err != nil {
+			return err
+		}
+		c.created, err = tenant.CreateReviewedDeployment(dep, c.reqs, c.templateConfig.modelID, c.templateConfig.operations, c.templateConfig.inputModalities, review)
+		if err != nil {
+			return launchRefusal(err, rowError)
+		}
+		return nil
+	}
 	if c.selection.Model == nil {
 		c.created, err = tenant.CreateDeploymentWithRequirements(dep, c.reqs)
 	} else {
@@ -314,6 +399,11 @@ func (c *createState) persist() error {
 // startDownloads starts the transfers the deployment owns. A transfer that
 // cannot start takes the row back out.
 func (c *createState) startDownloads() error {
+	// Every managed rank was required to have all its weights locally.
+	// Never enqueue a transfer or compensate a replayed create by deletion.
+	if c.s.review != nil {
+		return nil
+	}
 	// Start the download only after validation and persistence: a rejected
 	// create must not leave an unowned transfer running.
 	for _, weight := range c.weights {

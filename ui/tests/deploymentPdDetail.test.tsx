@@ -119,10 +119,10 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
     ...pdDeploymentBase,
     instances: [pdInstance("inst-prefill", "prefill", "node-prefill"), pdInstance("inst-decode", "decode", "node-decode")],
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "running", short: false,
       roles: [
-        { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1] }] },
+        { role: "decode", tp: 2, desired: 1, ready: 1, units: [{ node_uuid: "node-decode", gpus: [0, 1], selected_gpus: [0, 1], followers: [{ node_uuid: "node-follower", node_name: "worker-b", gpus: [2] }] }] },
         { role: "prefill", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-prefill", gpus: [0] }] },
       ],
     },
@@ -130,13 +130,20 @@ test("a running PD deployment shows its mode, state, role ratios and the role of
 
   await openDetail();
 
-  await waitFor(() => assert.ok(screen.getByText("Mode: vllm-nixl")));
+  await waitFor(() => assert.ok(screen.getByText("Mode: vllm-nixl-ucx")));
   // "Running" also names the ordinary deployment state badge, so the PD
   // state badge is a second occurrence, not the only one.
   assert.ok(screen.getAllByText("Running").length >= 2, "the derived PD state renders");
   assert.equal(screen.queryByText(deploymentsLocale.detail.pd.short), null, "not short: no short notice");
   assert.ok(screen.getByText("Decode · TP 2 · 1/1 ready"));
   assert.ok(screen.getByText("Prefill · TP 1 · 1/1 ready"));
+
+  const leader = screen.getByText(/rank 0 · node-decode/i).parentElement!;
+  const follower = screen.getByText(/rank 1 · worker-b/i).parentElement!;
+  assert.match(leader.textContent ?? "", /Pinned to GPU 0, 1/);
+  assert.match(follower.textContent ?? "", /Automatically selected/);
+  assert.equal(screen.getAllByRole("button", { name: deploymentsLocale.detail.pd.scale.action }).length, 1);
+  assert.equal(screen.queryAllByRole("link", { name: "Edit GPU selection" }).length, 0);
 
   selectInstance("inst-decode");
   assert.ok(document.getElementById("instance-inst-decode"));
@@ -154,7 +161,7 @@ test("a partial PD deployment shows which replica is waiting and who holds its c
     ...pdDeploymentBase,
     instances: [pdInstance("inst-decode", "decode", "node-decode")],
     pd: {
-      mode: "vllm-nixl", fallback: "fail", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "fail", kv_load_failure: "fail",
       state: "partial", short: true,
       roles: [
         { role: "decode", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-decode" }] },
@@ -186,7 +193,7 @@ test("a stopped PD deployment retains its role targets without reporting a runni
   const stopped = {
     ...pdDeploymentBase, desired_state: "stopped", runtime_state: "stopped", instances: [],
     pd: {
-      mode: "vllm-nixl", state: "not_ready", short: true,
+      mode: "vllm-nixl-ucx", state: "not_ready", short: true,
       roles: ["decode", "prefill"].map((role) => ({ role, tp: 1, desired: 1, ready: 0, units: [] })),
     },
   };
@@ -244,23 +251,31 @@ test("an ordinary deployment renders exactly as before: no PD summary, no role g
   assert.equal(screen.queryByText("Prefill"), null);
 });
 
-function exhaustedDeployment(exhausted: boolean): unknown {
+function exhaustedDeployment(exhausted: boolean, attempts = 3): unknown {
   return {
     ...pdDeploymentBase,
     instances: [pdInstance("inst-decode", "decode", "node-decode")],
     pd: {
-      mode: "vllm-nixl", fallback: "decode", kv_load_failure: "fail",
+      mode: "vllm-nixl-ucx", fallback: "decode", kv_load_failure: "fail",
       state: "partial", short: true,
       roles: [
         { role: "decode", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-decode" }] },
         { role: "prefill", tp: 1, desired: 1, ready: 0, units: [{
           node_uuid: "node-prefill", node_name: "Prefill Node", gpus: [0],
-          ...(exhausted ? { failed_attempts: 3, last_failure: "image pull timed out", retry_exhausted: true } : {}),
+          ...(exhausted ? { failed_attempts: attempts, last_failure: "image pull timed out", retry_exhausted: true } : {}),
         }] },
       ],
     },
   };
 }
+
+test("a unit that gave up after one failure says so in the singular", async () => {
+  stub("deploymentsPage", async () => listPage([pdDeploymentBase]));
+  stub("deployment", async () => exhaustedDeployment(true, 1));
+  await openDetail();
+  await waitFor(() => assert.ok(screen.getByText("Prefill instance 1 (Prefill Node) failed 1 time and is no longer retried: image pull timed out")));
+  assert.equal(screen.queryByText(/failed 1 times/), null);
+});
 
 test("a unit that gave up shows its failures and a Retry that sends that unit", async () => {
   let exhausted = true;

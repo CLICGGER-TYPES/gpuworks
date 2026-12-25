@@ -60,8 +60,9 @@ func (r *settingReadFailureRig) call(method, path, token, body string) *httptest
 
 // A form that saves one field of a setting must not save the rest from a
 // read that failed. Each case stores a value, makes reads of that setting
-// fail, sends what the console sends, and checks the answer is 503 and the
-// stored value unchanged. Before, the deployment policy PUT and the branding
+// fail, sends what the console sends, and checks the answer is an error and
+// the stored value unchanged. The injected driver error is not a refusal in
+// this build, so the answer is 500 (ADR 0147 decision 3). Before, the deployment policy PUT and the branding
 // PATCH overlaid the body on the defaults, and the branding GET answered 200
 // with empty fields, which the settings page then saved back whole.
 func TestASettingFormWhoseReadFailsChangesNothing(t *testing.T) {
@@ -77,8 +78,8 @@ func TestASettingFormWhoseReadFailsChangesNothing(t *testing.T) {
 		rig.fail.Store(true)
 		rec := rig.call(http.MethodPut, "/api/v1/settings/deployment", rig.admin, fmt.Sprintf(`{"start_timeout_sec":%d}`, saved.StartTimeoutSec+60))
 		rig.fail.Store(false)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Errorf("PUT over a failed read = %d %s, want 503", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("PUT over a failed read = %d %s, want 500", rec.Code, rec.Body.String())
 		}
 		if got := rig.st.DeploymentPolicy(); got != saved {
 			t.Fatalf("policy after a PUT over a failed read = %+v, want %+v", got, saved)
@@ -93,8 +94,8 @@ func TestASettingFormWhoseReadFailsChangesNothing(t *testing.T) {
 		rig.fail.Store(true)
 		rec := rig.call(http.MethodPatch, "/api/v1/branding", rig.admin, `{"console_title":"Acme 算力平台"}`)
 		rig.fail.Store(false)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Errorf("PATCH over a failed read = %d %s, want 503", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("PATCH over a failed read = %d %s, want 500", rec.Code, rec.Body.String())
 		}
 		if got := rig.st.Branding(); got != saved {
 			t.Fatalf("branding after a PATCH over a failed read = %+v, want %+v", got, saved)

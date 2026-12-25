@@ -74,7 +74,7 @@ type UserIdentity struct {
 	// leaves the tenant. No default, as for User.TenantID (decision 6).
 	// idx_user_identities_tenant_source orders one source's links by id (the
 	// rowid every SQLite index carries), for the connector's paged reads
-	// (Store.AccountsBySource).
+	// (TenantStore.AccountsBySource).
 	TenantID TenantID `gorm:"not null;check:tenant_id > 0;uniqueIndex:idx_user_identities_tenant_source_subject,priority:1;index:idx_user_identities_tenant_source,priority:1"`
 	// Source is the extension's source name, [a-z][a-z0-9_]{1,31}.
 	Source string `gorm:"size:32;not null;uniqueIndex:idx_user_identities_tenant_source_subject,priority:2;index:idx_user_identities_tenant_source,priority:2"`
@@ -87,6 +87,70 @@ type UserIdentity struct {
 }
 
 func (UserIdentity) TableName() string { return "user_identities" }
+
+// MFAFactor is one second factor of an account's password sign-in (ADR
+// 0143 decision 2): that the account has a factor of Method, since when,
+// and when it last passed a sign-in. It is the one fact of whether an
+// account needs a second factor; what a method keeps to check a code lives
+// in that method's own table, keyed by the factor's id (TOTPFactor). The
+// methods are mfa.Methods; an account has at most one TOTP factor, checked
+// when it is added, while the index leaves room for a method of which an
+// account keeps several. Accounts are disabled, never deleted, so their
+// factors stay until removed or reset. Migration 319 creates the table.
+//
+// Ownership: tenant.
+type MFAFactor struct {
+	ID uint `gorm:"primaryKey"`
+	// TenantID is the account's tenant, copied from its row on insert, as
+	// for UserIdentity (ADR 0094). idx_mfa_factors_tenant_user lists one
+	// account's factors.
+	TenantID TenantID `gorm:"not null;check:tenant_id > 0;index:idx_mfa_factors_tenant_user,priority:1"`
+	UserID   uint     `gorm:"not null;index:idx_mfa_factors_tenant_user,priority:2"`
+	// Method is an mfa.Method.
+	Method     string `gorm:"size:16;not null"`
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+}
+
+func (MFAFactor) TableName() string { return "mfa_factors" }
+
+// TOTPFactor is what a factor of method totp keeps (ADR 0143 decision 3):
+// the shared secret of the authenticator app, sealed with the store's
+// secretbox, and the time step of the last code accepted, so each code is
+// accepted once (0 before the first). It is written with its factor and
+// deleted with it.
+//
+// Ownership: tenant.
+type TOTPFactor struct {
+	FactorID uint     `gorm:"primaryKey;autoIncrement:false"`
+	TenantID TenantID `gorm:"not null;check:tenant_id > 0"`
+	Secret   string   `gorm:"not null"`
+	LastStep int64    `gorm:"not null;default:0;check:last_step >= 0"`
+}
+
+func (TOTPFactor) TableName() string { return "mfa_totp_factors" }
+
+// MFAChallenge is a password sign-in waiting for its second factor (ADR
+// 0143 decision 4): the password was right and the account has factors, so
+// no session exists yet. The client holds the ticket, a random secret of
+// which only the hash is kept, and finishes the sign-in with it and a code
+// before ExpiresAt; Attempts counts the wrong codes, and the challenge is
+// deleted at the limit, when used, or after it expires. A method that keeps
+// state per sign-in (a WebAuthn challenge) adds it here.
+//
+// Ownership: tenant.
+type MFAChallenge struct {
+	ID       uint     `gorm:"primaryKey"`
+	TenantID TenantID `gorm:"not null;check:tenant_id > 0;uniqueIndex:idx_mfa_challenges_tenant_token,priority:1"`
+	UserID   uint     `gorm:"not null"`
+	// TokenHash is HashToken of the ticket.
+	TokenHash string `gorm:"size:64;not null;uniqueIndex:idx_mfa_challenges_tenant_token,priority:2"`
+	Attempts  int    `gorm:"not null;default:0"`
+	CreatedAt time.Time
+	ExpiresAt time.Time `gorm:"not null"`
+}
+
+func (MFAChallenge) TableName() string { return "mfa_challenges" }
 
 // IsLocalAdmin reports whether the account holds the break-glass floor of
 // ADR 0071 decision 11: the stored flag counts only while the role is admin,

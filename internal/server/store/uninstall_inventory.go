@@ -23,33 +23,95 @@ import (
 // journal mode. Missing/older schemas remain unknown instead of appearing empty.
 // Persisted status is not evidence that remote processes or billing have stopped.
 func ReadUninstallInventory(ctx context.Context, path string) []uninstallcheck.Item {
-	ctx, cancel := context.WithTimeout(ctx, uninstallReadTimeout)
+	return readUninstallInventory(ctx, path, uninstallLimits())
+}
+
+func readUninstallInventory(ctx context.Context, path string, limits uninstallSnapshotLimits) []uninstallcheck.Item {
+	// allowed is the time this read has: the limit's, or the caller's when
+	// its own deadline comes first.
+	allowed := limits.timeout
+	if deadline, ok := ctx.Deadline(); ok {
+		allowed = max(0, min(allowed, time.Until(deadline)))
+	}
+	unknown := func(err error) []uninstallcheck.Item { return uninstallSnapshotUnknown(err, limits, allowed) }
+	ctx, cancel := context.WithTimeout(ctx, limits.timeout)
 	defer cancel()
-	unknown := func() []uninstallcheck.Item {
-		return []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Summary: "Persisted resource inventory could not be captured safely within the read-only snapshot limits", Action: "Check the local database, read permissions and temporary disk space; retry when database writes settle and no rollback journal remains. Snapshots allow 256 MiB per database/WAL file and 10 seconds. Inspect nodes and cloud accounts, or explicitly retain resources with --keep-resources."}}
-	}
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return unknown()
-	}
-	snapshot, cleanup, err := uninstallSnapshot(ctx, path)
 	if err != nil {
-		return unknown()
+		return unknown(err)
+	}
+	if !info.Mode().IsRegular() {
+		return unknown(fmt.Errorf("%s is not a regular file", path))
+	}
+	snapshot, cleanup, err := uninstallSnapshot(ctx, path, limits)
+	if err != nil {
+		return unknown(err)
 	}
 	defer cleanup()
 	dsn := readOnlyDSN("file:" + (&url.URL{Path: snapshot}).EscapedPath())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return unknown()
+		return unknown(err)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return unknown()
+		return unknown(uninstallSnapshotDeadline(ctx, err))
 	}
 	defer func() { _ = tx.Rollback() }()
 	return uninstallInventoryFrom(ctx, tx)
+}
+
+// uninstallSnapshotUnknown is the checklist item of a SQLite database whose
+// read-only snapshot was not taken under limits, in the time allowed: the
+// code of the reason, the values its text names as params, the error in the
+// details, and the action that fits that reason. The database is unknown in
+// every case: a refusal never reads as an empty inventory.
+func uninstallSnapshotUnknown(err error, limits uninstallSnapshotLimits, allowed time.Duration) []uninstallcheck.Item {
+	const (
+		stop = "Stop the server with `gpuworks stop --dir <installation>` and run uninstall again."
+		keep = " Or inspect nodes and cloud accounts and explicitly retain resources with --keep-resources."
+	)
+	item := func(code string, params map[string]any, summary, action string) []uninstallcheck.Item {
+		items := UninstallDatabaseUnknown(code, summary, action, err.Error())
+		items[0].Params = params
+		return items
+	}
+	mib := func(bytes int64) int64 { return (bytes + (1<<20 - 1)) >> 20 }
+	var tooLarge *uninstallFileTooLarge
+	switch {
+	case errors.Is(err, errUninstallSnapshotChanging):
+		return item(messages.ErrorUninstallDatabaseChanging, map[string]any{"attempts": limits.attempts},
+			fmt.Sprintf("The database changed during each of %d attempts to copy it, so its resources could not be listed", limits.attempts),
+			"A running server keeps writing to it. "+stop+keep)
+	case errors.Is(err, errUninstallSnapshotJournal):
+		return item(messages.ErrorUninstallDatabaseRollbackJournal, nil,
+			"A rollback journal lies beside the database: a write was not finished, and a copy without it is not consistent",
+			"Let the process that is writing finish, or start and stop the server once so the database recovers, then run uninstall again."+keep)
+	case errors.As(err, &tooLarge):
+		params := map[string]any{"size_mib": mib(tooLarge.size), "limit_mib": mib(tooLarge.limit)}
+		if tooLarge.wal {
+			return item(messages.ErrorUninstallDatabaseWALTooLarge, params,
+				fmt.Sprintf("The database's write-ahead log holds %d MiB, over the %d MiB a read-only snapshot copies", mib(tooLarge.size), mib(tooLarge.limit)),
+				"A server that stops writes its log back into the database. "+stop+keep)
+		}
+		// Stopping the server does not make the database file smaller:
+		// retaining the resources is the only way on, not an alternative.
+		return item(messages.ErrorUninstallDatabaseTooLarge, params,
+			fmt.Sprintf("The database holds %d MiB, over the %d MiB a read-only snapshot copies, so its resources could not be listed", mib(tooLarge.size), mib(tooLarge.limit)),
+			"Uninstall cannot list the resources of a database this large: list the deployments, nodes and cloud accounts in the console or through the API first, then run uninstall with --keep-resources.")
+	case errors.Is(err, errUninstallSnapshotTimeout):
+		// Whole seconds, rounded up: a deadline of exactly N seconds reads
+		// N, and one under a second reads 1, not 0.
+		seconds := int64((allowed + time.Second - 1) / time.Second)
+		return item(messages.ErrorUninstallDatabaseSnapshotTimeout, map[string]any{"seconds": seconds},
+			fmt.Sprintf("The database was not copied and read in the %d seconds allowed", seconds),
+			"Run uninstall again when the host and its disk are less busy; a stopped server leaves less to copy. "+stop+keep)
+	}
+	return item(messages.ErrorUninstallDatabaseNotRead, nil,
+		"Persisted resource inventory could not be read from the database",
+		"Check the details: the database file, read permissions and temporary disk space."+keep)
 }
 
 // uninstallQuerier is the read transaction the inventory queries run in.

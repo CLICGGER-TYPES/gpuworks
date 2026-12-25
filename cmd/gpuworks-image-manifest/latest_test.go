@@ -58,12 +58,21 @@ func TestManualReleaseDoesNotDisplaceAutomaticWinner(t *testing.T) {
 	}
 }
 
-func TestSupersededReleaseKeepsItsDGPUQuotaDeclaration(t *testing.T) {
-	old := manifest.ManifestVersion{Name: "cann9.2-910b-vllm0.32.0-r1", Arch: "multi", Capabilities: manifest.ImageCapabilities{DGPU: new(false)}}
-	current := manifest.ManifestVersion{Name: "cann9.2-910b-vllm0.32.0-r2", Arch: "multi"}
-	got, err := latestPlatformVersions([]manifest.ManifestVersion{old, current}, nil)
-	if err != nil || len(got) != 2 || got[0].Name != old.Name || got[0].AutoSelect != "manual" ||
-		got[0].Capabilities.DGPU == nil || *got[0].Capabilities.DGPU || got[1].AutoSelect != "" {
-		t.Fatalf("catalog = %+v, err=%v", got, err)
+func TestSupersededReleaseKeepsItsCapabilityDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		id   string
+		arch string
+		caps manifest.ImageCapabilities
+	}{
+		{"cann9.2-910b-vllm0.32.0", "multi", manifest.ImageCapabilities{DGPU: new(false)}},
+		{"hggc13.0-sglang0.5.23", "amd64", manifest.ImageCapabilities{PDIPC: new(false)}},
+	} {
+		old := manifest.ManifestVersion{Name: tc.id + "-r1", Arch: tc.arch, Capabilities: tc.caps}
+		current := manifest.ManifestVersion{Name: tc.id + "-r2", Arch: tc.arch}
+		got, err := latestPlatformVersions([]manifest.ManifestVersion{old, current}, nil)
+		if err != nil || len(got) != 2 || got[0].Name != old.Name || got[0].AutoSelect != "manual" ||
+			got[0].Capabilities != tc.caps || got[1].AutoSelect != "" {
+			t.Fatalf("%s: catalog = %+v, err=%v", tc.id, got, err)
+		}
 	}
 }

@@ -14,8 +14,8 @@ import (
 // the latest such event. A card with no runtime check stays held until the
 // host reboots, which starts a new kernel log; an operator can still open it.
 // It returns each card's finding by identity, nil when there is no Xid watch.
-func (n *NodeRuntime) applyXidFindings(gpus []proto.GPUInfo, passedSince func(ident string, t time.Time) bool) map[string]finding {
-	xid := n.xid.Load()
+func (c *nodeCards) applyXidFindings(gpus []proto.GPUInfo, passedSince func(ident string, t time.Time) bool) map[string]finding {
+	xid := c.xid.Load()
 	if xid == nil {
 		return nil
 	}

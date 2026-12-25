@@ -144,9 +144,14 @@ function BatchBody({ batch, canManage, onChanged }: { batch: Batch; canManage: b
       </section>
       {batch.failure && (
         <Notice
-          tone="danger"
-              title={t("detail.sections.failure")}
-          children={<div className="flex flex-wrap gap-x-2"><span>{batch.failure.message}</span><span className="text-fg-muted">{t("detail.failureCode")}: {batch.failure.code}</span></div>}
+          tone={ended ? "danger" : "warning"}
+          title={t("detail.sections.failure")}
+          children={
+            <div className="flex flex-wrap gap-x-2">
+              <span>{t(`detail.failureReasons.${batch.failure.code}`, { defaultValue: batch.failure.message })}</span>
+              <span className="text-fg-muted">{t("detail.failureCode")}: {batch.failure.code}</span>
+            </div>
+          }
         />
       )}
       <section aria-label={t("detail.sections.counts")}>

@@ -140,9 +140,10 @@ func (p *AMDProber) Probe(ctx context.Context) ([]proto.GPUInfo, error) {
 }
 
 func (p *AMDProber) collect(ctx context.Context) ([]proto.GPUInfo, error) {
-	gs, err := p.inventoryRaw(ctx)
+	gs, unassigned, err := p.inventoryScan(ctx)
 	p.markKFDUnavailable(gs, p.kfdDeviceError())
 	gs = Roster(accelerator.VendorAMD, p.hostRoot, gs, err == nil)
+	gs = withoutUnassignedCards(gs, unassigned)
 	conflicts := markAMDDuplicateIdentities(gs)
 	// Sysfs access can block; never hold the cache lock while reading it.
 	seen := make(map[int]proto.GPUInfo, len(gs))
@@ -177,15 +178,31 @@ func (p *AMDProber) inventory(ctx context.Context) ([]proto.GPUInfo, error) {
 }
 
 func (p *AMDProber) inventoryRaw(ctx context.Context) ([]proto.GPUInfo, error) {
+	gs, _, err := p.inventoryScan(ctx)
+	return gs, err
+}
+
+// inventoryScan is the inventory of the cards this node was given, and the
+// PCI addresses of the host's cards it was not (see amdUnassignedCards),
+// which are left out of the inventory.
+func (p *AMDProber) inventoryScan(ctx context.Context) ([]proto.GPUInfo, map[string]bool, error) {
 	paths, err := p.match("/sys/class/drm/card[0-9]*/device")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var amdPaths []string
+	for _, path := range paths {
+		if vendor, err := p.read(filepath.Join(path, "vendor")); err == nil && strings.EqualFold(strings.TrimSpace(string(vendor)), accelerator.AMDPCIVendorHex) {
+			amdPaths = append(amdPaths, path)
+		}
+	}
+	unassigned := p.amdUnassignedCards(amdPaths)
+	var unassignedBDFs map[string]bool
 	var gs []proto.GPUInfo
 	var firstDeviceErr error
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
-			return gs, err
+			return gs, unassignedBDFs, err
 		}
 		index, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(filepath.Dir(path)), "card"))
 		if err != nil {
@@ -204,10 +221,19 @@ func (p *AMDProber) inventoryRaw(ctx context.Context) ([]proto.GPUInfo, error) {
 			continue
 		}
 		bdf := p.deviceBDF(path)
+		if unassigned[path] {
+			if bdf != "" {
+				if unassignedBDFs == nil {
+					unassignedBDFs = map[string]bool{}
+				}
+				unassignedBDFs[bdf] = true
+			}
+			continue
+		}
 		name := p.text(filepath.Join(path, "product_name"))
 		archID := p.archID(path)
 		if name == "" {
-			name = amdInstinctName(p.text(filepath.Join(path, "device")))
+			name = amdDeviceName(p.text(filepath.Join(path, "device")), p.text(filepath.Join(path, "revision")))
 		}
 		if name == "" {
 			name = "AMD GPU " + p.text(filepath.Join(path, "device"))
@@ -249,9 +275,9 @@ func (p *AMDProber) inventoryRaw(ctx context.Context) ([]proto.GPUInfo, error) {
 			facts := p.memoryFacts(path, bdf, archID, total)
 			capacityFacts = &facts
 			gpu.MemoryTotalBytes = facts.totalBytes
-			if p.text(filepath.Join(path, "device")) == accelerator.AMDStrixHaloDeviceHex && archID == accelerator.AMDStrixHaloArch && facts.source != amdMemoryUMAPool {
+			if p.text(filepath.Join(path, "device")) == accelerator.AMDStrixHaloDeviceHex && archID == accelerator.AMDStrixHaloArch && facts.source == amdMemoryDedicatedVRAM {
 				gpu.MemoryTotalBytes = 0
-				findings = append(findings, accelerator.HealthField{Name: "UMA capacity", Value: "KFD/GTT public pool unverified: " + facts.diagnostic})
+				findings = append(findings, accelerator.HealthField{Name: "UMA capacity", Value: "KFD public pool unverified: " + facts.diagnostic})
 			}
 		}
 		if len(findings) != 0 {
@@ -268,9 +294,9 @@ func (p *AMDProber) inventoryRaw(ctx context.Context) ([]proto.GPUInfo, error) {
 	sort.Slice(gs, func(i, j int) bool { return gs[i].Index < gs[j].Index })
 	markAMDDuplicateIdentities(gs)
 	if len(gs) == 0 && firstDeviceErr != nil {
-		return gs, firstDeviceErr
+		return gs, unassignedBDFs, firstDeviceErr
 	}
-	return gs, nil
+	return gs, unassignedBDFs, nil
 }
 
 func (p *AMDProber) deviceBDF(devicePath string) string {

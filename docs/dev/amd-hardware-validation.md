@@ -15,9 +15,9 @@ AMD 接入复用其他加速器的 Prober、PCI 库存和 DriverAwareInjector �
 
 AMD 使用公共 Prober、DriverAwareInjector 与目标约束接口，不依赖其他厂商的驱动、探测器、拓扑注入或模型模板。共享层只保存宿主事实、能力声明和拒绝合同；AMD 的 KFD/render 映射与 ROCm 设备注入由自己的 prober 完成。缺失 OS、架构或运行时事实报告 runtime_unreported，已知不兼容报告 runtime_unsupported，两者都不能授权启动。模板候选按实际匹配的卡检查；混卡节点上的 NVIDIA 卡不能替代仅匹配 AMD 的卡通过校验，模板允许 NVIDIA 时仍可选择该卡。所有厂商复用 resolved launch 的功能快照；显式受限目标不能用未知命令绕过准入。
 
-当前代码实现的准入范围为 Linux amd64、Docker/nerdctl/runveil、整卡（单机或 vLLM 多机）；支持声明按镜像、模型和目标设备分别验收，不能从一组测试推广到所有 AMD GPU。数据并行与 NVIDIA 走同一路径，显存分区见 `amd-dgpu`；sleep 与 PD（`vllm-nixl`）需按镜像与网络分别验收；多机与流水线并行需按网络与 RCCL 版本分别验收。系统 RAM 不自动成为可调度 GPU 显存。
+当前代码实现的准入范围为 Linux amd64、Docker/nerdctl/runveil、整卡（单机或 vLLM 多机）；支持声明按镜像、模型和目标设备分别验收，不能从一组测试推广到所有 AMD GPU。数据并行与 NVIDIA 走同一路径，显存分区见 `amd-dgpu`；sleep 与 PD（`vllm-nixl-ucx`）需按镜像与网络分别验收；多机与流水线并行需按网络与 RCCL 版本分别验收。系统 RAM 不自动成为可调度 GPU 显存。
 
-容量探测对 AMD395 的 UMA 仅启用受严格事实约束的窄路径：PCI device `0x1586`、KFD `gfx1151`，且唯一 KFD 节点与 DRM render minor、PCI domain/location 一致；KFD 公共 bank 必须是单个 system-memory heap，且其容量与同一 DRM 设备的 GTT total 完全相等。满足时上报该 KFD/GTT pool 容量并用 GTT used 采集占用；它表示驱动公开给 GPU 的可分配 pool，不是板载 VRAM，也不是主机总 RAM 或 HIP 当前 free。AMD395 UMA 事实缺失或冲突时上报未知容量并降级，不能将较小的 dedicated carve-out 当作已验证的健康容量。其他 AMD/APU 不从 `local_mem_size=0` 推断 UMA。
+AMD395 的 UMA 容量来自唯一匹配 PCI 位置和 DRM render minor 的 KFD 节点。探测要求 PCI device `0x1586`、`gfx1151`、`local_mem_size=0` 和单个公共内存 bank。当 bank 容量等于 GTT total 且大于 VRAM total 时，agent 上报 GTT 容量及占用。在已测试的 64 GiB 预留配置下，HIP 可见 64 GiB，KFD bank 等于 VRAM total 且大于非零 GTT total，驱动的 `uma/carveout` 为非零档。此时 agent 上报 VRAM 容量及占用。两条路径都要求内核计数器与内存池匹配，容量缺失或冲突时标记为未知并降级。
 
 ROCm 镜像配方见 [build/runner-images/rocm](../../build/runner-images/rocm/README.md)。官方 runner 矩阵中 vLLM 档已发布并进入内置镜像目录，SGLang 档仍是 `catalog: false` 的未发布候选。组件检查和镜像拉取成功不代表 GPU 推理、模型质量或隔离通过；先核对镜像的 gfx 目标、摘要和模型版本。
 
@@ -42,6 +42,15 @@ ROCm 镜像配方见 [build/runner-images/rocm](../../build/runner-images/rocm/R
 5. 多卡主机验证选卡可见性与独立实例；单机 TP 只用匹配的镜像和模型验证。单 APU 上把跨卡用例标为不适用。
 
 内置 AMD 规格使用精确的 `gpus.arch_id`（`gfx942` 或 `gfx1151`）。架构 ID 缺失或与规格不符时，模板匹配必须拒绝，即使名称包含 `gfx1151`；名称匹配不能替代可信的探测事实。该 selector 缩小候选范围，但不能证明实际 GPU 内核执行或型号 SKU，仍须完成真机验收。
+
+## W7900 单卡候选档
+
+用**推理模板 → 导入模板**上传 [gfx1100 候选 YAML](../../build/inference-templates/amd-gfx1100/qwen3.yaml)。它为 Qwen3-0.6B 和 Qwen3-8B 各添加一个待真机验证的 vLLM 规格，每个引擎只使用一个节点和一张卡。首个验收目标是 48 GB Radeon PRO W7900，其他上报 gfx1100 的 AMD 卡也能匹配。
+
+1. 使用 Linux amd64 和已有的 Docker 运行时。在节点详情对照 rocminfo 的 gfx1100、PCI 地址和独立显存。记录内核、amdgpu 版本、runner 镜像 digest 与实际权重 revision。
+2. 从 Web 的 Qwen3-0.6B 详情选择 RDNA 3 gfx1100 候选档，分配整张 W7900，保留默认的吞吐优先与自动上下文设置。批处理、前缀缓存和图执行由 vLLM 按模型和硬件选定。等待一个就绪副本。通过已授权的 Docker endpoint 检查该实例的设备列表包含 /dev/kfd 和被选卡的 render 节点。确认容器内 HIP 只枚举所选卡；有第二张卡时核对其 PCI 地址未出现。
+3. 使用部署页面显示的网关地址和服务模型名，向 /v1/chat/completions 发送简短文本问题，分别以 stream=false 和 stream=true 检查非空、合理的回答和流式结束。记录首次就绪耗时、GPU 显存与错误日志。短文本通过后，用并发请求记录总生成吞吐、首 token 延迟与显存峰值。
+4. 停止部署，确认副本清零、容器退出、已用显存回落；重新部署并再次聊天。再用 Qwen3-8B 重复上述步骤。发生错误时保留实际启动参数、dtype、attention 后端与第一条引擎错误；单项结果只覆盖该模型、镜像和设备。
 
 ## 记录证据
 

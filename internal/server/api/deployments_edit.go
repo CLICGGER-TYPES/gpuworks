@@ -67,16 +67,45 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	deployment.PreservePlanPin(dep, reqs, &body.Deployment)
 	next, nextReqs, status, err := a.editedDeployment(r.Context(), dep, reqs, shape, &body.Deployment)
 	if err != nil {
 		writeErr(w, status, err)
 		return
 	}
+	// The model and image catalog can change independently of the draft.
+	// Compare the actual selection on the row about to be written.
+	if expected := body.ExpectedGeneratedTaskArgs; expected != nil && *expected != next.GeneratedTaskArgs {
+		writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the generated task changed; preview the edit again", map[string]any{"revision": draft.Revision})
+		return
+	}
+	if err := a.deployments().CheckManagedEdit(r.Context(), a.deploymentCaller(r), dep, next); err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
 	changes := deploymentChanges(a.d.Store, dep, reqs, next, nextReqs)
+	if !a.readsLaunchSecrets(r) {
+		// A read token reaches the dry run, and a refused base_revision
+		// tells it the current one: the plan shows it no stored secret.
+		maskChanges(changes, deploymentEnvHider(dep, next))
+	}
 	plan, err := a.deploymentEditPlan(tenant, dep, next, changes, draft.Revision)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	plan.GeneratedTaskArgs = next.GeneratedTaskArgs
+	// Changing a deployment under a standing L2 sleep order to an image that
+	// cannot reload weights after L2 fails in EditDeployment unless the edit
+	// wakes it. Refuse it before dry_run=1 whenever no wake choice can save it
+	// (!plan.CanWake) or the caller explicitly previewed a non-waking apply
+	// (body.Apply != "" && !body.Wake); an unspecified UI preview with
+	// plan.CanWake still receives the plan so the operator can pick wake.
+	if (!plan.CanWake || body.Apply != "") && !body.Wake {
+		if refusal := planning.CheckEditStandingL2Image(dep, next); refusal != nil {
+			writeSleepRefusal(w, http.StatusConflict, refusal)
+			return
+		}
 	}
 	if dryRun := r.URL.Query().Get("dry_run"); dryRun == "1" || dryRun == "true" {
 		writeJSON(w, http.StatusOK, plan)
@@ -117,12 +146,12 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	// write. With instances on an earlier configuration, an apply of rolling
 	// or all with no change replaces them (ADR 0128).
 	if len(changes) == 0 && !edit.Start && edit.Apply == store.EditApplyNone {
-		writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentDTO(dep, true)})
+		writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentAnswer(r, dep)})
 		return
 	}
 	if edit.Apply != store.EditApplyNone {
-		if err := a.checkRestartStorage(tenant, dep); err != nil {
-			writeErr(w, http.StatusConflict, err)
+		if err := deployment.CheckRestartStorage(tenant, a.d.Store, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -134,8 +163,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	rollingReplicas := 0
 	if restartOnly && edit.Apply == store.EditApplyRolling {
 		var err error
-		if rollingReplicas, err = a.rollingRestartReplicas(tenant, dep); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
+		if rollingReplicas, err = deployment.RollingRestartReplicas(tenant, a.deploymentUnitMatch, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -143,15 +172,18 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	if edit.Wake {
 		// The wake is an operator's order like POST /wake: a sleep's guard
 		// counts how long it has to land from this entry.
-		edit.WakeRecord = a.wakeOrdered(r)
+		edit.WakeRecord = deployment.WakeOrdered(a.operatorName(r))
 	}
 	if !sameRequirementSets(reqs, nextReqs) {
 		edit.Requirements = nextReqs
 	}
 	retired, err := a.d.Store.EditDeployment(dep, reqs, edit)
 	if err != nil {
+		var refusal *messages.ProductError
 		switch {
 		case writeTenantDisabled(w, err):
+		case errors.As(err, &refusal) && refusal.Code() == messages.ErrorSleepL2ImageUnsupported:
+			writeErr(w, http.StatusConflict, refusal)
 		case errors.Is(err, store.ErrStateChanged):
 			writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the deployment changed while the edit was written; read the draft again", nil)
 		case errors.Is(err, store.ErrNotFound):
@@ -187,7 +219,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 			plan.Revision = fresh.Revision
 		}
 	}
-	writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentDTO(updated, true)})
+	writeJSON(w, http.StatusOK, dto.DeploymentEditResult{Plan: plan, Deployment: a.deploymentAnswer(r, updated)})
 }
 
 // lockedChange names the first locked field the request changes, empty when
@@ -204,7 +236,6 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"scenario":             req.Scenario != "" && req.Scenario != was.Scenario,
 		"engine":               req.Engine != "" && engineName(req.Engine) != engineName(was.Engine),
 		"target_vendor":        req.TargetVendor != "" && accelerator.NormalizeVendor(req.TargetVendor) != was.TargetVendor,
-		"name":                 strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != was.Name,
 		"served_name":          strings.TrimSpace(req.ServedName) != "" && strings.TrimSpace(req.ServedName) != was.ServedName,
 		"model_source":         modelSourceChanged(req.ModelSource, was.ModelSource),
 		"nnodes":               req.NNodes != 0 && req.NNodes != was.NNodes,
@@ -221,7 +252,7 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"replicas":             req.Replicas != 0 && req.Replicas != was.Replicas,
 		"vram_limit_gib":       req.VRAMLimitGiB != 0 && gibBytes(req.VRAMLimitGiB) != gibBytes(was.VRAMLimitGiB),
 		"partition_backend":    req.PartitionBackend != "" && req.PartitionBackend != was.PartitionBackend,
-		"placement":            req.Placement != nil && !sameJSON(req.Placement, was.Placement),
+		"placement":            req.Placement != nil && !deployment.SameLockedPlacement(was.Placement, req.Placement),
 		"placement.units":      deployment.UnitsChanged(was.Placement, req.Placement),
 	}
 	for _, field := range draft.Locked {
@@ -266,7 +297,12 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateEditYieldPolicy(req.YieldPolicy, "deployment.yield_policy"); err != nil {
 		return bad(err)
 	}
+	name, err := deployment.EditedName(dep.Name, req.Name)
+	if err != nil {
+		return bad(err)
+	}
 	next := *dep
+	next.Name = name
 	// The deployment's shape and vendor are not the edit's: an unstated
 	// field reads as the deployment's own.
 	req.NNodes, req.TargetVendor = max(dep.NNodes, 1), planning.RequirementVendor(reqs)
@@ -293,7 +329,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateHealthCheckThreshold(req); err != nil {
 		return bad(err)
 	}
-	if err := deployment.ValidateRequestedMountFields(req.ContainerOverrides, "deployment."); err != nil {
+	if err := deployment.ValidateRequestContainerOverrides(req.ContainerOverrides, "deployment."); err != nil {
 		return bad(err)
 	}
 	if err := a.deployments().ValidateMountModels(req); err != nil {
@@ -311,7 +347,6 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	// below; a multi-node or PD one keeps its own, with the vendor a new
 	// image settled.
 	nextReqs := settledReqs
-	node, _ := a.d.Store.NodeWithGPUs(nodeUUIDOf(a.d.Store, dep.NodeID))
 	if shape == deploymentShapeSingle {
 		if deployment.IsAutomaticPlacement(req) {
 			// The node an automatic draft's evaluation picked is the form's
@@ -324,12 +359,25 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 			return nil, nil, useCaseStatus(err), err
 		}
 		next.PlacementStrategy = strategy
-		if pinned, ok := planning.PinnedNode(nextReqs); ok {
-			if node, err = a.deployments().RequestNode(pinned); err != nil {
+	}
+	var node *store.Node
+	if pinned, ok := planning.PinnedNode(nextReqs); ok && shape == deploymentShapeSingle {
+		node, err = a.deployments().RequestNode(pinned)
+		if err != nil {
+			var refused *messages.ProductError
+			if errors.As(err, &refused) {
 				return bad(err)
 			}
-			next.NodeID = node.ID
+			return internal(err)
 		}
+		next.NodeID = node.ID
+	} else if id := deployment.PriorityNodeID(dep); id != 0 {
+		node, err = a.d.Store.NodeByID(id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return internal(err)
+		}
+	}
+	if shape == deploymentShapeSingle {
 		next.Replicas = req.Replicas
 		next.VRAMLimitBytes = gibBytes(req.VRAMLimitGiB)
 		next.PartitionBackend = ""
@@ -363,51 +411,34 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err != nil {
 		return internal(err)
 	}
-	extra, err := deploy.ParseArgsText(req.ExtraArgs)
-	if err != nil {
-		return bad(wrapProductError(ErrorExtraArgsInvalid, "extra_args cannot be parsed", deploy.ArgvTextParams(err), err))
-	}
-	if err := deploy.ValidateExtraArgsJSON(extra); err != nil {
-		return bad(err)
-	}
 	snapshot, err := planning.DeploymentTemplate(dep)
 	if err != nil {
 		return internal(err)
 	}
 	overrides, err := deployment.RequestContainerOverrides(req.ContainerOverrides)
 	if err != nil {
-		return bad(err)
+		return bad(deployment.DockerArgErrorFor(dep.TenantID, err))
 	}
 	// An edit may keep the host access the deployment states; what it adds
-	// is judged by the security setting (ADR 0129 decision 6).
-	if err := a.deployments().CheckContainerHostAccess(overrides, dep); err != nil {
+	// is judged by the security setting (ADR 0129 decision 6). Outside the
+	// default tenant nothing is kept (decision 9).
+	if err := a.deployments().CheckContainerHostAccess(dep.TenantID, overrides, dep); err != nil {
 		return nil, nil, useCaseStatus(err), err
 	}
-	command, err := deploy.ResolveEffectiveCommand(overrides, snapshot.Entrypoint)
+	launch, err := a.deployments().MaterializeEditedLaunch(engine.Name(), req, dep, model, snapshot, node, base)
 	if err != nil {
 		return bad(err)
 	}
-	if err := deployment.ValidateChangedExtraArgs(engine.Name(), extra, command, &deploy.StoredLaunchConfig{Engine: dep.Engine, ExtraArgsText: dep.ExtraArgs}); err != nil {
+	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
 		return bad(err)
 	}
-	launch, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset,
-		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
-	})
-	if err != nil {
-		return bad(err)
-	}
-	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
+	// The create's rule on the pinned cards, judged as the edit preview
+	// judges it: only when the edit changes what the rule reads.
+	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
 		return bad(err)
 	}
 	if shape == deploymentShapeMulti {
-		// Count the effective DP after applying the stored base and edits,
-		// exactly as create does. An omitted field retains the stored value.
-		dp, err := deploy.PlacementDataParallel(engine.Name(), launch.Quick.DP, launch.TemplateResidual, launch.UserResidual)
-		if err != nil {
-			return bad(err)
-		}
-		if _, err := a.deployments().PrepareDistributedEdit(req, dp, dep.ID); err != nil {
+		if err := a.deployments().PreflightDistributedEdit(ctx, dep, req, engine, launch, snapshot, model); err != nil {
 			return bad(err)
 		}
 		withUnits, err := deployment.WithStoredUnits(dep.Placement, deployment.StoredPlacement(req.Placement, false))
@@ -427,11 +458,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	next.QuickParams = keepEquivalentJSON(dep.QuickParams, quickParams)
 	next.ExtraArgs = deploy.FormatArgsText(launch.UserResidual)
-	// The create's rule on the pinned cards, judged as the edit preview
-	// judges it: only when the edit changes what the rule reads.
-	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
-		return bad(err)
-	}
+	next.GeneratedTaskArgs = deploy.FormatArgsText(launch.GeneratedTaskArgs)
 	storedOverrides, err := storedObject(dep.ContainerOverrides)
 	if err != nil {
 		return internal(err)
@@ -448,7 +475,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	// judges it: the platform's CUDA image below a node's driver floor, or
 	// an image the node's platform cannot run, is refused (ADR 0019).
 	if next.Image != dep.Image || next.NodeID != dep.NodeID || !sameRequirementSets(reqs, nextReqs) {
-		if err := a.deployments().AdmitEditedImage(engine.Name(), next.Image, req); err != nil {
+		if err := a.deployments().AdmitEditedImage(engine.Name(), next.Image, req, dep); err != nil {
 			if deployment.KindOf(err) == deployment.KindInvalid {
 				return bad(err)
 			}
@@ -480,7 +507,8 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	// edited launch still allows it; turning it on is asked for explicitly.
 	// What is stored is the switch the launch runs with, the value the
 	// draft states (deployment.TurnOffUnrunPriorityScheduling).
-	priority := deployment.PrioritySchedulingForCommand(engine.Name(), req.TargetVendor, shape == deploymentShapePD, launch.TemplateResidual, launch.UserResidual, overrides, snapshot.Entrypoint)
+	priorityVendor := planning.RequirementVendor(planning.WithNodeVendor(nextReqs, node))
+	priority := deployment.PrioritySchedulingForCommand(engine.Name(), priorityVendor, shape == deploymentShapePD, launch.TemplateResidual, launch.UserResidual, overrides, snapshot.Entrypoint)
 	requested := req.PriorityScheduling
 	if requested == nil {
 		kept := dep.PriorityScheduling && priority.OK

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -28,6 +29,9 @@ func serveStopTestChild() {
 	}
 	if release := os.Getenv(testReleaseEnv); release != "" {
 		version.Version = release
+	}
+	if os.Getenv(handoverIgnoreSIGXFSZEnv) == "1" {
+		signal.Ignore(syscall.SIGXFSZ)
 	}
 	options := Options{}
 	if os.Getenv(handoverNewerBuildEnv) == "1" {

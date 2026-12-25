@@ -35,28 +35,33 @@ func memberStore(why string) leaderStore { return leaderStore{member: why} }
 // services it calls (the hub's sessions, the provider service, the
 // gateway's route table) are those services' and are not counted here.
 var leaderWorkerStores = map[string]leaderStore{
-	"controller":         termView(),
-	"stale_nodes":        termView(),
-	"event_retention":    termView(),
-	"cluster_nodes":      termView(),
-	"server_dial_redial": termView(),
-	"ssh_recovery":       termView(),
-	"pd_verifier":        termView(),
-	"automation":         termView(),
-	"health_checks":      termView(),
-	"card_health":        termView(),
-	"usage_report":       termView(),
-	"notices":            termView(),
-	"debug_session":      termView(),
-	"batches":            termView(),
-	"benchmarks":         termView(),
+	"controller":                termView(),
+	"stale_nodes":               termView(),
+	"event_retention":           termView(),
+	"cluster_nodes":             termView(),
+	"server_dial_redial":        termView(),
+	"ssh_recovery":              termView(),
+	"pd_verifier":               termView(),
+	"automation":                termView(),
+	"health_checks":             termView(),
+	"card_health":               termView(),
+	"usage_report":              termView(),
+	"notices":                   termView(),
+	"debug_session":             termView(),
+	"batches":                   termView(),
+	"benchmarks":                termView(),
+	"cluster_admission_release": termView(),
 	// The day roll-ups, retention and fill write through the term's view;
 	// the roll-up first flushes this member's own request counts, which
 	// ops_statistics writes on every member.
 	"usage_rollup":               termView(),
 	"usage_backfill":             termView(),
+	"metering":                   termView(),
 	"extension_plugins":          termView(),
 	"extension_scheduling_holds": termView(),
+	// The once-per-database data rewrites and once-per-build embedded catalog
+	// replay, through the term's view.
+	"database_steps": termView(),
 	// On a cluster only: the seed writes through the rows it is given.
 	"replicated_settings_seed": termView(),
 }
@@ -214,42 +219,49 @@ func TestEveryLeaderWorkerIsBuiltOnTheTermStore(t *testing.T) {
 }
 
 // checkDiagnosticsOnTerm reads newDiagnostics: the debug sessions' records
-// (debugSessionRecords) and the collections' sources (diagnosticsSources)
+// (m.SetRecords) and the collections' sources (diagnostics.ServerSources)
 // it builds are on its term parameter, not the member's store.
 func checkDiagnosticsOnTerm(t *testing.T, fn *ast.FuncDecl) {
 	t.Helper()
+	isTermRepo := func(e ast.Expr) bool {
+		if isIdent(e, "term") {
+			return true
+		}
+		if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 0 {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "DiagnosticsRepo" && isIdent(sel.X, "term") {
+				return true
+			}
+		}
+		return false
+	}
 	records, sources := 0, 0
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		id, ok := lit.Type.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		switch id.Name {
-		case "debugSessionRecords":
-			records++
-			if len(lit.Elts) != 1 || !isIdent(lit.Elts[0], "term") {
-				t.Error("newDiagnostics builds the debug sessions' records on something other than its term parameter")
-			}
-		case "diagnosticsSources":
-			sources++
-			onTerm := false
-			for _, el := range lit.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok && isIdent(kv.Key, "st") && isIdent(kv.Value, "term") {
-					onTerm = true
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "SetRecords" {
+				records++
+				if len(node.Args) != 1 || !isTermRepo(node.Args[0]) {
+					t.Error("newDiagnostics builds the debug sessions' records on something other than its term parameter")
 				}
 			}
-			if !onTerm {
-				t.Error("newDiagnostics builds the collections' sources on something other than its term parameter (diagnosticsSources' st is not term)")
+		case *ast.CompositeLit:
+			if sel, ok := node.Type.(*ast.SelectorExpr); ok && isIdent(sel.X, "diagnostics") && sel.Sel.Name == "ServerSources" {
+				sources++
+				onTerm := false
+				for _, el := range node.Elts {
+					if kv, ok := el.(*ast.KeyValueExpr); ok && isIdent(kv.Key, "Store") && isTermRepo(kv.Value) {
+						onTerm = true
+					}
+				}
+				if !onTerm {
+					t.Error("newDiagnostics builds the collections' sources on something other than its term parameter (ServerSources.Store is not term.DiagnosticsRepo())")
+				}
 			}
 		}
 		return true
 	})
 	if records != 1 || sources != 1 {
-		t.Errorf("newDiagnostics builds %d debugSessionRecords and %d diagnosticsSources, want 1 each", records, sources)
+		t.Errorf("newDiagnostics builds %d SetRecords and %d diagnostics.ServerSources, want 1 each", records, sources)
 	}
 }
 

@@ -19,11 +19,12 @@ import (
 )
 
 type timelineHTTPFixture struct {
-	handler http.Handler
-	store   *store.Store
-	run     *store.BenchmarkRun
-	token   string
-	path    string
+	handler   http.Handler
+	store     *store.Store
+	run       *store.BenchmarkRun
+	token     string
+	path      string
+	artifacts string // the artifact directory the handler reads
 }
 
 func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFixture {
@@ -39,7 +40,14 @@ func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFix
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "details.jsonl.gz")
+	// Every artifact directory a server uses ends in benchmark-artifacts; the
+	// point references its detail by name (ADR 0118 decisions 12 and 13).
+	artifacts := filepath.Join(root, "benchmark-artifacts")
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("run-%d-point-1.jsonl.gz", run.ID)
+	path := filepath.Join(artifacts, name)
 	if raw != "" {
 		f, err := os.Create(path)
 		if err != nil {
@@ -56,12 +64,12 @@ func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFix
 			t.Fatal(err)
 		}
 	}
-	if err = st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done", DetailPath: path, Errors: 1}); err != nil {
+	if err = st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done", DetailPath: name, Errors: 1}); err != nil {
 		t.Fatal(err)
 	}
 	signer, _ := auth.NewTokenSigner("timeline-api-test", time.Hour)
 	token, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
-	return timelineHTTPFixture{handler: Router(Deps{Store: st, Bus: b, AuthSigner: signer, Benchmarks: BenchmarkHooks{ArtifactDir: root}}), store: st, run: run, token: token, path: fmt.Sprintf("/api/v1/benchmarks/%d/points/1/timeline", run.ID)}
+	return timelineHTTPFixture{handler: Router(Deps{Store: st, Bus: b, AuthSigner: signer, Benchmarks: BenchmarkHooks{ArtifactDir: artifacts}}), store: st, run: run, token: token, path: fmt.Sprintf("/api/v1/benchmarks/%d/points/1/timeline", run.ID), artifacts: artifacts}
 }
 
 func (f timelineHTTPFixture) request(method, path, token string) *httptest.ResponseRecorder {
@@ -182,12 +190,26 @@ func TestBenchmarkRequestTimelineRedactsHistoricalErrorsAndRejectsEscapedPaths(t
 	if err = os.WriteFile(external, []byte("outside"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// A reference to a file outside every artifact directory does not
+	// resolve: no detail, so the settled point is incomplete (ADR 0118
+	// decision 14).
 	point.DetailPath = external
 	if err = f.store.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(point); err != nil {
 		t.Fatal(err)
 	}
 	rec = f.request(http.MethodGet, f.path, f.token)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"unavailable"`) || !strings.Contains(rec.Body.String(), `"records":[]`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"incomplete"`) || !strings.Contains(rec.Body.String(), `"records":[]`) {
 		t.Fatalf("escaped path response=%d %s", rec.Code, rec.Body.String())
+	}
+	// The point's name in the artifact directory linked to a file outside it
+	// is not followed.
+	name := fmt.Sprintf("run-%d-point-1-%s.jsonl.gz", f.run.ID, strings.Repeat("a", 64))
+	if err := os.Symlink(external, filepath.Join(f.artifacts, name)); err != nil {
+		t.Fatal(err)
+	}
+	f.setPointDetail(t, name)
+	rec = f.request(http.MethodGet, f.path, f.token)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"unavailable"`) || !strings.Contains(rec.Body.String(), `"records":[]`) {
+		t.Fatalf("linked path response=%d %s", rec.Code, rec.Body.String())
 	}
 }

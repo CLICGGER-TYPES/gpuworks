@@ -404,10 +404,6 @@
     "gpu_memory_utilization": "--gpu-memory-utilization",
     "kv_cache_dtype": "--kv-cache-dtype",
     "kv_cache_memory_bytes": "--kv-cache-memory-bytes",
-    "kv_disk_offload": "--kv-transfer-config",
-    "kv_offload_read_threads": "--kv-transfer-config",
-    "kv_offload_write_threads": "--kv-transfer-config",
-    "kv_offloading_size": "--kv-offloading-size",
     "limit_mm_per_prompt": "--limit-mm-per-prompt",
     "long_prefill_token_threshold": "--long-prefill-token-threshold",
     "lora": "--enable-lora",
@@ -424,7 +420,6 @@
     "quantization": "--quantization",
     "reasoning_parser": "--reasoning-parser",
     "rope_scaling": "--rope-scaling",
-    "shared_kv_dir": "--kv-transfer-config",
     "speculative_algorithm": "--speculative-config",
     "speculative_draft_model": "--speculative-config",
     "speculative_tokens": "--speculative-config",
@@ -1812,173 +1807,6 @@
       ]
     },
     {
-      "key": "kv_offloading_size",
-      "flag": "--kv-offloading-size",
-      "label": {
-        "en": "KV Offload to Memory",
-        "zh": "KV Offload 到内存"
-      },
-      "type": "number",
-      "control": "tier",
-      "group": "performance",
-      "min": 1,
-      "step": 1,
-      "help": {
-        "en": "Total memory-tier capacity across all GPUs in GiB, not capacity per GPU",
-        "zh": "所有 GPU 的内存层总量（GiB），不是每卡容量"
-      },
-      "engines": [
-        "vllm"
-      ],
-      "layout": "quick",
-      "order": 20
-    },
-    {
-      "key": "kv_disk_offload",
-      "flag": "--kv-transfer-config",
-      "label": {
-        "en": "KV Offload to Disk",
-        "zh": "KV Offload 到磁盘"
-      },
-      "type": "boolean",
-      "control": "tier",
-      "group": "performance",
-      "default": false,
-      "help": {
-        "en": "The disk tier is relayed through the memory tier, so configure the memory tier first",
-        "zh": "磁盘层经内存层中转，必须先配置内存层"
-      },
-      "engines": [
-        "vllm"
-      ],
-      "depends_on": "kv_offloading_size",
-      "layout": "quick",
-      "order": 21
-    },
-    {
-      "key": "shared_kv_dir",
-      "flag": "--kv-transfer-config",
-      "label": {
-        "en": "Shared KV Directory",
-        "zh": "共享 KV 目录"
-      },
-      "type": "string",
-      "control": "path",
-      "group": "performance",
-      "placeholder": {
-        "en": "/data/gpuworks/kv-cache",
-        "zh": "/data/gpuworks/kv-cache"
-      },
-      "help": {
-        "en": "The platform creates and mounts a managed host directory at this container path, and keeps it inside the disk tier capacity.",
-        "zh": "平台会在该容器路径挂载一个受管宿主机目录，并把它控制在磁盘层容量上限之内。"
-      },
-      "engines": [
-        "vllm"
-      ],
-      "depends_on": "kv_disk_offload",
-      "layout": "quick",
-      "order": 22
-    },
-    {
-      "key": "kv_offload_read_threads",
-      "flag": "--kv-transfer-config",
-      "label": {
-        "en": "Disk Read Threads",
-        "zh": "磁盘读取线程"
-      },
-      "type": "integer",
-      "control": "number",
-      "group": "performance",
-      "default": 16,
-      "min": 1,
-      "step": 1,
-      "engines": [
-        "vllm"
-      ],
-      "depends_on": "kv_disk_offload",
-      "layout": "quick",
-      "order": 23
-    },
-    {
-      "key": "kv_offload_write_threads",
-      "flag": "--kv-transfer-config",
-      "label": {
-        "en": "Disk Write Threads",
-        "zh": "磁盘写入线程"
-      },
-      "type": "integer",
-      "control": "number",
-      "group": "performance",
-      "default": 16,
-      "min": 1,
-      "step": 1,
-      "engines": [
-        "vllm"
-      ],
-      "depends_on": "kv_disk_offload",
-      "layout": "quick",
-      "order": 24
-    },
-    {
-      "key": "kv_disk_limit_gib",
-      "flag": "",
-      "label": {
-        "en": "Disk Tier Capacity (GiB)",
-        "zh": "磁盘层容量上限（GiB）"
-      },
-      "type": "number",
-      "control": "number",
-      "group": "performance",
-      "min": 1,
-      "step": 1,
-      "placeholder": {
-        "en": "Twice the model weights",
-        "zh": "模型权重的两倍"
-      },
-      "help": {
-        "en": "Ceiling the platform enforces on the disk tier directory; the engine has no such limit. Leave empty to let the platform derive it from the model weights.",
-        "zh": "平台对磁盘层目录施加的容量上限，引擎自身没有上限。留空则由平台按模型权重推导。"
-      },
-      "engines": [
-        "vllm"
-      ],
-      "automatic": true,
-      "depends_on": "kv_disk_offload",
-      "layout": "quick",
-      "order": 25
-    },
-    {
-      "key": "kv_offload_backend",
-      "flag": "",
-      "label": {
-        "en": "KV Offload Backend",
-        "zh": "KV 卸载后端"
-      },
-      "type": "enum",
-      "control": "select",
-      "group": "performance",
-      "enum": [
-        "lmcache"
-      ],
-      "options": [
-        {
-          "value": "lmcache",
-          "label": {
-            "en": "LMCache",
-            "zh": "LMCache"
-          }
-        }
-      ],
-      "help": {
-        "en": "Which component keeps the KV cache beyond the GPU. Leave empty to use the engine's own memory and disk tiers; a backend replaces them.",
-        "zh": "由哪个组件在 GPU 之外保存 KV 缓存。留空则使用引擎自带的内存层与磁盘层；选择后端会取代它们。"
-      },
-      "engines": [
-        "vllm"
-      ]
-    },
-    {
       "key": "enforce_eager",
       "flag": "--enforce-eager",
       "label": {
@@ -2443,12 +2271,6 @@
     "data_parallel_size",
     "enable_cache_report",
     "kv_cache_dtype",
-    "kv_offloading_size",
-    "kv_disk_offload",
-    "shared_kv_dir",
-    "kv_offload_read_threads",
-    "kv_offload_write_threads",
-    "kv_disk_limit_gib",
     "reasoning_parser",
     "tool_call_parser",
     "enable_auto_tool_choice",

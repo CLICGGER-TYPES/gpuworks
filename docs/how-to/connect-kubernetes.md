@@ -24,6 +24,25 @@
 host 网络、模型目录以 hostPath 同路径挂载），`kubectl get pods -n gpuworks-system` 能看到每个实例；重试与重建仍由
 gpuworks 负责，Kubernetes 不会把失败的实例拉起来。
 
+```mermaid
+sequenceDiagram
+    participant S as GPUWorks Server
+    participant A as Agent DaemonSet
+    participant K as Kubernetes / kubelet
+    participant P as 推理实例 Pod
+    Note over A,K: 1. 接入阶段: DaemonSet 以接入令牌换取节点 token
+    S->>A: 下发部署期望状态（指定目标 GPU）
+    A->>K: 创建占位 Pod（gpuworks-hold-*）申请整卡
+    K-->>A: 绑定目标 GPU（防止 kube-scheduler 再分配）
+    A->>P: 启动推理实例 Pod（可选 dGPU 切分多实例共享）
+    P-->>S: 实例就绪并接入推理网关
+    Note over A,P: 2. 最后一个实例停止并超过「空闲归还」时间
+    A->>K: 删除占位 Pod，整卡自动归还 Kubernetes
+```
+
+> [!NOTE]
+> **各调度模式下的借卡差异**：普通 device plugin 与 ACK 共享 GPU 无法在请求中指定卡号，因此借卡时会为该节点当时空闲的每张卡短暂起一个占位 Pod，认出目标卡后立即退回其余卡；HAMi 支持直接按 UUID/序号指定目标卡，无短暂并发占位。
+
 每张卡同一时刻只有一个分配者。节点上装了 device plugin（`nvidia.com/gpu` 等）时，卡归 kubelet 分配：gpuworks 要用
 哪张卡，就为它起一个只申请 1 张卡的占位 Pod（`gpuworks-hold-*`），实例全部停止并超过集群的「空闲归还」时间后删除
 占位 Pod，把卡还给 Kubernetes。被其他 Pod 占着的卡在 gpuworks 里显示为外部占用，不会被调度。节点没有 device
@@ -203,6 +222,10 @@ device plugin 交给实例：每张卡一个扩展资源 `gpuworks.ai/accelerato
 本身的设备注入，与普通节点上的 docker / nerdctl 实例一致。需要插件之外设备的实例（例如 InfiniBand 的
 `/dev/infiniband`）以 privileged 运行。
 
+`--ulimit` 与 `--security-opt` 不会让实例变成 privileged：不限锁定内存（`memlock_unlimited`、`--ulimit memlock=-1`）变成能力 `IPC_LOCK`，`--security-opt` 变成
+Pod 的 seccomp、AppArmor、SELinux 与 `allowPrivilegeEscalation` 设置。Pod 表达不了的（如 `--ulimit nofile=…`）不影响启动，用节点容器运行时的上限，agent 在日志里写明是哪一项；对照表见
+[ADR 0052](../adr/0052-kubernetes-nodes.md) 2026-12-24 的修订。
+
 借卡用的资源按厂商不同：NVIDIA `nvidia.com/gpu`、昇腾 `huawei.com/Ascend910` 等、海光 `hygon.com/dcu`、PPU `alibabacloud.com/ppu`、AMD `amd.com/gpu`、昆仑芯 `kunlunxin.com/xpu`（百度智能云 CCE 上是 `baidu.com/xpu`）。AMD 的 device plugin 用卡的 PCI 地址（如 `0000:43:00.0`）给设备命名，gpuworks 按卡的 PCI 地址（不区分大小写，忽略 `0000:` 域前缀）把它对到卡上；昆仑芯的设备 ID 与卡的对应只在名字里带有卡的 UUID 或以卡号结尾时成立（目前只用测试夹具验证，没有在带 device plugin 的真机上验证）。某张卡的设备注入校验失败（设备节点不在、卡不健康）时，agent 在日志里记下原因并不提供这张卡，节点上其余的卡照常可用。
 
 agent 用节点自己的 DNS（`dnsPolicy: Default`），与直接装在主机上的 agent 一样，不依赖集群 DNS；server 地址因此要是
@@ -211,6 +234,11 @@ agent 用节点自己的 DNS（`dnsPolicy: Default`），与直接装在主机�
 自带的 containerd 时，agent 按自己容器的 shim 认出 kubelet 用的那一个。
 
 ## 接入
+
+> [!IMPORTANT]
+> **接入前避坑检查**
+> - **切勿与宿主机手动安装的 agent 共用状态目录**：若节点已有 `/opt/gpuworks/gpuworks-agent.conf`，请先卸载宿主机 agent 或在「高级」中更换独立状态目录（如 `/opt/gpuworks-kube`），否则 agent 会拒绝启动并记录 `GpuworksHostAgentConflict` 事件。
+> - **同一集群接入多个条目必须使用不同命名空间**：同名命名空间下后应用的 manifest 会覆盖前者，导致节点静默迁移。
 
 1. 在「外部平台」页点右上角「添加外部平台」，在「外部平台」下选「Kubernetes 集群」（自建的集群，以及没有云账号可接入的
    其他云上的集群，都从这里接入）；也可以点「快速接入」区的「Kubernetes 集群」卡片（只有管理员能看到），打开的是同一个弹窗，已经选好。弹窗里填名称、

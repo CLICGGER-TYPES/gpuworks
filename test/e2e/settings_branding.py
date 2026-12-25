@@ -267,8 +267,11 @@ def test_branding(page, context, browser, server, artifacts, report, locale):
     expect(page.get_by_role("heading", name=settings["page"]["title"], exact=True)).to_be_visible()
     authenticated = True
     report["preflight"] = "PASS"
-    general = page.get_by_role("tab", name=settings["page"]["tabs"]["general"], exact=True)
-    expect(general).to_have_attribute("aria-selected", "true")
+    # /settings without a fragment opens the first category, General, which holds the branding card.
+    menu = page.get_by_role("navigation", name=settings["page"]["nav"], exact=True)
+    general = menu.get_by_role("link", name=settings["page"]["tabs"]["general"], exact=True)
+    expect(general).to_have_attribute("aria-current", "page")
+    expect(menu.locator('[aria-current="page"]')).to_have_count(1)
     report["last_step"] = "settings-general"
     card = page.locator("#branding")
     save_button = card.locator("button.ant-btn-primary")
@@ -291,7 +294,7 @@ def test_branding(page, context, browser, server, artifacts, report, locale):
           f"initial branding differs: {initial}")
 
     card = page.locator("#branding")
-    expect(card.get_by_text(branding["title"], exact=True).first).to_be_visible()
+    expect(card.get_by_role("heading", name=branding["title"], exact=True)).to_be_visible()
 
     def field_input(label, selector="input"):
         # The AntD label is not associated with the control, so scope by the

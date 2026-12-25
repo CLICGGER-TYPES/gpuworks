@@ -137,8 +137,7 @@ func TestPluginOverrideRoutesValidate(t *testing.T) {
 }
 
 // A refusal of the plugin host answers its status and keeps its code and
-// params: no such override 404, every rule of an override 422, a change
-// whose leadership term ended before it was saved 503.
+// params: no such override 404, every rule of an override 422.
 func TestPluginOverrideRoutesMapRefusals(t *testing.T) {
 	rejected := func(rule string) error {
 		return messages.NewProductError(messages.ErrorPluginOverrideRejected, "no",
@@ -157,10 +156,8 @@ func TestPluginOverrideRoutesMapRefusals(t *testing.T) {
 		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, rejected("not_looser"), 422, "rule", "not_looser"},
 		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, rejected("reason"), 422, "rule", "reason"},
 		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, fmt.Errorf("disk on fire"), 500, "", ""},
-		// The leader's term ended before the commit: nothing was written,
-		// and the leader takes it when sent again (GWKS-914).
-		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, termEnded("node_holds"), 503, "kind", "node_holds"},
-		{"DELETE", "/api/v1/plugins/overrides/9", "", termEnded("node_holds"), 503, "kind", "node_holds"},
+		// The leader's term ended before the commit (GWKS-914):
+		// TestAPluginStateWriteWhoseTermEndedIsAnUnknownOutcome.
 	} {
 		rig := newPluginRig(t, &fakePlugins{err: tc.err})
 		rec := rig.do(rig.session, tc.method, tc.path, tc.body)
