@@ -1,0 +1,4 @@
+mx-smi  version: 2.3.4
+The data is writing to /tmp/mx.csv in csv format.
+timestamp,deviceId,dieId,deviceName,bdfId,utilization.vis_vram.total [KB],utilization.vis_vram.used [KB],utilization.vis_vram.usage [%],utilization.vram.total [KB],utilization.vram.used [KB],utilization.vram.usage [%],utilization.xtt.total [KB],utilization.xtt.used [KB],utilization.xtt.usage [%],utilization.GPU [%],utilization.VPUE [%],utilization.VPUD [%],temperature.hotspot [C],temperature.drmosSoc [C],temperature.drmosCore [C],temperature.tdiode [C],temperature.airInlet [C],temperature.airOutlet [C]
+2026/12/23 16:12:19.73651,GPU#0,-,MXC550,0000:5c:00.0,67108864,881084,1.300000,67108864,881084,1.300000,792357507,68073880,8.500000,0,0,0,37.500000,41.000000,45.000000,32.619999,37.000000,40.000000

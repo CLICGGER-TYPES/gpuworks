@@ -278,34 +278,75 @@ func parseMetaXSummary(out string) map[string]metaxCardDetail {
 	return cards
 }
 
-// parseMetaXList reads mx-smi -L:
-//
-//	GPU#0    MXC550      0000:0f:00.0   Available (UUID: <redacted>)
-//
-// The state determines health. UUID is identity, never health; a separately
-// labeled reason on an unavailable line is retained as health evidence.
-func parseMetaXList(out string) []proto.GPUInfo {
-	var gpus []proto.GPUInfo
+// metaxListRow is one GPU# line parsed from mx-smi -L. In a container that
+// mounts only a subset of the host's cards, mx-smi -L still lists every host
+// PCI slot and marks unmounted cards "Not Available(MetaX Sysfs File
+// Unaccessible)" without a UUID, while mx-smi -s, --show-process and -o only
+// report the attached cards.
+type metaxListRow struct {
+	gpu          proto.GPUInfo
+	inaccessible bool
+}
+
+var metaxSysfsInaccessiblePattern = regexp.MustCompile(`(?i)^not\s+available\s*\(\s*metax\s+sysfs\s+file\s+unaccessible\s*\)$`)
+
+func parseMetaXListRows(out string) ([]metaxListRow, int) {
+	var rows []metaxListRow
+	rawRows := 0
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 4 || !strings.HasPrefix(fields[0], "GPU#") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "GPU#") {
+			continue
+		}
+		rawRows++
+		fields := strings.Fields(trimmed)
+		if len(fields) < 4 {
 			continue
 		}
 		idx, err := strconv.Atoi(strings.TrimPrefix(fields[0], "GPU#"))
 		if err != nil {
 			continue
 		}
-		name, bdf, state := fields[1], accelerator.NormalizeBDF(fields[2]), fields[3]
+		name, bdf := fields[1], accelerator.NormalizeBDF(fields[2])
 		if !metaxBDFPattern.MatchString(bdf) {
 			continue
 		}
+		rest := strings.Join(fields[3:], " ")
+		if metaxSysfsInaccessiblePattern.MatchString(rest) {
+			rows = append(rows, metaxListRow{
+				gpu:          proto.GPUInfo{Index: idx, Name: name, PCIeBDF: bdf, Vendor: accelerator.VendorMetaX, ArchID: name},
+				inaccessible: true,
+			})
+			continue
+		}
+		state := fields[3]
 		gpu := proto.GPUInfo{
 			Index: idx, Name: name, PCIeBDF: bdf, Vendor: accelerator.VendorMetaX,
 			ArchID: name, UUID: parseMetaXUUID(line),
 		}
 		code, evidence := metaxHealth(state, line)
 		SetCardFinding(&gpu, code, evidence)
-		gpus = append(gpus, gpu)
+		rows = append(rows, metaxListRow{gpu: gpu})
+	}
+	return rows, rawRows
+}
+
+// parseMetaXList reads mx-smi -L:
+//
+//	GPU#0    MXC550      0000:0f:00.0   Available (UUID: <redacted>)
+//
+// The state determines health. UUID is identity, never health; a separately
+// labeled reason on an unavailable line is retained as health evidence.
+// Cards reported as "Not Available(MetaX Sysfs File Unaccessible)" are host
+// cards not attached to this container and are omitted.
+func parseMetaXList(out string) []proto.GPUInfo {
+	rows, _ := parseMetaXListRows(out)
+	gpus := make([]proto.GPUInfo, 0, len(rows))
+	for _, row := range rows {
+		if row.inaccessible {
+			continue
+		}
+		gpus = append(gpus, row.gpu)
 	}
 	sort.Slice(gpus, func(i, j int) bool { return gpus[i].Index < gpus[j].Index })
 	return gpus
@@ -314,25 +355,30 @@ func parseMetaXList(out string) []proto.GPUInfo {
 // validatedMetaXList rejects malformed or duplicate card rows rather than
 // silently treating a truncated inventory as authoritative.
 func validatedMetaXList(out string) ([]proto.GPUInfo, bool) {
-	gpus := parseMetaXList(out)
-	rows := 0
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "GPU#") {
-			rows++
-		}
-	}
-	if rows != len(gpus) {
+	rows, rawRows := parseMetaXListRows(out)
+	if rawRows != len(rows) {
 		return nil, false
 	}
-	indexes := make(map[int]bool, len(gpus))
-	addresses := make(map[string]bool, len(gpus))
-	uuids := make(map[string]bool, len(gpus))
-	for _, gpu := range gpus {
-		if gpu.Index < 0 || indexes[gpu.Index] || addresses[gpu.PCIeBDF] || gpu.UUID == "" || uuids[gpu.UUID] {
+	indexes := make(map[int]bool, len(rows))
+	addresses := make(map[string]bool, len(rows))
+	uuids := make(map[string]bool, len(rows))
+	gpus := make([]proto.GPUInfo, 0, len(rows))
+	for _, row := range rows {
+		gpu := row.gpu
+		if gpu.Index < 0 || indexes[gpu.Index] || addresses[gpu.PCIeBDF] {
 			return nil, false
 		}
-		indexes[gpu.Index], addresses[gpu.PCIeBDF], uuids[gpu.UUID] = true, true, true
+		indexes[gpu.Index], addresses[gpu.PCIeBDF] = true, true
+		if row.inaccessible {
+			continue
+		}
+		if gpu.UUID == "" || uuids[gpu.UUID] {
+			return nil, false
+		}
+		uuids[gpu.UUID] = true
+		gpus = append(gpus, gpu)
 	}
+	sort.Slice(gpus, func(i, j int) bool { return gpus[i].Index < gpus[j].Index })
 	return gpus, true
 }
 

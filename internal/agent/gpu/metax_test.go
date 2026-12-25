@@ -407,3 +407,76 @@ func TestMetaXMetricsRefuseSamplesTheirInventoryCannotPlace(t *testing.T) {
 		t.Fatalf("metrics = %+v, %v", metrics, err)
 	}
 }
+
+// Captured from mx-smi 2.3.4 in a 1-GPU container on an 8-card MXC550 host
+// (UUID and serial numbers sanitized). mx-smi -L lists the 7 unmounted host
+// slots as "Not Available(MetaX Sysfs File Unaccessible)" without a UUID,
+// while mx-smi -s, --show-process and -o report only the attached card.
+func TestMetaXContainerSkipsSysfsUnaccessibleCards(t *testing.T) {
+	list := metaxFixture(t, "mx-smi-list-container.txt")
+	summary := metaxFixture(t, "mx-smi-summary-container.txt")
+	csv := metaxFixture(t, "mx-smi-metrics-container.csv")
+	procs := metaxFixture(t, "mx-smi-process-empty.txt")
+
+	gpus, ok := validatedMetaXList(list)
+	if !ok || len(gpus) != 1 || gpus[0].PCIeBDF != "0000:5c:00.0" || !gpus[0].Healthy {
+		t.Fatalf("validatedMetaXList = %+v, ok=%v", gpus, ok)
+	}
+
+	p := &MetaXProber{
+		hostRoot: t.TempDir(),
+		lookPath: func(string) (string, error) { return "/usr/bin/mx-smi", nil },
+		run: func(_ context.Context, args ...string) (string, error) {
+			switch args[0] {
+			case "-L":
+				return list, nil
+			case "-s":
+				return summary, nil
+			case "--show-version":
+				return "KMD : 3.100.1\nMACA : 3.9.0.31\n", nil
+			case "--show-process":
+				return procs, nil
+			case "-o":
+				return "", nil
+			default:
+				return "", nil
+			}
+		},
+		readFile: func(string) ([]byte, error) { return []byte(csv), nil },
+	}
+	if !p.Available() {
+		t.Fatal("Available() = false, want true")
+	}
+	cards, err := p.Probe(t.Context())
+	if err != nil || len(cards) != 1 {
+		t.Fatalf("Probe = %+v, err=%v", cards, err)
+	}
+	if cards[0].MemoryTotalBytes != 67108864<<10 || cards[0].DriverVersion != "3.100.1" {
+		t.Fatalf("card details = %+v", cards[0])
+	}
+	metrics, err := p.Metrics(t.Context())
+	if err != nil || len(metrics) != 1 || metrics[0].UUID != gpus[0].UUID {
+		t.Fatalf("Metrics = %+v, err=%v", metrics, err)
+	}
+	if gotProcs, err := p.ComputeProcesses(t.Context()); err != nil || len(gotProcs) != 0 {
+		t.Fatalf("ComputeProcesses = %+v, err=%v", gotProcs, err)
+	}
+
+	// Duplicate index or BDF with an inaccessible row is still rejected.
+	if _, ok := validatedMetaXList("GPU#0 MXC550 0000:5c:00.0 Available (UUID: GPU-a)\nGPU#0 MXC550 0000:2b:00.0 Not Available(MetaX Sysfs File Unaccessible)\n"); ok {
+		t.Fatal("duplicate index with inaccessible row accepted")
+	}
+	if _, ok := validatedMetaXList("GPU#0 MXC550 0000:5c:00.0 Available (UUID: GPU-a)\nGPU#1 MXC550 0000:5c:00.0 Not Available(MetaX Sysfs File Unaccessible)\n"); ok {
+		t.Fatal("duplicate BDF with inaccessible row accepted")
+	}
+	// All-inaccessible inventory leaves Available() false.
+	allInaccessible := &MetaXProber{
+		lookPath: func(string) (string, error) { return "/usr/bin/mx-smi", nil },
+		run: func(context.Context, ...string) (string, error) {
+			return "GPU#0 MXC550 0000:2b:00.0 Not Available(MetaX Sysfs File Unaccessible)\n", nil
+		},
+	}
+	if allInaccessible.Available() {
+		t.Fatal("Available() = true when no card is accessible")
+	}
+}

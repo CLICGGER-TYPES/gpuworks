@@ -1,0 +1,112 @@
+mx-smi  version: 2.3.4
+
+=================== MetaX System Management Interface Log ===================
+Timestamp                                         : Wed Dec 23 16:12:18 2026
+
+Attached GPUs                                     : 1
+GPU#0  MXC550  0000:5c:00.0
+    Version
+        MACA                                      : 3.9.0.31 
+        BIOS                                      : 1.38.5.0 
+        KMD                                       : 3.100.1 
+        SMP0                                      : 1.38.5.0 
+        SMP1                                      : 1.38.5.0 
+        CCX0                                      : 1.38.0.0 
+        CCX1                                      : 1.38.0.0 
+        CCX2                                      : 1.38.0.0 
+        VR0                                       : 1.2.0.2 
+        VR1                                       : 1.2.0.2 
+
+    Serial Number
+        chip serial                               : REDACTED-0001 
+        board serial                              : REDACTED-0002 
+
+    Utilization
+        GPU                                       : 0 %
+        VPUE                                      : 0 %
+        VPUD                                      : 0 %
+
+    Chip Temperature
+        hotspot(sensor0)                          :  37.25 C
+    Board Temperature
+        DrMOS_soc                                 :  42.00 C
+        DrMOS_core                                :  45.00 C
+        tdiode                                    :  32.50 C
+        air-inlet                                 :  37.25 C
+        air-outlet                                :  40.00 C
+
+    Pmbus Voltage
+        soc                                       :  0.740 V
+        core                                      :  0.730 V
+        hbm                                       :  1.220 V
+        pcie                                      :  0.902 V
+    Pmbus Current
+        soc                                       : 25.000 A
+        core                                      :  2.000 A
+        hbm                                       :  1.000 A
+        pcie                                      : 25.500 A
+    Pmbus Power
+        soc                                       : 18.000 W
+        core                                      :  0.000 W
+        hbm                                       :  1.000 W
+        pcie                                      : 23.000 W
+
+    Board#0 Voltage
+        Way 0                                     :  54.128 V
+    Board#0 Current
+        Way 0                                     :   1.818 A
+    Board#0 Power
+        Way 0                                     :  98.416 W
+        Total                                     :  98.416 W
+        Limit                                     : 450.000 W
+
+    DPM current performance level
+        xcore                                     : 0 
+        mc                                        : 3 
+        soc                                       : 2 
+        dnoc                                      : 1 
+        vpue                                      : 0 
+        vpud                                      : 0 
+        ccx                                       : 0 
+
+    Clocks
+        CSC
+            CSC_SMPCLK                            : 457 MHz
+            CSC_RNOCCLK                           : 457 MHz
+            GLB_RISCV_APBCLK                      : 160 MHz
+            GLB_REFCLK100                         : 100 MHz
+        XCORE
+            XCORE_CLK                             : 450 MHz
+        MC1
+            MC1_DFICLK                            : 1800 MHz
+            MC1_BYPASSCLK                         : 642 MHz
+        MC0
+            MC0_DFICLK                            : 1800 MHz
+            MC0_BYPASSCLK                         : 642 MHz
+        VPUE
+            VPU_ENCCLK                            : 535 MHz
+        VPUD
+            VPU_DECCLK0                           : 525 MHz
+            VPU_DECCLK1                           : 525 MHz
+            VPU_DECCLK2                           : 525 MHz
+            VPU_DECCLK3                           : 525 MHz
+        SOC
+            SOC_CLK                               : 1200 MHz
+        DNOC
+            DNOC_CLK                              : 1200 MHz
+        CCX
+            CCX_CLK                               : 535 MHz
+
+    Memory
+        vis_vram total                            : 67108864 KB
+        vis_vram used                             : 881084 KB
+        vis_vram usage                            : 1.3 %
+        vram total                                : 67108864 KB
+        vram used                                 : 881084 KB
+        vram usage                                : 1.3 %
+        xtt total                                 : 792357507 KB
+        xtt used                                  : 68073880 KB
+        xtt usage                                 : 8.5 %
+        vram driver reserved                      : 881084 KB
+
+End of Log
