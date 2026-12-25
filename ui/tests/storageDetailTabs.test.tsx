@@ -8,6 +8,7 @@ import { list } from "./helpers/listPage.ts";
 
 const { cleanup, fireEvent, screen, waitFor, within } = rtl;
 afterEach(() => { cleanup(); restoreApi(); });
+const { changeStorageActions } = await import("./helpers/storageActions.ts");
 const GIB = 1024 ** 3;
 const models = locale.models;
 
@@ -183,6 +184,30 @@ test("the files tab shows the shared copy and node caches with model link, place
   const failedDetail = detailOf(failed);
   assert.ok(within(failedDetail).getByText(models.files.writerNode.replace("{{node}}", "gpu-02")));
   assert.ok(within(failedDetail).getAllByText("—").length >= 1, "no deployments is a dash");
+});
+
+test("models.read, deployments.read and models.delete gate links and copy removal separately", async () => {
+  const actions = ["storages.read", "storages.manage", "storages.files"];
+  stubDetail({ storage: cacheStorage, files: cacheFiles.slice(0, 2), actions });
+  renderDetail("/storage/3?tab=files", false);
+  const shared = (await screen.findAllByText("Qwen3-8B"))[0].closest("tr") as HTMLElement;
+  assert.equal(screen.queryByRole("link", { name: "Qwen3-8B" }), null);
+  assert.equal(screen.queryByRole("columnheader", { name: s.files.column.actions }), null);
+  const extra = detailOf(shared);
+  assert.ok(within(extra).getByText("#4"));
+  assert.equal(within(extra).queryByRole("link", { name: "#4" }), null);
+
+  await changeStorageActions(["storages.read", "models.read"]);
+  assert.equal(screen.getAllByRole("link", { name: "Qwen3-8B" })[0].getAttribute("href"), "/models?detail=7");
+  assert.equal(screen.queryByRole("button", { name: models.action.deleteModelFiles }), null);
+
+  await changeStorageActions(["storages.read", "models.delete", "deployments.read"]);
+  assert.ok(screen.getByRole("button", { name: s.files.evictCache }));
+  fireEvent.click(screen.getByRole("button", { name: models.action.deleteModelFiles }));
+  assert.ok(await screen.findByRole("button", { name: models.storageDelete.confirm }));
+  await changeStorageActions(["storages.read"]);
+  assert.equal(screen.queryByRole("button", { name: models.storageDelete.confirm }), null);
+  assert.equal(screen.queryByRole("button", { name: s.files.evictCache }), null);
 });
 
 test("a failure's message is in a tooltip on its state", async () => {

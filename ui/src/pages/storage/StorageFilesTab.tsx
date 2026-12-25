@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
+import { useConsoleActions } from "../../extensions/featureAccess";
 import { Button, Input, Progress, Select, Space, Tag, Tooltip, Typography } from "antd";
-import { Link } from "react-router-dom";
+import { StorageResourceLink } from "./storageLinks";
 import { Button as ActionButton } from "../../components/ui/button";
 import { useTranslation } from "react-i18next";
 import { detailExpandable } from "../../components/detail/DetailDrawer";
@@ -32,19 +33,19 @@ function FileState({ file }: { file: StorageModelFile }) {
  * The model files that are in this storage: the shared copy, node caches, or
  * each node's copy of a local storage. Filter by place, search by model name.
  */
-export default function StorageFilesTab({ storage, files, loading, error, isAdmin, onRefresh, onChanged, onScan, onBrowse }: {
+export default function StorageFilesTab({ storage, files, loading, error, onRefresh, onChanged, onScan, onBrowse }: {
   storage: Storage;
   files: StorageModelFile[] | null;
   loading: boolean;
   error: Error | null;
-  isAdmin: boolean;
   onRefresh: () => void;
   onChanged: () => void;
-  onScan: () => void;
-  onBrowse: () => void;
+  onScan?: () => void;
+  onBrowse?: () => void;
 }) {
   const { t } = useTranslation("storage");
   const { t: tModels } = useTranslation("models");
+  const { actions } = useConsoleActions();
   const [scope, setScope] = useState<FileScope>("all");
   const [search, setSearch] = useState("");
   const shared = storageTypeInfo(storage.type).shared;
@@ -69,7 +70,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
       sortValue: (f) => f.model_name || f.source_id,
       render: (_, f) => (
         <>
-          <Link to={`/models?detail=${f.model_id}`} onClick={(event) => event.stopPropagation()}>{f.model_name || f.source_id}</Link>
+          <StorageResourceLink action="models.read" to={`/models?detail=${f.model_id}`} onClick={(event) => event.stopPropagation()}>{f.model_name || f.source_id}</StorageResourceLink>
           {f.source && <span className="resource-table-sub">{f.source}</span>}
         </>
       ),
@@ -97,7 +98,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
       onFilter: (value, f) => f.state === value,
       render: (_, f) => <FileState file={f} />,
     },
-    ...(isAdmin ? [{
+    ...(actions.has("models.delete") ? [{
       key: "actions",
       role: "actions" as const,
       title: t("files.column.actions"),
@@ -132,7 +133,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
         <dt>{t("files.column.deployments")}</dt>
         <dd>
           {f.deployment_ids.length > 0
-            ? <Space size={4}>{f.deployment_ids.map((id) => <Link key={id} to={`/deployments?deployment=${id}`}>#{id}</Link>)}</Space>
+            ? <Space size={4}>{f.deployment_ids.map((id) => <StorageResourceLink action="deployments.read" key={id} to={`/deployments?deployment=${id}`}>#{id}</StorageResourceLink>)}</Space>
             : "—"}
         </dd>
       </div>
@@ -145,7 +146,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
     </dl>
   );
   const empty = all.length === 0
-    ? { text: t(shared ? "files.emptyShared" : "files.emptyLocal"), action: shared && isAdmin ? <Button type="primary" onClick={onScan}>{t("actions.scan")}</Button> : undefined }
+    ? { text: t(shared ? "files.emptyShared" : "files.emptyLocal"), action: shared && onScan ? <Button type="primary" onClick={onScan}>{t("actions.scan")}</Button> : undefined }
     : { text: t("files.noMatch"), action: undefined };
   return (
     <ResourceTable<StorageModelFile>
@@ -162,7 +163,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
       expandable={detailExpandable<StorageModelFile>(extra, { expand: t("detail.expand"), collapse: t("detail.collapse") })}
       toolbar={
         <>
-          {isAdmin && <ActionButton variant="secondary" size="sm" onClick={onBrowse}>{t("files.browseDisk")}</ActionButton>}
+          {onBrowse && <ActionButton variant="secondary" size="sm" onClick={onBrowse}>{t("files.browseDisk")}</ActionButton>}
           <Select
             aria-label={t("files.filterPlace")}
             value={scope}

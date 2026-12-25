@@ -10,7 +10,8 @@ export const { i18n, locale } = await createI18n(["storage", "models"]);
 const router = await import("react-router-dom");
 const rtl = await import("@testing-library/react");
 const { default: userEvent } = await import("@testing-library/user-event");
-const { api, usePolling } = await import("../../src/api.ts");
+const { api } = await import("../../src/api.ts");
+const { setStorageActions, restoreStorageActions } = await import("./storageActions.ts");
 const { ConfigProvider } = await import("antd");
 const { default: StorageDetailDrawer } = await import("../../src/pages/storage/StorageDetailDrawer.tsx");
 const { StorageDetailRedirect } = await import("../../src/pages/storage/storageLinks.tsx");
@@ -20,20 +21,21 @@ const { numericDetailID, useDetailParam } = await import("../../src/components/d
 // nodes the list page reads once and hands down.
 export function DrawerHost() {
   const detail = useDetailParam("storage");
-  const nodes = usePolling(api.nodes, 0);
-  return <StorageDetailDrawer id={numericDetailID(detail.id)} tab={detail.tab} onTab={detail.setTab} onClose={() => detail.open(null)} onDeleted={() => detail.open(null)} nodes={nodes.data?.items ?? []} />;
+  const nodes = [node("n1", "gpu-01"), node("n2", "gpu-02")];
+  return <StorageDetailDrawer id={numericDetailID(detail.id)} tab={detail.tab} onTab={detail.setTab} onClose={() => detail.open(null)} onDeleted={() => detail.open(null)} nodes={nodes} />;
 }
 
 export { api, rtl, dom, localStorage, modelFile, node, nodeStatus };
 export const s = locale.storage;
 const originals = { ...api };
-export const restoreApi = () => Object.assign(api, originals);
+export const restoreApi = () => { Object.assign(api, originals); restoreStorageActions(); };
 
 export type Calls = Record<string, unknown[][]>;
 export interface DetailStub {
   storage?: Storage | Error;
   files?: StorageModelFile[] | Error;
   admin?: boolean;
+  actions?: string[];
   planes?: unknown[];
   /** The browse tab's directory pages, one per query; an Error is thrown, a promise awaited. */
   browse?: (query: BrowseQuery) => StorageFileList | Error | Promise<StorageFileList>;
@@ -42,6 +44,7 @@ export interface BrowseQuery { node?: string; path: string; cursor?: string }
 
 /** Stubs every call the detail page makes; the returned map records the arguments of each call. */
 export function stubDetail(options: DetailStub = {}): Calls {
+  setStorageActions(options.actions ?? (options.admin === false ? ["storages.read", "nodes.read", "models.read", "deployments.read"] : undefined));
   const calls: Calls = {};
   const record = (name: string, result: unknown) => async (...args: unknown[]) => {
     (calls[name] ??= []).push(args);
@@ -51,7 +54,11 @@ export function stubDetail(options: DetailStub = {}): Calls {
   api.me = record("me", { role: options.admin === false ? "viewer" : "admin" }) as never;
   api.storage = record("storage", options.storage ?? localStorage({ id: 1 })) as never;
   api.storageModelFiles = record("storageModelFiles", options.files instanceof Error ? options.files : list(options.files ?? [])) as never;
-  api.nodes = record("nodes", list([node("n1", "gpu-01"), node("n2", "gpu-02")])) as never;
+  api.nodesPage = record("nodesPage", list([])) as never;
+  api.node = (async (uuid: string) => {
+    (calls.node ??= []).push([uuid]);
+    return node(uuid, uuid === "n2" ? "gpu-02" : "gpu-01");
+  }) as never;
   api.storageControlPlanes = record("storageControlPlanes", list(options.planes ?? [])) as never;
   api.updateStorage = record("updateStorage", options.storage instanceof Error || !options.storage ? localStorage() : options.storage) as never;
   api.deleteStorage = record("deleteStorage", undefined) as never;

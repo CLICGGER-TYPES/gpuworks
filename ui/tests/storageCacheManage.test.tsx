@@ -13,6 +13,7 @@ const { default: userEvent } = await import("@testing-library/user-event");
 const { MemoryRouter } = await import("react-router-dom");
 const { ConfigProvider } = await import("antd");
 const { api } = await import("../src/api.ts");
+const { setStorageActions, restoreStorageActions } = await import("./helpers/storageActions.ts");
 const { default: Nodes } = await import("../src/pages/storage/StorageCacheNodes.tsx");
 // The cache state's explanation, the mount and the cache usage sit in each
 // row's expanded detail; open every row.
@@ -20,14 +21,15 @@ const expandAll = (label: string) => { for (const button of screen.queryAllByRol
 const original = {...api};
 const s = locale.storage;
 const GIB = 1024 ** 3;
-afterEach(() => { cleanup(); Object.assign(api, original); });
+afterEach(() => { cleanup(); Object.assign(api, original); restoreStorageActions(); });
 function fixture(count = 1): Storage {
   return nfsStorage({type: "nfs_cache", updated_at: "2026-10-16T01:00:00Z", cache_path: "/cache", cache_max_bytes: 200 * GIB,
     nodes: {total: count, ready: count, problems: [], all: Array.from({length: count}, (_, i) => nodeStatus(`n${i}`, `gpu-${String(i).padStart(2,"0")}`, "ready", { cache_path: "/cache", cache_total_bytes: 1000 * GIB, cache_available_bytes: 800 * GIB, cache: {used_bytes: 100 * GIB, reclaimable_bytes: 50 * GIB, protected_bytes: 50 * GIB, limit_bytes: 200 * GIB, state: "satisfied"}}))} });
 }
 function view(storage = fixture(), admin = true) {
+  setStorageActions(["nodes.read"]);
   let changed = 0;
-  const tree = (current: Storage) => <ConfigProvider theme={{token:{motion:false}}}><I18nextProvider i18n={i18n}><MemoryRouter><Nodes storage={current} nodes={[]} files={null} isAdmin={admin} onChanged={() => changed++} onEditScope={() => {}} /></MemoryRouter></I18nextProvider></ConfigProvider>;
+  const tree = (current: Storage) => <ConfigProvider theme={{token:{motion:false}}}><I18nextProvider i18n={i18n}><MemoryRouter><Nodes storage={current} nodes={[]} files={null} canManage={admin} onChanged={() => changed++} onEditScope={() => {}} /></MemoryRouter></I18nextProvider></ConfigProvider>;
   const rendered = render(tree(storage));
   return {user: userEvent.setup({document:dom.window.document}), changed: () => changed, update: (current: Storage) => rendered.rerender(tree(current))};
 }
@@ -244,7 +246,7 @@ test("cache state reasons render localized explanations instead of machine codes
     const localized = await createI18n(["storage"], language);
     const storage = fixture(reasons.length);
     reasons.forEach((reason, index) => { storage.nodes.all![index].cache = { ...storage.nodes.all![index].cache!, state: "pending", reason, message: reason }; });
-    render(<ConfigProvider theme={{token:{motion:false}}}><I18nextProvider i18n={localized.i18n}><MemoryRouter><Nodes storage={storage} nodes={[]} files={null} isAdmin={false} onChanged={() => {}} onEditScope={() => {}} /></MemoryRouter></I18nextProvider></ConfigProvider>);
+    render(<ConfigProvider theme={{token:{motion:false}}}><I18nextProvider i18n={localized.i18n}><MemoryRouter><Nodes storage={storage} nodes={[]} files={null} canManage={false} onChanged={() => {}} onEditScope={() => {}} /></MemoryRouter></I18nextProvider></ConfigProvider>);
     expandAll(localized.i18n.t("detail.expand", { ns: "storage" }));
     for (const reason of reasons) {
       assert.ok(screen.queryByText(reason) === null, `${language}: raw ${reason} must not appear`);

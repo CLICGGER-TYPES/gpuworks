@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Descriptions, Drawer, Form, Input, Modal, Radio, Space, Typography, message } from "antd";
-import { Link } from "react-router-dom";
+import { StorageResourceLink } from "./storageLinks";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import type { Storage, StorageModelFile, StorageRequest } from "../../storageTypes";
@@ -104,7 +104,7 @@ export default function StorageCacheEditor({ session, files, onClose, onSaved }:
     </Descriptions>
     <Alert type={impact.over || impact.blocked ? "warning" : "info"} showIcon message={t("cacheManage.impact", impact)} description={<><div>{t("cacheManage.protectedHelp")}</div>{impact.unknown > 0 && <div>{t("cacheManage.unknownImpact", { count: impact.unknown })}</div>}{defaults && <div>{t("cacheManage.defaultImpact", { count: rows.filter((row) => row.active).length - impact.count })}</div>}</>} />
     {changedPath && <Alert type="warning" showIcon message={t("cacheManage.pathChangeHelp")} />}
-    {node && <div><Typography.Text strong>{t("cacheManage.cachedModels")}</Typography.Text>{files === null ? <Typography.Paragraph type="secondary">{t("cacheManage.filesUnknown")}</Typography.Paragraph> : <ul>{files.filter((file) => file.cache && file.node_uuid === node.node_uuid).map((file) => <li key={file.id}><Typography.Text>{file.model_name || file.source_id}</Typography.Text>{file.deployment_ids.map((id) => <Link key={id} to={`/deployments?deployment=${id}`} style={{ marginLeft: 8 }}>{t("cacheManage.deployment", { id })}</Link>)}</li>)}</ul>}</div>}
+    {node && <div><Typography.Text strong>{t("cacheManage.cachedModels")}</Typography.Text>{files === null ? <Typography.Paragraph type="secondary">{t("cacheManage.filesUnknown")}</Typography.Paragraph> : <ul>{files.filter((file) => file.cache && file.node_uuid === node.node_uuid).map((file) => <li key={file.id}><Typography.Text>{file.model_name || file.source_id}</Typography.Text>{file.deployment_ids.map((id) => <StorageResourceLink action="deployments.read" key={id} to={`/deployments?deployment=${id}`} style={{ marginLeft: 8 }}>{t("cacheManage.deployment", { id })}</StorageResourceLink>)}</li>)}</ul>}</div>}
     {error && <Alert type="error" role="alert" showIcon message={error} />}
   </Space>;
   // afterOpenChange also fires for the opening transition, so the parent is only told to drop

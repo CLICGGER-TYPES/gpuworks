@@ -1,5 +1,5 @@
 import { Button, Descriptions, Space, Tag, Typography } from "antd";
-import { Link } from "react-router-dom";
+import { StorageResourceLink } from "./storageLinks";
 import { useTranslation } from "react-i18next";
 import { storageTypeInfo, type Storage, type StorageTarget } from "../../storageTypes";
 import { storageTypeLabel } from "../../storageDisplay";
@@ -101,7 +101,7 @@ export default function StorageOverviewTab({ storage, onShowNodes }: { storage: 
       )}
       <DetailSection title={t("overview.deployments")}>
         {storage.deployment_ids.length > 0
-          ? <Space size={4} wrap>{storage.deployment_ids.map((id) => <Link key={id} to={`/deployments?deployment=${id}`}>#{id}</Link>)}</Space>
+          ? <Space size={4} wrap>{storage.deployment_ids.map((id) => <StorageResourceLink action="deployments.read" key={id} to={`/deployments?deployment=${id}`}>#{id}</StorageResourceLink>)}</Space>
           : <Typography.Text type="secondary">{t("overview.noDeployments")}</Typography.Text>}
       </DetailSection>
     </>

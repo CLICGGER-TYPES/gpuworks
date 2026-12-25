@@ -1,4 +1,13 @@
-import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useParams, useSearchParams, type LinkProps } from "react-router-dom";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
+
+// Storage details include names and IDs even when the linked page is unavailable.
+export function StorageResourceLink({ action, ...props }: LinkProps & {
+  action: "models.read" | "nodes.read" | "deployments.read";
+}) {
+  const { manifest } = useConsoleActions();
+  return manifestGrants(manifest, action) ? <Link {...props} /> : props.children;
+}
 
 // storageDetailPath is where a storage's detail opens: its drawer over the
 // storage list, on a tab if one is named.

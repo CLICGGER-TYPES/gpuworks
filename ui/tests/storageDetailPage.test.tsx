@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 import { api, chooseMore, confirmDialog, localStorage, moreItems, locale, nodeStatus, renderDetail, restoreApi, rtl, s, stubDetail, where } from "./helpers/storageDetailHarness.tsx";
 import { nfsStorage } from "./helpers/storageFixtures.ts";
 
+const { changeStorageActions } = await import("./helpers/storageActions.ts");
 const { cleanup, fireEvent, screen, waitFor, within } = rtl;
 const { APIError, apiResponseError } = await import("../src/apiError.ts");
 const { Modal } = await import("antd");
@@ -262,6 +263,39 @@ test("a viewer sees the page but none of the admin actions", async () => {
   for (const name of [s.actions.edit, s.actions.scan, s.actions.more]) {
     assert.ok(screen.queryByRole("button", { name: new RegExp(name) }) === null, name);
   }
+});
+test("storages.read keeps the detail and stored model files readable without write actions", async () => {
+  const calls = stubDetail({ storage: archive, actions: ["storages.read"] });
+  renderDetail("/storage/2");
+  await screen.findByRole("heading", { name: /model-archive/ });
+  assert.equal(calls.storage?.length, 1);
+  assert.equal(calls.storageModelFiles?.length, 1);
+  assert.equal(screen.queryByRole("button", { name: s.actions.edit }), null);
+  assert.equal(screen.queryByRole("button", { name: s.actions.scan }), null);
+  assert.equal(screen.queryByRole("tab", { name: s.detail.tab.browse }), null);
+});
+test("revoking storages.manage dismisses a pending cache confirmation", async () => {
+  const calls = stubDetail({ storage: cache, actions: ["storages.read", "storages.manage"] });
+  renderDetail("/storage/3", false);
+  await screen.findByRole("heading", { name: /team-cache/ });
+  await chooseMore(s.actions.clearCache);
+  await screen.findByText(s.actions.clearCacheHelp);
+  await changeStorageActions(["storages.read"]);
+  await waitFor(() => assert.ok(!screen.queryByText(s.actions.clearCacheHelp)));
+  assert.equal(calls.clearStorageCache, undefined);
+  assert.ok(screen.getByRole("heading", { name: /team-cache/ }));
+});
+
+test("revoking storages.manage closes the edit form and retains read-only detail", async () => {
+  stubDetail({ storage: archive, actions: ["storages.read", "storages.manage", "nodes.read"] });
+  const { user } = renderDetail("/storage/2", false);
+  await screen.findByRole("heading", { name: /model-archive/ });
+  await user.click(screen.getByRole("button", { name: s.actions.edit }));
+  assert.ok(await screen.findByRole("dialog", { name: s.form.editTitle.replace("{{name}}", "model-archive") }));
+  await changeStorageActions(["storages.read"]);
+  assert.equal(screen.queryByRole("dialog", { name: s.form.editTitle.replace("{{name}}", "model-archive") }), null);
+  assert.ok(screen.getByRole("heading", { name: /model-archive/ }));
+  assert.equal(screen.queryByRole("button", { name: s.actions.edit }), null);
 });
 
 

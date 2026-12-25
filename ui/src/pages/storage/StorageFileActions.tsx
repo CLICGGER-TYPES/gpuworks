@@ -4,7 +4,7 @@ import { ModelNodeFileDelete } from "../models/ModelNodeFileDelete";
 import { ModelStorageFileDelete } from "../models/ModelStorageFileDelete";
 
 /**
- * What an admin can do to one row: the shared copy is deleted from the storage
+ * Removing a model file (models.delete): the shared copy is deleted from the storage
  * (with the "other gpuworks use it" check); a node's copy or cache is removed
  * from that node only.
  */

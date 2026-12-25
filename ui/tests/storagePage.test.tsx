@@ -8,16 +8,19 @@ import { list } from "./helpers/listPage.ts";
 
 const { i18n, locale } = await createI18n(["storage"]);
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const { default: userEvent } = await import("@testing-library/user-event");
 const { api } = await import("../src/api.ts");
+const manifestModule = await import("../src/consoleManifest.ts");
+const { loadConsoleManifest } = await import("../src/extensions/featureAccess.ts");
+const { setStorageActions, pendingStorageActions, changeStorageActions, restoreStorageActions } = await import("./helpers/storageActions.ts");
 const { ConfigProvider } = await import("antd");
 const { APIError } = await import("../src/apiError.ts");
 const { default: StoragePage } = await import("../src/pages/StoragePage.tsx");
 
 const s = locale.storage;
 const originals = { ...api };
-afterEach(() => { cleanup(); Object.assign(api, originals); });
+afterEach(() => { cleanup(); Object.assign(api, originals); restoreStorageActions(); });
 
 const nfsCache = nfsStorage({ id: 3, name: "team-cache", type: "nfs_cache", cache_path: "/data/cache", cache_max_bytes: 200 * 1024 ** 3, is_default: false, deployment_ids: [], nodes: { total: 3, ready: 3, on_shared_fs: 0, problems: [] }, model_count: 12 });
 const readOnly = nfsStorage({ id: 4, name: "library", enabled: false, writable: false, nodes: { total: 2, ready: 2, on_shared_fs: 0, problems: [] }, deployment_ids: [] });
@@ -25,6 +28,7 @@ const sharedDir = nfsStorage({ id: 5, name: "ceph", type: "shared_dir", export: 
 
 type Calls = Record<string, unknown[][]>;
 function stubApi(options: { storages?: unknown[] | Error; admin?: boolean } = {}) {
+  setStorageActions(options.admin === false ? ["storages.read"] : undefined);
   const calls: Calls = {};
   const record = (name: string, result: unknown) => async (...args: unknown[]) => { (calls[name] ??= []).push(args); if (result instanceof Error) throw result; return result; };
   api.me = record("me", { role: options.admin === false ? "viewer" : "admin" }) as never;
@@ -39,10 +43,10 @@ function stubApi(options: { storages?: unknown[] | Error; admin?: boolean } = {}
 }
 
 function Where() { const l = useLocation(); return <div data-testid="where">{l.pathname}{l.search}</div>; }
-function renderPage(motion = true) {
+function renderPage(motion = true, state?: unknown) {
   const view = render(
     <ConfigProvider theme={{ token: { motion } }}><I18nextProvider i18n={i18n}>
-      <MemoryRouter initialEntries={["/storage"]}>
+      <MemoryRouter initialEntries={[{ pathname: "/storage", state }]}>
         <Routes><Route path="/storage" element={<><StoragePage /><Where /></>} /></Routes>
       </MemoryRouter>
     </I18nextProvider></ConfigProvider>,
@@ -69,7 +73,7 @@ test("while loading it shows a spinner; an empty system invites adding the first
   stubApi();
   api.storages = (() => new Promise((resolve) => { release = resolve as never; })) as never;
   const first = renderPage();
-  assert.ok(screen.getByRole("table").getAttribute("aria-busy") === "true", "the list reports loading");
+  assert.ok((await screen.findByRole("table")).getAttribute("aria-busy") === "true", "the list reports loading");
   release(list([]));
   assert.ok(await screen.findByText(s.page.empty));
   assert.ok(screen.getAllByRole("button", { name: new RegExp(`${s.page.add}$`) }).length >= 2, "header and empty state both offer adding");
@@ -88,6 +92,81 @@ test("a viewer gets the empty text without an add button", async () => {
   renderPage();
   assert.ok(await screen.findByText(s.page.empty));
   await waitFor(() => assert.ok(screen.queryByRole("button", { name: new RegExp(`${s.page.add}$`) }) === null, "Expected the element to be absent"));
+});
+test("a pending manifest hides Storage and makes no storage or node requests", async () => {
+  const calls = stubApi();
+  const answer = pendingStorageActions();
+  renderPage();
+  assert.equal(calls.storages, undefined);
+  assert.equal(calls.nodes, undefined);
+  assert.equal(screen.queryByRole("button", { name: new RegExp(`${s.page.add}$`) }), null);
+  await act(async () => { answer(["storages.read"]); });
+  assert.ok(await rowOf("default"), "a populated list appears after the read action is granted");
+});
+test("a manifest read failure keeps the read-only fallback and makes no node or write requests", async () => {
+  const calls = stubApi();
+  manifestModule.consoleManifestApi.manifest = async () => { throw new Error("manifest unavailable"); };
+  renderPage();
+  assert.ok(await rowOf("default"), "manifestGrants permits the Storage read fallback after a failed manifest read");
+  assert.equal(calls.nodes, undefined);
+  assert.equal(screen.queryByRole("button", { name: new RegExp(`${s.page.add}$`) }), null);
+});
+test("a successful manifest without storages.read hides the page and makes no Storage requests", async () => {
+  const calls = stubApi();
+  setStorageActions(["nodes.read"]);
+  await loadConsoleManifest();
+  renderPage();
+  assert.equal(calls.storages, undefined);
+  assert.equal(calls.nodes, undefined, "node reads do not start while Storage itself is hidden");
+});
+test("storages.read alone shows read-only rows and makes no nodes request", async () => {
+  const calls = stubApi({ storages: [localStorage()] });
+  setStorageActions(["storages.read"]);
+  renderPage();
+  const row = await rowOf("default");
+  assert.equal(calls.nodes, undefined);
+  assert.equal(within(row).queryByRole("button", { name: s.actions.edit }), null);
+  assert.equal(within(row).queryByRole("button", { name: s.actions.delete }), null);
+  assert.ok(within(row).getByRole("button", { name: s.actions.detail }), "the read-only detail link remains available");
+  assert.equal(screen.queryByRole("button", { name: new RegExp(`${s.page.add}$`) }), null);
+});
+test("a storage preset does not open a write form or request nodes without storages.manage and nodes.read", async () => {
+  const calls = stubApi({ storages: [] });
+  setStorageActions(["storages.read"]);
+  renderPage(true, { addStorage: { name: "from-cluster", type: "shared_dir", path: "/models", label_key: "pool", label_value: "gpu" } });
+  assert.ok(await screen.findByText(s.page.empty));
+  assert.equal(screen.queryByRole("dialog", { name: s.form.addTitle }), null);
+  assert.equal(calls.nodes, undefined);
+  assert.equal(calls.createStorage, undefined);
+});
+test("storages.files and storages.manage are independent grants on the Storage list", async () => {
+  const filesOnly = stubApi({ storages: [localStorage()] });
+  setStorageActions(["storages.read", "storages.files"]);
+  renderPage();
+  const first = await rowOf("default");
+  assert.equal(within(first).queryByRole("button", { name: s.actions.edit }), null);
+  assert.equal(screen.queryByRole("button", { name: new RegExp(`${s.page.add}$`) }), null);
+  assert.equal(filesOnly.nodes, undefined);
+  cleanup();
+
+  const manageOnly = stubApi({ storages: [localStorage()] });
+  setStorageActions(["storages.read", "storages.manage"]);
+  renderPage();
+  const second = await rowOf("default");
+  assert.ok(within(second).getByRole("button", { name: s.actions.edit }));
+  assert.ok(screen.getByRole("button", { name: new RegExp(`${s.page.add}$`) }));
+  assert.equal(manageOnly.nodes, undefined, "storage management does not imply nodes.read");
+});
+test("revoking storages.manage closes the add form without closing the readable page", async () => {
+  const calls = stubApi({ storages: [localStorage()] });
+  setStorageActions(["storages.read", "storages.manage"]);
+  const { user } = renderPage(false);
+  await user.click(await screen.findByRole("button", { name: new RegExp(`${s.page.add}$`) }));
+  assert.ok(await screen.findByRole("dialog", { name: s.form.addTitle }));
+  await changeStorageActions(["storages.read"]);
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: s.form.addTitle }), null));
+  assert.ok(await rowOf("default"));
+  assert.equal(calls.createStorage, undefined);
 });
 
 test("one row per storage, with name link, tags, type, location, scope, node health, capacity, models and deployments", async () => {

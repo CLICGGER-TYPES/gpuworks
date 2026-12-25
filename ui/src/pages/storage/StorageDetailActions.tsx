@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Button, Dropdown, Modal, Switch, Tooltip, message } from "antd";
 import type { MenuProps } from "antd";
 import { DownOutlined } from "@ant-design/icons";
@@ -10,7 +11,7 @@ import { storageDeleteConfirmText } from "./StorageDeleteButton";
 import type { useStorageRunner } from "./useStorageRunner";
 
 /**
- * The things an admin can do to one storage. The header keeps the switch and
+ * Actions for storages.manage. The header keeps the switch and
  * the two everyday actions (scan, edit); the rarer ones (default, type,
  * cache, delete) sit in a "more" menu, each confirmed in a dialog.
  */
@@ -23,12 +24,20 @@ export default function StorageDetailActions({ storage, runner, onEdit, onScan, 
 }) {
   const { t } = useTranslation("storage");
   const { busy, run, reload } = runner;
+  // Keep confirmations inside this component so revoking storages.manage closes them.
+  const [modal, holder] = Modal.useModal();
+  const lifetime = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
   const shared = storageTypeInfo(storage.type).shared;
   const { cache, switchTo } = storageTypeInfo(storage.type);
   const otherLabel = switchTo ? storageTypeLabel(t, switchTo) : "";
 
   const confirm = (title: string, content: string, okText: string, onOk: () => void, danger = false) =>
-    Modal.confirm({ title, content, okText, cancelText: t("actions.cancel"), okButtonProps: { danger }, onOk });
+    modal.confirm({ title, content, okText, cancelText: t("actions.cancel"), okButtonProps: { danger }, onOk });
   const deleteText = storageDeleteConfirmText(t, storage);
 
   const items: MenuProps["items"] = [
@@ -67,11 +76,12 @@ export default function StorageDetailActions({ storage, runner, onEdit, onScan, 
             if (!cache) return api.updateStorage(storage.id, { type: switchTo });
             try {
               await api.clearStorageCache(storage.id);
+              lifetime.current?.signal.throwIfAborted();
               await api.updateStorage(storage.id, { type: switchTo });
             } catch (e) {
               // Some caches may be gone even though the switch did not
               // happen; show what is left.
-              reload();
+              if (!lifetime.current?.signal.aborted) reload();
               throw e;
             }
           }, t("actions.switched", { name: storage.name, type: otherLabel })));
@@ -93,6 +103,7 @@ export default function StorageDetailActions({ storage, runner, onEdit, onScan, 
 
   return (
     <>
+      {holder}
       <Switch
         aria-label={t("actions.enabledSwitch", { name: storage.name })}
         checked={storage.enabled}

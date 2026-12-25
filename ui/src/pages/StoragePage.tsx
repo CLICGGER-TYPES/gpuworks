@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Card, Space, Tooltip, Typography } from "antd";
 import { EditOutlined, PlusOutlined, ProfileOutlined, SettingOutlined } from "@ant-design/icons";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import PageHeader from "../components/PageHeader";
 import ResourceTable, { type ResourceColumn } from "../components/resourceTable/ResourceTable";
-import { useIsAdmin } from "../components/useIsAdmin";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 import { api, usePolling, type List, type Node } from "../api";
 import { storageTypeInfo, type Storage } from "../storageTypes";
 import { storageTypeLabel } from "../storageDisplay";
@@ -40,19 +40,34 @@ function Location({ storage }: { storage: Storage }) {
 
 /** The storages of this gpuworks, one line each; everything about one opens in a drawer over the list (?storage=). */
 export default function StoragePage() {
+  const { manifest } = useConsoleActions();
+  return manifestGrants(manifest, "storages.read") ? <Storages /> : null;
+}
+
+function Storages() {
   const { t } = useTranslation("storage");
-  const isAdmin = useIsAdmin();
+  const { actions } = useConsoleActions();
+  const canManage = actions.has("storages.manage");
+  const canReadNodes = actions.has("nodes.read");
   const detail = useDetailParam("storage");
   const storages = usePolling<List<Storage>>(api.storages, 15000);
-  const nodes = usePolling<List<Node>>(api.nodes, 0);
+  const nodeList = usePolling<Node[]>(async () => canReadNodes ? (await api.nodes()).items : [], 0, [canReadNodes]);
+  const nodes = canReadNodes ? nodeList.data ?? [] : [];
   // Another page may send a storage to add (a Slurm cluster's NAS): the form opens with it.
   const location = useLocation();
   const navigate = useNavigate();
   const [preset] = useState(() => storagePresetFromState(location.state));
-  const [adding, setAdding] = useState(() => !!preset);
+  const [adding, setAdding] = useState(() => canManage && !!preset);
   const [editing, setEditing] = useState<Storage | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const runner = useStorageRunner(() => void storages.refresh());
+
+  useEffect(() => {
+    if (!canManage) {
+      setAdding(false);
+      setEditing(null);
+    }
+  }, [canManage]);
 
   const columns: ResourceColumn<Storage>[] = [
     {
@@ -95,13 +110,13 @@ export default function StoragePage() {
       render: (_, s) => (
         <Space size={2}>
           <Tooltip title={t("actions.detail")}><Button type="text" size="small" icon={<ProfileOutlined />} aria-label={t("actions.detail")} onClick={() => detail.open(s.id)} /></Tooltip>
-          {isAdmin && <Tooltip title={t("actions.edit")}><Button type="text" size="small" icon={<EditOutlined />} aria-label={t("actions.edit")} onClick={() => setEditing(s)} /></Tooltip>}
-          {isAdmin && <StorageDeleteButton link storage={s} loading={runner.busy === `delete-${s.id}`} onConfirm={() => void runner.run(`delete-${s.id}`, () => api.deleteStorage(s.id), t("actions.deleted", { name: s.name }))} />}
+          {canManage && <Tooltip title={t("actions.edit")}><Button type="text" size="small" icon={<EditOutlined />} aria-label={t("actions.edit")} onClick={() => setEditing(s)} /></Tooltip>}
+          {canManage && <StorageDeleteButton link storage={s} loading={runner.busy === `delete-${s.id}`} onConfirm={() => void runner.run(`delete-${s.id}`, () => api.deleteStorage(s.id), t("actions.deleted", { name: s.name }))} />}
         </Space>
       ),
     },
   ];
-  const addButton = isAdmin ? <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)}>{t("page.add")}</Button> : undefined;
+  const addButton = canManage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)}>{t("page.add")}</Button> : undefined;
   return (
     <div className="resource-page">
       <PageHeader
@@ -124,12 +139,12 @@ export default function StoragePage() {
           emptyAction={addButton}
         />
       </Card>
-      <StorageSettingsModal open={settingsOpen} isAdmin={isAdmin} onClose={() => setSettingsOpen(false)} />
-      <StorageFormModal
+      <StorageSettingsModal open={settingsOpen} canManage={canManage} onClose={() => setSettingsOpen(false)} />
+      {canManage && <StorageFormModal
         open={adding || !!editing}
         storage={editing}
         preset={adding ? preset : undefined}
-        nodes={nodes.data?.items ?? []}
+        nodes={nodes}
         onClose={() => { setAdding(false); setEditing(null); if (preset) navigate(".", { replace: true, state: null }); }}
         onSaved={(saved) => {
           const created = adding;
@@ -138,14 +153,14 @@ export default function StoragePage() {
           void storages.refresh();
           if (created) detail.open(saved.id);
         }}
-      />
+      />}
       <StorageDetailDrawer
         id={numericDetailID(detail.id)}
         tab={detail.tab}
         onTab={detail.setTab}
         onClose={() => detail.open(null)}
         onDeleted={() => { detail.open(null); void storages.refresh(); }}
-        nodes={nodes.data?.items ?? []}
+        nodes={nodes}
       />
     </div>
   );

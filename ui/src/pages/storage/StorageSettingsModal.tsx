@@ -6,7 +6,7 @@ import { storageErrorText } from "../../storageDisplay";
 
 const GIB = 1024 ** 3;
 
-function SettingsForm({ isAdmin }: { isAdmin: boolean }) {
+function SettingsForm({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation("storage");
   const settings = usePolling(api.storageSettings, 0);
   const [name, setName] = useState("");
@@ -19,8 +19,9 @@ function SettingsForm({ isAdmin }: { isAdmin: boolean }) {
     setName(loaded.control_plane_name);
     // Zero means "the default": the smaller of 10% of each disk and 50 GiB.
     setReserveGiB(loaded.reserve_free_bytes ? Math.round((loaded.reserve_free_bytes / GIB) * 10) / 10 : null);
-  }, [loaded]);
+  }, [loaded, canManage]);
   const save = async () => {
+    if (!canManage) return;
     setSaving(true);
     setError(null);
     try {
@@ -42,13 +43,13 @@ function SettingsForm({ isAdmin }: { isAdmin: boolean }) {
       {error && <Alert type="error" showIcon message={t("settings.saveFailed")} description={error} style={{ marginBottom: 12 }} />}
       <Form layout="vertical" onFinish={() => void save()}>
         <Form.Item label={t("settings.controlPlaneName")} htmlFor="storage-cp-name" help={t("settings.controlPlaneNameHelp")}>
-          <Input id="storage-cp-name" value={name} disabled={!isAdmin} onChange={(e) => setName(e.target.value)} />
+          <Input id="storage-cp-name" value={name} disabled={!canManage} onChange={(e) => setName(e.target.value)} />
         </Form.Item>
         <Form.Item label={t("settings.reserve")} htmlFor="storage-reserve" help={t("settings.reserveHelp")}>
-          <Space><InputNumber id="storage-reserve" min={0} value={reserveGiB} disabled={!isAdmin} onChange={setReserveGiB} placeholder={t("settings.reserveDefault")} style={{ width: 260 }} /><span>GiB</span></Space>
+          <Space><InputNumber id="storage-reserve" min={0} value={reserveGiB} disabled={!canManage} onChange={setReserveGiB} placeholder={t("settings.reserveDefault")} style={{ width: 260 }} /><span>GiB</span></Space>
         </Form.Item>
         <Typography.Text type="secondary" style={{ display: "block", marginBottom: 8 }}>{t("settings.controlPlaneId", { id: loaded.control_plane_id })}</Typography.Text>
-        {isAdmin && <Button type="primary" htmlType="submit" loading={saving}>{t("settings.save")}</Button>}
+        {canManage && <Button type="primary" htmlType="submit" loading={saving}>{t("settings.save")}</Button>}
       </Form>
     </>
   );
@@ -56,13 +57,13 @@ function SettingsForm({ isAdmin }: { isAdmin: boolean }) {
 
 /**
  * Platform-wide storage settings: the name other gpuworks see for this
- * installation, and the free space kept on node disks. Admins edit; others read.
+ * installation, and the free space kept on node disks. Editing requires storages.manage.
  */
-export default function StorageSettingsModal({ open, isAdmin, onClose }: { open: boolean; isAdmin: boolean; onClose: () => void }) {
+export default function StorageSettingsModal({ open, canManage, onClose }: { open: boolean; canManage: boolean; onClose: () => void }) {
   const { t } = useTranslation("storage");
   return (
     <Modal title={t("settings.title")} open={open} onCancel={onClose} footer={null} destroyOnHidden>
-      <SettingsForm isAdmin={isAdmin} />
+      <SettingsForm canManage={canManage} />
     </Modal>
   );
 }
