@@ -22,6 +22,7 @@ model_config:
   v_head_dim: 256
 kv_bytes_per_token:
   sglang: 57269
+  vllm: 19388
 specs:
 # Eight T-Head PPU-ZW810E (96 GiB HBM3/card, single-socket ICN) running the
 # official 200.60 GiB Tencent-Hunyuan/Hy4.1-flash-INT4 checkpoint directly with
@@ -1034,3 +1035,368 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Eight Huawei Ascend 910B (64 GiB HBM2e/card, HCCS, CANN 9.3) running the
+# GPUWorks MSE-W4A8 + Group-16 INT8 Engram checkpoint (156.67 GiB) with
+# HBM-resident INT8 Engram (22.62 GiB/card weights), built-in 5-layer DFly 2.1
+# speculative decoding (K=5), custom 910B Triton kernels (clamped SwiGLU+quant,
+# HBM INT8 Engram gather, fused Engram hash, iHC pre/post, MLA softmax-sink,
+# paged KV gather/write, UB-safe int32 sparse expand), and a 1,469,779-token
+# (1.40x 1M) native BF16 HBM KV pool. Measured on 8x Ascend 910B2 (temp=0):
+# 112.5 tok/s JSON (3.10x, acc=4.73), 90.8 tok/s math, 85.3 tok/s code, 125.7
+# tok/s GSM8K peak (140.9 at K=7), 345.1 tok/s at C=32, 80,132 tok/s 128K warm
+# prefix hit, 12/12 (100%) GSM8K-12, 5/5 NIAH 4K-128K, reasoning/tools/vision
+# 3/3 PASS.
+- name: w4a8-vllm-ascend-910b-tp8-dfly21
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · DFly2.1 极速单路 + 1.47M 原生 KV
+  display_name_en: Ascend 910B · W4A8 · 8 GPUs · DFly2.1 Low Latency + 1.47M Native KV
+  scenario: latency
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Hy4.1-flash-w4a8-Ascend
+        revision: f2f0820841d721f911b698ae20010d525020023d
+  weight_bytes: 168187976941
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  start_timeout_sec: 3600
+  shm_bytes: 137438953472
+  assets:
+  - file: assets/hy41-flash-ascend-910b.tar.gz
+    sha256: 76954f02a90ceb4bb6570be122cd692ff42cbfd308a38f314959a378e7bd7bf6
+    size_bytes: 23344
+    unpack_to: /opt/gpuworks/hy41-flash-ascend-910b
+  pre_start_script: |-
+    python3 /opt/gpuworks/hy41-flash-ascend-910b/apply_patch.py || exit $?
+    exec /bin/bash -c '
+      if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+        source /usr/local/Ascend/ascend-toolkit/set_env.sh
+      fi
+      for ir_env in /usr/local/Ascend/cann/share/info/ascendnpu-ir/bin/set_env.sh /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh; do
+        if [ -f "$ir_env" ]; then
+          source "$ir_env"
+          break
+        fi
+      done
+      if [ -f /usr/local/Ascend/nnal/atb/set_env.sh ]; then
+        source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1
+      fi
+      if [ "$(getconf PAGESIZE 2>/dev/null || echo 4096)" = 4096 ]; then
+        for jemalloc in /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+          if [ -f "$jemalloc" ]; then
+            export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+            break
+          fi
+        done
+      fi
+      exec "$@"
+    ' -- "$@"
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --dtype
+  - bfloat16
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '64'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --engram-config
+  - '{"cpu_offload":false}'
+  - --speculative-config
+  - '{"method":"dfly","num_speculative_tokens":5}'
+  - --reasoning-parser
+  - hy_v4
+  - --tool-call-parser
+  - hy_v4
+  - --enable-auto-tool-choice
+  - --enable-prefix-caching
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  env:
+    GLOO_SOCKET_IFNAME: lo
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_IF_IP: 127.0.0.1
+    HCCL_OP_EXPANSION_MODE: AIV
+    HF_HUB_OFFLINE: '1'
+    OMP_NUM_THREADS: '4'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    TASK_QUEUE_ENABLE: '1'
+    TRANSFORMERS_OFFLINE: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("requires at least 64 GiB HBM per Ascend 910B device")
+          return accept(
+              gpu_memory_mib_per_device=57344,
+              prefer=100,
+              variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1},
+          )
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+
+# Four Huawei Ascend 910B (64 GiB, half-node TP4+EP4) with CPU batched
+# Group-16 INT8 Engram offload (23.56 GiB/card weights), built-in DFly 2.1
+# (K=5), and a 1,415,679-token (1.35x 1M) native BF16 HBM KV pool. Measured on
+# 4x Ascend 910B2 (temp=0): 91.7 tok/s JSON, 76.7 tok/s math, 65.3 tok/s code,
+# 110.6 tok/s GSM8K peak, 12/12 (100%) GSM8K-12, 177.7 tok/s at C=8, 225.0
+# tok/s at C=16, 289.6 tok/s at C=32. Deploy replicas=2 on an 8-card node for
+# ~579 tok/s DFly throughput and 2x 1.41M native KV pools.
+- name: w4a8-vllm-ascend-910b-tp4-dfly21
+  display_name_zh_cn: 昇腾 910B · W4A8 · 4 卡 · DFly2.1 半机均衡 / 双副本
+  display_name_en: Ascend 910B · W4A8 · 4 GPUs · DFly2.1 Balanced / Half-Node
+  scenario: balanced
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Hy4.1-flash-w4a8-Ascend
+        revision: f2f0820841d721f911b698ae20010d525020023d
+  weight_bytes: 168187976941
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  start_timeout_sec: 3600
+  shm_bytes: 137438953472
+  assets:
+  - file: assets/hy41-flash-ascend-910b.tar.gz
+    sha256: 76954f02a90ceb4bb6570be122cd692ff42cbfd308a38f314959a378e7bd7bf6
+    size_bytes: 23344
+    unpack_to: /opt/gpuworks/hy41-flash-ascend-910b
+  pre_start_script: |-
+    python3 /opt/gpuworks/hy41-flash-ascend-910b/apply_patch.py || exit $?
+    exec /bin/bash -c '
+      if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+        source /usr/local/Ascend/ascend-toolkit/set_env.sh
+      fi
+      for ir_env in /usr/local/Ascend/cann/share/info/ascendnpu-ir/bin/set_env.sh /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh; do
+        if [ -f "$ir_env" ]; then
+          source "$ir_env"
+          break
+        fi
+      done
+      if [ -f /usr/local/Ascend/nnal/atb/set_env.sh ]; then
+        source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1
+      fi
+      if [ "$(getconf PAGESIZE 2>/dev/null || echo 4096)" = 4096 ]; then
+        for jemalloc in /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+          if [ -f "$jemalloc" ]; then
+            export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+            break
+          fi
+        done
+      fi
+      exec "$@"
+    ' -- "$@"
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --dtype
+  - bfloat16
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '64'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --speculative-config
+  - '{"method":"dfly","num_speculative_tokens":5}'
+  - --reasoning-parser
+  - hy_v4
+  - --tool-call-parser
+  - hy_v4
+  - --enable-auto-tool-choice
+  - --enable-prefix-caching
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  env:
+    GLOO_SOCKET_IFNAME: lo
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_IF_IP: 127.0.0.1
+    HCCL_OP_EXPANSION_MODE: AIV
+    HF_HUB_OFFLINE: '1'
+    OMP_NUM_THREADS: '4'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    TASK_QUEUE_ENABLE: '1'
+    TRANSFORMERS_OFFLINE: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 4:
+              return reject("this recipe requires exactly 4 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("requires at least 64 GiB HBM per Ascend 910B device")
+          return accept(
+              gpu_memory_mib_per_device=57344,
+              prefer=90,
+              variables={"GPU_COUNT": 4, "TP_SIZE": 4, "SP_DEGREE": 1},
+          )
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+
+# Eight Huawei Ascend 910B (64 GiB) without speculative decoding for high
+# concurrency batch throughput (max_num_seqs=128, HBM-resident INT8 Engram,
+# 21.70 GiB/card weights, fast 32s / 1.05 GiB ACLGraph capture) and a
+# 1,461,982-token (1.39x 1M) native BF16 HBM KV pool. Measured on 8x Ascend
+# 910B2 (temp=0): 36.6 tok/s C=1, 326.3 tok/s steady at C=16, 481.0 tok/s
+# steady at C=32 (405.7 E2E), 684.8 tok/s steady at C=64 (541.0 E2E), and
+# 1,173.3 tok/s steady aggregate at C=128.
+- name: w4a8-vllm-ascend-910b-tp8-throughput
+  display_name_zh_cn: 昇腾 910B · W4A8 · 8 卡 · 高并发吞吐 + 1.46M 原生 KV
+  display_name_en: Ascend 910B · W4A8 · 8 GPUs · High Throughput + 1.46M Native KV
+  scenario: throughput
+  engine: vllm
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  - quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Hy4.1-flash-w4a8-Ascend
+        revision: f2f0820841d721f911b698ae20010d525020023d
+  weight_bytes: 168187976941
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  start_timeout_sec: 3600
+  shm_bytes: 137438953472
+  assets:
+  - file: assets/hy41-flash-ascend-910b.tar.gz
+    sha256: 76954f02a90ceb4bb6570be122cd692ff42cbfd308a38f314959a378e7bd7bf6
+    size_bytes: 23344
+    unpack_to: /opt/gpuworks/hy41-flash-ascend-910b
+  pre_start_script: |-
+    python3 /opt/gpuworks/hy41-flash-ascend-910b/apply_patch.py || exit $?
+    exec /bin/bash -c '
+      if [ -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+        source /usr/local/Ascend/ascend-toolkit/set_env.sh
+      fi
+      for ir_env in /usr/local/Ascend/cann/share/info/ascendnpu-ir/bin/set_env.sh /usr/local/Ascend/cann-9.3.0/share/info/ascendnpu-ir/bin/set_env.sh; do
+        if [ -f "$ir_env" ]; then
+          source "$ir_env"
+          break
+        fi
+      done
+      if [ -f /usr/local/Ascend/nnal/atb/set_env.sh ]; then
+        source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1
+      fi
+      if [ "$(getconf PAGESIZE 2>/dev/null || echo 4096)" = 4096 ]; then
+        for jemalloc in /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 /usr/local/Ascend/ascend-toolkit/latest/*/lib64/libjemalloc.so; do
+          if [ -f "$jemalloc" ]; then
+            export LD_PRELOAD="${jemalloc}${LD_PRELOAD:+:$LD_PRELOAD}"
+            break
+          fi
+        done
+      fi
+      exec "$@"
+    ' -- "$@"
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --dtype
+  - bfloat16
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '128'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --engram-config
+  - '{"cpu_offload":false}'
+  - --reasoning-parser
+  - hy_v4
+  - --tool-call-parser
+  - hy_v4
+  - --enable-auto-tool-choice
+  - --enable-prefix-caching
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  env:
+    GLOO_SOCKET_IFNAME: lo
+    HCCL_CONNECT_TIMEOUT: '1200'
+    HCCL_EXEC_TIMEOUT: '3600'
+    HCCL_IF_IP: 127.0.0.1
+    HCCL_OP_EXPANSION_MODE: AIV
+    HF_HUB_OFFLINE: '1'
+    OMP_NUM_THREADS: '4'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    TASK_QUEUE_ENABLE: '1'
+    TRANSFORMERS_OFFLINE: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 8:
+              return reject("this recipe requires exactly 8 Ascend 910B devices on one node")
+          if gpu.min_memory_gib < 60:
+              return reject("requires at least 64 GiB HBM per Ascend 910B device")
+          return accept(
+              gpu_memory_mib_per_device=57344,
+              prefer=80,
+              variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1},
+          )
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      inherit: vllm

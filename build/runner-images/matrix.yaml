@@ -1357,6 +1357,22 @@ items:
       全量驱逐 HBM 后换题重载，外部前缀缓存命中率 99.96%（140,544 tokens），TTFT 由 25.6 s 降至
       7.28–9.60 s（2.66×–3.52×），口令召回 3/3 全通，BS=1 数学解码 97.8 tok/s。
 
+  - id: cann9.3-910b-vllm0.35.0.dev2
+    revision: r2
+    backend: cann
+    builder: prebuilt
+    engine: vllm
+    platforms: [linux/arm64]
+    catalog: false
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cann9.3-910b-vllm0.35.0.dev2-r2]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:d96a88f99f8f9ad85316cfd612a47f010040331106693a6f9ca1ae64739b3ba3
+    args: {ENGINE_VERSION: "0.35.0.dev2"}
+    note: >-
+      基于 cann9.3-910b-vllm0.35.0.dev1-r1 仅追加 18.45 MiB 单层（升级 vllm / vllm-ascend
+      Python 源码至支持 Hy4.1-flash 与 DFly2.1 的上游 main 快照，保留底层 CANN 9.3.0 /
+      torch 2.10.0 / 原生 C++ 扩展与自定义算子库），已以相同 digest 同步至华为 SWR、quay.io
+      公网仓库及离线网盘；标记 catalog: false，仅由 tencent/hy4.1-flash 昇腾 910B 模板固定引用。
+
   - id: cann9.2-950-vllm0.30.0rc2
     revision: r1
     backend: cann
