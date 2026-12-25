@@ -28,6 +28,8 @@ export default function CatalogDetails({
   revisionError = "",
   retryRevision,
   readmeCache,
+  canReadSources,
+  mayDeploy,
 }: {
   source: Provider;
   model: HubModel;
@@ -38,6 +40,8 @@ export default function CatalogDetails({
   revisionError?: string;
   retryRevision?: () => void;
   readmeCache?: Map<string, string>;
+  canReadSources: boolean;
+  mayDeploy: boolean;
 }) {
   const { t, i18n } = useTranslation("models");
   const navigate = useNavigate();
@@ -63,7 +67,7 @@ export default function CatalogDetails({
     const cached = readmeCache?.get(readmeKey);
     setReadme(cached || "");
     if (cached) return () => controller.abort();
-    readHub(source, base + "README.md", signal)
+    readHub(source, base + "README.md", signal, canReadSources)
       .then(async (r) => {
         if (!r.ok)
           throw new Error(
@@ -83,7 +87,7 @@ export default function CatalogDetails({
         if (!controller.signal.aborted) setError(problem(e));
       });
     return () => controller.abort();
-  }, [base, retry, source, readmeKey, readmeCache]);
+  }, [base, retry, source, readmeKey, readmeCache, canReadSources]);
   const specs = templates.flatMap(template => template.specs.map(spec => ({template, spec})));
   const name = model.id.split("/").pop();
   const owner = model.id.includes("/") ? model.id.split("/")[0] : "";
@@ -139,10 +143,11 @@ export default function CatalogDetails({
                   <strong>{specDisplayName(spec, i18n.language)}</strong>
                   <small>{spec.engine}</small>
                 </div>
-                <Button
+                {mayDeploy && <Button
                   size="sm"
                   variant="link"
                   onClick={() => {
+                    if (!mayDeploy) return;
                     navigate(
                       "/deploy?" +
                         new URLSearchParams({
@@ -158,7 +163,7 @@ export default function CatalogDetails({
                   }}
                 >
                   {t("catalog.deploy")}
-                </Button>
+                </Button>}
               </div>
             ))}
           </aside>

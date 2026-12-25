@@ -20,8 +20,8 @@ function local(over: Record<string, unknown> = {}) {
   return { id: 4, source: "local", source_id: "Qwen3-0.6B", source_id_editable: true, revision: "local", name: "qwen", arch: "", quant_label: "", weight_gib: 1, ...over } as never;
 }
 
-function mount(model: unknown, onChanged: (model: unknown) => void = () => {}) {
-  return render(<I18nextProvider i18n={i18n}><ModelSourceIDField model={model as never} onChanged={onChanged as never} /></I18nextProvider>);
+function mount(model: unknown, onChanged: (model: unknown) => void = () => {}, editable = true) {
+  return render(<I18nextProvider i18n={i18n}><ModelSourceIDField model={model as never} editable={editable} onChanged={onChanged as never} /></I18nextProvider>);
 }
 
 function edit(value: string, key: "Enter" | "Escape" = "Enter") {
@@ -37,6 +37,12 @@ test("a model whose source id is a repository identity shows it without an edit 
   assert.ok(screen.getByText("Qwen/Qwen3-0.6B"));
   assert.equal(screen.queryByRole("button", { name: models.detail.editSourceID }), null);
   assert.equal(screen.queryByText(models.detail.editSourceIDHint), null);
+});
+
+test("the caller can keep a locally editable source id read-only", () => {
+  mount(local(), () => {}, false);
+  assert.equal(screen.queryByRole("button", { name: models.detail.editSourceID }), null);
+  assert.ok(screen.getByText("Qwen3-0.6B"));
 });
 
 test("Enter saves the trimmed source id and hands the updated model back", async () => {

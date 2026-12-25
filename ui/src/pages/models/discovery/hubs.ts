@@ -98,8 +98,9 @@ export async function readPage(
   source: Provider,
   url: string,
   signal: AbortSignal,
+  canReadSources: boolean,
 ) {
-  const r = await readHub(source, url, signal);
+  const r = await readHub(source, url, signal, canReadSources);
   if (!r.ok)
     throw new Error(
       r.status === 504
@@ -138,7 +139,7 @@ export async function readPage(
   };
 }
 
-export async function readHub(source: Provider, address: string, signal: AbortSignal) {
+export async function readHub(source: Provider, address: string, signal: AbortSignal, canReadSources: boolean) {
   const url = new URL(address);
   const params = new URLSearchParams(url.search);
   params.set("source", source);
@@ -160,6 +161,7 @@ export async function readHub(source: Provider, address: string, signal: AbortSi
   const relay = complete("/api/v1/models/catalog?" + params);
   let timer: number | undefined;
   try {
+    if (!canReadSources) return await relay;
     const slow = new Promise<undefined>(resolve => { timer = window.setTimeout(resolve, 650); });
     const first = await Promise.race([relay.catch(() => undefined), slow]);
     clearTimeout(timer);

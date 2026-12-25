@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import { api } from "../../api";
 import { canWriteStorage, type Storage } from "../../storageTypes";
+
+const noStorages: Storage[] = [];
 
 export interface StoragesState {
   storages: Storage[];
@@ -11,12 +14,14 @@ export interface StoragesState {
 
 /** The storages a model dialog offers; loaded each time `active` turns on, never cached across openings. */
 export function useStorages(active: boolean): StoragesState {
+  const { manifest } = useConsoleActions();
+  const canRead = manifestGrants(manifest, "storages.read");
   const [storages, setStorages] = useState<Storage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !canRead) return;
     let alive = true;
     setLoading(true);
     setError(null);
@@ -25,9 +30,9 @@ export function useStorages(active: boolean): StoragesState {
       .catch((e) => { if (alive) setError(e instanceof Error ? e : new Error(String(e))); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [active, round]);
+  }, [active, canRead, round]);
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return { storages, loading, error, reload };
+  return canRead ? { storages, loading, error, reload } : { storages: noStorages, loading: false, error: null, reload };
 }
 
 /** The storage dialogs preselect: the default one if it takes writes, else the first that does. */

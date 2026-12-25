@@ -3,6 +3,7 @@ import { Alert, Button, Form, InputNumber, Modal, Select, Spin, Typography, mess
 import { useTranslation } from "react-i18next";
 import { api, type Model } from "../../api";
 import { LIVE_AGENT_STATES } from "../../peerSync";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import NodePicker from "../../nodes/NodePicker";
 import { storageErrorText, storageTypeLabel } from "../../storageDisplay";
 import { canWriteStorage, isModelFileReady, storageTypeInfo, type ModelLocationRef, type Storage } from "../../storageTypes";
@@ -42,6 +43,8 @@ function copySources(model: Model, storages: Storage[]): CopySource[] {
  */
 export function ModelCopyModal({ model, onClose, onDone }: { model: Model | null; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation("models");
+  const { manifest } = useConsoleActions();
+  const canReadNodes = manifestGrants(manifest, "nodes.read");
   const { storages, loading, error, reload } = useStorages(!!model);
   const [sourceKey, setSourceKey] = useState<string>();
   const [targetStorageId, setTargetStorageId] = useState<number>();
@@ -72,10 +75,10 @@ export function ModelCopyModal({ model, onClose, onDone }: { model: Model | null
   const notTarget = (uuid: string) => holders.has(uuid) || uuid === source?.nodeUuid;
   const sourceIsShared = !!source && !source.nodeUuid;
   const sameShared = sourceIsShared && targetShared && source.storageId === targetStorageId;
-  const ready = !!source && !!target && !sameShared && (targetShared || !!targetNode);
+  const ready = !!source && !!target && !sameShared && (targetShared || (canReadNodes && !!targetNode));
 
   const submit = async () => {
-    if (!model || !source || !target) return;
+    if (!model || !source || !target || !ready) return;
     const from: ModelLocationRef = { storage_id: source.storageId, ...(source.nodeUuid ? { node_uuid: source.nodeUuid } : {}) };
     const to: ModelLocationRef = { storage_id: target.id, ...(targetShared ? {} : { node_uuid: targetNode }) };
     setSubmitting(true);
@@ -114,7 +117,7 @@ export function ModelCopyModal({ model, onClose, onDone }: { model: Model | null
             })}
           />
         </Form.Item>
-        {target && !targetShared && <Form.Item label={t("copy.targetNode")}>
+        {canReadNodes && target && !targetShared && <Form.Item label={t("copy.targetNode")}>
           {/* Nodes with a live agent, searched on the server: the fleet is not listed whole. */}
           <NodePicker
             aria-label={t("copy.targetNode")}

@@ -9,7 +9,7 @@ import { storageErrorText } from "../../storageDisplay";
 
 /**
  * Deletes one model's files on one node (or, for a cache row, the node's cache
- * of it). The button is there only for admins (the callers decide) and is
+ * of it). The caller checks models.delete. The button is
  * disabled with the storage's name when the storage cannot be changed now.
  */
 export function ModelNodeFileDelete({ modelId, fileId, path, deleteRoot, nodeUuid, nodeName, storageId, storageName, cache, writable, label, onDone }: {

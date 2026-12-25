@@ -6,6 +6,7 @@ import { OnlineTiles } from "./OnlineTiles";
 import { RegisterIconButton } from "./RegisterIconButton";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { manifestGrants, useConsoleActions } from "../../../extensions/featureAccess";
 import { allOperationsLabelKey, operationLabelKey, operationTypes } from "../../../modelInference";
 import type { OperationType } from "../../../inferenceApi";
 import { api, type InferenceTemplate } from "../../../api";
@@ -57,6 +58,11 @@ interface CatalogProps {
 
 export default function OnlineCatalog({active, provider: source, onProvider, onManual, onQuery}: CatalogProps) {
   const { t, i18n } = useTranslation("models");
+  const { actions, manifest } = useConsoleActions();
+  const mayCreateModels = actions.has("models.create");
+  const canReadSources = manifestGrants(manifest, "pull.read");
+  const mayReadTemplates = manifestGrants(manifest, "templates.read");
+  const mayCreateDeployments = actions.has("deployments.create");
   const fmt = new Intl.NumberFormat(i18n.language, {notation:"compact", maximumFractionDigits:1});
   const [view, setView] = useState("split");
   const [detailOpen, setDetailOpen] = useState(false);
@@ -71,7 +77,7 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
   const [known, setKnown] = useState<Array<{source:string; source_id:string; revision?:string; artifact_subfolder?:string}>>([]);
   const [matchFailed, setMatchFailed] = useState(false);
   const explicit = useRef(false), tried = useRef(new Set<string>());
-  const {result, error: failure, loading, loadMore, retry} = useCatalogPages(active, source, query, capability, sort);
+  const {result, error: failure, loading, loadMore, retry} = useCatalogPages(active, source, query, capability, sort, canReadSources);
   const listRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const model =
@@ -118,7 +124,7 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
   }, [active, loading, failure, result, cards, loadMore]);
   useEffect(() => { listRef.current?.scrollTo?.(0, 0); }, [source, query, capability, sort]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !mayCreateModels) return;
     let alive = true;
     api.models().then((data) => {
       if (alive) setKnown(data.items);
@@ -126,16 +132,16 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
     return () => {
       alive = false;
     };
-  }, [active]);
+  }, [active, mayCreateModels]);
   const refFor = (m: HubModel) => m.revision || refs[idKey(source, m.id)] || "";
   const [matches, setMatches] = useState<{key:string; templates:InferenceTemplate[]}>();
   const [matchRetry, setMatchRetry] = useState(0);
   const modelID = active && (!cards || detailOpen) ? model?.id : undefined;
   const revision = model ? refFor(model) : "";
   const matchKey = JSON.stringify([source, modelID, revision]);
-  const templates = matches?.key === matchKey ? matches.templates : [];
+  const templates = mayReadTemplates && matches?.key === matchKey ? matches.templates : [];
   useEffect(() => {
-    if (!active || !modelID || !revision) return;
+    if (!active || !mayReadTemplates || !modelID || !revision) return;
     let current = true;
 
     setMatchFailed(false);
@@ -150,7 +156,7 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
     }
     load().catch(() => { if (current) setMatchFailed(true); });
     return () => { current = false; };
-  }, [active, modelID, source, revision, matchKey, matchRetry]);
+  }, [active, mayReadTemplates, modelID, source, revision, matchKey, matchRetry]);
   const [revisionErrors, setRevisionErrors] = useState<Record<string, string>>({});
   const revisionIDs = source !== "modelscope" ? [] : result?.items.filter(item =>
     !refFor(item) && !revisionErrors[idKey(source, item.id)] &&
@@ -162,7 +168,7 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
     const controller = new AbortController();
     const key = idKey(source, revisionID);
     const url = "https://modelscope.cn/api/v1/models/" + revisionID.split("/").map(encodeURIComponent).join("/") + "/commits?Revision=master&PageSize=1";
-    readHub(source, url, timeoutSignal(controller.signal, 6000)).then(async response => {
+    readHub(source, url, timeoutSignal(controller.signal, 6000), canReadSources).then(async response => {
       if (!response.ok) throw new Error(t("catalog.revisionError"));
       const revision = (await response.json()).Data?.Commit?.[0]?.Id;
       if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error(t("catalog.revisionError"));
@@ -171,13 +177,13 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
       if (!controller.signal.aborted) setRevisionErrors(prev => ({...prev, [key]: problem(cause)}));
     });
     return () => controller.abort();
-  }, [active, revisionID, source, t]);
-  const registration = (m: HubModel) => (
+  }, [active, revisionID, source, t, canReadSources]);
+  const registration = (m: HubModel) => mayCreateModels ? (
     <RegisterIconButton
       registered={known.some(item => item.source === source && item.source_id === m.id && !item.artifact_subfolder && (item.revision || "") === refFor(m))}
       onClick={() => onManual(source, m.id, false, refFor(m))}
     />
-  );
+  ) : null;
   const details =
     model && active && (!cards || detailOpen) ? (
       <CatalogDetails
@@ -186,10 +192,12 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
         version={refFor(model)}
         source={source}
         readmeCache={readmeCache.current}
-        retryMatches={matchFailed ? () => setMatchRetry(v => v + 1) : undefined}
+        retryMatches={mayReadTemplates && matchFailed ? () => setMatchRetry(v => v + 1) : undefined}
         revisionError={revisionErrors[idKey(source, model.id)]}
         retryRevision={() => setRevisionErrors(prev => ({...prev, [idKey(source, model.id)]: ""}))}
         templates={templates}
+        canReadSources={canReadSources}
+        mayDeploy={mayCreateDeployments}
         closeDrawer={cards ? () => setDetailOpen(false) : undefined}
       />
     ) : null;
@@ -273,7 +281,7 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
                 setCapability("all");
                 onQuery("");
               }}>{t("catalog.clear")}</Button>}
-            <Button size="sm" variant="link" onClick={manual}>{t("catalog.byID")}</Button>
+            {mayCreateModels && <Button size="sm" variant="link" onClick={manual}>{t("catalog.byID")}</Button>}
           </>} />
         </div>
       ) : <div className={cards ? "live-grid live-tiles-view" : "live-grid"}>

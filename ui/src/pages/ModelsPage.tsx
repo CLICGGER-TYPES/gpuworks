@@ -41,7 +41,8 @@ import {
 import { ModelCopyModal } from "./models/ModelCopyModal";
 import ModelInUseDialog, { modelReferences, type ModelReference } from "./models/ModelInUseDialog";
 import ModelBatchDelete from "./models/ModelBatchDelete";
-import { useIsAdmin } from "../components/useIsAdmin";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
+import { useOptionalAssistant } from "../assistant/AssistantContext";
 import { APIError } from "../apiError";
 import { ModelPresenceSummary } from "./models/ModelPresenceSummary";
 import { RegisterModal } from "./models/RegisterModelModal";
@@ -61,6 +62,18 @@ const registeredViews = [
 const MODEL_TABLE_ID = "models";
 
 export default function ModelsPage() {
+  const { manifest } = useConsoleActions();
+  return manifestGrants(manifest, "models.read") ? <Models /> : null;
+}
+
+function Models() {
+  const { actions, manifest } = useConsoleActions();
+  const canCreate = actions.has("models.create");
+  const canDistribute = actions.has("models.distribute");
+  const canDelete = actions.has("models.delete");
+  const canReadSources = manifestGrants(manifest, "pull.read");
+  const assistant = useOptionalAssistant();
+  const canAsk = actions.has("ai.ask") && !!assistant;
   const { t } = useTranslation("models");
   const { t: tCommon } = useTranslation("common");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -85,7 +98,6 @@ export default function ModelsPage() {
     pageSize: storedPageSize(MODEL_TABLE_ID, 20),
     intervalMs: 30000,
   });
-  const isAdmin = useIsAdmin();
   const detailID = Number(searchParams.get("detail"));
   const openID = Number.isInteger(detailID) && detailID > 0 ? detailID : 0;
   const detail = usePolling<Model | null>(() => (openID ? api.model(openID) : Promise.resolve(null)), openID ? 15000 : 0, [openID]);
@@ -142,6 +154,7 @@ export default function ModelsPage() {
   const [onlineTab, setOnlineTab] = useState(false);
   const [bases, setBases] = useState<Partial<Record<Provider, string[]>>>({});
   useEffect(() => {
+    if (!canReadSources) return;
     let current = true;
     const load = () => {
       for (const source of ["modelscope", "huggingface"] as const) {
@@ -153,13 +166,14 @@ export default function ModelsPage() {
     load();
     window.addEventListener("focus", load);
     return () => { current = false; window.removeEventListener("focus", load); };
-  }, []);
-  const offline = bases.modelscope?.length === 0 && bases.huggingface?.length === 0;
+  }, [canReadSources]);
+  const offline = canReadSources && bases.modelscope?.length === 0 && bases.huggingface?.length === 0;
   const browsing = onlineTab && !offline && !openID;
   const [hub, setHub] = useState<Provider>(() => localStorage.getItem("model-catalog-source") === "huggingface" ? "huggingface" : "modelscope");
   const [onlineModelId, setOnlineModelId] = useState("");
   const [manualSeed, setManualSeed] = useState<{source: string; id: string; offline: boolean; revision?: string}>({source: hub, id: "", offline: false});
   function openManual(source: string, id: string, offline: boolean, revision?: string) {
+    if (!canCreate) return;
     setManualSeed({source, id, offline, revision});
     setRegisterOpen(true);
   }
@@ -172,6 +186,7 @@ export default function ModelsPage() {
   const [view, setView] = useState<"grid" | "list">(() => localStorage.getItem("gpuworks-model-view") === "list" ? "list" : "grid");
 	const [inUse, setInUse] = useState<{ model: ModelCore; deployments: ModelReference[]; deletable: boolean } | null>(null);
 	const removeModel = async (model: ModelCore, withStoppedDeployments = false) => {
+		if (!canDelete) return;
 		try {
 			await api.deleteModel(model.id, { withStoppedDeployments });
 			setInUse(null);
@@ -191,6 +206,7 @@ export default function ModelsPage() {
   // A list row has no per-location presence; the download, copy and
   // register-path dialogs choose among locations, so they open on the full model.
   const withModel = (row: ModelCore, open: (model: Model) => void) => {
+    if (!canDistribute) return;
     api.model(row.id).then(open).catch((e: Error) => message.error(e.message));
   };
 
@@ -214,7 +230,19 @@ export default function ModelsPage() {
   // (the list view's only); another page, order, filter or view starts it again.
   const [selectedIDs, setSelectedIDs] = useState<number[]>([]);
   const [allFiltered, setAllFiltered] = useState(false);
-  useEffect(() => { setSelectedIDs([]); setAllFiltered(false); }, [search, source, modelOperation, sort, view, pagination.current, pagination.pageSize]);
+  useEffect(() => { setSelectedIDs([]); setAllFiltered(false); }, [search, source, modelOperation, sort, view, pagination.current, pagination.pageSize, canDelete]);
+  useEffect(() => {
+    if (!canCreate) setRegisterOpen(false);
+    if (!canDistribute) {
+      setDownloadFor(null);
+      setCopyFor(null);
+      setPathFor(null);
+    }
+    if (!canDelete) {
+      setDeleting(null);
+      setInUse(null);
+    }
+  }, [canCreate, canDistribute, canDelete]);
 
   const changeView = (value: string | number) => {
     const next = value === "list" ? "list" : "grid";
@@ -266,50 +294,52 @@ export default function ModelsPage() {
       defaultHidden: true,
       render: (_: unknown, m: ModelListItem) => <Modalities values={m.input_modalities} badge />,
     },
-    {
+  ];
+  if (canDistribute || canDelete || canAsk) {
+    columns.push({
       key: "action",
       role: "actions",
       title: t("column.actions"),
       width: 150,
       render: (_: unknown, m: ModelListItem) => (
         <Space size={2} className="model-row-actions">
-          {m.source !== "local" && (
+          {canDistribute && m.source !== "local" && (
             <Tooltip title={t("action.downloadFromSource")}>
               <Button type="text" size="small" icon={<CloudDownloadOutlined />} onClick={() => withModel(m, setDownloadFor)} aria-label={t("action.downloadToNode")} />
             </Tooltip>
           )}
-          <Tooltip title={t("action.copyTo")}>
+          {canDistribute && <Tooltip title={t("action.copyTo")}>
             <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => withModel(m, setCopyFor)} aria-label={t("action.copyTo")} />
-          </Tooltip>
-          <AIAssistant
+          </Tooltip>}
+          {canAsk && <AIAssistant
             task="model.fit"
             subject={{ kind: "model", id: m.id, label: m.name || m.source_id }}
             buttonText=""
             buttonType="link"
             buttonSize="small"
-          />
-          <Dropdown
+          />}
+          {(canDistribute || canDelete) && <Dropdown
             trigger={["click"]}
             menu={{
               items: [
-                { key: "path", icon: <FolderAddOutlined />, label: t("action.registerExistingPath") },
-                { type: "divider" },
-                { key: "delete", icon: <DeleteOutlined />, danger: true, label: t("action.deleteModel") },
+                canDistribute ? { key: "path", icon: <FolderAddOutlined />, label: t("action.registerExistingPath") } : null,
+                canDistribute && canDelete ? { type: "divider" } : null,
+                canDelete ? { key: "delete", icon: <DeleteOutlined />, danger: true, label: t("action.deleteModel") } : null,
               ],
               onClick: ({ key }) => {
                 if (key === "path") withModel(m, setPathFor);
-                if (key === "delete") setDeleting(m);
+                if (canDelete && key === "delete") setDeleting(m);
               },
             }}
           >
             <Tooltip title={t("action.more")}>
               <Button type="text" size="small" icon={<MoreOutlined />} aria-label={t("action.more")} />
             </Tooltip>
-          </Dropdown>
+          </Dropdown>}
         </Space>
       ),
-    },
-  ];
+    });
+  }
   const warehouseSummary = (
     <div className="model-summary-strip model-summary-inline" role="group" aria-label={t("summary.aria")}>
       <div className="model-summary-item"><span>{t("summary.registered")}</span><strong>{summary?.registered ?? "—"}</strong></div>
@@ -364,7 +394,7 @@ export default function ModelsPage() {
       <PageHeader
         title={t("page.title")}
         description={t("page.description")}
-        extra={<ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual(browsing ? hub : "", browsing ? onlineModelId : "", offline)}>{t("action.register")}</ZeronButton>}
+        extra={canCreate && <ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual(browsing ? hub : "", browsing ? onlineModelId : "", offline)}>{t("action.register")}</ZeronButton>}
       />
       <div className="repository-tab-row">
         <Tabs variant="underline" value={browsing ? "online" : "registered"} onValueChange={v => setOnlineTab(v === "online")}>
@@ -407,6 +437,10 @@ export default function ModelsPage() {
                     <ModelTile
                       key={model.id}
                       model={model}
+                      canDistribute={canDistribute}
+                      canDelete={canDelete}
+                      canDeploy={actions.has("deployments.create")}
+                      canAsk={canAsk}
                       onOpen={() => openDetail(model)}
                       onDownload={() => withModel(model, setDownloadFor)}
                       onCopy={() => withModel(model, setCopyFor)}
@@ -431,7 +465,7 @@ export default function ModelsPage() {
               <EmptyState
                 kind="models"
                 description={t(filtering ? "empty.filtered" : "empty.all")}
-                action={filtering ? undefined : <ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual("", "", offline)}>{t("action.register")}</ZeronButton>}
+                action={filtering || !canCreate ? undefined : <ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual("", "", offline)}>{t("action.register")}</ZeronButton>}
               />
             )}
           </div>
@@ -448,7 +482,7 @@ export default function ModelsPage() {
             onSortChange={setSort}
             toolbar={filterBar}
             toolbarExtra={<>
-              {isAdmin && <ModelBatchDelete selectedIDs={selectedIDs} pageRows={rows.length} total={data?.total ?? 0} limit={data?.batch_delete_limit ?? 0} filterSelectable={data?.batch_delete_filter_selectable ?? false}
+              {canDelete && <ModelBatchDelete selectedIDs={selectedIDs} pageRows={rows.length} total={data?.total ?? 0} limit={data?.batch_delete_limit ?? 0} filterSelectable={data?.batch_delete_filter_selectable ?? false}
                 filter={{ q: search, source: source === "all" ? [] : [source], operation: modelOperation === "all" ? [] : [modelOperation] }}
                 allFiltered={allFiltered} onSelectAllFiltered={() => setAllFiltered(true)} onClear={() => { setSelectedIDs([]); setAllFiltered(false); }}
                 onDone={() => {
@@ -458,14 +492,14 @@ export default function ModelsPage() {
                 }} />}
               {refreshButton}
             </>}
-            rowSelection={isAdmin ? {
+            rowSelection={canDelete ? {
               selectedRowKeys: selectedIDs,
               onChange: (keys) => { setSelectedIDs(keys.map(Number)); setAllFiltered(false); },
               getCheckboxProps: (m) => ({ "aria-label": t("batch.selectModel", { name: m.name || m.source_id }) }),
             } : undefined}
             emptyDescription={t(filtering ? "empty.filtered" : "empty.all")}
             emptyKind="models"
-            emptyAction={filtering ? undefined : <ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual("", "", offline)}>{t("action.register")}</ZeronButton>}
+            emptyAction={filtering || !canCreate ? undefined : <ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual("", "", offline)}>{t("action.register")}</ZeronButton>}
           />
         )}
       </Card>
@@ -482,7 +516,7 @@ export default function ModelsPage() {
             void detail.refresh();
           }}
         />
-        <RegisterModal
+        {canCreate && <RegisterModal
           key={String(registerOpen)}
           manualSeed={manualSeed}
 			open={registerOpen}
@@ -491,24 +525,24 @@ export default function ModelsPage() {
 			  setRegisterOpen(false);
 			  refetch();
 			}}
-		  />
-	      <DownloadModal
+		  />}
+	      {canDistribute && <DownloadModal
         model={downloadFor}
         onClose={() => setDownloadFor(null)}
         onDone={() => {
           setDownloadFor(null);
           refetch();
         }}
-	      />
-			<ModelCopyModal
+	      />}
+			{canDistribute && <ModelCopyModal
 				model={copyFor}
 				onClose={() => setCopyFor(null)}
 				onDone={() => {
 					setCopyFor(null);
 					refetch();
 				}}
-			/>
-        <Modal
+			/>}
+        {canDelete && <Modal
           open={!!deleting}
           title={t("delete.confirm", { name: deleting?.name || deleting?.source_id || "" })}
           okText={t("action.delete")}
@@ -518,17 +552,17 @@ export default function ModelsPage() {
           onCancel={() => setDeleting(null)}
         >
           {t("delete.listDescription")}
-        </Modal>
-        {inUse && <ModelInUseDialog name={inUse.model.name || inUse.model.source_id} deployments={inUse.deployments} deletable={inUse.deletable}
+        </Modal>}
+        {canDelete && inUse && <ModelInUseDialog name={inUse.model.name || inUse.model.source_id} deployments={inUse.deployments} deletable={inUse.deletable}
           onDeleteWith={() => removeModel(inUse.model, true)} onClose={() => setInUse(null)} />}
-        <RegisterPathModal
+        {canDistribute && <RegisterPathModal
         model={pathFor}
         onClose={() => setPathFor(null)}
         onDone={() => {
           setPathFor(null);
           refetch();
         }}
-      />
+      />}
     </div>
   );
 }

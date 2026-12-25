@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Form, Modal, Select, Spin, message } from "antd";
 import { useTranslation } from "react-i18next";
 import { api, type Model } from "../../api";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import NodePicker from "../../nodes/NodePicker";
 import { canWriteStorage, isModelFileReady, storageTypeInfo } from "../../storageTypes";
 import { storageErrorText, storageTypeLabel } from "../../storageDisplay";
@@ -16,6 +17,8 @@ import { nodeDisplayName } from "../../nodeDisplay";
  */
 export function DownloadModal({ model, onClose, onDone }: { model: Model | null; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation("models");
+  const { manifest } = useConsoleActions();
+  const canReadNodes = manifestGrants(manifest, "nodes.read");
   const { storages, loading, error, reload } = useStorages(!!model);
   const [storageId, setStorageId] = useState<number>();
   const [nodeUuids, setNodeUuids] = useState<string[]>([]);
@@ -38,7 +41,7 @@ export function DownloadModal({ model, onClose, onDone }: { model: Model | null;
   const chosen = storages.find((s) => s.id === storageId);
   const shared = storageTypeInfo(chosen?.type).shared;
   const onlyChoice = writable.length === 1 && writable[0].type === "local";
-  const ready = !loading && !error && !!chosen && canWriteStorage(chosen) && nodeUuids.length > 0;
+  const ready = canReadNodes && !loading && !error && !!chosen && canWriteStorage(chosen) && nodeUuids.length > 0;
 
   const submit = async () => {
     if (!model || !chosen || !ready) return;
@@ -77,7 +80,7 @@ export function DownloadModal({ model, onClose, onDone }: { model: Model | null;
           />
         </Form.Item>}
         {shared && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t("download.sharedHint")} />}
-        <Form.Item label={t(shared ? "download.writer" : "download.nodes")}>
+        {canReadNodes && <Form.Item label={t(shared ? "download.writer" : "download.nodes")}>
             {/* Online nodes, searched on the server: the fleet is not listed whole. */}
             <NodePicker
               mode={shared ? undefined : "multiple"}
@@ -91,7 +94,7 @@ export function DownloadModal({ model, onClose, onDone }: { model: Model | null;
               optionLabel={(n) => `${nodeDisplayName(n)} · ${t("download.gpuCount", { count: n.gpu_count })}${heldOnNode(chosen?.id, n.uuid) ? ` ${t("download.storageHasIt")}` : ""}`}
               notFoundContent={t("download.noOnlineNodes")}
             />
-          </Form.Item>
+          </Form.Item>}
       </Form>}
   </Modal>;
 }

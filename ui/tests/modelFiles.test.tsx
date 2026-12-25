@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { createI18n } from "./helpers/dom.ts";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
@@ -12,12 +12,14 @@ const userEvent = userEventModule.default ?? userEventModule;
 const apiModule = await import("../src/api.ts");
 const { ModelFilesSection } = await import("../src/pages/models/ModelFilesSection.tsx");
 const { ModelDetailModal } = await import("../src/pages/ModelsPageParts.tsx");
+const { installModelsManifest } = await import("./helpers/modelsManifest.ts");
+const { loadConsoleManifest } = await import("../src/extensions/featureAccess.ts");
 
 const api = apiModule.api;
-const original = { me: api.me, deleteModelOnNode: api.deleteModelOnNode, syncModel: api.syncModel, downloadModel: api.downloadModel, downloadModelToStorage: api.downloadModelToStorage, deleteModelInStorage: api.deleteModelInStorage };
+const original = { deleteModelOnNode: api.deleteModelOnNode, syncModel: api.syncModel, downloadModel: api.downloadModel, downloadModelToStorage: api.downloadModelToStorage, deleteModelInStorage: api.deleteModelInStorage };
 const { message } = await import("antd");
 // A toast outlives the test that raised it; one left behind would answer the next test's question.
-afterEach(() => { cleanup(); message.destroy(); Object.assign(api, original); });
+afterEach(() => { cleanup(); message.destroy(); restoreManifest(); Object.assign(api, original); });
 
 const fill = (template: string, values: Record<string, string | number>) => template.replace(/\{\{(\w+)\}\}/g, (_, key) => String(values[key]));
 const GiB = 1024 ** 3;
@@ -31,7 +33,9 @@ function shared(over: Record<string, unknown>) {
 function modelWith(over: Record<string, unknown>) {
   return { id: 9, source: "modelscope", source_id: "Qwen/Qwen3-8B", name: "Qwen3-8B", ...over } as never;
 }
-function stubMe(role: string) { api.me = (async () => ({ role })) as never; }
+let restoreManifest = () => {};
+async function grant(actions: string[]) { restoreManifest(); restoreManifest = installModelsManifest(actions); await loadConsoleManifest(); }
+beforeEach(async () => { restoreManifest = installModelsManifest(["models.read", "models.distribute", "models.delete", "models.update"]); await loadConsoleManifest(); });
 function renderSection(model: unknown, onChanged = () => {}) {
   return render(<I18nextProvider i18n={i18n}><ModelFilesSection model={model as never} onChanged={onChanged} /></I18nextProvider>);
 }
@@ -42,7 +46,6 @@ function expandFile(name: string) {
 }
 
 test("one table compares copies while keeping each location's details on its own row", () => {
-  stubMe("admin");
   renderSection(modelWith({
     nodes: [
       row({ storage_id: 1, storage_name: "default", storage_type: "local", last_used_at: new Date(2026, 8, 30, 8, 30).toISOString() }),
@@ -73,7 +76,6 @@ test("one table compares copies while keeping each location's details on its own
 });
 
 test("a file the storage no longer holds is shown as missing with the hint to scan again", () => {
-  stubMe("admin");
   renderSection(modelWith({ storages: [shared({ state: "missing", ready_nodes: 0 })] }));
   const state = screen.getByText(models.presence.missing);
   assert.ok(state.className.includes("ant-tag-red"), "missing is red");
@@ -81,7 +83,6 @@ test("a file the storage no longer holds is shown as missing with the hint to sc
 });
 
 test("a real disk-space failure exposes the original path and capacity detail", () => {
-  stubMe("admin");
   const detail = "insufficient disk space at /data/models: available=1048576 required=2147483648 (download=1073741824 safety_margin=1073741824)";
   renderSection(modelWith({ nodes: [row({ state: "insufficient_disk_space", message: detail, size_bytes: GiB, downloaded: 0, progress: 0 })] }));
   const details = expandFile("gpu3");
@@ -92,7 +93,6 @@ test("a real disk-space failure exposes the original path and capacity detail", 
 });
 
 test("a shared-storage disk-space failure has a Chinese label and preserves its detail", async () => {
-  stubMe("admin");
   const translated = await createI18n(["models", "storage"], "zh");
   const detail = "insufficient disk space at /data/models: available=1048576 required=2147483648";
   render(<I18nextProvider i18n={translated.i18n}><ModelFilesSection model={modelWith({ storages: [shared({ state: "insufficient_disk_space", message: detail, size_bytes: GiB, downloaded: 0, progress: 0 })] })} onChanged={() => {}} /></I18nextProvider>);
@@ -104,16 +104,19 @@ test("a shared-storage disk-space failure has a Chinese label and preserves its 
   assert.equal(screen.queryByText("insufficient_disk_space"), null);
 });
 
-test("only admins get a delete, for shared storage files and for a node's files", async () => {
-  stubMe("viewer");
+test("models.delete gates file deletion controls", async () => {
+  await grant(["models.read"]);
   renderSection(modelWith({ nodes: [row({ storage_id: 1, storage_name: "default", storage_type: "local" })], storages: [shared({})] }));
-  await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(screen.queryByRole("button", { name: models.action.deleteModelFiles }), null);
   assert.equal(screen.queryByRole("button", { name: models.files.deleteOnNode }), null);
+  cleanup();
+  await grant(["models.read", "models.delete"]);
+  renderSection(modelWith({ nodes: [row({ storage_id: 1, storage_name: "default", storage_type: "local" })], storages: [shared({})] }));
+  assert.ok(await screen.findByRole("button", { name: models.action.deleteModelFiles }));
+  assert.ok(screen.getByRole("button", { name: models.files.deleteOnNode }));
 });
 
-test("an admin cannot delete a node's files the server says are not deletable", async () => {
-  stubMe("admin");
+test("the server can refuse deletion of a node's files", async () => {
   renderSection(modelWith({
     nodes: [
       // A read-only (disabled) local storage keeps its files.
@@ -133,7 +136,6 @@ test("an admin cannot delete a node's files the server says are not deletable", 
 });
 
 test("deleting a node's files asks first and passes the storage; legacy rows pass none", async () => {
-  stubMe("admin");
   const calls: unknown[][] = [];
   api.deleteModelOnNode = (async (...args: unknown[]) => { calls.push(args); }) as never;
   let changed = 0;
@@ -156,7 +158,6 @@ test("deleting a node's files asks first and passes the storage; legacy rows pas
 });
 
 test("confirmation keeps the directory that was displayed when it opened", async () => {
-  stubMe("admin");
   const calls: unknown[][] = [];
   api.deleteModelOnNode = (async (...args: unknown[]) => { calls.push(args); }) as never;
   const section = (root: string) => <I18nextProvider i18n={i18n}><ModelFilesSection
@@ -171,7 +172,6 @@ test("confirmation keeps the directory that was displayed when it opened", async
 });
 
 test("a failed delete reports the server's message and a failed row keeps its retry", async () => {
-  stubMe("admin");
   api.deleteModelOnNode = (async () => { throw new Error("MODEL_IN_USE"); }) as never;
   const syncs: unknown[][] = [];
   api.syncModel = (async (...args: unknown[]) => { syncs.push(args); return { state: "syncing" }; }) as never;
@@ -187,7 +187,6 @@ test("a failed delete reports the server's message and a failed row keeps its re
 });
 
 test("retrying a failed public download keeps its non-default storage and exact node", async () => {
-  stubMe("admin");
   const downloads: unknown[][] = [];
   const legacy: unknown[][] = [];
   const syncs: unknown[][] = [];
@@ -206,7 +205,6 @@ test("retrying a failed public download keeps its non-default storage and exact 
 });
 
 test("a download into a shared storage that failed can be retried there, without naming a writer", async () => {
-  stubMe("viewer");
   const calls: unknown[] = [];
   let changed = 0;
   // The server's 202 answer names the writer it started the download on.
@@ -222,7 +220,6 @@ test("a download into a shared storage that failed can be retried there, without
 });
 
 test("a shared storage retry that finds the model already there says so instead of announcing a download", async () => {
-  stubMe("viewer");
   let changed = 0;
   // The server's 200 answer when the storage already holds the model.
   api.downloadModelToStorage = (async () => ({ status: "present" })) as never;
@@ -235,7 +232,6 @@ test("a shared storage retry that finds the model already there says so instead 
 });
 
 test("a shared storage file offers no retry while it moves, is complete, was not downloaded, or cannot be written", () => {
-  stubMe("viewer");
   for (const over of [
     { state: "downloading", acquisition: "download" },
     { state: "present", acquisition: "download" },
@@ -254,7 +250,6 @@ test("a shared storage file offers no retry while it moves, is complete, was not
 });
 
 test("a rejected shared storage retry shows the server error and keeps the retry", async () => {
-  stubMe("viewer");
   let changed = 0;
   api.downloadModelToStorage = (async () => { throw new Error("storage is read-only"); }) as never;
   renderSection(modelWith({ storages: [shared({ state: "failed", acquisition: "download" })] }), () => { changed++; });
@@ -265,7 +260,6 @@ test("a rejected shared storage retry shows the server error and keeps the retry
 });
 
 test("retrying a legacy public download without a storage uses the node download endpoint", async () => {
-  stubMe("admin");
   const downloads: unknown[][] = [];
   const storages: unknown[][] = [];
   const syncs: unknown[][] = [];
@@ -283,7 +277,6 @@ test("retrying a legacy public download without a storage uses the node download
 });
 
 test("a failed public retry shows the server error without reporting changed files", async () => {
-  stubMe("admin");
   const downloads: unknown[][] = [];
   const syncs: unknown[][] = [];
   api.downloadModelToStorage = (async (...args: unknown[]) => { downloads.push(args); throw new Error("PUBLIC_DOWNLOAD_REJECTED"); }) as never;
@@ -299,7 +292,6 @@ test("a failed public retry shows the server error without reporting changed fil
 });
 
 test("cached download rows preserve the existing peer source and rate retry", async () => {
-  stubMe("admin");
   const syncs: unknown[][] = [];
   const downloads: unknown[][] = [];
   const legacy: unknown[][] = [];
@@ -317,7 +309,6 @@ test("cached download rows preserve the existing peer source and rate retry", as
 });
 
 test("a rejected peer retry preserves source and rate and does not report changed files", async () => {
-  stubMe("admin");
   const syncs: unknown[][] = [];
   const downloads: unknown[][] = [];
   const legacy: unknown[][] = [];
@@ -335,13 +326,11 @@ test("a rejected peer retry preserves source and rate and does not report change
 });
 
 test("a model without any file shows the empty state", () => {
-  stubMe("admin");
   renderSection(modelWith({}));
   assert.ok(screen.getByText(models.files.empty));
 });
 
 test("the detail dialog carries the model files and the copy action", async () => {
-  stubMe("admin");
   const copied: unknown[] = [];
   render(<I18nextProvider i18n={i18n}><ModelDetailModal
     model={modelWith({ nodes: [], storages: [shared({})], weight_gib: 15 })}
@@ -355,7 +344,6 @@ test("the detail dialog carries the model files and the copy action", async () =
 });
 
 test("a transfer in flight shows its rate and remaining time next to the bytes; a finished file shows none", () => {
-  stubMe("viewer");
   renderSection(modelWith({ nodes: [
     row({ state: "downloading", progress: 0.5, downloaded: 7.5 * GiB, rate_bps: 48 * 1024 ** 2 }),
     row({ node_uuid: "n2", node_name: "node-01", state: "syncing", progress: 0.25, downloaded: 3.75 * GiB, rate_bps: 1.5 * GiB }),
@@ -369,7 +357,6 @@ test("a transfer in flight shows its rate and remaining time next to the bytes; 
 });
 
 test("a transfer without a rate or a total makes no promise about when it ends", () => {
-  stubMe("viewer");
   renderSection(modelWith({ nodes: [
     row({ state: "downloading", progress: 0.5, downloaded: 7.5 * GiB, rate_bps: 0 }),
     row({ node_uuid: "n2", node_name: "node-01", state: "downloading", progress: 0, size_bytes: 0, downloaded: 2 * GiB, rate_bps: 48 * 1024 ** 2 }),
@@ -380,7 +367,6 @@ test("a transfer without a rate or a total makes no promise about when it ends",
 });
 
 test("only a finished transfer shows Completed, including shared downloads and node caches", () => {
-  stubMe("viewer");
   renderSection(modelWith({
     nodes: [row({}), row({ node_uuid: "n2", node_name: "cache-node", cache: true, acquisition: "copy" })],
     storages: [
@@ -402,7 +388,6 @@ test("only a finished transfer shows Completed, including shared downloads and n
 });
 
 test("the model ID and its three specs stay together without repeating the fields in the detail grid", () => {
-  stubMe("viewer");
   const props = { onClose() {}, onDownload() {}, onCopy() {}, onRegisterPath() {}, onChanged() {} };
   const detail = (specs: Record<string, unknown>) => <I18nextProvider i18n={i18n}>
     <ModelDetailModal model={modelWith(specs)} {...props} />
@@ -433,7 +418,6 @@ test("the model ID and its three specs stay together without repeating the field
 });
 
 test("each file shows its own revision even when the requested branch or another node's revision differs", () => {
-  stubMe("viewer");
   const props = { onClose() {}, onDownload() {}, onCopy() {}, onRegisterPath() {}, onChanged() {} };
   const nodes = [
     row({ revision: "a1b2c3d4e5f67890" }),
@@ -452,7 +436,6 @@ test("each file shows its own revision even when the requested branch or another
 });
 
 test("the detail dialog names the published and added times as the list does", () => {
-  stubMe("viewer");
   // Dates render in the local time zone, so the fixtures are local noons.
   const localNoon = (year: number, month: number, day: number) => new Date(year, month - 1, day, 12).toISOString();
   render(<I18nextProvider i18n={i18n}><ModelDetailModal
@@ -467,7 +450,6 @@ test("the detail dialog names the published and added times as the list does", (
 });
 
 test("a transfer names where its bytes come from: the mirror a download uses, the node a copy comes from", () => {
-  stubMe("viewer");
   renderSection(modelWith({ nodes: [
     row({ state: "downloading", progress: 0.5, downloaded: 7.5 * GiB, message: "downloading from hf-mirror.com" }),
     row({ node_uuid: "n2", node_name: "node-01", state: "syncing", acquisition: "peer", source_node_uuid: "n1", source_node_name: "gpu3" }),
@@ -479,7 +461,6 @@ test("a transfer names where its bytes come from: the mirror a download uses, th
 });
 
 test("a download retrying near its end says which attempt comes next in place of its rate (GWKS-526)", async () => {
-  stubMe("viewer");
   const retrying = { acquisition: "download", state: "downloading", size_bytes: 14_606_988_015, downloaded: 14_598_320_397, progress: 0.9994, rate_bps: 48 * 1024 ** 2, message: "downloading from modelscope.cn" };
   renderSection(modelWith({ storages: [shared({ ...retrying, retry: { attempt: 9, attempts: 16, wait_seconds: 15, cause: "read: connection reset by peer" } })] }));
   const file = within(screen.getByText("archive", { exact: true }).closest("tr")!);
@@ -506,7 +487,6 @@ test("a download retrying near its end says which attempt comes next in place of
 });
 
 test("download cancellation names local and shared locations and refreshes after confirmation", async () => {
-  stubMe("viewer");
   const originalCancel = api.cancelModelDownload;
   const calls: unknown[] = [];
   let changes = 0;
@@ -533,7 +513,6 @@ test("download cancellation names local and shared locations and refreshes after
 });
 
 test("download cancellation errors preserve the task and do not announce a change", async () => {
-  stubMe("viewer");
   const originalCancel = api.cancelModelDownload;
   let changes = 0;
   api.cancelModelDownload = async () => { throw new Error("writer cancellation unavailable"); };
@@ -557,7 +536,6 @@ for (const scenario of [
   { name: "an unlimited peer transfer whose omitted current rate must not reuse an old limit", row: { storage_id: 7, node_uuid: "n-selected", cache: false, acquisition: "peer", source_node_uuid: "n-origin", last_rate_limit_kib_s: 512 }, path: "/api/v1/models/9/nodes/n-selected/sync", body: { source_node: "n-origin", rate_limit_kib_s: 0 } },
 ]) {
   test(`disk-space Retry preserves ${scenario.name} on the HTTP wire`, async () => {
-    stubMe("admin");
     const originalFetch = globalThis.fetch;
     const seen: unknown[] = [];
     let changed = 0;
@@ -576,7 +554,6 @@ for (const scenario of [
 }
 
 test("disk-space rows do not invent a cache, unknown-source or ambiguous-target retry", () => {
-  stubMe("admin");
   renderSection(modelWith({ nodes: [
     row({ node_uuid: "n-cache", node_name: "cache", state: "insufficient_disk_space", cache: true, acquisition: "download", storage_type: "nfs_cache" }),
     row({ node_uuid: "n-copy", node_name: "copy", state: "insufficient_disk_space", cache: true, acquisition: "copy", storage_type: "nfs_cache" }),
@@ -591,7 +568,6 @@ test("disk-space rows do not invent a cache, unknown-source or ambiguous-target 
 });
 
 test("relay capacity refusal keeps its localized retry guidance in the task details", () => {
-  stubMe("admin");
   renderSection(modelWith({ nodes: [row({ state: "download_required", acquisition: "peer", source_node_uuid: "source", transfer_error_code: "PEER_RELAY_BUSY", message: "raw server capacity message" })] }));
   const details = expandFile("gpu3");
   assert.ok(details.getByText(locale.common.apiError.PEER_RELAY_BUSY));
@@ -602,7 +578,6 @@ test("relay capacity refusal keeps its localized retry guidance in the task deta
 // dial failure keeps the source's own dial error as its reason.
 for (const language of ["en", "zh"] as const) {
   test(`${language} peer copy outcomes are localized and a failed dial keeps its reason`, async () => {
-    stubMe("admin");
     const translated = await createI18n(["models", "storage"], language);
     // The message is what the controller records: the copy error's full text.
     const dial = "send peer model archive: direct peer connection failed: dial tcp 192.0.2.2:12001: i/o timeout";
@@ -638,7 +613,6 @@ const listingFailures = [
 for (const language of ["en", "zh"] as const) {
   for (const [code, cause] of listingFailures) {
     test(`${language} ${code} keeps its category and provider detail on local and shared rows`, async () => {
-      stubMe("admin");
       const translated = await createI18n(["models", "storage"], language);
       const detail = `list files: modelscope.example/org/model revision=requested-revision ${cause}`;
       const category = translated.i18n.t(`apiError.${code}`, { ns: "common" });
@@ -662,7 +636,6 @@ for (const language of ["en", "zh"] as const) {
 
 for (const code of [undefined, "MODEL_DOWNLOAD_FUTURE_CODE"] as const) {
   test(`local and shared file failures preserve fallback with ${code ?? "an older agent"}`, () => {
-    stubMe("admin");
     const detail = "unclassified listing failure at legacy.example revision=legacy";
     renderSection(modelWith({
       nodes: [row({ state: "failed", transfer_error_code: code, message: detail })],

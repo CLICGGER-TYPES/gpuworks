@@ -9,9 +9,11 @@ import { api, type Model } from "../../api";
  */
 export default function ModelSourceIDField({
   model,
+  editable,
   onChanged,
 }: {
   model: Model;
+  editable: boolean;
   onChanged: (model: Model) => void;
 }) {
   const { t } = useTranslation("models");
@@ -30,7 +32,7 @@ export default function ModelSourceIDField({
       setSaving(false);
     }
   };
-  if (!model.source_id_editable) return <>{model.source_id}</>;
+  if (!editable || !model.source_id_editable) return <>{model.source_id}</>;
   return (
     <>
       <Typography.Text

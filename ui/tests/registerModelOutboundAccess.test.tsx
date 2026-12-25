@@ -7,6 +7,7 @@ import { createI18n } from "./helpers/dom.ts";
 const { i18n, locale } = await createI18n(["models"]);
 const { cleanup, render, screen, fireEvent, waitFor } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
+const { installModelsManifest } = await import("./helpers/modelsManifest.ts");
 const { RegisterModal } = await import("../src/pages/models/RegisterModelModal.tsx");
 const originalFetch = globalThis.fetch;
 type Call = { path: string; method: string; body?: unknown };
@@ -18,13 +19,16 @@ const preview = {
 };
 
 type FixtureOptions = {
-  role?: string;
+  configure?: boolean;
   restrict?: boolean;
   editable?: boolean;
   status?: "needs_allow" | "blocked" | "unresolved";
   concurrentChange?: boolean;
 };
+let restoreManifest = () => {};
 function fixture(options: FixtureOptions = {}) {
+  const configure = options.configure ?? true;
+  restoreManifest = installModelsManifest(configure ? ["models.create", "server.configure"] : ["models.create"]);
   const calls: Call[] = [];
   let policy = { restrict_private_hosts: options.restrict ?? true, allow_private_hosts: ["retained.corp"], editable: options.editable ?? true, revision: "r1" };
   let checks = 0;
@@ -33,8 +37,8 @@ function fixture(options: FixtureOptions = {}) {
     const path = String(input);
     const call = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined };
     calls.push(call);
-    if (path === "/api/v1/auth/me") return json(200, { id: 1, username: options.role ?? "admin", role: options.role ?? "admin" });
-    if (path.startsWith("/api/v1/server/outbound-policy") && options.role === "viewer") return json(403, { code: "PERMISSION_DENIED", error: "administrator permission required" });
+    if (path === "/api/v1/auth/me") return json(200, { id: 1, username: "admin", role: "admin" });
+    if (path.startsWith("/api/v1/server/outbound-policy") && !configure) return json(403, { code: "PERMISSION_DENIED", error: "administrator permission required" });
     if (path === "/api/v1/server/outbound-policy" && call.method === "GET") return json(200, policy);
     if (path === "/api/v1/server/outbound-policy/check" && call.method === "POST") {
       const hosts = (call.body as { hosts: string[] }).hosts;
@@ -60,7 +64,7 @@ function fixture(options: FixtureOptions = {}) {
   return calls;
 }
 
-afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
+afterEach(() => { cleanup(); restoreManifest(); globalThis.fetch = originalFetch; });
 
 test("a directory import can explicitly allow its host and keep existing policy entries before parsing", async () => {
   const calls = fixture();
@@ -148,8 +152,8 @@ test("a read-only policy shows a disabled checkbox and a settings path", async (
   assert.deepEqual(calls.filter((call) => call.method === "PUT"), []);
 });
 
-test("a viewer gets an administrator hint without reading or changing the policy", async () => {
-  const calls = fixture({ role: "viewer" });
+test("without server.configure the hint remains but the policy is neither read nor changed", async () => {
+  const calls = fixture({ configure: false });
   await openDirectory();
   await screen.findByText("An administrator can allow private source hosts.");
   assert.equal(screen.queryByRole("checkbox"), null);

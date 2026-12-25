@@ -21,6 +21,7 @@ import { useLocalStorageChoice } from "./useStorages";
 import NodePicker from "../../nodes/NodePicker";
 import { directoryRejected, forceableRefusal, localRegistrationErrorText, modelDirFindingsText } from "./localRegistrationError";
 import { HelpTip } from "../../ui-kit/HelpTip";
+import { manifestGrants, useConsoleActions } from "../../extensions/featureAccess";
 import { OutboundHostAccess, useOutboundHostAccess } from "../../components/OutboundHostAccess";
 
 // The two-step sources are the ones whose identity cannot be typed from
@@ -43,6 +44,9 @@ export function RegisterModal({ open, onClose, onDone, manualSeed, localDirector
   const { t, i18n } = useTranslation("models");
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
+  const { actions, manifest } = useConsoleActions();
+  const canReadNodes = manifestGrants(manifest, "nodes.read");
+  const canReadSources = manifestGrants(manifest, "pull.read");
   const fromCatalog = manualSeed?.revision !== undefined;
   const [registrationError, setRegistrationError] = useState("");
   // The site said it has no such repository or revision: the server registers it only when asked to.
@@ -65,7 +69,8 @@ export function RegisterModal({ open, onClose, onDone, manualSeed, localDirector
   const [urlPreview, setURLPreview] = useState<URLModelPreview | null>(null);
   const source = Form.useWatch("source", form) as string | undefined;
   const directoryURL = Form.useWatch("source_url", form) as string | undefined;
-  const outbound = useOutboundHostAccess([directoryURL ?? ""], open && source === "url");
+  const canConfigure = actions.has("server.configure");
+  const outbound = useOutboundHostAccess([directoryURL ?? ""], open && source === "url" && canConfigure);
   // Which local storage a registered path belongs to is only asked when there
   // is more than one; otherwise the request carries no storage_id, as before.
   const localStorages = useLocalStorageChoice(open && source === "local" && !localDirectory);
@@ -138,7 +143,7 @@ export function RegisterModal({ open, onClose, onDone, manualSeed, localDirector
       }
       else {
         let metadata: Awaited<ReturnType<typeof fetchHuggingFaceMetadata>> | undefined;
-        if (v.source === "huggingface" && !manualSeed?.offline && !fromCatalog) {
+        if (canReadSources && v.source === "huggingface" && !manualSeed?.offline && !fromCatalog) {
           // Only what the browser really read is sent as browser metadata; when
           // it reads nothing the server reads (and says so if it cannot).
           try {
@@ -201,7 +206,7 @@ export function RegisterModal({ open, onClose, onDone, manualSeed, localDirector
           { value: "huggingface", label: "Hugging Face" },
           { value: "modelscope", label: "ModelScope" },
           { value: "url", label: t("source.url") },
-          { value: "local", label: t("register.localPath") },
+          { value: "local", label: t("register.localPath"), disabled: !canReadNodes && !localDirectory },
         ]} />
       </Form.Item>
       {source === "local" ? <>
@@ -212,7 +217,8 @@ export function RegisterModal({ open, onClose, onDone, manualSeed, localDirector
         <Form.Item label={t("register.directoryURL")} name="source_url" rules={[{ required: true, whitespace: true, message: t("register.directoryURLRequired") }]} extra={t("register.directoryURLHelp")}>
           <Input placeholder="https://hf-mirror.example.com/Qwen/Qwen3-0.6B" onPressEnter={(event) => { event.preventDefault(); void previewURL(); }} />
         </Form.Item>
-        <OutboundHostAccess access={outbound} />
+        {/* Keep the host guidance without loading the policy or offering authorization. */}
+        <OutboundHostAccess access={canConfigure ? outbound : { ...outbound, enabled: open, admin: false }} />
         <div className="mb-6">
           <Button loading={previewing} onClick={() => { void previewURL(); }}>{t("register.parseDirectory")}</Button>
         </div>
