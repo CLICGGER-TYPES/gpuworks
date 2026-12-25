@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,7 +148,7 @@ func TestAStoppedMemberCatchesUpAfterAnotherMemberWasReplaced(t *testing.T) {
 	})
 
 	second.stop(t)
-	servedEventually(t, "first ready with second down", 2*time.Minute, func() bool { return first.ready() == http.StatusOK })
+	awaitSettled(t, first, third)
 
 	fourth, _ := replaceThroughRoute(t, first, third, "fourth", ports)
 	fourthKey := keyOf(t, fourth.clusterMembers(t), fourth)
