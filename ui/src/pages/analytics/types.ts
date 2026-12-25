@@ -18,6 +18,10 @@ export interface TabProps {
 export const TAB_KEYS = ["usage", "quality", "gpus", "gpu-time"] as const;
 export type TabKey = (typeof TAB_KEYS)[number];
 
+export function analyticsTabAction(tab: string | undefined) {
+  return tab === "gpus" ? "fleet.read" : "usage.read";
+}
+
 export function isTabKey(value: string | undefined): value is TabKey {
   return !!value && (TAB_KEYS as readonly string[]).includes(value);
 }

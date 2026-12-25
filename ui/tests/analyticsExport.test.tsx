@@ -41,6 +41,7 @@ function mount(path: string, data: { gpus?: GPUAnalytics; usage?: UsageAnalytics
       }
     }
     const responses: Record<string, unknown> = {
+      "GET /api/v1/console/manifest": { edition: "community", features: [], nav: [], banners: [], actions: ["usage.read", "fleet.read"] },
       "GET /api/v1/data-retention": fx.retentionView(),
       "GET /api/v1/deployments": fx.deployments,
       "GET /api/v1/apikeys": { items: [], total: 0 },

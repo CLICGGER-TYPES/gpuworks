@@ -404,6 +404,12 @@ test("deploy links name the deployment to edit or clone, and the fields to show"
   assert.equal(deploymentQuery("?edit=3&from=7").queryFromID, undefined, "edit wins");
   assert.equal(deploymentQuery("?edit=abc").queryEditID, undefined);
   assert.equal(deploymentQuery("?edit=-1").queryEditID, undefined);
+  for (const locator of ["copy_id", "release_id"]) {
+    const query = deploymentQuery(`?${locator}=8&edit=3&from=7`);
+    assert.equal(query.communityQuery?.get(locator), "8");
+    assert.equal(query.queryEditID, undefined);
+    assert.equal(query.queryFromID, undefined);
+  }
   assert.deepEqual(deploymentQuery("").queryFocus, []);
 });
 

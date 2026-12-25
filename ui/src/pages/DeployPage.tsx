@@ -79,23 +79,18 @@ import "./deploy/deployEdit.css";
 // draft, and fills the same form from it.
 export default function DeployPage() {
   const { search } = useLocation();
-  const query = new URLSearchParams(search);
+  const query = useMemo(() => deploymentQuery(search), [search]);
   // Keep the ticket and acknowledgements local to one exact release.
   // Changing a locator must also discard any pending confirmation.
-  if (query.has("copy_id") || query.has("release_id")) {
-    return <CommunityConfiguration key={search} query={query} />;
+  if (query.communityQuery) {
+    return <CommunityConfiguration key={search} query={query.communityQuery} />;
   }
-  return <DeploymentEditor />;
+  return <DeploymentEditor {...query} />;
 }
 
-function DeploymentEditor() {
+function DeploymentEditor({ queryEditID, queryFromID }: ReturnType<typeof deploymentQuery>) {
   const { t } = useTranslation("deploy");
   const { t: tCommon } = useTranslation("common");
-  const location = useLocation();
-  const { queryEditID, queryFromID } = useMemo(
-    () => deploymentQuery(location.search),
-    [location.search],
-  );
   const openID = queryEditID ?? queryFromID;
   const { state, reload } = useDeploymentDraft(openID);
   if (!openID) return <DeployForm />;

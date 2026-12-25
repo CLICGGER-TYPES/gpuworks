@@ -25,6 +25,7 @@ function mount(url = "/analytics/usage") {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const request = new URL(String(input), "http://localhost");
     calls.push(request);
+    if (request.pathname === "/api/v1/console/manifest") return Response.json({ edition: "community", features: [], nav: [], banners: [], actions: ["usage.read"] });
     if (request.pathname === "/api/v1/apikeys") return Response.json(keysStatus === 200 ? { items: [
       { id: 81, user_id: 7, name: "unused-all-models", prefix: "gw-unusedall", created_at: "2026-10-01T00:00:00Z", all_deployments: true, deployments: [] },
       { id: 82, user_id: 7, name: "unused-scoped", prefix: "gw-unusedscope", created_at: "2026-10-01T00:00:00Z", all_deployments: false, deployments: [{ id: 2, name: "qwen", served_name: "qwen" }] },

@@ -1,7 +1,7 @@
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "../components/ui/button";
-import { useConsoleActions } from "../extensions/featureAccess";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 import { useConsoleNavGroups } from "../extensions/shell";
 import { isNavItemAllowed, navGroups, navItemForPath } from "../navigation";
 import NotFoundPage from "../pages/NotFoundPage";
@@ -11,17 +11,20 @@ import { firstPageOf } from "./FirstPage";
 
 // Only matched core routes use this layout, so a path with no page can
 // still reach the 404 even when its first segment names a core section.
-export default function CoreRouteGuard() {
+export default function CoreRouteGuard({ action }: { action?: string }) {
   const { pathname } = useLocation();
   const { manifest } = useConsoleActions();
   const { t } = useTranslation("common");
-  const match = navItemForPath(pathname, navGroups);
-  if (!match) return <Outlet />;
 
   // Community pages also wait for the first action list. Mounting during
   // that read would let a page issue requests before we know it is allowed.
   // The manifest deadline releases the wait even if the read hangs.
   if (manifest.state === "pending") return <Spinner label={t("consoleExtension.loading")} />;
+  // Some routes need a different action from the menu entry they highlight.
+  if (action) return manifestGrants(manifest, action) ? <Outlet /> : <AccessDenied />;
+
+  const match = navItemForPath(pathname, navGroups);
+  if (!match) return <Outlet />;
   // An offered page that the server does not offer is not found, even when
   // its first path segment names a core section. The page also checks this
   // before reading so unread manifests retain the same 404 behavior.

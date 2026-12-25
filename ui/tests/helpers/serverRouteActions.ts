@@ -9,10 +9,18 @@ export type RouteAction = { method: string; path: string; action: string; level:
 
 const source = (path: string) => fs.readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
-export function serverRouteActions(): RouteAction[] {
-  const vocabulary = new Map([...source("internal/server/auth/action_vocabulary.go")
+function serverActionVocabulary() {
+  return [...source("internal/server/auth/action_vocabulary.go")
     .matchAll(/^\t(Action\w+):\s+\{"([a-z_]+\.[a-z_]+)", Scope\w+, (LevelMember|LevelAdmin)\}/gm)]
-    .map((m) => [m[1], { action: m[2], level: m[3] === "LevelMember" ? "member" as const : "admin" as const }]));
+    .map(([, key, action, level]) => ({ key, action, level: level === "LevelMember" ? "member" as const : "admin" as const }));
+}
+
+export function serverActionsForLevel(level: "member" | "admin"): string[] {
+  return serverActionVocabulary().filter((entry) => entry.level === level).map((entry) => entry.action);
+}
+
+export function serverRouteActions(): RouteAction[] {
+  const vocabulary = new Map(serverActionVocabulary().map(({ key, action, level }) => [key, { action, level }]));
   return ["internal/server/api/route_actions_table.go", "internal/server/batch/v1.go"].flatMap((file) =>
     [...source(file).matchAll(/^\t"(GET|POST|PUT|PATCH|DELETE) ([^"]+)":\s+auth\.(Action\w+),/gm)].map((m) => {
       const def = vocabulary.get(m[3]);

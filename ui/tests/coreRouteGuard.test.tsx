@@ -6,7 +6,7 @@ import { after, afterEach, test } from "node:test";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n, dom } from "./helpers/dom.ts";
-import { serverRouteActions } from "./helpers/serverRouteActions.ts";
+import { serverActionsForLevel, serverRouteActions } from "./helpers/serverRouteActions.ts";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 
 register(new URL("./deploySleepableCssHook.mjs", import.meta.url));
@@ -38,8 +38,10 @@ const { resetAnimationFrameScheduler } = await import("@base-ui/utils/useAnimati
 const originalFetch = globalThis.fetch;
 const routes = serverRouteActions();
 const adminActions = [...new Set(routes.map(({ action }) => action))];
-// A default-tenant member whose ceiling grants only the deployment list read.
-const memberActions = routes.filter(({ level, method, path }) =>
+// Match the complete member ceiling from the server vocabulary, including
+// member actions that are currently absent from the route table.
+const memberActions = serverActionsForLevel("member");
+const deploymentsReadActions = routes.filter(({ level, method, path }) =>
   level === "member" && method === "GET" && path === "/api/v1/deployments").map(({ action }) => action);
 const manifest = (actions?: string[], tenantsAvailable = false) => Response.json({ edition: "community", features: [], nav: [], banners: [], actions, tenants_available: tenantsAvailable });
 type ManifestReply = () => Response | Promise<Response>;
@@ -122,18 +124,65 @@ for (const [reason, actions, tenantsAvailable] of [
   });
 }
 
-for (const path of [
-  "/nodes", "/dashboard", "/settings", "/Nodes", "/%6eodes",
-  "/monitor/d/123", "/networks/guide", "/deploy", "/evaluations/123", "/nodes/123/terminal",
-  "/zstack", "/kubernetes", "/ai-store/ai-model?detail=7",
-]) {
+for (const [path, actions = deploymentsReadActions] of [
+  ["/nodes"], ["/dashboard"], ["/settings"], ["/Nodes"], ["/%6eodes"],
+  ["/networks/guide"], ["/evaluations/123"], ["/zstack"], ["/kubernetes"], ["/ai-store/ai-model?detail=7"],
+  ["/monitor/d/123", memberActions.filter((action) => action !== "monitor.read")],
+  ["/deploy", memberActions.filter((action) => action !== "deployments.create")],
+  ["/deploy?edit=123", memberActions.filter((action) => action !== "deployments.update")],
+] as const) {
   test(`${path} shows access denied before the forbidden page can read`, async () => {
-    const reads = serve(() => manifest(path === "/deploy" ? [] : memberActions));
+    const reads = serve(() => manifest([...actions]));
     mount(path);
     await screen.findByRole("heading", denied);
     assert.deepEqual(reads, []);
   });
 }
+
+test("monitor detail allows monitor.read without fleet.read", async () => {
+  const reads = serve(() => manifest(["monitor.read"]));
+  mount("/monitor/d/123");
+  await waitFor(() => assert.ok(reads.includes("/api/v1/monitor/deployments/123"), reads.join(", ")));
+  assert.equal(screen.queryByRole("heading", denied), null);
+});
+
+test("the full member action ceiling cannot open a node terminal before any page API request", async () => {
+  assert.ok(memberActions.includes("nodes.read"));
+  assert.ok(!memberActions.includes("nodes.terminal"));
+  const reads = serve(() => manifest(memberActions));
+  mount("/nodes/123/terminal");
+  await screen.findByRole("heading", denied);
+  assert.deepEqual(reads, []);
+});
+
+for (const [path, action, expectedRead] of [
+  ["/deploy", "deployments.create", "/api/v1/inference-templates/index"],
+  ["/deploy?edit=0", "deployments.create", "/api/v1/inference-templates/index"],
+  ["/deploy?from=123", "deployments.create", "/api/v1/deployments/123/draft"],
+  ["/deploy?edit=123&from=456", "deployments.update", "/api/v1/deployments/123/draft"],
+] as const) {
+  test(`${path} allows the required ${action} action`, async () => {
+    const reads = serve(() => manifest([action]));
+    mount(path);
+    await waitFor(() => assert.ok(reads.includes(expectedRead), reads.join(", ")));
+    assert.equal(screen.queryByRole("heading", denied), null);
+  });
+}
+
+test("analytics GPU detail requires fleet.read without usage.read", async () => {
+  const reads = serve(() => manifest(["fleet.read"]));
+  mount("/analytics/gpus");
+  await screen.findByRole("heading", { name: locale.analytics.title });
+  await waitFor(() => assert.ok(reads.includes("/api/v1/analytics/gpus"), reads.join(", ")));
+  assert.equal(screen.queryByRole("heading", denied), null);
+});
+
+test("analytics GPU detail denies usage.read without fleet.read before any page API request", async () => {
+  const reads = serve(() => manifest(["usage.read"]));
+  mount("/analytics/gpus");
+  await screen.findByRole("heading", denied);
+  assert.deepEqual(reads, []);
+});
 
 test("a direct core link waits for the first manifest, then offers the first readable page after a refusal", async () => {
   const reply = Promise.withResolvers<Response>();
@@ -145,7 +194,7 @@ test("a direct core link waits for the first manifest, then offers the first rea
   assert.equal(screen.queryByRole("heading", { name: locale.nodes.page.title }), null);
   assert.deepEqual(reads, []);
 
-  await act(async () => reply.resolve(manifest(memberActions)));
+  await act(async () => reply.resolve(manifest(deploymentsReadActions)));
   await screen.findByRole("heading", denied);
   assert.ok(screen.getByText(locale.routeGuard.description));
   assert.deepEqual(reads, []);
@@ -195,7 +244,7 @@ test("a direct read page can mount past the first deadline even when a reread is
   await screen.findByRole("heading", { name: locale.nodes.page.title }, { timeout: 3000 });
   assert.equal(manifestReads, 2);
   await waitFor(() => assert.ok(reads.includes("/api/v1/nodes")));
-  await act(async () => reply.resolve(manifest(memberActions)));
+  await act(async () => reply.resolve(manifest(deploymentsReadActions)));
   await screen.findByRole("heading", denied);
   await act(async () => first.resolve(manifest(adminActions)));
   assert.equal(screen.queryByRole("heading", { name: locale.nodes.page.title }), null);

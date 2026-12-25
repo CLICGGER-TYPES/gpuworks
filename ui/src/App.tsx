@@ -8,6 +8,8 @@ import ChangeStreamNotice from "./app/ChangeStreamNotice";
 import LeaderChangeNotice from "./app/LeaderChangeNotice";
 import ConsoleManifestWait from "./app/ConsoleManifestWait";
 import CoreRouteGuard from "./app/CoreRouteGuard";
+import { analyticsTabAction } from "./pages/analytics/types";
+import { deploymentQuery } from "./pages/deploy/deploymentQuery";
 import FirstPage, { LandingCorrection } from "./app/FirstPage";
 import { lazyPage } from "./app/lazyPage";
 import { ConsoleIcon } from "./ui-kit/consoleIcons";
@@ -18,7 +20,7 @@ import UpdateNotice from "./components/UpdateNotice";
 import NoticeBell from "./components/NoticeBell";
 import AssistantPanel from "./assistant/AssistantPanel";
 import { AssistantProvider, useAssistant } from "./assistant/AssistantContext";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Suspense, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import SessionBoundary from "./components/SessionBoundary";
@@ -100,7 +102,7 @@ export default function App() {
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/t/:slug/login" element={<Navigate to="/" replace />} />
             {/* The terminal uses the full viewport and shares the session gate. */}
-            <Route element={<CoreRouteGuard />}>
+            <Route element={<CoreRouteGuard action="nodes.terminal" />}>
               <Route path="/nodes/:uuid/terminal" element={<Suspense fallback={<PageLoading />}><TerminalPage /></Suspense>} />
             </Route>
             <Route path="*" element={<AuthenticatedShell onLogout={logout} />} />
@@ -115,6 +117,17 @@ export default function App() {
 function ModelsAlias() {
   const { search } = useLocation();
   return <Navigate replace to={`/models${search}`} />;
+}
+
+function DeployRouteGuard() {
+  const { search } = useLocation();
+  const { queryEditID } = deploymentQuery(search);
+  return <CoreRouteGuard action={queryEditID ? "deployments.update" : "deployments.create"} />;
+}
+
+function AnalyticsRouteGuard() {
+  const { tab } = useParams();
+  return <CoreRouteGuard action={analyticsTabAction(tab)} />;
 }
 
 function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
@@ -164,11 +177,18 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
             <Route path="/community/import" element={<CommunityImportPage />} />
             {/* The old models address: same page, so the menu and its breadcrumb follow /models. */}
             <Route path="/ai-store/ai-model" element={<ModelsAlias />} />
+            <Route element={<CoreRouteGuard action="monitor.read" />}>
+              <Route path="/monitor/d/:id" element={<ServiceMonitorPage />} />
+            </Route>
+            <Route element={<AnalyticsRouteGuard />}>
+              <Route path="/analytics/:tab?" element={<AnalyticsPage />} />
+            </Route>
+            <Route element={<DeployRouteGuard />}>
+              <Route path="/deploy" element={<DeployPage />} />
+            </Route>
             <Route element={<CoreRouteGuard />}>
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/monitor" element={<MonitorPage />} />
-              <Route path="/monitor/d/:id" element={<ServiceMonitorPage />} />
-              <Route path="/analytics/:tab?" element={<AnalyticsPage />} />
               <Route path="/nodes" element={<NodesPage />} />
               <Route path="/gpus" element={<GPUPage />} />
               <Route path="/providers" element={<CloudProvidersPage />} />
@@ -181,7 +201,6 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
               <Route path="/networks" element={<NetworksPage />} />
               <Route path="/networks/guide" element={<NetworkTopologyGuide />} />
               <Route path="/networks/:id" element={<NetworkDetailRedirect />} />
-              <Route path="/deploy" element={<DeployPage />} />
               <Route path="/deployments" element={<DeploymentsPage />} />
               <Route path="/scheduling" element={<SchedulingPage />} />
               <Route path="/batches" element={<BatchesPage />} />
