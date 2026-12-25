@@ -16,6 +16,7 @@ const { default: DiagnosticsBundleCard } = await import("../src/pages/settings/D
 type DebugSessionState = import("../src/diagnosticsApi.ts").DebugSessionState;
 type DebugSessionStart = import("../src/diagnosticsApi.ts").DebugSessionStart;
 type DiagnosticsBundles = import("../src/diagnosticsApi.ts").DiagnosticsBundles;
+type DiagnosticsSuggestedScope = import("../src/diagnosticsApi.ts").DiagnosticsSuggestedScope;
 type DiagnosticsBundleStart = import("../src/diagnosticsApi.ts").DiagnosticsBundleStart;
 
 const d = locale.settings.diagnostics as {
@@ -29,9 +30,9 @@ const limits = {
   default_duration_seconds: 600, min_duration_seconds: 60, max_duration_seconds: 3600, default_max_bytes: 10 * 2 ** 30,
   max_max_bytes: 50 * 2 ** 30, node_max_bytes: 200 * 2 ** 20, request_max_bytes: 16 * 2 ** 20, keep_days: 7,
 };
-const bundleLimits = { default_window_seconds: 3600, max_window_seconds: 604800, max_nodes: 64, max_instances: 64, keep_days: 7 };
+const bundleLimits = { default_window_seconds: 86400, max_window_seconds: 604800, max_nodes: 64, max_instances: 64, keep_days: 7 };
 
-function stub({ role = "admin", debug, bundles }: { role?: string; debug?: () => DebugSessionState | Error; bundles?: () => DiagnosticsBundles | Error }) {
+function stub({ role = "admin", debug, bundles, suggested }: { suggested?: DiagnosticsSuggestedScope; role?: string; debug?: () => DebugSessionState | Error; bundles?: () => DiagnosticsBundles | Error }) {
   const starts: DebugSessionStart[] = [];
   const bundleStarts: DiagnosticsBundleStart[] = [];
   let stops = 0;
@@ -56,11 +57,16 @@ function stub({ role = "admin", debug, bundles }: { role?: string; debug?: () =>
     if (v instanceof Error) throw v;
     return v;
   };
+  let suggestions = 0;
+  apiModule.api.diagnosticsSuggestedScope = async () => {
+    suggestions++;
+    return suggested;
+  };
   apiModule.api.startDiagnosticsBundle = async (body) => {
     bundleStarts.push(body);
     return { id: "b1", requested_by: "admin", created_at: "", from: "", to: "", deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: true, state: "running", size_bytes: 0, items: [] };
   };
-  return { starts, bundleStarts, stops: () => stops };
+  return { starts, bundleStarts, stops: () => stops, suggestions: () => suggestions };
 }
 
 function renderWith(node: React.ReactNode) {
@@ -161,7 +167,7 @@ test("collecting diagnostics sends the window and lists the archive to download"
   const sent = api.bundleStarts[0];
   assert.equal(sent.doctor, false);
   assert.deepEqual([sent.deployment_ids, sent.node_uuids], [[], []]);
-  assert.equal(Date.parse(sent.to!) - Date.parse(sent.from!), 3600 * 1000, "the default window is the last hour");
+  assert.equal(Date.parse(sent.to!) - Date.parse(sent.from!), 86400 * 1000, "the default window is the server's");
 
   list = { bundles: [ready], limits: bundleLimits };
   cleanup();
@@ -279,4 +285,70 @@ test("each card states what it does in one line and keeps the details behind the
     assert.equal((await screen.findByRole("tooltip")).textContent, help);
     cleanup();
   }
+});
+
+test("pre-selects suggested deployments and nodes, allows clearing and restoring suggested scope, and warns on empty scope", async () => {
+  const api = stub({
+    suggested: { window_seconds: 86400, deployment_ids: [7], failed_deployment_ids: [7], node_uuids: ["n1"] },
+  });
+  const user = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
+  await user.click(screen.getByRole("button", { name: d.bundle.start }));
+  assert.ok(await screen.findByText(d.bundle.startConfirm));
+  await confirm(user);
+  await waitFor(() => assert.equal(api.bundleStarts.length, 1));
+  assert.deepEqual(api.bundleStarts[0].deployment_ids, [7]);
+  assert.deepEqual(api.bundleStarts[0].node_uuids, ["n1"]);
+  // The time collected by default covers what the suggestion looked at.
+  assert.equal(Date.parse(api.bundleStarts[0].to!) - Date.parse(api.bundleStarts[0].from!), 86400_000);
+  // Starting reads the list again, not the suggestion.
+  assert.equal(api.suggestions(), 1);
+
+  // Clearing selection shows the restore button, and confirming empty scope warns the user.
+  cleanup();
+  const user2 = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
+  await user2.click(screen.getByRole("button", { name: d.bundle.clearScope }));
+  const useSuggested = await screen.findByRole("button", { name: d.bundle.useSuggested });
+  await user2.click(screen.getByRole("button", { name: d.bundle.start }));
+  assert.ok(await screen.findByText(d.bundle.startConfirmEmpty));
+  await confirm(user2);
+  await waitFor(() => assert.equal(api.bundleStarts.length, 2));
+  assert.deepEqual(api.bundleStarts[1].deployment_ids, []);
+  assert.deepEqual(api.bundleStarts[1].node_uuids, []);
+
+  // Clicking "Use suggested deployments and nodes" restores the server-suggested scope.
+  await user2.click(useSuggested);
+  assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
+});
+
+test("shows compact scope counts in the table and folds large scopes in the expanded row", async () => {
+  const manyDeps = Array.from({ length: 10 }, (_, i) => i + 1);
+  const manyNodes = Array.from({ length: 9 }, (_, i) => `node-${i + 1}`);
+  stub({
+    bundles: () => ({
+      bundles: [
+        {
+          id: "b-empty", requested_by: "admin", created_at: "2026-11-02T10:00:00Z", from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z",
+          deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: false, state: "ready", size_bytes: 10, items: [],
+        },
+        {
+          id: "b-large", requested_by: "admin", created_at: "2026-11-02T10:05:00Z", from: "2026-11-02T09:05:00Z", to: "2026-11-02T10:05:00Z",
+          deployment_ids: manyDeps, instance_uuids: [], node_uuids: manyNodes, doctor: true, state: "ready", size_bytes: 2048, items: [],
+        },
+      ],
+      limits: bundleLimits,
+    }),
+  });
+  const user = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.scopeServerOnly));
+  assert.ok(screen.getByText(d.bundle.scopeCounts.replace("{{deployments}}", "10").replace("{{nodes}}", "9")));
+  const expandButtons = screen.getAllByRole("button", { name: /expand row/i });
+  await user.click(expandButtons[1]);
+  // Only first 6 items shown initially; remaining 4 deployments and 3 nodes folded behind toggles.
+  assert.ok(await screen.findByText(d.bundle.scopeShowMore.replace("{{count}}", "4")));
+  assert.ok(screen.getByText(d.bundle.scopeShowMore.replace("{{count}}", "3")));
+  assert.equal(screen.queryByText("#10"), null);
+  await user.click(screen.getByRole("button", { name: d.bundle.scopeShowMore.replace("{{count}}", "4") }));
+  assert.ok(await screen.findByText("#10"));
 });

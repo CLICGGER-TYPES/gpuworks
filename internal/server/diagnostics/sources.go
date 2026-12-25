@@ -25,6 +25,7 @@ type SnapshotStore interface {
 	// the nodes a deployment without an instance is prepared on.
 	DeploymentStartup(id uint) (StartupRecords, error)
 	EventInstances(id uint, from, to time.Time, limit int) ([]StartupInstance, error)
+	SuggestScope(ctx context.Context, since time.Time, maxInstances, maxNodes int) (SuggestedScope, error)
 	SnapshotRecords(ctx context.Context, scope SnapshotScope) (docs map[string]any, depIDs []uint, err error)
 }
 
@@ -124,6 +125,13 @@ func (s ServerSources) EventInstances(id uint, from, to time.Time, limit int) ([
 		return nil, errors.New("diagnostics store is not configured")
 	}
 	return s.Store.EventInstances(id, from, to, limit)
+}
+
+func (s ServerSources) SuggestScope(ctx context.Context, since time.Time, maxInstances, maxNodes int) (SuggestedScope, error) {
+	if s.Store == nil {
+		return SuggestedScope{}, errors.New("diagnostics store is not configured")
+	}
+	return s.Store.SuggestScope(ctx, since, maxInstances, maxNodes)
 }
 
 // Snapshot is the records a supporter would otherwise ask for one by one:

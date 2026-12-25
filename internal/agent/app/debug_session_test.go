@@ -73,6 +73,12 @@ func TestDebugSessionRPC(t *testing.T) {
 // A diagnostics read carries the agent's log and the named sessions' files,
 // nothing the server names by path.
 func TestStreamDiagnosticsCarriesTheAgentLogAndSessions(t *testing.T) {
+	origDmesg, origHCCN := diagReadDmesg, diagReadHCCN
+	diagReadDmesg = func(context.Context) ([]byte, bool) { return nil, false }
+	diagReadHCCN = func(context.Context) ([]byte, bool) { return nil, false }
+	t.Cleanup(func() {
+		diagReadDmesg, diagReadHCCN = origDmesg, origHCCN
+	})
 	dir := t.TempDir()
 	n := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none", nil, nil)
 	n.logDir = dir

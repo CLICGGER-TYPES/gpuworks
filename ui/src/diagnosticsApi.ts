@@ -98,11 +98,20 @@ export interface DiagnosticsBundlesLimits {
   keep_days: number;
 }
 
+export interface DiagnosticsSuggestedScope {
+  window_seconds: number;
+  deployment_ids: number[];
+  failed_deployment_ids: number[];
+  node_uuids: string[];
+}
+
 export interface DiagnosticsBundles {
   bundles: DiagnosticsBundle[];
   /** Control-plane members that did not answer; their collections are not listed. */
   unavailable_members?: string[];
   limits: DiagnosticsBundlesLimits;
+  /** Server-computed default selection covering recent failures or active deployments; only when asked for. */
+  suggested_scope?: DiagnosticsSuggestedScope;
 }
 
 export interface DiagnosticsBundleStart {

@@ -18,6 +18,9 @@ const startupLead = 10 * time.Minute
 // it has now.
 const maxRemovedInstances = MaxBundleInstances / 2
 
+// minStartupWindow is the least a collection since the startup covers.
+const minStartupWindow = time.Hour
+
 // StartupRecords is what the records say of a deployment's startup.
 type StartupRecords struct {
 	// CreatedAt is when the deployment was created.
@@ -47,14 +50,14 @@ func (r StartupRecords) began() time.Time {
 
 // coverStartup is req with the window and the scope it leaves out chosen so
 // that the collection covers its deployments since their startup: from just
-// before it began (at least DefaultBundleWindow, at most MaxBundleWindow),
+// before it began (at least minStartupWindow, at most MaxBundleWindow),
 // with the instances removed since, whose logs and events outlive them, and
 // the nodes where a deployment that has no instance yet is prepared. Over
 // the bounds, what did not start comes first and what runs last.
 func (m *Manager) coverStartup(req BundleRequest, now time.Time) (BundleRequest, error) {
 	var waiting, running []StartupInstance
 	var preparation []string
-	from := now.Add(-DefaultBundleWindow)
+	from := now.Add(-minStartupWindow)
 	for _, id := range req.DeploymentIDs {
 		records, err := m.sources.DeploymentStartup(id)
 		if err != nil {

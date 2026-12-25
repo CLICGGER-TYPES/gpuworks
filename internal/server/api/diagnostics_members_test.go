@@ -115,7 +115,7 @@ func TestDiagnosticsBundlesAcrossClusterMembers(t *testing.T) {
 			`","deployment_ids":[],"instance_uuids":[],"node_uuids":[],"doctor":false,"state":"ready","size_bytes":1,` +
 			`"items":[{"id":"server_log","path":"server/gpuworks-server.log","status":"pass","bytes":1}],"member":"` + member + `"}`
 	}
-	limits := `"limits":{"default_window_seconds":3600,"max_window_seconds":604800,"max_nodes":64,"max_instances":64,"keep_days":7}`
+	limits := `"limits":{"default_window_seconds":86400,"max_window_seconds":604800,"max_nodes":64,"max_instances":64,"keep_days":7}`
 	if rec := call("/api/v1/diagnostics/bundles"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"bundles":[`+
 		bundle("bundle-c", "2026-12-01T10:02:00Z", "member-c:9001")+","+bundle("bundle-b", "2026-12-01T10:01:00Z", "member-b:9001")+","+
 		bundle("bundle-a", "2026-12-01T10:00:00Z", "member-a:9001")+`],`+limits+`}` {

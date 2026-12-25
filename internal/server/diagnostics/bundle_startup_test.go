@@ -35,7 +35,7 @@ func TestStartupCollectionWindow(t *testing.T) {
 			{UUID: "c", State: proto.InstFailed, CreatedAt: ago(90 * time.Hour)},
 		}}, ago(90*time.Hour + startupLead)},
 		"no instance yet: the deployment": {StartupRecords{CreatedAt: ago(20 * time.Hour)}, ago(20*time.Hour + startupLead)},
-		"never less than the default":     {StartupRecords{CreatedAt: ago(5 * time.Minute)}, ago(DefaultBundleWindow)},
+		"never less than an hour":         {StartupRecords{CreatedAt: ago(5 * time.Minute)}, ago(minStartupWindow)},
 		"never more than the bound":       {StartupRecords{CreatedAt: ago(30 * 24 * time.Hour)}, ago(MaxBundleWindow)},
 		"every instance runs": {StartupRecords{CreatedAt: ago(100 * time.Hour), Instances: []StartupInstance{
 			{UUID: "a", State: proto.InstRunning, CreatedAt: ago(30 * time.Hour)},

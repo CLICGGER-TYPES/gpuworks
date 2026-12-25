@@ -194,6 +194,7 @@ func doctorHost(r *proto.DoctorReport, extra []proto.PathUsage, runtimeName stri
 		r.Findings = append(r.Findings, finding)
 	}
 	doctorFilesystems(r, runtimeName)
+	doctorHostMemoryFacts(r)
 }
 
 // doctorFilesystemOf identifies the filesystem holding a path (its device

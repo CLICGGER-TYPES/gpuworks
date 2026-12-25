@@ -17,22 +17,25 @@ const (
 	BundleItemServerStall = "server_stall_report"
 	// A cluster member's own files beside its log, when its membership
 	// could not be read (otherwise they are under members/<name>/).
-	BundleItemServerMember        = "server_member"
-	BundleItemServerRoleEvents    = "server_role_events"
-	BundleItemServerLeaderChanges = "server_leader_changes"
-	BundleItemServerClusterStatus = "server_cluster_status"
-	BundleItemDebugFile           = "debug_file"
-	BundleItemNode                = "node"
-	BundleItemNodeAgentLog        = "node_agent_log"
-	BundleItemNodeDoctor          = "node_doctor"
-	BundleItemNodeDebugFile       = "node_debug_file"
-	BundleItemInstanceLog         = "instance_log"
-	BundleItemRecords             = "records"
-	BundleItemMembers             = "members"
-	BundleItemMember              = "member"
-	BundleItemMemberIndex         = "member_index"
-	BundleItemMemberFile          = "member_file"
-	BundleItemRecord              = "record"
+	BundleItemServerMember         = "server_member"
+	BundleItemServerRoleEvents     = "server_role_events"
+	BundleItemServerLeaderChanges  = "server_leader_changes"
+	BundleItemServerClusterStatus  = "server_cluster_status"
+	BundleItemDebugFile            = "debug_file"
+	BundleItemNode                 = "node"
+	BundleItemNodeAgentLog         = "node_agent_log"
+	BundleItemNodeDoctor           = "node_doctor"
+	BundleItemNodeDebugFile        = "node_debug_file"
+	BundleItemNodeDmesg            = "node_dmesg_hardware"
+	BundleItemNodeAcceleratorLinks = "node_accelerator_links"
+	BundleItemInstanceLog          = "instance_log"
+	BundleItemSummary              = "summary"
+	BundleItemRecords              = "records"
+	BundleItemMembers              = "members"
+	BundleItemMember               = "member"
+	BundleItemMemberIndex          = "member_index"
+	BundleItemMemberFile           = "member_file"
+	BundleItemRecord               = "record"
 )
 
 // ID is the lower_snake id of the part Path names.
@@ -57,12 +60,18 @@ func (it BundleItem) ID() string {
 		return BundleItemServerClusterStatus
 	case parts[0] == "debug":
 		return BundleItemDebugFile
-	case parts[0] == "nodes" && len(parts) == 2:
+	case it.Path == "summary.md":
+		return BundleItemSummary
+	case it.Path == "nodes", parts[0] == "nodes" && len(parts) == 2:
 		return BundleItemNode
 	case parts[0] == "nodes" && len(parts) == 3 && parts[2] == "agent.log":
 		return BundleItemNodeAgentLog
 	case parts[0] == "nodes" && len(parts) == 3 && parts[2] == "doctor.json":
 		return BundleItemNodeDoctor
+	case parts[0] == "nodes" && len(parts) == 3 && parts[2] == "dmesg-hardware.log":
+		return BundleItemNodeDmesg
+	case parts[0] == "nodes" && len(parts) == 3 && parts[2] == "accelerator-links.txt":
+		return BundleItemNodeAcceleratorLinks
 	case parts[0] == "nodes" && len(parts) > 3 && parts[2] == "debug":
 		return BundleItemNodeDebugFile
 	case parts[0] == "instances":

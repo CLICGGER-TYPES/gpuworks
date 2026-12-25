@@ -193,7 +193,7 @@ var writeRouteDocs = map[string]string{
 
 	"POST /api/v1/deployments/{}/wake-on-request": "允许请求唤醒：解除该部署全部实例的保持休眠，不唤醒任何实例（休眠意图不变），并撤销部署整体的睡眠命令；返回 `{\"released\":[实例 UUID]}`，没有被保持的实例时为空列表。有解除时时间线记 `SLEEP_HOLD_RELEASED`（`instances`、`actor`）。部署不可睡 400（同休眠的码），部署不存在 404",
 
-	"POST /api/v1/diagnostics/bundles": "开始收集 `{from?, to?, deployment_ids?, instance_uuids?, node_uuids?, startup?, doctor?}`（RFC 3339；都省略为最近 1 小时；`doctor` 默认 `true`；`startup` 为 `true` 时由 server 选实例和省略的时间范围、节点，覆盖所选部署这次启动以来：从最早一个现有实例（没有实例时为部署）创建前 10 分钟到现在，1 小时到 7 天，含期间已删除的实例（每个部署最近 32 个）和正在准备镜像、模型的节点），返回 202 与 `state: \"running\"` 的收集。时间范围无效或超过 7 天、节点或实例超过 64 个时 400 `DIAGNOSTICS_BUNDLE_INVALID`，部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有收集在进行 409 `DIAGNOSTICS_BUNDLE_RUNNING`，本服务器此刻不在领导任期内（换主进行中或正在停止）503 `DIAGNOSTICS_COLLECTION_TERM_ENDED`。收集在发起时的领导任期内运行，不随请求结束",
+	"POST /api/v1/diagnostics/bundles": "开始收集 `{from?, to?, deployment_ids?, instance_uuids?, node_uuids?, startup?, doctor?}`（RFC 3339；都省略为最近 24 小时；`doctor` 默认 `true`；`startup` 为 `true` 时由 server 选实例和省略的时间范围、节点，覆盖所选部署这次启动以来：从最早一个现有实例（没有实例时为部署）创建前 10 分钟到现在，1 小时到 7 天，含期间已删除的实例（每个部署最近 32 个）和正在准备镜像、模型的节点），返回 202 与 `state: \"running\"` 的收集。时间范围无效或超过 7 天、节点或实例超过 64 个时 400 `DIAGNOSTICS_BUNDLE_INVALID`，部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有收集在进行 409 `DIAGNOSTICS_BUNDLE_RUNNING`，本服务器此刻不在领导任期内（换主进行中或正在停止）503 `DIAGNOSTICS_COLLECTION_TERM_ENDED`。收集在发起时的领导任期内运行，不随请求结束",
 
 	"POST /api/v1/diagnostics/debug-session": "开始调试采集 `{duration_seconds?, max_bytes?, deployment_ids?, node_uuids?}`（省略取默认值 600 秒、10 GiB），返回 201 与状态。时长不在 60–3600 秒或大小不在 1 MiB–50 GiB 时 400 `DEBUG_SESSION_INVALID`（`params.field`、`params.max`），部署或节点不存在 400 `DIAGNOSTICS_SCOPE_UNKNOWN`，已有采集 409 `DEBUG_SESSION_OPEN`，服务端未启用诊断 404 `DIAGNOSTICS_UNAVAILABLE`",
 

@@ -481,6 +481,7 @@
   },
   "logExport": {
     "action": "导出日志",
+    "exportDiagnostics": "导出诊断包",
     "sinceInstance": "从实例启动开始",
     "sinceDeployment": "从部署创建开始",
     "sinceAtMost": "{{since}}（最长 {{days}} 天）",

@@ -238,6 +238,9 @@ func run(log *slog.Logger, args []string) error {
 	// repeating records (a vendor tool failing on every probe) to a few lines
 	// and a count.
 	log, tee, throttle := debuglog.NewLogger(self, logthrottle.Options{Identity: []string{"code", "reason"}})
+	tee.SetSessionFilter(func() debuglog.SessionFilter {
+		return debuglog.NewPollDenoiseFilter(time.Minute)
+	})
 	throttleCtx, stopThrottle := context.WithCancel(context.Background())
 	defer stopThrottle()
 	go throttle.Run(throttleCtx)

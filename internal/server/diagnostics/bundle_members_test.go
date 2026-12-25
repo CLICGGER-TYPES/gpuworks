@@ -148,7 +148,7 @@ func clusterFixture(t *testing.T, now time.Time) (*Manager, *fakeCluster) {
 
 func collect(t *testing.T, m *Manager) (Bundle, map[string]string) {
 	t.Helper()
-	b, archive, err := m.CollectNow(context.Background(), BundleRequest{RequestedBy: "admin"})
+	b, archive, err := m.CollectNow(context.Background(), BundleRequest{From: m.now().Add(-time.Hour), RequestedBy: "admin"})
 	if err != nil {
 		t.Fatalf("collection failed: %v", err)
 	}

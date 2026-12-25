@@ -48,10 +48,19 @@ func (p *Proxy) serveTarget(w http.ResponseWriter, r *http.Request, tgt target, 
 	facts := requestFacts{id: id, trace: ident.trace, model: ident.model, deploymentID: deploymentID, caller: caller, path: r.URL.Path,
 		dispatchedAt: dispatched, body: body, pd: tgt.stage.record(live.receivedAt), priorityClass: priorityClassFrom(r.Context())}
 	ob := &copyObservation{
-		log:         p.log,
-		requestID:   id,
-		method:      r.Method,
-		path:        r.URL.Path,
+		log:          p.log,
+		requestID:    id,
+		method:       r.Method,
+		path:         r.URL.Path,
+		deploymentID: deploymentID,
+		instanceUUID: tgt.instanceUUID,
+		model:        ident.model,
+		currentInstance: func() string {
+			if tgt.attempt != nil && tgt.attempt.sentTo != "" {
+				return tgt.attempt.sentTo
+			}
+			return tgt.instanceUUID
+		},
 		started:     dispatched,
 		declaredLen: -1,
 		reading:     reading,

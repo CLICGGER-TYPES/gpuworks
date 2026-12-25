@@ -19,9 +19,12 @@ func (e *tunnelOpenError) Unwrap() error { return e.err }
 type routeAttempt struct {
 	candidates []candidate
 	current    *lease
-	tried      map[string]bool
-	started    time.Time
-	attempts   int
+	// sentTo is the instance the request was last sent to. It outlives
+	// current, which a failed send releases before the error is logged.
+	sentTo   string
+	tried    map[string]bool
+	started  time.Time
+	attempts int
 	// modelName is the name the request body asks the engine for: the
 	// first replica's, then each retried replica's (empty: the public name).
 	modelName string
@@ -69,6 +72,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		a.started = time.Now()
 	}
 	for {
+		a.sentTo = a.current.c.instanceUUID
 		resp, err := t.guard.roundTrip(t.base, req, a.current.c)
 		if err == nil {
 			return resp, nil

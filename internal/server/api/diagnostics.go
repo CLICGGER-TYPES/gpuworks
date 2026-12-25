@@ -138,6 +138,7 @@ func (a *apiHandlers) deleteDebugSession(w http.ResponseWriter, _ *http.Request)
 type DiagnosticsBundles interface {
 	StartBundle(ctx context.Context, req diagnostics.BundleRequest) (diagnostics.Bundle, error)
 	ListBundles(ctx context.Context) diagnostics.BundleListing
+	SuggestScope(ctx context.Context) diagnostics.SuggestedScope
 	LocateBundle(ctx context.Context, id string) (diagnostics.KeptBundle, error)
 	// OpenBundle opens a ready collection this member keeps.
 	OpenBundle(id string) (*os.File, diagnostics.Bundle, error)
@@ -202,6 +203,17 @@ func (a *apiHandlers) getDiagnosticsBundles(w http.ResponseWriter, r *http.Reque
 			out.Bundles = append(out.Bundles, keptBundleDTO(b))
 		}
 		out.Coverage = dto.Coverage{Partial: list.Partial, UnavailableMembers: list.Unavailable}
+		// Only when asked: the list is polled while a collection runs, and the
+		// suggestion reads instances and a day of events.
+		if r.URL.Query().Get("include") == "suggested_scope" {
+			suggested := a.d.Diagnostics.SuggestScope(r.Context())
+			out.SuggestedScope = &dto.DiagnosticsSuggestedScope{
+				WindowSeconds:       suggested.WindowSeconds,
+				DeploymentIDs:       suggested.DeploymentIDs,
+				FailedDeploymentIDs: suggested.FailedDeploymentIDs,
+				NodeUUIDs:           suggested.NodeUUIDs,
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

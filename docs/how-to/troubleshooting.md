@@ -1628,19 +1628,22 @@ curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutines.txt
 
 不能登录客户服务器时，让管理员在 **设置 → 诊断** 里操作，把下载的压缩包发回来。
 
-**收集诊断信息**：选时间范围（默认最近 1 小时，最长 7 天）、相关的部署和节点，点**开始收集**；完成后在列表里下载 `gpuworks-diagnostics-<id>.tar.gz`。包里有：
+**收集诊断信息**：选时间范围（默认最近 24 小时，最长 7 天）、相关的部署和节点（默认预选最近 24 小时有失败的部署，没有失败时为活跃的部署，以及它们所在的和其他近期活跃的节点；都清空则只收集 server 日志与平台记录，不含节点和实例日志），点**开始收集**；完成后在列表里下载 `gpuworks-diagnostics-<id>.tar.gz`。包里有：
 
 | 路径 | 内容 |
 |---|---|
 | `manifest.json` | 本次收集的范围、server 版本，以及每一项的检查结果：`pass` 完整收集、`warn` 达到大小上限只保留部分、`skip` 未读取（节点离线、agent 版本不支持）、`fail` 读取失败（附错误原文） |
+| `summary.md` | 从包内其他内容整理的概要：收集范围、没收全的项、所选部署、节点与诊断结果、最新 100 条失败与关键事件。先看它 |
 | `server/disk.json` | server 的数据、日志、备份目录与 SQLite 临时目录：所在文件系统的总量与剩余量，以及每个目录下各项的大小（从大到小） |
 | `server/host-identity.json` | server 所在机器的身份（系统 UUID、主板序列号、machine-id、根文件系统 UUID），每项只有加盐摘要 `h` 与原始值的最后 4 个字符 `tail`，读不到的项缺省；盐是固定的，同一台机器在每次收集里摘要相同，见[扩展点](../dev/extensions.md#管理-server-的主机身份) |
 | `server/gpuworks-server.log` | 时间范围内的 server 日志（含 info，日志页只有 warn 以上） |
 | `server/stalls/stall-<时间>.txt` | 时间范围内的[卡顿报告](#server-卡住或偶发变慢时卡顿报告与现场堆栈)，原样收入 |
 | `members/index.json` | 只在[控制面集群](../explanation/control-plane-cluster.md)上有：每个成员一项。成员的部分没收到时 `missing` 写明原因，收到了则没有这个字段（`unreachable` 连不上、`timeout` 超时、`refused` 对方不认本成员的密钥、`unsupported` 对方的版本还没有这个功能（升级过程中未升级的成员）、`busy` 对方正在为另一次收集读取、`failed` 对方报错、应答的不是要找的成员或传到一半断了，错误原文在 `evidence`），应答的成员密钥指纹（`answered_key`），被截断的内容（`truncated`），以及该成员的时钟与收集成员相差多少毫秒（`clock_offset_ms`，以请求发出的时刻为准）。有成员没收到时 `complete` 为 `false` |
 | `members/<成员>/` | 每个成员一个目录，名字是成员的数据库地址（`:` 换成 `_`）。`server.log` 是该成员时间范围内的 server 日志，`role-events.log` 是其中的数据库角色记录，`leader-changes.log` 是其中的 leader 变化汇总，`stalls/` 是它的卡顿报告，`cluster-status.txt` 是它看到的集群状态（第一行 `Observed:` 是观察的时刻，最多比收集早 30 秒），`member.json` 是它的版本、server 与数据库辅助程序的 SHA-256、存储档位和日志文件位置。发起收集的成员（`self: true`）的日志和卡顿报告在 `server/` 下，不重复放 |
-| `nodes/<uuid>/agent.log`、`doctor.json` | 所选节点（不选时为所选部署的实例所在节点）的 agent 日志与诊断报告 |
-| `instances/<uuid>.log` | 所选部署的实例日志 |
+| `nodes/<uuid>/agent.log`、`doctor.json` | 所选节点（不选时为所选部署的实例所在节点，含时间范围内已删除的实例原来所在的节点）的 agent 日志与诊断报告 |
+| `nodes/<uuid>/dmesg-hardware.log` | 该节点内核日志里与加速卡、PCIe、内存不足有关的最新 200 行；与所选时间范围无关。读不到时写明原因，没有相关记录时没有这个文件 |
+| `nodes/<uuid>/accelerator-links.txt` | 只在昇腾节点上有：`hccn_tool` 报告的每张卡的链路与 TLS 状态 |
+| `instances/<uuid>.log` | 所选部署的实例日志，含时间范围内已删除的实例 |
 | `debug/<会话>/`、`nodes/<uuid>/debug/` | 时间重叠的调试采集 |
 | `db/*.json` | 全部节点、所选部署与实例、时间范围内的事件（每个部署最新的 5000 条）、所选节点的镜像状态、所选节点与共享存储的模型文件状态、镜像目录、存储、设置、所选部署的请求记录 |
 

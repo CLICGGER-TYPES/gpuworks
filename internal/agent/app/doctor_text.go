@@ -20,6 +20,26 @@ func renderDoctorText(r proto.DoctorReport) string {
 		line("host      %s  %s/%s  kernel %s", h.Hostname, h.OS, h.Arch, h.Kernel)
 		line("cpu       %s x%d", h.CPUModel, h.CPUCores)
 		line("memory    %s total, %s available", gibText(h.MemTotalBytes), gibText(h.MemAvailBytes))
+		if h.PageSizeBytes > 0 || h.THPEnabled != "" || h.THPShmemEnabled != "" {
+			var parts []string
+			if h.PageSizeBytes > 0 {
+				parts = append(parts, fmt.Sprintf("%d KiB", h.PageSizeBytes/1024))
+			}
+			if h.THPEnabled != "" {
+				parts = append(parts, "thp="+h.THPEnabled)
+			}
+			if h.THPShmemEnabled != "" {
+				parts = append(parts, "shmem_thp="+h.THPShmemEnabled)
+			}
+			line("pages     %s", strings.Join(parts, "  "))
+		}
+		if h.Shm != nil && (h.Shm.TotalBytes > 0 || h.Shm.MountOptions != "") {
+			optSuffix := ""
+			if h.Shm.MountOptions != "" {
+				optSuffix = "  [" + h.Shm.MountOptions + "]"
+			}
+			line("shm       /dev/shm  %s total, %s available%s", gibText(h.Shm.TotalBytes), gibText(h.Shm.AvailBytes), optSuffix)
+		}
 		for i, d := range h.Disks {
 			label := "disk"
 			if i > 0 {

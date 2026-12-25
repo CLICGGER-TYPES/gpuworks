@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/logging"
 )
@@ -36,6 +37,21 @@ func (l *nodeLogs) streamDiagnostics(ctx context.Context, sessions []string, w i
 		}
 		if err := addTarFile(tw, filepath.Join(dir, name), filepath.ToSlash(name)); err != nil && !os.IsNotExist(err) {
 			return err
+		}
+	}
+	now := time.Now()
+	if ctx.Err() == nil {
+		if body, ok := diagReadDmesg(ctx); ok {
+			if err := writeTarBytes(tw, "dmesg-hardware.log", body, now); err != nil {
+				return err
+			}
+		}
+	}
+	if ctx.Err() == nil {
+		if body, ok := diagReadHCCN(ctx); ok {
+			if err := writeTarBytes(tw, "accelerator-links.txt", body, now); err != nil {
+				return err
+			}
 		}
 	}
 	return tw.Close()
