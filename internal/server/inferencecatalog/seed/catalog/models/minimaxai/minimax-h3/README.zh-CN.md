@@ -56,6 +56,20 @@ NVIDIA 档位按 vLLM-Omni 官方 MiniMax H3 recipe 配置，每档固定卡数�
   - 实测（2026-12-23，`1344×768`、8 s、24 fps、4 步稠密 BF16 严格无损）：热态端到端 **74.57 s**（较同机默认基线 `116.19 s` 提速 **1.56× / -35.8%**；其中 `encode_prompt` 0.67 s、4 步 DiT 63.18 s 即 `15.57 s/step`、`video_vae` 7.58 s、`audio_vae` 0.43 s、封装 1.15 s），8 卡最高峰值显存 **43.28 GiB / 47.90 GiB**；冷态与热态产物 SHA-256 逐字节一致。
 - 与其他 vLLM-Omni 档位一致，输出帧率固定 `24 fps`，时长需在 `4–15 s` 之间，纯文生视频请求需携带 `aspect_ratio`（试验场默认发送 `16:9`）。
 
+## 平头哥 PPU-ZW810E 档位
+
+依托单卡 96 GiB HBM3（4 卡 384 GiB / 8 卡 768 GiB），PPU-ZW810E 可将 MiniMax-H3 `FL2VA` 全套组件（33B DiT + Qwen3-VL-32B 文本编码器 + Video/Audio VAE）**全常驻显存、零 CPU Offload**。三档均基于 `gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2`（SGLang 1.0.0，PPU SDK 2.2.2），内置 SM 8.0 原生 `flash_attn 2.8.2` 回退、SM 8.0 Triton VSA-H3 块稀疏注意力（`VSA_sparsity=0.8`）及 OpenAI `/v1/videos` 试验场兼容层（同时支持文生音视频 `t2va` 与首帧图生音视频 `fl2va`）：
+
+| 档位 | GPU 数 | 拓扑与加速策略 | 步数 | 1344×768 · 5 s | 1344×768 · 8 s | 1344×768 · 15 s | 864×480 · 15 s | 单卡峰值显存 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `bf16-sglang-ppu-810e-fasth3-8x` | 8 | TP1 × USP8，FastH3 静态融合 + VSA-H3 0.8 | 4 | **16.58 s** | **30.38 s** | **67.19 s** | **20.66 s** | 83.4–86.8 GiB |
+| `bf16-sglang-ppu-810e-fasth3-4x` | 4 | TP2 × USP2，FastH3 静态融合 + VSA-H3 0.8 | 4 | **30.94 s** | **63.64 s** | **136.53 s** | **42.13 s** | 57.9–65.7 GiB |
+| `bf16-sglang-ppu-810e-8x` | 8 | TP1 × USP8，原版 50 步 + VSA-H3 0.8 + Cache-DiT TaylorSeer | 50 | **58.61 s** | **106.91 s** | — | — | 82.7–84.6 GiB |
+
+- **`bf16-sglang-ppu-810e-fasth3-8x` / `bf16-sglang-ppu-810e-fasth3-4x`**：挂载 `MiniMax-H3/FL2VA` 与 `FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA`（`dense-datafree`），首次启动自动将 343 个 DiT 张量离线静态融合至持久化目录 `/var/cache/fasth3`（约 90 s，后续重启秒级复用），消除运行时 LoRA 开销。4 卡档单卡仅占 `57.9–65.7 GiB`，8 卡节点可同时部署 2 个独立 4 卡副本提升并发产能。
+- **`bf16-sglang-ppu-810e-8x`**：无需蒸馏 LoRA，直接运行原版 50 步 BF16 权重，叠加 SM 8.0 VSA-H3（`0.8`）与 Cache-DiT TaylorSeer（2 阶），将 50 步 768p 5 s 生成压至 1 分钟以内（**58.61 s**）。
+- **拓扑建议**：4 卡部署请分配在同一 4 卡全互联 ICN 域内，8 卡部署请分配在同一 CPU Socket 内。
+
 ## 已知边界
 
 - 当前档位仅接受 4 张单卡至少 32 GiB 的 910B4；其他卡数和型号不从一次真机结果外推。

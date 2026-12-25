@@ -56,6 +56,20 @@ Each number is the end-to-end time of one request producing H.264 with an audio 
   - Measured (2026-12-23, `1344×768`, 8 s, 24 fps, 4 dense BF16 steps): warm end-to-end **74.57 s** (**1.56× / -35.8%** vs the 116.19 s stock baseline on the same host; `encode_prompt` 0.67 s, 4-step DiT 63.18 s at `15.57 s/step`, `video_vae` 7.58 s, `audio_vae` 0.43 s, mux 1.15 s), peak VRAM **43.28 GiB / 47.90 GiB**; cold and warm MP4 outputs are byte-identical (SHA-256 matched).
 - Output frame rate is fixed at `24 fps`, duration must be `4–15 s`, and text-only requests require `aspect_ratio` (the Playground sends `16:9` by default).
 
+## T-Head PPU-ZW810E profiles
+
+With 96 GiB HBM3 per card (384 GiB on 4 cards, 768 GiB on 8 cards), PPU-ZW810E keeps the entire MiniMax-H3 FL2VA pipeline (33B DiT + Qwen3-VL-32B text encoder + Video/Audio VAEs) resident in HBM with zero CPU offload. All three profiles run SGLang 1.0.0 (`gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2`) with SM 8.0 native `flash_attn 2.8.2` fallback, SM 8.0 Triton VSA-H3 block-sparse attention (`VSA_sparsity=0.8`), and OpenAI `/v1/videos` Playground compatibility (both text-to-video `t2va` and first-frame `fl2va`):
+
+| Profile | GPUs | Topology | Steps | 1344×768 · 5 s | 1344×768 · 8 s | 1344×768 · 15 s | 864×480 · 15 s | Peak HBM / GPU |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `bf16-sglang-ppu-810e-fasth3-8x` | 8 | TP1 × USP8, static-fused FastH3 + VSA-H3 0.8 | 4 | **16.58 s** | **30.38 s** | **67.19 s** | **20.66 s** | 83.4–86.8 GiB |
+| `bf16-sglang-ppu-810e-fasth3-4x` | 4 | TP2 × USP2, static-fused FastH3 + VSA-H3 0.8 | 4 | **30.94 s** | **63.64 s** | **136.53 s** | **42.13 s** | 57.9–65.7 GiB |
+| `bf16-sglang-ppu-810e-8x` | 8 | TP1 × USP8, native 50-step + VSA-H3 0.8 + Cache-DiT TaylorSeer | 50 | **58.61 s** | **106.91 s** | — | — | 82.7–84.6 GiB |
+
+- **`bf16-sglang-ppu-810e-fasth3-8x` / `bf16-sglang-ppu-810e-fasth3-4x`**: mount `MiniMax-H3/FL2VA` and `FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA` (`dense-datafree`), fuse the 343 DiT tensors once into the persistent `/var/cache/fasth3` directory (~90 s on first launch, reused across restarts), and eliminate runtime LoRA overhead. The 4-GPU recipe leaves ~30 GiB headroom per card so an 8-card node can host two independent 4-GPU replicas.
+- **`bf16-sglang-ppu-810e-8x`**: serves the unmodified 50-step BF16 checkpoint with SM 8.0 VSA-H3 (`0.8`) and Cache-DiT TaylorSeer (order 2), bringing 50-step 768p 5 s generation under one minute (**58.61 s**).
+- **Topology note**: keep 4-GPU deployments inside a single 4-card full-mesh ICN clique and 8-GPU deployments inside a single CPU socket.
+
 ## Known boundaries
 
 - This profile accepts exactly four 910B4 GPUs with at least 32 GiB each. Other GPU counts and models are not inferred from a single machine result.

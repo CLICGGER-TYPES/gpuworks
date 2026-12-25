@@ -1150,4 +1150,460 @@ specs:
       - name: input_reference
         kind: image
         encoding: data_url
+# Eight T-Head PPU-ZW810E (96 GiB HBM3/card, single-socket domain) running
+# MiniMax-H3 FL2VA with offline-fused FastH3 4-step LoRA, TP1 x USP8 full-HBM
+# residency (zero CPU offload), and SM 8.0 Triton VSA-H3 block-sparse attention
+# (VSA_sparsity=0.8). Verified on 8x PPU-ZW810E (2026-12-25, warm, 24 fps H.264
+# + 32 kHz stereo AAC): 1344x768 5s in 16.58s, 8s in 30.38s, 15s in 67.19s;
+# 864x480 15s in 20.66s (peak 83.4-86.8 GiB/card); both t2va and first-frame
+# fl2va verified.
+- name: bf16-sglang-ppu-810e-fasth3-8x
+  display_name_zh_cn: PPU 810E · BF16 · 8 卡 · FastH3 4 步 + VSA-H3 极速
+  display_name_en: PPU 810E · BF16 · 8 GPUs · FastH3 4-step + VSA-H3 Ultra-Fast
+  scenario: latency
+  engine: sglang
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  - docker.io/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: MiniMaxAI/MiniMax-H3
+        revision: 42ed227ee7df40d41602854ae760620d6eb651fe
+        subfolder: FL2VA
+    - modelscope:
+        repo_id: MiniMax/MiniMax-H3
+        revision: 57559a6720ddaa2eaee52b09ec2ef011127997b2
+        subfolder: FL2VA
+  weight_bytes: 144051182625
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: fasth3-cache
+    mount_path: /var/cache/fasth3
+    limit_bytes: 85899345920
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/minimax-h3-ppu-810e.tar.gz
+    sha256: 182fa86d00ce3a42591a44c56318f524c595a8bd81ae149156e4b07da82d48b3
+    size_bytes: 5474
+    unpack_to: /opt/gpuworks/minimax-h3-ppu-810e
+  components:
+  - name: minimax-h3-fl2va
+    role: primary
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: MiniMaxAI/MiniMax-H3
+          revision: 42ed227ee7df40d41602854ae760620d6eb651fe
+          subfolder: FL2VA
+      - modelscope:
+          repo_id: MiniMax/MiniMax-H3
+          revision: 57559a6720ddaa2eaee52b09ec2ef011127997b2
+          subfolder: FL2VA
+    weight_bytes: 144051182625
+    mount_path: /models/MiniMax-H3
+  - name: fasth3-lora
+    role: auxiliary
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+          revision: f8ef4a40d9736ce077d5aeaaa48c51b0acc1a954
+          subfolder: dense-datafree
+      - huggingface:
+          repo_id: FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+          revision: f509e629374cac104e7f62daecce6d1488a3041d
+          subfolder: dense-datafree
+    weight_bytes: 1485626152
+    mount_path: /models/FastH3-LoRA
+  pre_start_script: |
+    set -eu
+    python3 /opt/gpuworks/minimax-h3-ppu-810e/apply_patch.py
+    BASE=/models/MiniMax-H3
+    [ -f "$BASE/FL2VA/model_index.json" ] && BASE="$BASE/FL2VA"
+    python3 -u /opt/gpuworks/minimax-h3-ppu-810e/fuse_fasth3.py \
+      --base "$BASE" \
+      --adapter /models/FastH3-LoRA/dense-datafree/adapter_model.safetensors \
+      --output /var/cache/fasth3/MiniMax-H3/FL2VA
+    printf '%s\n' "import sys; sys.argv[:] = ['/var/cache/fasth3/MiniMax-H3' if a == '/models/MiniMax-H3' else a for a in sys.argv]" > /usr/local/lib/python3.12/site-packages/z_gpuworks_fasth3_redirect.pth
+  entrypoint:
+  - sglang
+  - serve
+  args:
+  - --model-type
+  - diffusion
+  - --model-variant
+  - fl2va
+  - --num-gpus
+  - '${GPU_COUNT}'
+  - --tp-size
+  - '${TP_SIZE}'
+  - --sp-degree
+  - '${SP_DEGREE}'
+  - --ulysses-degree
+  - '${SP_DEGREE}'
+  - --ring-degree
+  - '1'
+  - --encoder-parallel
+  - fold
+  - --component-attention-backends
+  - transformer=video_sparse_attn_h3
+  - --attention-backend-config
+  - '{"VSA_sparsity":0.8}'
+  - --dit-cpu-offload
+  - 'false'
+  - --text-encoder-cpu-offload
+  - 'false'
+  - --vae-cpu-offload
+  - 'false'
+  - --vae-tiling
+  - --vae-config.use-parallel-decode
+  - 'true'
+  - --vae-config.parallel-decode-mode
+  - auto
+  - --warmup-mode
+  - 'off'
+  env:
+    GPUWORKS_H3_DEFAULT_STEPS: '4'
+    NCCL_IB_DISABLE: '1'
+    NCCL_P2P_LEVEL: SYS
+    PPU_RTCCACHE_DIR: /root/.cache/ppu_rtccache
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    SGLANG_DIFFUSION_STAGE_LOGGING: '1'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("该档位需要单机正好 8 张 PPU-ZW810E GPU（TP1×USP8 全常驻 HBM）")
+          if gpu.min_memory_gib < 90:
+              return reject("单卡显存至少需要 96 GiB（PPU-ZW810E）")
+          return accept(gpu_memory_mib_per_device=86016,
+                        variables={"GPU_COUNT": 8, "TP_SIZE": 1, "SP_DEGREE": 8})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.video.generate
+      endpoint: /v1/videos
+      mode: async
+      request_encoding: multipart
+      inputs:
+      - name: seconds
+        kind: number
+        default: 5
+      - name: size
+        kind: select
+        options:
+        - 1344x768
+        - 864x480
+        - 768x1344
+        - 480x864
+        default: 1344x768
+      - name: input_reference
+        kind: image
+        encoding: data_url
+
+# Four T-Head PPU-ZW810E (96 GiB HBM3/card, single 4-card full-mesh ICN clique)
+# running MiniMax-H3 FL2VA with offline-fused FastH3 4-step LoRA, TP2 x USP2
+# full-HBM residency (zero CPU offload), and SM 8.0 Triton VSA-H3 (0.8). Leaves
+# ~30 GiB headroom per card and allows two independent 4-GPU replicas on an
+# 8-card node. Verified on 4x PPU-ZW810E (2026-12-25, warm): 1344x768 5s in
+# 30.94s, 8s in 63.64s, 15s in 136.53s; 864x480 5s in 12.88s, 15s in 42.13s
+# (peak 57.9-65.7 GiB/card).
+- name: bf16-sglang-ppu-810e-fasth3-4x
+  display_name_zh_cn: PPU 810E · BF16 · 4 卡 · FastH3 4 步 + VSA-H3 均衡
+  display_name_en: PPU 810E · BF16 · 4 GPUs · FastH3 4-step + VSA-H3 Balanced
+  scenario: balanced
+  engine: sglang
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  - docker.io/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: MiniMaxAI/MiniMax-H3
+        revision: 42ed227ee7df40d41602854ae760620d6eb651fe
+        subfolder: FL2VA
+    - modelscope:
+        repo_id: MiniMax/MiniMax-H3
+        revision: 57559a6720ddaa2eaee52b09ec2ef011127997b2
+        subfolder: FL2VA
+  weight_bytes: 144051182625
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: fasth3-cache
+    mount_path: /var/cache/fasth3
+    limit_bytes: 85899345920
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/minimax-h3-ppu-810e.tar.gz
+    sha256: 182fa86d00ce3a42591a44c56318f524c595a8bd81ae149156e4b07da82d48b3
+    size_bytes: 5474
+    unpack_to: /opt/gpuworks/minimax-h3-ppu-810e
+  components:
+  - name: minimax-h3-fl2va
+    role: primary
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: MiniMaxAI/MiniMax-H3
+          revision: 42ed227ee7df40d41602854ae760620d6eb651fe
+          subfolder: FL2VA
+      - modelscope:
+          repo_id: MiniMax/MiniMax-H3
+          revision: 57559a6720ddaa2eaee52b09ec2ef011127997b2
+          subfolder: FL2VA
+    weight_bytes: 144051182625
+    mount_path: /models/MiniMax-H3
+  - name: fasth3-lora
+    role: auxiliary
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+          revision: f8ef4a40d9736ce077d5aeaaa48c51b0acc1a954
+          subfolder: dense-datafree
+      - huggingface:
+          repo_id: FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+          revision: f509e629374cac104e7f62daecce6d1488a3041d
+          subfolder: dense-datafree
+    weight_bytes: 1485626152
+    mount_path: /models/FastH3-LoRA
+  pre_start_script: |
+    set -eu
+    python3 /opt/gpuworks/minimax-h3-ppu-810e/apply_patch.py
+    BASE=/models/MiniMax-H3
+    [ -f "$BASE/FL2VA/model_index.json" ] && BASE="$BASE/FL2VA"
+    python3 -u /opt/gpuworks/minimax-h3-ppu-810e/fuse_fasth3.py \
+      --base "$BASE" \
+      --adapter /models/FastH3-LoRA/dense-datafree/adapter_model.safetensors \
+      --output /var/cache/fasth3/MiniMax-H3/FL2VA
+    printf '%s\n' "import sys; sys.argv[:] = ['/var/cache/fasth3/MiniMax-H3' if a == '/models/MiniMax-H3' else a for a in sys.argv]" > /usr/local/lib/python3.12/site-packages/z_gpuworks_fasth3_redirect.pth
+  entrypoint:
+  - sglang
+  - serve
+  args:
+  - --model-type
+  - diffusion
+  - --model-variant
+  - fl2va
+  - --num-gpus
+  - '${GPU_COUNT}'
+  - --tp-size
+  - '${TP_SIZE}'
+  - --sp-degree
+  - '${SP_DEGREE}'
+  - --ulysses-degree
+  - '${SP_DEGREE}'
+  - --ring-degree
+  - '1'
+  - --encoder-parallel
+  - fold
+  - --component-attention-backends
+  - transformer=video_sparse_attn_h3
+  - --attention-backend-config
+  - '{"VSA_sparsity":0.8}'
+  - --dit-cpu-offload
+  - 'false'
+  - --text-encoder-cpu-offload
+  - 'false'
+  - --vae-cpu-offload
+  - 'false'
+  - --vae-tiling
+  - --vae-config.use-parallel-decode
+  - 'true'
+  - --vae-config.parallel-decode-mode
+  - auto
+  - --warmup-mode
+  - 'off'
+  env:
+    GPUWORKS_H3_DEFAULT_STEPS: '4'
+    NCCL_IB_DISABLE: '1'
+    NCCL_P2P_LEVEL: SYS
+    PPU_RTCCACHE_DIR: /root/.cache/ppu_rtccache
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    SGLANG_DIFFUSION_STAGE_LOGGING: '1'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("该档位需要单机正好 4 张 PPU-ZW810E GPU（TP2×USP2 全常驻 HBM）")
+          if gpu.min_memory_gib < 90:
+              return reject("单卡显存至少需要 96 GiB（PPU-ZW810E）")
+          return accept(gpu_memory_mib_per_device=73728,
+                        variables={"GPU_COUNT": 4, "TP_SIZE": 2, "SP_DEGREE": 2})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.video.generate
+      endpoint: /v1/videos
+      mode: async
+      request_encoding: multipart
+      inputs:
+      - name: seconds
+        kind: number
+        default: 5
+      - name: size
+        kind: select
+        options:
+        - 1344x768
+        - 864x480
+        - 768x1344
+        - 480x864
+        default: 1344x768
+      - name: input_reference
+        kind: image
+        encoding: data_url
+
+# Eight T-Head PPU-ZW810E running the native 50-step MiniMax-H3 FL2VA BF16
+# checkpoint (no distillation LoRA) with TP1 x USP8 full-HBM residency, SM 8.0
+# Triton VSA-H3 (0.8), and Cache-DiT TaylorSeer (order 2). Verified on 8x
+# PPU-ZW810E (2026-12-25, warm): 1344x768 5s in 58.61s, 8s in 106.91s (peak
+# 82.7-84.6 GiB/card).
+- name: bf16-sglang-ppu-810e-8x
+  display_name_zh_cn: PPU 810E · BF16 · 8 卡 · 原版 50 步 + Cache-DiT 高画质
+  display_name_en: PPU 810E · BF16 · 8 GPUs · Native 50-step + Cache-DiT Quality
+  scenario: throughput
+  engine: sglang
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  - docker.io/gpuworks/gpuworks-runner:hggc13.3-sglang1.0.0-r2@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: MiniMaxAI/MiniMax-H3
+        revision: 42ed227ee7df40d41602854ae760620d6eb651fe
+        subfolder: FL2VA
+    - modelscope:
+        repo_id: MiniMax/MiniMax-H3
+        revision: 57559a6720ddaa2eaee52b09ec2ef011127997b2
+        subfolder: FL2VA
+  weight_bytes: 144051182625
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  shm_bytes: 68719476736
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  dirs:
+  - name: ppu-rtccache
+    mount_path: /root/.cache/ppu_rtccache
+    limit_bytes: 10737418240
+  assets:
+  - file: assets/minimax-h3-ppu-810e.tar.gz
+    sha256: 182fa86d00ce3a42591a44c56318f524c595a8bd81ae149156e4b07da82d48b3
+    size_bytes: 5474
+    unpack_to: /opt/gpuworks/minimax-h3-ppu-810e
+  pre_start_script: |
+    set -eu
+    python3 /opt/gpuworks/minimax-h3-ppu-810e/apply_patch.py
+  entrypoint:
+  - sglang
+  - serve
+  args:
+  - --model-type
+  - diffusion
+  - --model-variant
+  - fl2va
+  - --num-gpus
+  - '${GPU_COUNT}'
+  - --tp-size
+  - '${TP_SIZE}'
+  - --sp-degree
+  - '${SP_DEGREE}'
+  - --ulysses-degree
+  - '${SP_DEGREE}'
+  - --ring-degree
+  - '1'
+  - --encoder-parallel
+  - fold
+  - --component-attention-backends
+  - transformer=video_sparse_attn_h3
+  - --attention-backend-config
+  - '{"VSA_sparsity":0.8}'
+  - --dit-cpu-offload
+  - 'false'
+  - --text-encoder-cpu-offload
+  - 'false'
+  - --vae-cpu-offload
+  - 'false'
+  - --vae-tiling
+  - --vae-config.use-parallel-decode
+  - 'true'
+  - --vae-config.parallel-decode-mode
+  - auto
+  - --warmup-mode
+  - 'off'
+  env:
+    GPUWORKS_H3_DEFAULT_STEPS: '50'
+    NCCL_IB_DISABLE: '1'
+    NCCL_P2P_LEVEL: SYS
+    PPU_RTCCACHE_DIR: /root/.cache/ppu_rtccache
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    SGLANG_CACHE_DIT_BN: '1'
+    SGLANG_CACHE_DIT_ENABLED: 'true'
+    SGLANG_CACHE_DIT_FN: '2'
+    SGLANG_CACHE_DIT_MC: '3'
+    SGLANG_CACHE_DIT_RDT: '0.25'
+    SGLANG_CACHE_DIT_TAYLORSEER: 'true'
+    SGLANG_CACHE_DIT_TS_ORDER: '2'
+    SGLANG_CACHE_DIT_WARMUP: '4'
+    SGLANG_DIFFUSION_STAGE_LOGGING: '1'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("该档位需要单机正好 8 张 PPU-ZW810E GPU（TP1×USP8 全常驻 HBM）")
+          if gpu.min_memory_gib < 90:
+              return reject("单卡显存至少需要 96 GiB（PPU-ZW810E）")
+          return accept(gpu_memory_mib_per_device=86016,
+                        variables={"GPU_COUNT": 8, "TP_SIZE": 1, "SP_DEGREE": 8})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.video.generate
+      endpoint: /v1/videos
+      mode: async
+      request_encoding: multipart
+      inputs:
+      - name: seconds
+        kind: number
+        default: 5
+      - name: size
+        kind: select
+        options:
+        - 1344x768
+        - 864x480
+        - 768x1344
+        - 480x864
+        default: 1344x768
+      - name: input_reference
+        kind: image
+        encoding: data_url
 input_modalities: [text, image]

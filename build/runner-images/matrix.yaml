@@ -400,6 +400,19 @@ items:
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:b89e391e2d533c4cc9f2fcc2c3f0857d492f25c590163af81b4641ccd42fad13
     platforms: [linux/amd64]
     manual_only: true
+  # hggc13.3-sglang1.0.0-r1 plus a single ~103 MiB pure-Python diffusion layer
+  # (diffusers, imageio, imageio-ffmpeg, opencv-python-headless, cache-dit,
+  # peft, accelerate, addict, scikit-image, lazy-loader) for SGLang 1.0.0
+  # multimodal_gen / MiniMax-H3 on T-Head PPU-ZW810E.
+  - id: hggc13.3-sglang1.0.0
+    revision: r2
+    backend: hggc
+    builder: prebuilt
+    catalog: false
+    registry_sources: []
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:4db785756b3dfea5b40aaa12e80a8c64b931fb6b3c1a1a2652195bc04dce6d4c
+    platforms: [linux/amd64]
+    manual_only: true
   - id: xre5.37.1.0-sglang0.5.18
     revision: r2
     backend: xre

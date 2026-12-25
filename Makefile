@@ -337,6 +337,8 @@ test-inference-template-assets:
 	python3 -B build/inference-templates/hy41-flash-bw1000/build.py --check
 	python3 -B -m unittest discover -s build/inference-templates/hy41-flash-k100 -p 'test_*.py'
 	python3 -B build/inference-templates/hy41-flash-k100/build.py --check
+	python3 -B -m unittest discover -s build/inference-templates/minimax-h3-ppu-810e -p 'test_*.py'
+	python3 -B build/inference-templates/minimax-h3-ppu-810e/build.py --check
 	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-k100ai -p 'test_*.py'
 	python3 -B build/inference-templates/deepseek-v41-k100ai/build.py --check
 	python3 -B build/inference-templates/ovis2.5-tokenizer-overlay/build.py --check
