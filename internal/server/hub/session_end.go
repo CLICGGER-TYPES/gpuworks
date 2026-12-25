@@ -126,6 +126,9 @@ func (s *Session) End(reason string) {
 		return
 	}
 	s.endReason = reason
+	if s.dataDial != nil {
+		s.dataDial.cancel()
+	}
 	lane := s.data
 	if lane != nil {
 		s.data = nil

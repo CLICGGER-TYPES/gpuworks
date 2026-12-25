@@ -85,44 +85,49 @@ func (h *Hub) serverDialAuthenticate(raw net.Conn, secret, lane, sessionID, node
 
 // runServerDialDataLane belongs to the established ctrl session, not the
 // short-lived HTTP/onboarding request that created it.
-func (h *Hub) runServerDialDataLane(s *Session, addr, initialSecret string) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		select {
-		case <-s.closed:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	delay := 200 * time.Millisecond
-	for ctx.Err() == nil {
-		secret := initialSecret
-		if node, err := h.store.NodeByUUID(s.NodeUUID); err == nil {
-			if token, ok := node.PlaintextToken(); ok {
-				secret = token
-			}
-		}
-		attached, err := h.dialServerDialDataLane(ctx, s, addr, secret)
-		if ctx.Err() != nil {
+func (h *Hub) runServerDialDataLane(s *Session, initialSecret string) {
+	const initialDelay = 200 * time.Millisecond
+	delay := initialDelay
+	for {
+		s.dataMu.Lock()
+		if s.endReason != "" {
+			s.dataMu.Unlock()
 			return
 		}
-		if err != nil {
+		// Publish before looking up the address. A concurrent reset either
+		// cancels this attempt or precedes its read of the new address.
+		ctx, cancel := context.WithCancel(context.Background())
+		s.dataDial = &serverDialTarget{cancel: cancel}
+		s.dataMu.Unlock()
+
+		addr, secret, err := h.store.ServerDialEndpoint(ctx, s.NodeUUID)
+		attached := false
+		if err == nil && addr != "" {
+			s.dataMu.Lock()
+			s.dataDial.addr = addr
+			s.dataMu.Unlock()
+			if secret == "" {
+				secret = initialSecret
+			}
+			attached, err = h.dialServerDialDataLane(ctx, s, addr, secret)
+		}
+		if err != nil && ctx.Err() == nil {
 			h.log.Debug("server_dial data lane ended", "node", s.NodeUUID, "err", err)
 		}
 		if attached {
-			delay = 200 * time.Millisecond
+			delay = initialDelay
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
+			delay = initialDelay
 		case <-timer.C:
+			if !attached {
+				delay = min(delay*2, 10*time.Second)
+			}
 		}
-		if !attached {
-			delay = min(delay*2, 10*time.Second)
-		}
+		cancel()
 	}
 }
 
@@ -172,7 +177,7 @@ func (h *Hub) dialServerDialDataLane(ctx context.Context, s *Session, addr, secr
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	s.attachData(data)
+	s.attachDataVia(data, laneVia{dialCtx: ctx})
 	select {
 	case <-ctx.Done():
 		return true, ctx.Err()

@@ -159,7 +159,15 @@ func init() {
 	serverDialHandoverMaxDelay.Store(int64(5 * time.Second))
 }
 
+// A target is published before its address lookup and remains cancelable
+// through the handshake. For data it also spans the connection and retry wait.
+type serverDialTarget struct {
+	addr   string
+	cancel context.CancelFunc
+}
+
 type serverDialReconnectAttempt struct {
+	serverDialTarget
 	done  chan struct{}
 	err   error
 	reset bool
@@ -205,21 +213,34 @@ func (h *Hub) reconnectServerDialNode(ctx context.Context, node *store.Node, for
 		h.reconnectMu.Unlock()
 		return nil
 	}
-	secret, ok := node.PlaintextToken()
-	if !ok {
-		delete(h.reconnect, node.UUID)
-		h.reconnectMu.Unlock()
-		h.log.Warn("server_dial reconnect skipped: plaintext token unavailable", "node", node.UUID, "state", node.State)
-		return errors.New("server_dial reconnect requires a recoverable node token")
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	attempt := &serverDialReconnectAttempt{
+		serverDialTarget: serverDialTarget{cancel: cancel},
+		done:             make(chan struct{}),
 	}
-	attempt := &serverDialReconnectAttempt{done: make(chan struct{})}
 	if h.reconnectAttempts == nil {
 		h.reconnectAttempts = make(map[string]*serverDialReconnectAttempt)
 	}
 	h.reconnectAttempts[node.UUID] = attempt
 	h.reconnectMu.Unlock()
 
-	err := h.dialAgentWithSecret(ctx, node.ServerDialAddress, secret, 5*time.Second)
+	// Discovery can predate an address change, e.g. while a different
+	// node was handshaking. Only use an address read after tracking began.
+	addr, secret, err := h.store.ServerDialEndpoint(dialCtx, node.UUID)
+	if err == nil {
+		h.reconnectMu.Lock()
+		attempt.addr = addr
+		h.reconnectMu.Unlock()
+		switch {
+		case addr == "":
+			err = errors.New("node has no server_dial endpoint")
+		case secret == "":
+			err = errors.New("server_dial reconnect requires a recoverable node token")
+		default:
+			err = h.dialAgentWithSecret(dialCtx, addr, secret, 5*time.Second)
+		}
+	}
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -245,10 +266,15 @@ func (h *Hub) reconnectServerDialNode(ctx context.Context, node *store.Node, for
 	delete(h.reconnectAttempts, node.UUID)
 	close(attempt.done)
 	h.reconnectMu.Unlock()
+	if attempt.reset && err != nil {
+		// A worker joining a manual dial must retry after it leaves the
+		// attempts map, not consume the wake by joining the obsolete dial.
+		h.WakeServerDialReconnect()
+	}
 	if err != nil {
-		h.log.Debug("server_dial reconnect failed", "node", node.UUID, "addr", node.ServerDialAddress, "err", err)
+		h.log.Debug("server_dial reconnect failed", "node", node.UUID, "addr", addr, "err", err)
 	} else {
-		h.log.Info("server_dial reconnected", "node", node.UUID, "addr", node.ServerDialAddress)
+		h.log.Info("server_dial reconnected", "node", node.UUID, "addr", addr)
 	}
 	return err
 }
@@ -363,15 +389,48 @@ func serverDialReconnectDelay(failures int) time.Duration {
 	return backoff.Exponential(failures, 10*time.Second, 3, 5*time.Minute)
 }
 
-// ResetServerDialBackoff forgets a node's failed redials, so the next round
-// dials it at once: recovery found the provider moved its agent.
+// ResetServerDialBackoff follows an operator or recovery updating the
+// endpoint. Keep a healthy ctrl session, but interrupt obsolete dials and
+// the data lane it owns. A reset for the same address still joins a dial.
 func (h *Hub) ResetServerDialBackoff(uuid string) {
 	h.reconnectMu.Lock()
 	delete(h.reconnect, uuid)
-	if attempt := h.reconnectAttempts[uuid]; attempt != nil {
+	attempt := h.reconnectAttempts[uuid]
+	if attempt != nil {
 		attempt.reset = true
 	}
 	h.reconnectMu.Unlock()
+
+	s := h.session(uuid)
+	var data *serverDialTarget
+	if s != nil {
+		s.dataMu.Lock()
+		data = s.dataDial
+		s.dataMu.Unlock()
+	}
+	// Snapshot the attempts before reading the store. Never cancel a
+	// successor based on a lookup that may have raced another update.
+	if attempt == nil && s == nil {
+		h.WakeServerDialReconnect()
+	}
+	if attempt == nil && data == nil {
+		return
+	}
+	addr, _, err := h.store.ServerDialEndpoint(context.Background(), uuid)
+	if attempt != nil {
+		h.reconnectMu.Lock()
+		if err != nil || attempt.addr != addr {
+			attempt.cancel()
+		}
+		h.reconnectMu.Unlock()
+	}
+	if data != nil {
+		s.dataMu.Lock()
+		if err != nil || data.addr != addr {
+			data.cancel()
+		}
+		s.dataMu.Unlock()
+	}
 }
 
 // ServerDialRecoveryReady lets the SSH recovery layer wait until the cheaper

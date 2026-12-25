@@ -160,6 +160,7 @@ type Session struct {
 	dataMu       sync.Mutex
 	data         *yamux.Session
 	dataEver     bool
+	dataDial     *serverDialTarget // outbound attempt, including its retry wait
 	dataChangeCh chan struct{}
 	lanes        laneRecords // each data lane's open streams and retirement (lane_retire.go)
 

@@ -159,6 +159,7 @@ func (s *Session) attachData(data *yamux.Session) { s.attachDataVia(data, laneVi
 // member route or not, the id its ack gave the agent, and for a lane the
 // leader checks while current what its connection delivers.
 type laneVia struct {
+	dialCtx     context.Context // outbound server_dial attempt, if any
 	memberRoute bool
 	id          string
 	activity    *laneActivity
@@ -189,6 +190,12 @@ func (s *Session) attachDataVia(data *yamux.Session, via laneVia) {
 		}
 		s.endLane(data, reason)
 		return
+	}
+	// An ended session owns the late lane's disposition above. On a live
+	// session an address reset must fence an already authenticated dial.
+	if via.dialCtx != nil && via.dialCtx.Err() != nil {
+		s.dataMu.Unlock()
+		return // the dialer owns and closes this connection
 	}
 	old := s.data
 	if old != nil && old != data {

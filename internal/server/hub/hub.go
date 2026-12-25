@@ -336,6 +336,10 @@ func (h *Hub) dialAgentWithSecret(parentCtx context.Context, addr, secret string
 		cleanup()
 		return ctx.Err()
 	}
+	if err := ctx.Err(); err != nil {
+		cleanup()
+		return err
+	}
 	if sess.NodeUUID != "" {
 		if err := h.store.FillNodeServerDialAddress(sess.NodeUUID, addr); err != nil {
 			h.log.Warn("persist server_dial address failed", "node", sess.NodeUUID, "addr", addr, "err", err)
@@ -347,7 +351,7 @@ func (h *Hub) dialAgentWithSecret(parentCtx context.Context, addr, secret string
 		sess.dataMu.Lock()
 		sess.dataEver = true
 		sess.dataMu.Unlock()
-		h.trackSessionWork(func() { h.runServerDialDataLane(sess, addr, secret) })
+		h.trackSessionWork(func() { h.runServerDialDataLane(sess, secret) })
 	}
 	// Counted before it starts, so a waitSessionWork that runs first waits.
 	keepSession = true
