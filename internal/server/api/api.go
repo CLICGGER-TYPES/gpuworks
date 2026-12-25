@@ -77,7 +77,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 		// Every core route is bound to the check of its action
 		// (route_actions_table.go) as it is registered; the extensions
 		// mount on sub, below, with their own checks.
-		var r chi.Router = coreRoutes{Router: sub, prefix: "/api/v1"}
+		var r chi.Router = coreRoutes{Router: sub, prefix: "/api/v1", store: d.Store}
 		r.Get("/readyz", a.ready)
 		r.Get("/entry-proof", a.entryProof)
 		r.Post("/auth/login", a.login)

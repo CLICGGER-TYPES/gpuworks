@@ -100,8 +100,47 @@ func takeWriteLock(ctx context.Context, tx *gorm.DB) (err error) {
 	}
 }
 
-func (m mainAuditStorage) appendAuditTx(ctx context.Context, tx *gorm.DB, events []auditlog.Event) error {
-	return m.s.appendAuditRows(tx.WithContext(ctx), events)
+func (m mainAuditStorage) appendAuditTx(ctx context.Context, tx *gorm.DB, events []auditlog.Event, retrySince time.Time) error {
+	tx = tx.WithContext(ctx)
+	if !retrySince.IsZero() {
+		var err error
+		if events, err = m.withoutStored(tx, events, retrySince); err != nil || len(events) == 0 {
+			return err
+		}
+	}
+	return m.s.appendAuditRows(tx, events)
+}
+
+// withoutStored is events without those an earlier attempt of the same request
+// stored: its commit took effect, though its answer was lost. The events are
+// normalized, so they compare as they are stored.
+func (m mainAuditStorage) withoutStored(tx *gorm.DB, events []auditlog.Event, since time.Time) ([]auditlog.Event, error) {
+	var left []auditlog.Event
+	for _, e := range events {
+		if e.RequestID != "" {
+			stored, err := m.s.InTenant(TenantID(e.TenantID)).auditEventStored(tx, e, since)
+			if err != nil {
+				return nil, fmt.Errorf("look for the event of an earlier attempt: %w", err)
+			}
+			if stored {
+				continue
+			}
+		}
+		left = append(left, e)
+	}
+	return left, nil
+}
+
+// auditEventStored reports whether the tenant has an event since since with
+// e's request id, action, object and result. It reads one object's range of the
+// object index.
+func (t *TenantStore) auditEventStored(tx *gorm.DB, e auditlog.Event, since time.Time) (bool, error) {
+	var found []AuditEvent
+	err := t.auditEvents(t.mark(tx)).Clauses(auditIndex("idx_audit_events_tenant_object_at")).Select(auditIDColumn).
+		Where("object_kind IS ? AND object_id IS ? AND at >= ?", nullIfZero(e.ObjectKind), nullIfZero(e.ObjectID), since.UnixMilli()).
+		Where("request_id = ? AND action = ? AND result = ?", e.RequestID, e.Action, e.Result).
+		Limit(1).Find(&found).Error
+	return len(found) > 0, err
 }
 
 // auditRowOf is e, already normalized, as a row that is not in the chain yet.

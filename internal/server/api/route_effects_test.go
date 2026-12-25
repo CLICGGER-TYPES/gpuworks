@@ -188,7 +188,7 @@ func TestAssistantWriterClassifiesAndSendsAsTheAsker(t *testing.T) {
 	askAs := func(bearer string) aihelper.APIWriter {
 		ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 		ask.Header.Set("Authorization", "Bearer "+bearer)
-		return a.apiReaderFor(ask).(aihelper.APIWriter)
+		return a.apiReaderFor(ask, store.AuditByAssistant).(aihelper.APIWriter)
 	}
 	w := askAs(rig.session)
 	q, _ := url.ParseQuery("dry_run=1")
@@ -295,7 +295,7 @@ func TestAssistantRefusesPathsThatAreNotPlain(t *testing.T) {
 	a := &apiHandlers{mux: rig.h.(*chi.Mux), d: Deps{Store: rig.st}}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+rig.session)
-	reader := a.apiReaderFor(ask)
+	reader := a.apiReaderFor(ask, store.AuditByAssistant)
 	w := reader.(aihelper.APIWriter)
 	if _, _, err := w.Classify(http.MethodDelete, "/api/v1/deployments/5#/wake-waiting", nil); !errors.Is(err, aihelper.ErrNotChangeable) {
 		t.Fatalf("classify with a fragment: %v", err)

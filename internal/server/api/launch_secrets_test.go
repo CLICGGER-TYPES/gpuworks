@@ -455,7 +455,7 @@ func TestCatalogTemplateExportThroughTheAssistantRefusesEnvValues(t *testing.T) 
 	a := &apiHandlers{mux: rig.h.(*chi.Mux), d: rig.deps}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", nil)
 	ask.Header.Set("Authorization", "Bearer "+rig.mint("write"))
-	writer := a.apiReaderFor(ask).(aihelper.APIWriter)
+	writer := a.apiReaderFor(ask, store.AuditByAssistant).(aihelper.APIWriter)
 	path := fmt.Sprintf("/api/v1/deployments/%d/catalog-template", w.deployment)
 
 	named, err := writer.Send(context.Background(), http.MethodPost, path, nil, []byte(`{"include_env":["LOG_LEVEL"]}`))

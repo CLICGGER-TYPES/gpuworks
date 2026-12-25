@@ -116,6 +116,14 @@ func mapOpsStatsErr(err error) error {
 	return errors.Join(append(sentinels, err)...)
 }
 
+// AuditCounters is Store.AuditCounters.
+func (r *OpsStatsRepo) AuditCounters() (opsmodel.AuditCounters, bool) {
+	if r == nil || r.st == nil {
+		return opsmodel.AuditCounters{}, false
+	}
+	return r.st.AuditCounters()
+}
+
 func (r *OpsStatsRepo) LookupSettingRow(key string) (string, bool, error) {
 	if r == nil || r.st == nil {
 		return "", false, errNilOpsStatsStore

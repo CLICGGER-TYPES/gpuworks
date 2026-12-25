@@ -75,7 +75,7 @@ func TestSingleMemberTrustClosureClosesReadyzAndBusinessWritesAndAutoReopens(t *
 	if w := callTestEndpoint(handler, http.MethodPost, "/api/v1/apikeys"); w.Code != http.StatusCreated {
 		t.Fatalf("initial business write = %d (%q), want 201", w.Code, w.Body.String())
 	}
-	if err := a.store.SetBusinessSetting(t.Context(), store.SettingKey("single.member.closure"), "open"); err != nil {
+	if err := a.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingKey("single.member.closure"), "open"); err != nil {
 		t.Fatalf("initial direct store business write: %v", err)
 	}
 
@@ -93,7 +93,7 @@ func TestSingleMemberTrustClosureClosesReadyzAndBusinessWritesAndAutoReopens(t *
 		t.Fatalf("closed business write = %d refusal=%q, want 503 %q", writeResp.Code, writeResp.Header().Get("X-Gpuworks-Refusal"), refusalProofNotEligible)
 	}
 	// Direct store business write is also refused by the business write barrier.
-	directErr := a.store.SetBusinessSetting(t.Context(), store.SettingKey("single.member.closure"), "blocked")
+	directErr := a.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingKey("single.member.closure"), "blocked")
 	if !errors.Is(directErr, store.ErrBusinessWritesClosed) {
 		t.Fatalf("direct store business write while closed: err = %v, want %v", directErr, store.ErrBusinessWritesClosed)
 	}
@@ -121,7 +121,7 @@ func TestSingleMemberTrustClosureClosesReadyzAndBusinessWritesAndAutoReopens(t *
 	if w := callTestEndpoint(handler, http.MethodPost, "/api/v1/apikeys"); w.Code != http.StatusCreated {
 		t.Fatalf("reopened business write = %d (%q), want 201", w.Code, w.Body.String())
 	}
-	if err := a.store.SetBusinessSetting(t.Context(), store.SettingKey("single.member.closure"), "reopened"); err != nil {
+	if err := a.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingKey("single.member.closure"), "reopened"); err != nil {
 		t.Fatalf("reopened direct store business write: %v", err)
 	}
 
@@ -340,7 +340,7 @@ func TestSingleMemberTrustClosureIgnoresOriginRegistration(t *testing.T) {
 		if w := callTestEndpoint(handler, http.MethodGet, "/api/v1/readyz"); w.Code != http.StatusOK {
 			t.Fatalf("readyz after %s = %d, want 200", cause, w.Code)
 		}
-		if err := a.store.SetBusinessSetting(t.Context(), store.SettingKey("single.member.origin"), string(cause)); err != nil {
+		if err := a.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingKey("single.member.origin"), string(cause)); err != nil {
 			t.Fatalf("store business write after %s: %v", cause, err)
 		}
 	}

@@ -25,7 +25,20 @@ import (
 // cluster's database process.
 func replicatedOnSQLite(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "guard.db")
+	st := replicatedOver(t, filepath.Join(t.TempDir(), "guard.db"))
+	if err := st.db.Exec("CREATE TABLE cluster_admissions (key_fingerprint TEXT PRIMARY KEY, revoked_at DATETIME)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.Exec("CREATE TABLE things (id INTEGER PRIMARY KEY, n INTEGER)").Error; err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// replicatedOver is a replicated Store over two SQLite pools on the file at
+// path, whatever it holds.
+func replicatedOver(t *testing.T, path string) *Store {
+	t.Helper()
 	open := func() *sql.DB {
 		db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 		if err != nil {
@@ -37,12 +50,6 @@ func replicatedOnSQLite(t *testing.T) *Store {
 	}
 	st, err := OpenReplicated(t.Context(), open(), open(), bus.New(), RuntimeBackend{})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.db.Exec("CREATE TABLE cluster_admissions (key_fingerprint TEXT PRIMARY KEY, revoked_at DATETIME)").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := st.db.Exec("CREATE TABLE things (id INTEGER PRIMARY KEY, n INTEGER)").Error; err != nil {
 		t.Fatal(err)
 	}
 	return st

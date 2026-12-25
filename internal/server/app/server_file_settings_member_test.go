@@ -145,16 +145,16 @@ func TestAClusterMemberKeepsTheServerYAMLSettingsInTheReplicatedDatabase(t *test
 	}
 
 	// Another member saves; this one enforces it after its next read.
-	if err := st.SetBusinessSetting(t.Context(), store.SettingOutboundPolicy, `{"restrict_private_hosts":false,"allow_private_hosts":[]}`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingOutboundPolicy, `{"restrict_private_hosts":false,"allow_private_hosts":[]}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), store.SettingUpdateChannel, `"nightly"`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingUpdateChannel, `"nightly"`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), store.SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), store.SettingSessionPolicy, `{"idle_timeout":"4h","max_lifetime":"96h"}`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingSessionPolicy, `{"idle_timeout":"4h","max_lifetime":"96h"}`); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.replicated.Refresh(); err != nil {
@@ -231,10 +231,10 @@ func TestASingleServerKeepsTheServerYAMLSettingsInServerYAML(t *testing.T) {
 		string(listed["session_policy"]) != `{"idle_timeout":"45m0s","max_lifetime":"48h0m0s"}` {
 		t.Fatalf("single-server GET settings = auth:%s session:%s", listed["auth_policy"], listed["session_policy"])
 	}
-	if err := a.store.SetBusinessSetting(t.Context(), store.SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`); err != nil {
+	if err := a.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingAuthPolicy, `{"local_password":"all","external_provision":"auto"}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.store.SetBusinessSetting(t.Context(), store.SettingSessionPolicy, `{"idle_timeout":"24h0m0s","max_lifetime":"168h0m0s"}`); err != nil {
+	if err := a.store.SetBusinessSetting(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), store.SettingSessionPolicy, `{"idle_timeout":"24h0m0s","max_lifetime":"168h0m0s"}`); err != nil {
 		t.Fatal(err)
 	}
 	listed = readLive()
@@ -256,7 +256,7 @@ func TestASingleServerKeepsTheServerYAMLSettingsInServerYAML(t *testing.T) {
 func TestSingleServerWithoutConfigPathRefusesAuthAndSessionPolicyWrites(t *testing.T) {
 	s := newServerSettings(Config{}, nil, nil)
 	var settingsErr *api.ServerSettingsError
-	if err := s.SetAuthPolicy(t.Context(), serverconfig.LocalPasswordLocalAdmin, serverconfig.ProvisionExisting); !errors.As(err, &settingsErr) ||
+	if err := s.SetAuthPolicy(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), serverconfig.LocalPasswordLocalAdmin, serverconfig.ProvisionExisting); !errors.As(err, &settingsErr) ||
 		settingsErr.Code != api.ErrorServerSettingReadOnly || settingsErr.Params["setting"] != store.SettingAuthPolicy.String() {
 		t.Fatalf("SetAuthPolicy without ConfigPath = %v, want %s", err, api.ErrorServerSettingReadOnly)
 	}
@@ -264,7 +264,7 @@ func TestSingleServerWithoutConfigPathRefusesAuthAndSessionPolicyWrites(t *testi
 		t.Fatalf("rejected SetAuthPolicy mutated state: %q / %q", s.AuthLocalPassword(), s.AuthExternalProvision())
 	}
 	settingsErr = nil
-	if err := s.SetSessionPolicy(t.Context(), 15*time.Minute, 2*time.Hour); !errors.As(err, &settingsErr) ||
+	if err := s.SetSessionPolicy(t.Context(), store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), 15*time.Minute, 2*time.Hour); !errors.As(err, &settingsErr) ||
 		settingsErr.Code != api.ErrorServerSettingReadOnly || settingsErr.Params["setting"] != store.SettingSessionPolicy.String() {
 		t.Fatalf("SetSessionPolicy without ConfigPath = %v, want %s", err, api.ErrorServerSettingReadOnly)
 	}

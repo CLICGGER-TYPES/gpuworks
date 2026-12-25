@@ -27,6 +27,12 @@ const (
 	StatsDropReasonForgotten    = "forgotten"
 )
 
+// The losses of the audit record (ADR 0104 decision 3).
+const (
+	MetricAuditDroppedTotal    = "gpuworks_audit_dropped_total"
+	MetricAuditUnreportedTotal = "gpuworks_audit_unreported_total"
+)
+
 // Sentinel errors returned by store adapters.
 var (
 	ErrTokenWriteRolledBack      = opsmodel.ErrTokenWriteRolledBack
@@ -79,6 +85,8 @@ type TokenStore interface {
 // Store is the member-scoped store operations used by every cluster member.
 type Store interface {
 	replicated.Rows
+	// AuditCounters is false in a build that keeps no audit events.
+	AuditCounters() (opsmodel.AuditCounters, bool)
 	DataRetentionSettingKey() string
 	DefaultDataRetention(metricsRetention time.Duration, zone string) Retention
 	DecodeDataRetention(fallback Retention) func(raw string) (Retention, error)

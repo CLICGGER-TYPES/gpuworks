@@ -370,7 +370,7 @@ func TestTheMainAuditStorageWritesInTheBusinessTransaction(t *testing.T) {
 	undone := errors.New("undone")
 	for _, result := range []error{undone, nil} {
 		if err := s.db.Transaction(func(tx *gorm.DB) error {
-			if err := main.appendAuditTx(t.Context(), tx, auditEventsAcross(1, 1)); err != nil {
+			if err := main.appendAuditTx(t.Context(), tx, auditEventsAcross(1, 1), time.Time{}); err != nil {
 				return err
 			}
 			return result
@@ -381,7 +381,7 @@ func TestTheMainAuditStorageWritesInTheBusinessTransaction(t *testing.T) {
 	wantOneChain(t, s, 1)
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := s.db.Transaction(func(tx *gorm.DB) error { return main.appendAuditTx(ended, tx, auditEventsAcross(1, 1)) }); err == nil {
+	if err := s.db.Transaction(func(tx *gorm.DB) error { return main.appendAuditTx(ended, tx, auditEventsAcross(1, 1), time.Time{}) }); err == nil {
 		t.Error("an append on an ended context succeeded")
 	}
 

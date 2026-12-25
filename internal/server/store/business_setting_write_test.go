@@ -23,11 +23,11 @@ func TestSetBusinessSettingCommitsWithOwedNotificationAndHonorsAdmission(t *test
 	// Opening the store seeds defaults; count hints from here.
 	seeded := events.Generation("setting")
 
-	if err := st.SetBusinessSetting(t.Context(), "", `"x"`); err == nil {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), "", `"x"`); err == nil {
 		t.Fatal("empty key accepted")
 	}
 	for revision, value := range []string{`"first"`, `"second"`} {
-		if err := st.SetBusinessSetting(t.Context(), key, value); err != nil {
+		if err := st.SetBusinessSetting(t.Context(), testAudit(), key, value); err != nil {
 			t.Fatal(err)
 		}
 		if got := st.GetSetting(key); got != value {
@@ -50,21 +50,21 @@ func TestSetBusinessSettingCommitsWithOwedNotificationAndHonorsAdmission(t *test
 	if err := st.InstallBusinessWriteBarrier(func(context.Context) error { return refuse }); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), key, `"while closed"`); !errors.Is(err, ErrBusinessWritesClosed) {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"while closed"`); !errors.Is(err, ErrBusinessWritesClosed) {
 		t.Fatalf("closed member wrote: %v", err)
 	}
 	if err := st.OpenBusinessWrites(); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetBusinessSetting(t.Context(), key, `"open"`); err != nil {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"open"`); err != nil {
 		t.Fatal(err)
 	}
 	refuse = eligible
-	if err := st.SetBusinessSetting(t.Context(), key, `"ineligible"`); !errors.Is(err, eligible) {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"ineligible"`); !errors.Is(err, eligible) {
 		t.Fatalf("ineligible member wrote: %v", err)
 	}
 	st.SuspendBusinessWrites()
-	if err := st.SetBusinessSetting(t.Context(), key, `"suspended"`); !errors.Is(err, ErrBusinessWritesClosed) {
+	if err := st.SetBusinessSetting(t.Context(), testAudit(), key, `"suspended"`); !errors.Is(err, ErrBusinessWritesClosed) {
 		t.Fatalf("suspended member wrote: %v", err)
 	}
 	if got := st.GetSetting(key); got != `"open"` {

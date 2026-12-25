@@ -209,7 +209,7 @@ func TestConsoleBatchCreateStaysInTheSessionsTenant(t *testing.T) {
 	if _, err := second.CreateDeploymentWithRequirements(&store.Deployment{Name: "theirs", ServedName: "theirs", ModelID: model.ID, OwnerAccountID: dora.ID, State: store.DeployStopped}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreatePriorityClass(&store.PriorityClass{Name: "acme-high", Value: 100}); err != nil {
+	if err := st.CreatePriorityClass(store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), &store.PriorityClass{Name: "acme-high", Value: 100}); err != nil {
 		t.Fatal(err)
 	}
 	platform := env.API(t)

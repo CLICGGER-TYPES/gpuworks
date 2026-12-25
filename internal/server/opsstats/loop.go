@@ -45,6 +45,7 @@ func (s *Service) Run(ctx context.Context) {
 		return
 	}
 	maintain(true)
+	s.sampleAuditLosses(s.now())
 	for {
 		select {
 		case <-ctx.Done():
@@ -66,6 +67,7 @@ func (s *Service) Run(ctx context.Context) {
 				s.FinalFlush()
 				return
 			}
+			s.sampleAuditLosses(at)
 			if s.meteringSamples.Load() > 0 {
 				continue
 			}

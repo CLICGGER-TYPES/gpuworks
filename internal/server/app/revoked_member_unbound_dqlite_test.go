@@ -87,7 +87,7 @@ func TestNativeRevokedMemberStillInTheDatabaseDoesNotCloseTheOthers(t *testing.T
 	}
 
 	setting := store.SettingKey("beside-a-revoked-member")
-	if err := f.stores[0].SetBusinessSetting(ctx, setting, "committed"); err != nil {
+	if err := f.stores[0].SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), setting, "committed"); err != nil {
 		t.Fatalf("a write by a member that remains: %v", err)
 	}
 	if got := f.stores[1].GetSetting(setting); got != "committed" {
@@ -397,7 +397,7 @@ func TestNativeRevokedDatabaseLeaderDoesNotCloseTheOthers(t *testing.T) {
 		}
 	}
 	setting := store.SettingKey("through-a-revoked-leader")
-	if err := f.stores[rest[0]].SetBusinessSetting(ctx, setting, "committed"); err != nil {
+	if err := f.stores[rest[0]].SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), setting, "committed"); err != nil {
 		t.Fatalf("a write by a member that remains: %v", err)
 	}
 	if got := f.stores[rest[1]].GetSetting(setting); got != "committed" {

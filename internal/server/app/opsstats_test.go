@@ -21,8 +21,15 @@ import (
 
 func newTestOpsStats(t *testing.T, now *time.Time) (*opsstats.Service, *store.Store, *observability) {
 	t.Helper()
-	dir := t.TempDir()
 	st := telemetryTestStore(t)
+	ops, obs := newTestOpsStatsOn(t, now, st)
+	return ops, st, obs
+}
+
+// newTestOpsStatsOn is newTestOpsStats over a store the test opened.
+func newTestOpsStatsOn(t *testing.T, now *time.Time, st *store.Store) (*opsstats.Service, *observability) {
+	t.Helper()
+	dir := t.TempDir()
 	obs, err := openObservability(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +51,7 @@ func newTestOpsStats(t *testing.T, now *time.Time) (*opsstats.Service, *store.St
 	}
 	ops.SetClock(func() time.Time { return *now })
 	t.Cleanup(func() { _ = ops.Stats().Close() })
-	return ops, st, obs
+	return ops, obs
 }
 
 func finished(dep, key uint, endedAt time.Time, prompt, cached int32) uxrecord.Request {

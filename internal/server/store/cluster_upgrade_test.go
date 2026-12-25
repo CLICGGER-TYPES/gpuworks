@@ -133,7 +133,7 @@ func TestUpgradeWindowAppliesMigrationsOnceAndReopens(t *testing.T) {
 	if again, err := f.next.begin(ctx); err != nil || again.Phase != status.Phase {
 		t.Fatalf("a repeated begin = %+v, %v; want the same phase %+v", again.Phase, err, status.Phase)
 	}
-	if err := f.st.SetBusinessSetting(ctx, "orphan_cleanup", "true"); !errors.Is(err, ErrBusinessWritesClosed) {
+	if err := f.st.SetBusinessSetting(ctx, testAudit(), "orphan_cleanup", "true"); !errors.Is(err, ErrBusinessWritesClosed) {
 		t.Fatalf("business write in the window: %v; want ErrBusinessWritesClosed", err)
 	}
 	if _, err := f.next.finish(ctx); !errors.Is(err, ErrClusterUpgradeRefused) {
@@ -172,7 +172,7 @@ func TestUpgradeWindowAppliesMigrationsOnceAndReopens(t *testing.T) {
 	if err := f.st.db.Raw(`SELECT count(*) FROM settings WHERE key LIKE 'cluster.upgrade.%'`).Row().Scan(&left); err != nil || left != 0 {
 		t.Fatalf("%d upgrade records left after finish, %v", left, err)
 	}
-	if err := f.st.SetBusinessSetting(ctx, "orphan_cleanup", "true"); err != nil {
+	if err := f.st.SetBusinessSetting(ctx, testAudit(), "orphan_cleanup", "true"); err != nil {
 		t.Fatalf("business write after finish: %v", err)
 	}
 	if again, err := f.next.finish(ctx); err != nil || again.Phase != status.Phase {
@@ -194,7 +194,7 @@ func TestAbortReturnsToServingOnlyWithoutASchemaChange(t *testing.T) {
 	if after, err := f.next.status(ctx); err != nil || after.Base != 0 || after.Ready() {
 		t.Fatalf("abort left base %d ready %v, %v", after.Base, after.Ready(), err)
 	}
-	if err := f.st.SetBusinessSetting(ctx, "orphan_cleanup", "true"); err != nil {
+	if err := f.st.SetBusinessSetting(ctx, testAudit(), "orphan_cleanup", "true"); err != nil {
 		t.Fatalf("business write after abort: %v", err)
 	}
 
@@ -224,7 +224,7 @@ func TestUpgradeRecordsAreNotPlatformSettings(t *testing.T) {
 		if _, ok := listed[key]; ok {
 			t.Errorf("AllSettings lists the upgrade record %q", key)
 		}
-		if err := f.st.SetBusinessSetting(ctx, SettingKey(key), `{"markers":1,"last":"x"}`); !errors.Is(err, ErrInternalSchedulingSetting) {
+		if err := f.st.SetBusinessSetting(ctx, testAudit(), SettingKey(key), `{"markers":1,"last":"x"}`); !errors.Is(err, ErrInternalSchedulingSetting) {
 			t.Errorf("client write to %q = %v; want ErrInternalSchedulingSetting", key, err)
 		}
 	}

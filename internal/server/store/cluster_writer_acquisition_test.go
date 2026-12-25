@@ -32,7 +32,7 @@ func TestClusterGrantsDoNotRewriteIdentity(t *testing.T) {
 						t.Fatalf("transport lost authority checks: revision=%d admissions=%d err=%v", revision, len(snapshot), err)
 					}
 				} else {
-					if err := st.SetBusinessSetting(t.Context(), SettingKey("writer-business-setting"), value); err != nil {
+					if err := st.SetBusinessSetting(t.Context(), testAudit(), SettingKey("writer-business-setting"), value); err != nil {
 						t.Fatal(err)
 					}
 					if got := st.GetSetting(SettingKey("writer-business-setting")); got != value {

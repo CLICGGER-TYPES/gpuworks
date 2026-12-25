@@ -22,16 +22,21 @@ const settingsWriteRetryBudget = 4 * time.Second
 // write admission is definitive even when joined with a driver error. The
 // caller's context cancels the wait immediately, and the last attempt's error
 // is returned when the budget is exhausted.
-func setSettingWithWriteRetry(ctx context.Context, backend store.RuntimeBackend, write func(context.Context) error, budget time.Duration) error {
+//
+// The change is recorded once however often the write is made: write gets by
+// for the first attempt and by.RetriedSince for every later one, and must
+// report the change even when an earlier attempt already stored the value.
+func setSettingWithWriteRetry(ctx context.Context, backend store.RuntimeBackend, by store.Audit, write func(context.Context, store.Audit) error, budget time.Duration) error {
 	// time.Now keeps its monotonic reading through UTC, so wall-clock steps
 	// cannot stretch or cut the budget.
-	deadline := time.Now().UTC().Add(budget)
+	began := time.Now().UTC()
+	deadline := began.Add(budget)
 	attemptCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	backoff := 25 * time.Millisecond
 	var lastTransient error
 	for {
-		err := write(attemptCtx)
+		err := write(attemptCtx, by)
 		if err == nil || errors.Is(err, store.ErrBusinessWritesClosed) || !transientClusterReadError(backend, err) {
 			if err != nil && ctx.Err() != nil {
 				return ctx.Err()
@@ -45,6 +50,7 @@ func setSettingWithWriteRetry(ctx context.Context, backend store.RuntimeBackend,
 			return err
 		}
 		lastTransient = err
+		by = by.RetriedSince(began)
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return err

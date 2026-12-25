@@ -55,6 +55,9 @@ type serverSettings struct {
 	// replicated database instead of server.yaml (ADR 0120 decision 6);
 	// nil on a single server, which keeps them in server.yaml.
 	cluster *clustersettings.Settings
+	// store records changes and saves those of a cluster member; nil when
+	// there is no database.
+	store *store.Store
 	// markers reads the live database's version markers, which decide the
 	// releases a console upgrade may switch to (datafloor.CheckRelease); nil
 	// when there is no database.
@@ -419,7 +422,7 @@ func (s *serverSettings) SessionDurations() (time.Duration, time.Duration) {
 
 // SetAuthPolicy saves auth_policy to the replicated database on a cluster
 // member, or to server.yaml on a single server, and applies it at once.
-func (s *serverSettings) SetAuthPolicy(ctx context.Context, localPassword, externalProvision string) error {
+func (s *serverSettings) SetAuthPolicy(ctx context.Context, a store.Audit, localPassword, externalProvision string) error {
 	p := (auth.PolicySetting{LocalPassword: localPassword, ExternalProvision: externalProvision}).Normalized()
 	if err := p.Validate(); err != nil {
 		return err
@@ -428,31 +431,22 @@ func (s *serverSettings) SetAuthPolicy(ctx context.Context, localPassword, exter
 		return s.cluster.SetAuthPolicy(ctx, clustersettings.AuthPolicy{
 			LocalPassword:     p.LocalPassword,
 			ExternalProvision: p.ExternalProvision,
+		}, s.store.SettingRowWriter(a))
+	}
+	return s.saveToFile(ctx, a, store.SettingAuthPolicy, func() error {
+		return serverconfig.SetAuth(s.cfg.ConfigPath, serverconfig.Auth{
+			LocalPassword: p.LocalPassword,
+			External:      serverconfig.AuthExternal{Provision: p.ExternalProvision},
 		})
-	}
-	if s.cfg.ConfigPath == "" {
-		return &api.ServerSettingsError{
-			Code:     api.ErrorServerSettingReadOnly,
-			Fallback: "the server was started without server.yaml, so auth_policy cannot be changed here",
-			Params:   map[string]any{"setting": store.SettingAuthPolicy.String()},
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := serverconfig.SetAuth(s.cfg.ConfigPath, serverconfig.Auth{
-		LocalPassword: p.LocalPassword,
-		External:      serverconfig.AuthExternal{Provision: p.ExternalProvision},
-	}); err != nil {
-		return err
-	}
-	s.authLocalPassword = p.LocalPassword
-	s.authExternalProvision = p.ExternalProvision
-	return nil
+	}, func() {
+		s.authLocalPassword = p.LocalPassword
+		s.authExternalProvision = p.ExternalProvision
+	})
 }
 
 // SetSessionPolicy saves session_policy to the replicated database on a
 // cluster member, or to server.yaml on a single server, and applies it at once.
-func (s *serverSettings) SetSessionPolicy(ctx context.Context, idleTimeout, maxLifetime time.Duration) error {
+func (s *serverSettings) SetSessionPolicy(ctx context.Context, a store.Audit, idleTimeout, maxLifetime time.Duration) error {
 	if idleTimeout <= 0 || maxLifetime <= 0 {
 		return fmt.Errorf("session_idle_timeout and session_max_lifetime must be positive")
 	}
@@ -460,22 +454,39 @@ func (s *serverSettings) SetSessionPolicy(ctx context.Context, idleTimeout, maxL
 		return s.cluster.SetSessionPolicy(ctx, clustersettings.SessionPolicy{
 			IdleTimeout: idleTimeout,
 			MaxLifetime: maxLifetime,
-		})
+		}, s.store.SettingRowWriter(a))
 	}
+	return s.saveToFile(ctx, a, store.SettingSessionPolicy, func() error {
+		return serverconfig.SetSessionPolicy(s.cfg.ConfigPath, idleTimeout, maxLifetime)
+	}, func() {
+		s.sessionIdleTimeout = idleTimeout
+		s.sessionMaxLifetime = maxLifetime
+	})
+}
+
+// saveToFile saves key in server.yaml by write, puts it in effect by apply and
+// then records the change. The event follows the file, so it is lost when the
+// process ends in between, and a slow audit storage delays only the answer.
+func (s *serverSettings) saveToFile(ctx context.Context, a store.Audit, key store.SettingKey, write func() error, apply func()) error {
 	if s.cfg.ConfigPath == "" {
 		return &api.ServerSettingsError{
 			Code:     api.ErrorServerSettingReadOnly,
-			Fallback: "the server was started without server.yaml, so session_policy cannot be changed here",
-			Params:   map[string]any{"setting": store.SettingSessionPolicy.String()},
+			Fallback: "the server was started without server.yaml, so " + key.String() + " cannot be changed here",
+			Params:   map[string]any{"setting": key.String()},
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := serverconfig.SetSessionPolicy(s.cfg.ConfigPath, idleTimeout, maxLifetime); err != nil {
+	err := write()
+	if err == nil {
+		apply()
+	}
+	s.mu.Unlock()
+	if err != nil {
 		return err
 	}
-	s.sessionIdleTimeout = idleTimeout
-	s.sessionMaxLifetime = maxLifetime
+	if s.store != nil {
+		_ = s.store.AppendAudit(ctx, a, store.SettingAuditObject(key), store.AuditResultOK, "") // logged and counted there
+	}
 	return nil
 }
 

@@ -105,14 +105,14 @@ func TestPriorityClassLifecycle(t *testing.T) {
 	defer sub.Close()
 
 	gold := &PriorityClass{Name: "gold", DisplayName: " Gold ", Value: 30}
-	if err := st.CreatePriorityClass(gold); err != nil {
+	if err := st.CreatePriorityClass(testAudit(), gold); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreatePriorityClass(&PriorityClass{Name: "gold", Value: 1}); !errors.Is(err, ErrPriorityClassExists) {
+	if err := st.CreatePriorityClass(testAudit(), &PriorityClass{Name: "gold", Value: 1}); !errors.Is(err, ErrPriorityClassExists) {
 		t.Fatalf("duplicate = %v", err)
 	}
 	for _, bad := range []PriorityClass{{Name: "Gold", Value: 1}, {Name: "x", Value: 101}, {Name: "", Value: 0}} {
-		if err := st.CreatePriorityClass(&bad); !errors.Is(err, ErrPriorityClassInvalid) {
+		if err := st.CreatePriorityClass(testAudit(), &bad); !errors.Is(err, ErrPriorityClassInvalid) {
 			t.Fatalf("%+v = %v", bad, err)
 		}
 	}
@@ -124,18 +124,18 @@ func TestPriorityClassLifecycle(t *testing.T) {
 
 	// Built-in classes keep their values; display names may change.
 	v := 5
-	if _, err := st.UpdatePriorityClass(priority.High, PriorityClassUpdate{Value: &v}); !errors.Is(err, ErrPriorityClassBuiltin) {
+	if _, err := st.UpdatePriorityClass(testAudit(), priority.High, PriorityClassUpdate{Value: &v}); !errors.Is(err, ErrPriorityClassBuiltin) {
 		t.Fatalf("builtin value = %v", err)
 	}
 	name := "高"
-	if got, err := st.UpdatePriorityClass(priority.High, PriorityClassUpdate{DisplayName: &name}); err != nil || got.DisplayName != "高" || got.Value != 20 {
+	if got, err := st.UpdatePriorityClass(testAudit(), priority.High, PriorityClassUpdate{DisplayName: &name}); err != nil || got.DisplayName != "高" || got.Value != 20 {
 		t.Fatalf("builtin rename = %+v %v", got, err)
 	}
 	v = 35
-	if got, err := st.UpdatePriorityClass("gold", PriorityClassUpdate{Value: &v}); err != nil || got.Value != 35 || got.DisplayName != "Gold" {
+	if got, err := st.UpdatePriorityClass(testAudit(), "gold", PriorityClassUpdate{Value: &v}); err != nil || got.Value != 35 || got.DisplayName != "Gold" {
 		t.Fatalf("custom edit = %+v %v", got, err)
 	}
-	if _, err := st.UpdatePriorityClass("nope", PriorityClassUpdate{}); !errors.Is(err, ErrNotFound) {
+	if _, err := st.UpdatePriorityClass(testAudit(), "nope", PriorityClassUpdate{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown = %v", err)
 	}
 
@@ -189,13 +189,13 @@ func TestPriorityClassLifecycle(t *testing.T) {
 	}
 
 	// A class a live key is bound to, the default and built-ins stay.
-	if err := st.DeletePriorityClass("gold"); !errors.Is(err, ErrPriorityClassInUse) {
+	if err := st.DeletePriorityClass(testAudit(), "gold"); !errors.Is(err, ErrPriorityClassInUse) {
 		t.Fatalf("bound class delete = %v", err)
 	}
-	if err := st.DeletePriorityClass(priority.Low); !errors.Is(err, ErrPriorityClassBuiltin) {
+	if err := st.DeletePriorityClass(testAudit(), priority.Low); !errors.Is(err, ErrPriorityClassBuiltin) {
 		t.Fatalf("builtin delete = %v", err)
 	}
-	if err := st.SetDefaultPriorityClass("gold"); err != nil {
+	if err := st.SetDefaultPriorityClass(testAudit(), "gold"); err != nil {
 		t.Fatal(err)
 	}
 	if table, _ = st.PriorityClassTable(); table.Default.Name != "gold" {
@@ -204,16 +204,16 @@ func TestPriorityClassLifecycle(t *testing.T) {
 	if err := st.InTenant(DefaultTenantID).SetAPIKeyPriority(prefix, APIKeyPriority{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeletePriorityClass("gold"); !errors.Is(err, ErrPriorityClassInUse) {
+	if err := st.DeletePriorityClass(testAudit(), "gold"); !errors.Is(err, ErrPriorityClassInUse) {
 		t.Fatalf("default class delete = %v", err)
 	}
-	if err := st.SetDefaultPriorityClass(priority.Normal); err != nil {
+	if err := st.SetDefaultPriorityClass(testAudit(), priority.Normal); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeletePriorityClass("gold"); err != nil {
+	if err := st.DeletePriorityClass(testAudit(), "gold"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetDefaultPriorityClass("gold"); !errors.Is(err, ErrNotFound) {
+	if err := st.SetDefaultPriorityClass(testAudit(), "gold"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("default to a deleted class = %v", err)
 	}
 	rows, _ := st.PriorityClasses()
@@ -233,7 +233,7 @@ func TestPriorityClassLifecycle(t *testing.T) {
 func TestPriorityClassesBound(t *testing.T) {
 	st := newTestStore(t)
 	for _, c := range []*PriorityClass{{Name: "gold", Value: 30}, {Name: "silver", Value: 10}, {Name: "bronze", Value: 5}} {
-		if err := st.CreatePriorityClass(c); err != nil {
+		if err := st.CreatePriorityClass(testAudit(), c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -292,7 +292,7 @@ func TestPriorityClassesHeldByBatchesAndRuns(t *testing.T) {
 	st := newTestStore(t)
 	second := secondTenant(t, st)
 	for _, name := range []string{"copper", "tin", "iron", "zinc", "nickel"} {
-		if err := st.CreatePriorityClass(&PriorityClass{Name: name, Value: 5}); err != nil {
+		if err := st.CreatePriorityClass(testAudit(), &PriorityClass{Name: name, Value: 5}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -326,7 +326,7 @@ func TestPriorityClassesHeldByBatchesAndRuns(t *testing.T) {
 		if bound[c.ID] != held {
 			t.Fatalf("%s bound = %v, want %v", name, bound[c.ID], held)
 		}
-		err := st.DeletePriorityClass(name)
+		err := st.DeletePriorityClass(testAudit(), name)
 		if held && !errors.Is(err, ErrPriorityClassInUse) {
 			t.Fatalf("delete %s = %v, want in use", name, err)
 		}

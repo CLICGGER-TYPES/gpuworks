@@ -124,6 +124,14 @@ var definitions = []Definition{
 	{"gpuworks_stats_rows_dropped_total", SourceCluster, Counter, "rows", []string{"node", "reason"}, "Replicated statistics rows this server dropped without writing, by reason."},
 }
 
+// auditDefinitions are stored only by a server that keeps audit events. They
+// are apart from definitions so that the catalog of any other server does not
+// list series that can never have a sample there.
+var auditDefinitions = []Definition{
+	{"gpuworks_audit_dropped_total", SourceCluster, Counter, "events", []string{"node", "reason"}, "Audit events of changes that happened but were not stored, by reason."},
+	{"gpuworks_audit_unreported_total", SourceCluster, Counter, "requests", []string{"node"}, "Successful management writes that reported no audit event, a server defect."},
+}
+
 var bySeries = func() map[string]Definition {
 	index := make(map[string]Definition, len(definitions))
 	for _, d := range definitions {
@@ -132,14 +140,19 @@ var bySeries = func() map[string]Definition {
 	return index
 }()
 
-// Definitions returns the vocabulary sorted by series name.
+// Definitions returns the series every server may store, sorted by series
+// name.
 func Definitions() []Definition {
 	out := append([]Definition(nil), definitions...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Series < out[j].Series })
 	return out
 }
 
-// Lookup reports the definition of a stored series.
+// AuditDefinitions returns the series that only a server which keeps audit
+// events stores, beside Definitions.
+func AuditDefinitions() []Definition { return append([]Definition(nil), auditDefinitions...) }
+
+// Lookup reports the definition of a series every server may store.
 func Lookup(series string) (Definition, bool) {
 	d, ok := bySeries[series]
 	return d, ok

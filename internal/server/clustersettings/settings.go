@@ -118,19 +118,19 @@ func (s *Settings) ReplaceOutbound(next OutboundPolicy, revision string) error {
 	})
 }
 
-// SetAuthPolicy validates and saves the sign-in policy for the whole cluster.
-func (s *Settings) SetAuthPolicy(ctx context.Context, p AuthPolicy) error {
-	p = normalizeAuthPolicy(p)
-	return s.auth.Save(ctx, p)
+// SetAuthPolicy validates and saves the sign-in policy for the whole cluster
+// through write.
+func (s *Settings) SetAuthPolicy(ctx context.Context, p AuthPolicy, write replicated.Write) error {
+	return s.auth.SaveThrough(ctx, normalizeAuthPolicy(p), write)
 }
 
 // SetSessionPolicy validates and saves the management session deadlines for
-// the whole cluster.
-func (s *Settings) SetSessionPolicy(ctx context.Context, p SessionPolicy) error {
+// the whole cluster through write.
+func (s *Settings) SetSessionPolicy(ctx context.Context, p SessionPolicy, write replicated.Write) error {
 	if p.IdleTimeout <= 0 || p.MaxLifetime <= 0 {
 		return &ValueError{keySessionPolicy, errors.New("idle_timeout and max_lifetime must be positive")}
 	}
-	return s.session.Save(ctx, p)
+	return s.session.SaveThrough(ctx, p, write)
 }
 
 func save[T any](setting *replicated.Setting[T], v T) error {

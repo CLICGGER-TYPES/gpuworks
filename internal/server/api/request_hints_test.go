@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // An unknown key is refused with the keys the request takes and the one it
@@ -111,7 +112,7 @@ func TestAssistantRequestRefusedWith400CarriesTheBodyShape(t *testing.T) {
 	a := &apiHandlers{mux: rig.h.(*chi.Mux), d: Deps{Store: rig.st}}
 	ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 	ask.Header.Set("Authorization", "Bearer "+rig.session)
-	w := a.apiReaderFor(ask).(aihelper.APIWriter)
+	w := a.apiReaderFor(ask, store.AuditByAssistant).(aihelper.APIWriter)
 	resp, err := w.Send(context.Background(), http.MethodPost, "/api/v1/deployments", nil, []byte(`{"model_id":1,"spec_name":"x"}`))
 	if err != nil || resp.Status != http.StatusBadRequest || resp.Shape != requestShape(reflect.TypeFor[dto.DeployRequest]()) {
 		t.Fatalf("400 = %d %q %v", resp.Status, resp.Shape, err)

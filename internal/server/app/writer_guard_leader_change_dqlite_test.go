@@ -37,7 +37,7 @@ func TestNativeLeaderChangeDuringGuardedWritesIsNotARefusal(t *testing.T) {
 				attempt, end := context.WithTimeout(ctx, 3*time.Second)
 				var err error
 				if n%2 == 0 {
-					err = st.SetBusinessSetting(attempt, key, `"v"`)
+					err = st.SetBusinessSetting(attempt, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), key, `"v"`)
 				} else {
 					// A guarded cluster record: this member's enrollment origin.
 					err = st.SetClusterEnrollmentOriginForVerifiedKey(attempt, expected, f.keys[index], "https://127.0.0.1:1")
@@ -86,7 +86,7 @@ func TestNativeLeaderChangeDuringGuardedWritesIsNotARefusal(t *testing.T) {
 	for index, st := range f.stores {
 		var err error
 		for range 50 {
-			if err = st.SetBusinessSetting(ctx, key, `"after"`); err == nil {
+			if err = st.SetBusinessSetting(ctx, store.SystemAudit(store.AuditSourceSeed, "tests.prepare"), key, `"after"`); err == nil {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

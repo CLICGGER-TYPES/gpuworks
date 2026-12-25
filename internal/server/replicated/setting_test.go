@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/auditlog/auditlogtest"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -417,5 +418,55 @@ func TestSeedGoesThroughTheRowsItIsGiven(t *testing.T) {
 	}
 	if v, found := a.Stored(); !found || v != 11 {
 		t.Fatalf("in effect after the seed: %d, row found %v", v, found)
+	}
+}
+
+// A save through a write of the caller's puts its value in effect when the row
+// has committed: before an audit storage that does not answer is given up on,
+// and not at all when the write fails.
+func TestASaveThroughAWriteIsInEffectWithItsCommit(t *testing.T) {
+	memory := &auditlogtest.Memory{}
+	st, err := store.OpenWith(memdb.DSN(t, ""), bus.New(), store.OpenOptions{Audit: true, AuditStorage: memory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	g, _ := newGroup()
+	s := mustSetting(t, g, st, Spec[int]{Key: key, Codec: intCodec, Fallback: 1})
+	applied := make(chan int, 4)
+	s.OnChange(func(v int) { applied <- v })
+	write := st.SettingRowWriter(store.SystemAudit(store.AuditSourceSeed, "tests.write"))
+
+	release := memory.Block(auditlogtest.OpAppend)
+	done := make(chan error, 1)
+	go func() { done <- s.SaveThrough(context.Background(), 5, write) }()
+	select {
+	case v := <-applied:
+		if v != 5 || s.Get() != 5 {
+			t.Errorf("applied %d, in effect %d, want 5", v, s.Get())
+		}
+	case err := <-done:
+		t.Fatalf("the save returned (%v) before its value was applied", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the save returned (%v) while its event was still being stored", err)
+	default:
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if events := memory.Events(); len(events) != 1 || events[0].ObjectID != key {
+		t.Errorf("events = %+v, want one of %s", events, key)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.SaveThrough(ctx, 6, write); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a save that cannot commit = %v", err)
+	}
+	if s.Get() != 5 || len(applied) != 0 || len(memory.Events()) != 1 {
+		t.Errorf("a failed save left %d in effect, %d applied, events %+v", s.Get(), len(applied), memory.Events())
 	}
 }

@@ -136,7 +136,7 @@ func (a *apiHandlers) mcpServer(r *http.Request) mcp.Server {
 			}
 			defer a.mcpCalls.release(claims.Username)
 			start := time.Now().UTC()
-			result, errText := tool.Run(ctx, a.d.AI.ToolEnv(a.apiReaderFor(r)), args)
+			result, errText := tool.Run(ctx, a.d.AI.ToolEnv(a.apiReaderFor(r, store.AuditByMCP)), args)
 			if a.d.Log != nil {
 				a.d.Log.Info("mcp tool call", "user", claims.Username, "token", prefix, "tool", name, "ms", time.Since(start).Milliseconds(), "error", errText)
 			}
