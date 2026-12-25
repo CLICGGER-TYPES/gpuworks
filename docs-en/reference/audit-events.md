@@ -2,7 +2,7 @@
 
 A build that keeps audit events stores each event as one row of the table `audit_events` in the main database, and the rows form one hash chain ([ADR 0104](../adr/0104-audit-events.md)). This page is the exact description of the table, the encoding of the chain and the rules for verifying it, for tools that compute the hashes again elsewhere.
 
-Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. So far audit events are written only for creating, changing and deleting request priority classes, for choosing the default one, and for `PUT /api/v1/settings/{key}`; no interface reads them yet, and nothing prunes them on a schedule.
+Only a build that compiles in a module which enables audit has this table ([Extension Points](../dev/extensions.md)). Other builds do not have it and refuse to open a database that does (`AUDIT_REQUIRED`). The replicated database does not support audit events yet. So far the only successful writes that leave audit events are creating, changing and deleting request priority classes, choosing the default one, and `PUT /api/v1/settings/{key}`; refused and failed writes are described [below](#被拒绝与失败的请求); no interface reads them yet, and nothing prunes them on a schedule.
 
 ## What a row holds
 
@@ -30,6 +30,15 @@ A fact that is absent is stored as NULL, never as an empty string; only `actor_n
 | `prev_hash`, `hash` | 32 bytes each | The hash of the row before, and of this row |
 
 A settings change has the object kind `setting`, and the key of the setting as identifier and name; no column holds the value of the setting.
+
+## Refused and failed requests
+
+When a signed-in caller (a session or a platform token) sends a request to a write route of the core and it is refused or fails, it leaves one event that is not `ok`. `GET /api/v1/nodes/{uuid}/terminal`, which opens a node's terminal, and inviting, removing and replacing members on the cluster enrollment listener are included:
+
+- A 4xx answer is recorded as `refused` and a 5xx answer as `failed`; `code` is the error code of the answer, or the generic code of the status when the answer has none or one that breaks the rules for codes. The text and the parameters of the error are not recorded.
+- The object is the one the path of the request names, and nobody looked it up: it may not exist or may belong to another tenant, so there is no `object_name` and the event is filed in the caller's tenant. When the value in the path does not look like an identifier of such an object (for example a whole API key pasted into it), or such objects have no kind of their own yet, the event has no object.
+- A request that wrote its `ok` event and failed afterwards keeps both, with the same `request_id`.
+- Not recorded: a 401 and other refusals before sign-in, refusals while the whole platform is restricted, routes that leave no event by rule (except removed routes that only answer 410), requests whose client left before the answer, and the routes of extensions. The access log has them.
 
 ## Events that were not recorded
 
@@ -133,9 +142,11 @@ The chain detects changes made without computing the hashes again: a row in the 
 
 The first two are found with a chain head kept outside the database (the `id` and `hash` of the last row of a verification): in later verifications the `hash` of that `id` must be the same. The third is found only with a copy of the events kept outside the database. Restoring a backup also takes the chain back to its head at the time of the backup, and later rows use those `id`s again.
 
-<!-- translation-source-sha256: 373d3eaad8f2119e71329ecdeb2b035df2c12fb042d79c8fc7c46bf9a926d204 # Audit Event Storage and Hash Chain -->
+<!-- translation-source-sha256: 4b33ddaeef4f92ee8f2fc8861d579a6aca5d6d44533a93c877c387628c5e1c5d # Audit Event Storage and Hash Chain -->
 
 <!-- translation-source-sha256: 618cb487a33f9c704d24f3c6641c725c0e9b2f08941544ee373ef6722877e5f9 ## What a row holds -->
+
+<!-- translation-source-sha256: bc5416464aef3c1c0fc3269987107dcf1a4ed6e74bc47b8eca808c007c4b2f45 ## Refused and failed requests -->
 
 <!-- translation-source-sha256: a23fad02b6e4d960fd30facac6596e551c5d779609173397d78f07e5a1cf49cc ## Events that were not recorded -->
 

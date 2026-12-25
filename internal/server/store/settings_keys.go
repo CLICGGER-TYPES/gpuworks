@@ -1,6 +1,9 @@
 package store
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // SettingKey is the identity of a platform setting row. GetSetting/SetSetting
 // take it rather than a plain string so a new key has to be declared here
@@ -123,6 +126,20 @@ func SettingKeys() []SettingKey {
 		SettingDataRetention,
 		SettingAccessAddress,
 	}
+}
+
+// otherSettingKeys are the declared keys that neither SettingKeys nor
+// ServerFileSettingKeys has.
+var otherSettingKeys = []SettingKey{
+	SettingTemplateRepository, SettingImageRegistryRewrites, SettingImageRegistryMirrors, SettingOfficialCatalogs,
+	SettingUsageReportLastDay, SettingControlPlane, SettingStoragePolicy, SettingContainerResources,
+	SettingBenchmarkQueue, SettingSecurityPolicy, SettingBranding,
+}
+
+// knownSettingKey reports whether key is one this server declares, a node's
+// own network settings aside.
+func knownSettingKey(key SettingKey) bool {
+	return slices.Contains(SettingKeys(), key) || IsServerFileSetting(key) || slices.Contains(otherSettingKeys, key)
 }
 
 // String makes a SettingKey usable where a plain string is required (the

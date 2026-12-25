@@ -118,7 +118,7 @@ func TestManagementHealthUsesClusterClockForCredentials(t *testing.T) {
 	}
 	guard := enrollmentActionWithClock(r.st, r.signer, auth.ActionServerConfigure, func() time.Time {
 		return time.Unix(0, leaderNow.Load()).UTC()
-	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	}, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 
 	rec := httptest.NewRecorder()
 	guard.ServeHTTP(rec, bearerReq(bearer))

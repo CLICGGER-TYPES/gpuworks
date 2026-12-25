@@ -76,6 +76,11 @@ func newMembershipRig(t *testing.T, membership ClusterMembership) membershipRig 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	return newMembershipRigOn(t, st, membership)
+}
+
+func newMembershipRigOn(t *testing.T, st *store.Store, membership ClusterMembership) membershipRig {
+	t.Helper()
 	now := time.Now()
 	clusterID := strings.Repeat("c", 32)
 	ca, caKey, err := clusteridentity.NewAuthority(clusterID, now)

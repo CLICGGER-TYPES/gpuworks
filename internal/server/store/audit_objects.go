@@ -3,7 +3,11 @@ package store
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // AuditObject is what an audit event is about: its kind, its stable id and its
@@ -14,6 +18,9 @@ type AuditObject struct {
 	tenant         TenantID // of an object that is tenant data
 	// withCaller files the event of a platform object in the caller's tenant.
 	withCaller bool
+	// requested is an object a refused or failed request named. Nobody looked
+	// it up, so its event is in the caller's tenant whoever it belongs to.
+	requested bool
 }
 
 // The object kinds of the core's audit events, a closed set. A kind says whose
@@ -58,7 +65,7 @@ var auditObjectOwners = map[string]auditOwner{
 // default tenant for platform data, or caller for an event without an object
 // (ADR 0104 decision 1).
 func (o AuditObject) filedIn(caller TenantID) (TenantID, error) {
-	if o == (AuditObject{}) {
+	if o == (AuditObject{}) || o.requested {
 		return caller, nil
 	}
 	switch owner := auditObjectOwners[o.kind]; {
@@ -147,4 +154,34 @@ func PriorityClassAuditObject(name string) AuditObject {
 // TenantAuditObject is a tenant, named by its slug, which never changes.
 func TenantAuditObject(t *Tenant) AuditObject {
 	return AuditObject{kind: auditObjectTenant, id: auditID(t.ID), name: t.Slug}
+}
+
+// auditNodeID is a node's UUID as auth.NewUUID makes it.
+var auditNodeID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// RequestedAuditObject is the object a refused or failed request named in its
+// path, by kind and id. It may not exist or belong to another tenant: nothing
+// is looked up, and the event is filed in the caller's tenant, so that nobody
+// can write into another tenant's record by naming its objects. It reports
+// false for an id that is not of the kind's form, which is then not recorded:
+// what stands in its place may be a secret, such as a whole API key.
+func RequestedAuditObject(kind, id string) (AuditObject, bool) {
+	valid := false
+	switch kind {
+	case auditObjectUser, auditObjectPlatformToken, auditObjectDeployment, auditObjectModel, auditObjectTenant:
+		n, err := strconv.ParseUint(id, 10, 64)
+		valid = err == nil && n != 0 && strconv.FormatUint(n, 10) == id // no "007", no "+7"
+	case auditObjectNode:
+		valid = auditNodeID.MatchString(id)
+	case auditObjectAPIKey:
+		valid = len(id) == auth.APIKeyPrefixLen && strings.HasPrefix(id, "gw-")
+	case auditObjectSetting:
+		valid = knownSettingKey(SettingKey(id))
+	case auditObjectPriorityClass:
+		valid = ValidPriorityClassName(id)
+	}
+	if !valid {
+		return AuditObject{}, false
+	}
+	return AuditObject{kind: kind, id: id, requested: true}, true
 }

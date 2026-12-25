@@ -362,6 +362,7 @@ func (a *apiHandlers) writeManagementAuthError(w http.ResponseWriter, err error)
 }
 
 func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
+	next = auditOutcome(a.d.Store, a.audit, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := a.authenticateIdentity(r)
 		if err != nil {

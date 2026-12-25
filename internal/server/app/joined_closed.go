@@ -276,6 +276,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 		if memberSvc != nil {
 			checkInUse = memberSvc.IsAdmissionInUse
 		}
+		proxies, _ := publicProxyTrust(a.cfg)
 		management, err := api.ClusterEnrollmentRouter(ctx, api.ClusterEnrollmentDeps{
 			Store:                   st,
 			Signer:                  signer,
@@ -288,6 +289,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 			CheckAdmissionInUse:     checkInUse,
 			Closure:                 a.managementClosure,
 			ClusterClock:            a.memberClusterClock(),
+			Proxies:                 proxies,
 		})
 		if err != nil {
 			return err

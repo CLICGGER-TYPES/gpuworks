@@ -108,9 +108,14 @@ var auditExemptRoutes = map[string]auditExemption{
 // auditExempts reports whether the route method pattern, as the router
 // registers it, leaves no audit event.
 func auditExempts(method, pattern string) bool {
-	if _, ok := auditExemptRoutes[method+" "+pattern]; ok {
-		return true
-	}
-	_, ok := auditExemptRoutes["* "+pattern]
+	_, ok := auditExemptionOf(method, pattern)
 	return ok
+}
+
+func auditExemptionOf(method, pattern string) (auditExemption, bool) {
+	if e, ok := auditExemptRoutes[method+" "+pattern]; ok {
+		return e, true
+	}
+	e, ok := auditExemptRoutes["* "+pattern]
+	return e, ok
 }

@@ -116,18 +116,26 @@ var actionsByName = func() map[string]Action {
 	return m
 }()
 
-// Audit-only names: they name the sign-in, sign-out and password-change
-// audit events and the trimming of the audit log (ADR 0104), and grant or
-// refuse nothing. They are not actions: ParseAction does not know them and
-// no route names them.
+// Audit-only names: they name the audit events of signing in and out, of what
+// people do to their own account, and of the trimming of the audit log (ADR
+// 0104), and grant or refuse nothing. They are not actions: ParseAction does
+// not know them and no route names them.
 const (
-	AuditSignIn   = "auth.sign_in"
-	AuditSignOut  = "auth.sign_out"
-	AuditPassword = "auth.password"
-	AuditTrim     = "audit.trim"
+	AuditSignIn           = "auth.sign_in"
+	AuditSignOut          = "auth.sign_out"
+	AuditPassword         = "auth.password"
+	AuditDisplayName      = "auth.display_name"
+	AuditMFAEnrollStart   = "auth.mfa_enroll_start"
+	AuditMFAEnrollConfirm = "auth.mfa_enroll_confirm"
+	AuditMFARemove        = "auth.mfa_remove"
+	AuditNoticesRead      = "auth.notices_read"
+	AuditTrim             = "audit.trim"
 )
 
 // AuditOnlyActions lists the audit-only names.
 func AuditOnlyActions() []string {
-	return []string{AuditSignIn, AuditSignOut, AuditPassword, AuditTrim}
+	return []string{
+		AuditSignIn, AuditSignOut, AuditPassword, AuditDisplayName,
+		AuditMFAEnrollStart, AuditMFAEnrollConfirm, AuditMFARemove, AuditNoticesRead, AuditTrim,
+	}
 }

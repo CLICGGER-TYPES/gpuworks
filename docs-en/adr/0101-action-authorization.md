@@ -73,7 +73,7 @@ After step 3 of ADR 0094 there will be non-default tenants and tenant administra
 
 2. **Core routes declare their action in one route table, and the route inventory prints it.** The table lives in `internal/server/api`, keyed by `"METHOD pattern"`; extension routes keep their existing place of declaration (`RouteSpec.Action`, the manifest's `RouteDecl.Action`). The action is bound into the handler chain when the router is built, so a request looks nothing up. Routes registered under a condition (such as `/api/v1/playground/v1/*`, action `playground.use`) are in the route inventory too.
    - The routes that take no action are an explicit closed list: routes outside management authentication (signing in and the sign-in options, `readyz`, `GET /branding`, the kube and slurm routes reached with an enrollment token, the agent connection, the install script, the inference endpoints of the `/v1/*` data plane and the console files), the account's own routes (`auth/me`, `auth/activity`, `auth/password`, reading `notices` and marking them read, `console/manifest`, `healthz`, `events`) and static dictionaries (`engines`, `accelerator-vendors`).
-   - There are also audit-only action codes, `auth.sign_in`, `auth.sign_out`, `auth.password` and `audit.trim` ([ADR 0104](0104-audit-events.md) decision 6): they grant and refuse nothing, are not among the 82, are not read by the ceiling function, and a row of `actions.restrictions` that names one is refused as an unknown action.
+   - There are also audit-only action codes, `auth.sign_in`, `auth.sign_out`, `audit.trim` and what people do to their own account (`auth.password`, `auth.display_name`, `auth.mfa_enroll_start`, `auth.mfa_enroll_confirm`, `auth.mfa_remove`, `auth.notices_read`) ([ADR 0104](0104-audit-events.md) decision 6): they grant and refuse nothing, are not among the 82, are not read by the ceiling function, and a row of `actions.restrictions` that names one is refused as an unknown action.
    - The `/v1` batch routes carry actions: the four writes (`POST /v1/batches`, `POST /v1/batches/{id}/cancel`, `POST /v1/files`, `DELETE /v1/files/{id}`) are `batches.submit` at member level, and the other reads are `batches.read`; the console's `POST /api/v1/batches` stays `batches.create` at admin level. These routes enforce the role ceiling and tightening for the key's account and tenant, so a restricted account cannot get round them with its own API key; authentication by inference API key and the batch owner checks (ADR 0073) stay as they are. The inference endpoints of `/v1` carry no action; their per-account control is the gateway limits of [ADR 0102](0102-count-limits-and-resource-scope.md).
    - Tests keep three things: every route is in the table or in the list; the table holds no key that no longer exists; each action's level matches whether its route has `managementAdmin` today. A new core route without an action fails the tests. Retired routes that only answer "removed" keep their former action and level.
 
@@ -179,7 +179,7 @@ Step numbers are cited by other documents and stay unchanged.
 
 <!-- translation-source-sha256: b74ddf36c5bdd8c1136c7f65f9f619ca4b7ac5f4b3ef81e1eb6235ffd9a90511 ## Background -->
 
-<!-- translation-source-sha256: b2ea0d5ad0025af788ed24477437a69d2dc52fa06fc322bd46886040d99c17c4 ## Decision -->
+<!-- translation-source-sha256: e34658346e22d7dff1ea2d4c23ccd0c1be8f8f9bf3cd0c2f813b31ef633b5fd4 ## Decision -->
 
 <!-- translation-source-sha256: 0fc98f0218fa09232054ea9b7a33d4287a399b6277ad9468b2e4a7379133b001 ## Extension level -->
 

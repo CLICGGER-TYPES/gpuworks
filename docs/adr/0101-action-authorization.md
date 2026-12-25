@@ -73,7 +73,7 @@ ADR 0094 第 3 步之后会有非默认租户与租户管理员。到那时，�
 
 2. **核心路由在一张路由表里声明动作，路由清单打印它。** 表放在 `internal/server/api`，键是 `"METHOD pattern"`；扩展路由沿用已有的声明位置（`RouteSpec.Action`、清单的 `RouteDecl.Action`）。动作在构建路由器时绑在处理链上，请求时不查表。按条件注册的路由（如 `/api/v1/playground/v1/*`，动作 `playground.use`）也进路由清单。
    - 不带动作的路由是一份显式的封闭清单：不经管理认证的路由（登录与登录选项、`readyz`、`GET /branding`、按接入令牌访问的 kube 与 slurm 路由、agent 连接、安装脚本、`/v1/*` 数据面的推理接口与控制台文件）、账号自己的路由（`auth/me`、`auth/activity`、`auth/password`、`notices` 的读与标记已读、`console/manifest`、`healthz`、`events`）与静态字典（`engines`、`accelerator-vendors`）。
-   - 另有只用于审计的动作码 `auth.sign_in`、`auth.sign_out`、`auth.password` 与 `audit.trim`（[ADR 0104](0104-audit-events.md) 决策 6）：它们不授予也不拒绝任何东西，不算在 82 个里，上限函数不看它们，`actions.restrictions` 的行点名它们时按未知动作拒绝。
+   - 另有只用于审计的动作码 `auth.sign_in`、`auth.sign_out`、`audit.trim` 与各人对自己账号所做的事（`auth.password`、`auth.display_name`、`auth.mfa_enroll_start`、`auth.mfa_enroll_confirm`、`auth.mfa_remove`、`auth.notices_read`）（[ADR 0104](0104-audit-events.md) 决策 6）：它们不授予也不拒绝任何东西，不算在 82 个里，上限函数不看它们，`actions.restrictions` 的行点名它们时按未知动作拒绝。
    - `/v1` 批处理路由带动作：四条写（`POST /v1/batches`、`POST /v1/batches/{id}/cancel`、`POST /v1/files`、`DELETE /v1/files/{id}`）是成员级的 `batches.submit`，其余读是 `batches.read`；控制台的 `POST /api/v1/batches` 仍是管理员级的 `batches.create`。它们按 key 所属的账号与租户执行角色上限与收紧，所以受限账号不能用自己的 API key 绕过；推理 API key 认证与批处理的所有者检查（ADR 0073）照旧。`/v1` 的推理接口不带动作，按账号的控制是 [ADR 0102](0102-count-limits-and-resource-scope.md) 在网关上的上限。
    - 测试保证：每条路由要么在表里要么在清单里；表里没有已不存在的键；每个动作的级别与今天那条路由有没有 `managementAdmin` 一致。新增核心路由而没有动作，测试失败。已下线、只回「已移除」的路由保留原来的动作与级别。
 

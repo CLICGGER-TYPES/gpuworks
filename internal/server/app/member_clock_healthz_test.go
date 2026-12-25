@@ -278,7 +278,7 @@ func TestExpandedSeedEnrollmentServerUsesClusterClock(t *testing.T) {
 	// plane stays open (<= 30 s hard limit), and leaderNow = localNow - 20 s.
 	rt.clock.Store(feedMemberClock(t, nil, 2, repeatOffset(20*time.Second, 3)...))
 
-	srv, err := prepareEnrollmentServerWithClosure(bundle, st, signer, log, nil, nil, nil, rt.managementClosure, rt.clusterClock)
+	srv, err := prepareEnrollmentServerWithClosure(bundle, st, signer, log, nil, nil, nil, rt.managementClosure, rt.clusterClock, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
