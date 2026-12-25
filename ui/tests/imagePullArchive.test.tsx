@@ -1,5 +1,6 @@
 import { afterEach } from "node:test";
-import { render, screen, waitFor, within, userEvent, installFetch, z, ARCHIVE_URL, openNightly, spaced, PULL, posts, ACCEPTED, assert, test, I18nextProvider, dom, i18n, json, nightlyVersion, zhCommon, React, makeRenderPage, cleanup, toast } from "./helpers/imagePullRequest.tsx";
+import { render, screen, waitFor, within, userEvent, installFetch, z, ARCHIVE_URL, detailWith, openNightly, spaced, PULL, posts, ACCEPTED, assert, test, I18nextProvider, dom, i18n, json, nightlyVersion, zhCommon, React, makeRenderPage, cleanup, toast, type NodeRow } from "./helpers/imagePullRequest.tsx";
+import { loadImageActions } from "./helpers/imageActions.ts";
 // What the image page sends when a node pulls an image, part two: an archive URL import, a
 // manual copy from a node, and the outbound policy and upstream errors an archive address
 // raises. The shared fixture is in helpers/imagePullRequest.tsx.
@@ -11,6 +12,15 @@ afterEach(() => {
   restoreFetch();
 });
 const renderPage = makeRenderPage((restore) => { restoreFetch = restore; });
+const MIRROR_URL = "https://mirror.example/vllm-nightly.tar";
+function renderDeclaredArchive(node: NodeRow, urls = [ARCHIVE_URL]) {
+  return renderPage(node, (call) => {
+    if (call.method === "GET" && call.path === "/api/v1/images/3") {
+      return json(200, detailWith(node, ["quay.io/vllm/vllm-openai:nightly", ...urls]));
+    }
+    return ACCEPTED(call);
+  });
+}
 
 test("an archive URL import still names the url source with its relay choice", async () => {
   const { calls, user } = renderPage({ state: "absent" }, (call) => {
@@ -43,6 +53,64 @@ test("an archive URL import still names the url source with its relay choice", a
     relay: true,
   });
   assert.ok(calls.some((call) => call.method === "PATCH" && call.path === "/api/v1/images/versions/31"), "the address is recorded on the image first");
+});
+test("images.distribute can switch declared archive addresses without preview or saving", async (t) => {
+  await loadImageActions(t, ["images.read", "images.distribute"]);
+  const { calls, user } = renderDeclaredArchive({ state: "absent" }, [ARCHIVE_URL, MIRROR_URL]);
+  const { row } = await openNightly(user);
+  await user.click(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
+  await screen.findByRole("option", { name: "mirror.example" });
+  assert.equal(screen.queryByRole("option", { name: z.nodeTable.localOption }), null);
+  assert.equal(screen.queryByRole("option", { name: z.nodeTable.sourceFromURL }), null);
+  await user.click(screen.getByRole("option", { name: "mirror.example" }));
+  await user.click(within(row).getByRole("button", { name: z.nodeTable.pullFromURL }));
+  const address = await screen.findByRole("textbox", { name: z.import.url.label }) as HTMLInputElement;
+  assert.equal(address.value, MIRROR_URL);
+  assert.equal(address.readOnly, true);
+  assert.equal(screen.queryByRole("button", { name: spaced(z.import.url.resolve) }), null);
+  await user.type(address, "https://other.example/new.tar{Enter}");
+  assert.equal(address.value, MIRROR_URL, "an unprivileged viewer cannot replace the declared source");
+  assert.equal(calls.some((call) => call.method === "POST" && call.path === "/api/v1/images/preview-archive-url"), false);
+  await user.click(screen.getByRole("button", { name: PULL }));
+  await waitFor(() => assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync").length, 1));
+  assert.deepEqual(JSON.parse(posts(calls, "/api/v1/images/31/nodes/n3/sync")[0].body ?? ""), {
+    source: "url", archive_url: MIRROR_URL, relay: false,
+  });
+  assert.equal(calls.some((call) => call.method === "PATCH" && call.path === "/api/v1/images/versions/31"), false);
+});
+test("a failed declared archive pull reopens its address dialog for images.distribute", async (t) => {
+  await loadImageActions(t, ["images.read", "images.distribute"]);
+  const { calls, user } = renderDeclaredArchive({ state: "failed", source: "url" });
+  const { row } = await openNightly(user);
+  await user.click(within(row).getByRole("button", { name: PULL }));
+  const address = await screen.findByRole("textbox", { name: z.import.url.label }) as HTMLInputElement;
+  assert.equal(address.value, ARCHIVE_URL);
+  assert.equal(address.readOnly, true);
+  assert.equal(calls.some((call) => call.method === "POST" && /\/images\/31\/nodes\/n3\/sync(?:\/retry)?$/.test(call.path)), false,
+    "opening the dialog does not immediately retry through the registry");
+  assert.equal(calls.some((call) => call.method === "POST" && call.path === "/api/v1/images/preview-archive-url"), false);
+  await user.click(screen.getByRole("button", { name: PULL }));
+  await waitFor(() => assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync/retry").length, 1));
+  assert.deepEqual(JSON.parse(posts(calls, "/api/v1/images/31/nodes/n3/sync/retry")[0].body ?? ""), {
+    source: "url", archive_url: ARCHIVE_URL, relay: false,
+  });
+  assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync").length, 0, "retry does not fall back to the registry");
+  assert.equal(calls.some((call) => call.method === "PATCH" && call.path === "/api/v1/images/versions/31"), false);
+});
+test("revoking images.distribute closes an already open declared archive dialog", async (t) => {
+  const actions = ["images.read", "images.distribute"];
+  await loadImageActions(t, actions);
+  const { calls, user } = renderDeclaredArchive({ state: "absent" });
+  const { row } = await openNightly(user);
+  await user.click(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
+  await user.click(await screen.findByRole("option", { name: "containerimages.example" }));
+  await user.click(within(row).getByRole("button", { name: z.nodeTable.pullFromURL }));
+  await screen.findByRole("textbox", { name: z.import.url.label });
+  actions.pop();
+  const { refreshConsoleManifest } = await import("../src/extensions/featureAccess.ts");
+  await refreshConsoleManifest();
+  await waitFor(() => assert.equal(screen.queryByRole("textbox", { name: z.import.url.label }), null));
+  assert.equal(calls.some((call) => call.method === "POST" && call.path === "/api/v1/images/31/nodes/n3/sync"), false);
 });
 
 test("a manual copy from a node still names source_node and its rate", async () => {

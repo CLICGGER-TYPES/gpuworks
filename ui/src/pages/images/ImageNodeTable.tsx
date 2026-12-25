@@ -114,7 +114,7 @@ export default function ImageNodeTable({
   // confirmed, so it also owns the per-node relay choice: one node can reach
   // the mirror while its neighbour cannot.
   const [dialog, setDialog] = useState<{
-    version: ImageCatalogEntry;
+    versionId: number;
     row: ImageNode;
     url: string;
   } | null>(null);
@@ -122,32 +122,33 @@ export default function ImageNodeTable({
   // URL fetch: the choices belong to one transfer, not to the table row.
   const [peerDialog, setPeerDialog] = useState<{ version: ImageCatalogEntry; row: ImageNode } | null>(null);
   const [pathDialog, setPathDialog] = useState<{ version: ImageCatalogEntry; row: ImageNode } | null>(null);
+  const [automatic, ...archives] = imageSourceOptions(selectedVersion.registry_sources, t);
+  const archiveOptions = archives.filter((option) => canDistribute && (canManage || option.archiveUrl));
+  const canOpenURL = canDistribute && dialog?.versionId === selectedVersion.id &&
+    (canManage || selectedVersion.registry_sources?.includes(dialog.url));
   useEffect(() => {
-    if (!canLoadArchive) {
-      setDialog(null);
-      setPathDialog(null);
-    }
+    if (!canOpenURL) setDialog(null);
+    if (!canLoadArchive) setPathDialog(null);
     if (!canDistribute) setPeerDialog(null);
-  }, [canDistribute, canLoadArchive]);
-  const declaredArchiveURL = (version: ImageCatalogEntry) =>
-    (version.registry_sources ?? []).find((entry) => isArchiveURL(entry)) || "";
+  }, [canDistribute, canLoadArchive, canOpenURL]);
   // Each row names its node; the page lists no nodes of its own.
   const nodeLabel = (row: ImageNode) => row.node_name || row.node_uuid.slice(0, 12);
   // Automatic first (the default), then a copy from another node when one
   // holds the image, then the archive addresses and the URL action.
   const sourceOptions = (row: ImageNode) => {
-    const [automatic, ...archives] = imageSourceOptions(selectedVersion.registry_sources, t);
     return [
       automatic,
       ...(availablePeer(selectedVersion, row)
         ? [{ value: "peer", label: t("nodeTable.peerOption") }]
         : []),
-      ...(canLoadArchive ? [...archives, { value: "local", label: t("nodeTable.localOption") }] : []),
+      ...archiveOptions,
+      ...(canLoadArchive ? [{ value: "local", label: t("nodeTable.localOption") }] : []),
     ];
   };
   const sourceMode = (row: ImageNode) => {
     const mode = modeFor(selectedVersion, row);
-    return canLoadArchive || mode === "peer" ? mode : autoSourceValue;
+    if (mode === "peer" || (mode === "local" && canLoadArchive)) return mode;
+    return archiveOptions.some((option) => option.value === mode) ? mode : autoSourceValue;
   };
   const sourceLabels = new Map([
     ["local", t("nodeTable.sourceLocal")], ["runtime", t("nodeTable.sourceRuntime")],
@@ -375,15 +376,11 @@ export default function ImageNodeTable({
             size="sm" variant="tertiary"
             onClick={(event) => {
               event.stopPropagation();
-              const chosen = imageSourceOptions(selectedVersion.registry_sources, t)
-                .find((option) => option.value === mode);
-              // A URL is fetched through the dialog: it asks for the
-              // address, resolves it and refuses an archive that carries a
-              // different image. A failed URL transfer reopens it on the
-              // address this image already declares.
+              // Failed transfers record the source kind but not the URL.
+              // Prefer an explicit selection, then the first declared address.
               const retriedURL =
-                canLoadArchive && row.state === "failed" && /^url(-relay)?$/.test(row.source || "")
-                  ? declaredArchiveURL(selectedVersion)
+                row.state === "failed" && /^url(-relay)?$/.test(row.source || "")
+                  ? archiveOptions.find((option) => option.archiveUrl)?.archiveUrl
                   : "";
               if (mode === "local") {
                 setPathDialog({ version: selectedVersion, row });
@@ -393,11 +390,11 @@ export default function ImageNodeTable({
                 setPeerDialog({ version: selectedVersion, row });
                 return;
               }
-              if (isArchiveURL(mode) || chosen?.opensDialog || retriedURL) {
+              if (isArchiveURL(mode) || mode === archiveURLDialogValue || retriedURL) {
                 setDialog({
-                  version: selectedVersion,
+                  versionId: selectedVersion.id,
                   row,
-                  url: isArchiveURL(mode) ? mode : retriedURL,
+                  url: isArchiveURL(mode) ? mode : retriedURL || "",
                 });
                 return;
               }
@@ -447,15 +444,14 @@ export default function ImageNodeTable({
           }}
         />
       )}
-      {canLoadArchive && <ImageArchiveURLDialog
-        open={Boolean(dialog)}
-        version={dialog?.version ?? null}
-        nodeLabel={dialog ? nodeLabel(dialog.row) : ""}
-        initialURL={dialog?.url ?? ""}
+      {canOpenURL && dialog && <ImageArchiveURLDialog
+        open
+        version={selectedVersion}
+        nodeLabel={nodeLabel(dialog.row)}
+        initialURL={dialog.url}
         onCancel={() => setDialog(null)}
         onStart={async (url, relay) => {
-          if (!dialog) return;
-          await pullFromURL(dialog.version, dialog.row.node_uuid, url, relay);
+          await pullFromURL(selectedVersion, dialog.row.node_uuid, url, relay);
           setDialog(null);
         }}
       />}

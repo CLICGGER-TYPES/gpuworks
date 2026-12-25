@@ -32,7 +32,8 @@ type Props = {
  * ImageArchiveURLDialog asks one node to fetch one image from a `docker save`
  * archive published over HTTP.
  *
- * The address is resolved before anything is downloaded, so the operator sees
+ * Distributors can use a declared address without previewing it.
+ * Managers resolve the address before downloading, so the operator sees
  * the references the archive actually carries. When the archive turns out to
  * carry some other image, the transfer is refused here: the operator asked for
  * this specific image, and the address they pasted belongs to a different one.
@@ -52,7 +53,8 @@ export default function ImageArchiveURLDialog({
   const { t: tCommon } = useTranslation("common");
   const [url, setUrl] = useState(initialURL);
   const { actions } = useConsoleActions();
-  const access = useOutboundHostAccess([url], open && actions.has("server.configure"));
+  const canManage = actions.has("images.manage");
+  const access = useOutboundHostAccess([url], open && canManage && actions.has("server.configure"));
   const [relay, setRelay] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -88,9 +90,7 @@ export default function ImageArchiveURLDialog({
     }
   };
 
-  // Opening the dialog on an address the image already declares resolves it
-  // straight away: the operator came here to fetch that image, not to wait for
-  // a button they have already pressed once.
+  // A permission change also discards any edited address and pending preview.
   useEffect(() => {
     if (!open) return;
     setUrl(initialURL);
@@ -100,9 +100,9 @@ export default function ImageArchiveURLDialog({
     setStartError(null);
     setResolving(false);
     setStarting(false);
-    if (initialURL.trim()) void resolve(initialURL, false);
+    if (canManage && initialURL.trim()) void resolve(initialURL, false);
     return () => pending.current?.abort();
-  }, [open, initialURL]);
+  }, [open, initialURL, canManage]);
 
   const errorMessage = (error: Error, fallback: string) => error instanceof APIError
     ? apiErrorText((key, options) => tCommon(key, { ...options, defaultValue: fallback }), error)
@@ -119,8 +119,9 @@ export default function ImageArchiveURLDialog({
     version && (version.registry_sources ?? []).includes(url.trim()),
   );
 
+  const canStart = Boolean(url.trim()) && !resolving && !mismatch && (canManage || declared);
   const submit = async () => {
-    if (mismatch) return;
+    if (!canStart) return;
     setStarting(true);
     setStartError(null);
     try {
@@ -142,11 +143,11 @@ export default function ImageArchiveURLDialog({
       <DialogContent size="lg" className="image-typography flex max-h-[calc(100dvh-2rem)] flex-col" nestedBackdrop closeButtonLabel={tCommon("actions.close")} closeButtonDisabled={starting}>
         <DialogHeader className="shrink-0">
           <DialogTitle className="break-words">{t("nodeTable.archiveDialog.title", { ref: version?.image_ref ?? "", node: nodeLabel })}</DialogTitle>
-          <DialogDescription>{t("nodeTable.archiveDialog.description")}</DialogDescription>
+          {canManage && <DialogDescription>{t("nodeTable.archiveDialog.description")}</DialogDescription>}
         </DialogHeader>
         <div data-slot="dialog-body" className="min-h-0 space-y-3 overflow-y-auto">
           <ArchiveAddressField id="node-archive-url" name="node_archive_url" url={url} loading={resolving}
-            disabled={starting} onResolve={() => void resolve(url)} onChange={(value) => {
+            disabled={starting} readOnly={!canManage} onResolve={() => void resolve(url)} onChange={(value) => {
               pending.current?.abort();
               setResolving(false);
               setUrl(value);
@@ -155,7 +156,7 @@ export default function ImageArchiveURLDialog({
               setStartError(null);
             }} />
           <OutboundHostAccess access={access} />
-          {!declared && url.trim() && <p className="text-body text-fg-muted">{t("nodeTable.archiveDialog.recordNote", { ref: version?.image_ref ?? "" })}</p>}
+          {canManage && !declared && url.trim() && <p className="text-body text-fg-muted">{t("nodeTable.archiveDialog.recordNote", { ref: version?.image_ref ?? "" })}</p>}
           {preview && <ArchivePreviewDetails preview={preview} expectedRef={version?.image_ref} />}
           {mismatch && <Notice tone="danger" role="alert" title={t("nodeTable.archiveDialog.mismatch")}>
             {t("nodeTable.archiveDialog.mismatchDetail", { ref: version?.image_ref ?? "", tags: tags.join("、") })}
@@ -177,7 +178,7 @@ export default function ImageArchiveURLDialog({
         </div>
         <DialogFooter className="shrink-0">
           <Button type="button" disabled={starting} onClick={onCancel}>{t("common.cancel")}</Button>
-          <Button type="button" variant="primary" loading={starting} aria-busy={starting} disabled={!url.trim() || resolving || mismatch}
+          <Button type="button" variant="primary" loading={starting} aria-busy={starting} disabled={!canStart}
             onClick={() => void submit()}>{t("nodeTable.pull")}</Button>
         </DialogFooter>
       </DialogContent>

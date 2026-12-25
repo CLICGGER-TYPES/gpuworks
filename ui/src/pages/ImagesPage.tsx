@@ -259,10 +259,8 @@ function ImageCatalog({ canManage }: { canManage: boolean }) {
       versions.refetch();
     }
   };
-  // pullFromURL is the dialog's submit: the address is recorded on the image —
-  // which is what makes it selectable on every other node and acceptable to the
-  // sync endpoint — and only then does the node start fetching. A rejection
-  // propagates so the dialog can show why instead of closing on a failure.
+  // Only managers can record a new address. Distributors submit an address
+  // already declared on the image directly to sync or retry.
   const pullFromURL = async (
     version: ImageCatalogEntry,
     nodeUUID: string,
@@ -270,7 +268,7 @@ function ImageCatalog({ canManage }: { canManage: boolean }) {
     relay: boolean,
   ) => {
     const existing = version.registry_sources ?? [];
-    if (!existing.includes(url)) {
+    if (canManage && !existing.includes(url)) {
       await api.updateImageVersion(version.id, {
         registry_sources: [...existing, url],
       });
