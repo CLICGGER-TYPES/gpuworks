@@ -234,7 +234,7 @@ func TestAnOnlineMemberIsReplacedThroughTheRoute(t *testing.T) {
 	}
 
 	second.stop(t)
-	servedEventually(t, "first ready with the second member down", 2*time.Minute, func() bool { return first.ready() == http.StatusOK })
+	awaitSettled(t, first, third)
 	offsets := map[*servedMember]int64{first: logSize(first)}
 	watch := watchReadiness(first)
 	fourth, result := replaceThroughRoute(t, first, third, "fourth", ports)
@@ -378,13 +378,16 @@ func TestTwoReplacedMembersOldDataDoesNotServe(t *testing.T) {
 	// kept as it was, which is the worst case: a stopped member never sees
 	// its own demotion and removal.
 	third.stop(t)
-	servedEventually(t, "first ready with the third member down", 2*time.Minute, func() bool { return first.ready() == http.StatusOK })
+	awaitSettled(t, first, second)
 	fourth, result := replaceThroughRoute(t, first, third, "fourth", ports)
 	if len(result.RevocationUndelivered) != 0 {
 		t.Fatalf("the running members did not confirm the third member's revocation: %v", result.RevocationUndelivered)
 	}
+	// The fourth member has just started; it has to vote before the second
+	// may go.
+	awaitSettled(t, first, second, fourth)
 	second.stop(t)
-	servedEventually(t, "first ready with the second member down", 2*time.Minute, func() bool { return first.ready() == http.StatusOK })
+	awaitSettled(t, first, fourth)
 	// The second replacement joins a member after a revocation.
 	fifth, result := replaceThroughRoute(t, first, second, "fifth", ports)
 	if len(result.RevocationUndelivered) != 0 {
