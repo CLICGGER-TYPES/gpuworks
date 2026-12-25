@@ -312,6 +312,41 @@ test("A video model that requires a reference image takes it from the page befor
   await waitFor(() => assert.ok(page.container.querySelector('video[src="blob:playground-result"]')));
 });
 
+test("An async multipart video model parses the JSON task response before polling and fetching video content", async () => {
+  const multipartAsyncCatalog: PlaygroundCatalog = {
+    models: [
+      model("async-multipart-video", [{
+        ...operation("openai.video.generate", "/v1/videos", "video", "video", "async"),
+        request_encoding: "multipart",
+        request_encodings: ["multipart"],
+        async: asyncVideo,
+      }]),
+    ],
+  };
+  const calls: Array<{ url: string; method: string; isFormData: boolean; modelField?: FormDataEntryValue | null }> = [];
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = init?.method || "GET";
+    const isFormData = init?.body instanceof FormData;
+    calls.push({ url, method, isFormData, modelField: isFormData ? (init!.body as FormData).get("model") : undefined });
+    if (url.endsWith("/v1/videos") && method === "POST") return jsonResponse({ id: "video-mp-1", status: "queued" }, 200);
+    if (url.includes("/v1/videos/video-mp-1/content")) return new Response(new nativeBlob(["video"]), { headers: { "Content-Type": "video/mp4" } });
+    if (url.includes("/v1/videos/video-mp-1")) return jsonResponse({ id: "video-mp-1", status: "completed" });
+    return jsonResponse({ error: { message: "unexpected request" } }, 500);
+  }) as typeof fetch;
+
+  const page = renderAt(<VideoPage catalog={multipartAsyncCatalog} />, "/playground/video?model=async-multipart-video");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Generate Video" }));
+  await waitFor(() => assert.ok(page.container.querySelector('video[src="blob:playground-result"]')));
+  assert.deepEqual(calls.map((c) => [c.method, c.url]), [
+    ["POST", "/api/v1/playground/v1/videos"],
+    ["GET", "/api/v1/playground/v1/videos/video-mp-1?model=async-multipart-video"],
+    ["GET", "/api/v1/playground/v1/videos/video-mp-1/content?model=async-multipart-video"],
+  ]);
+  assert.equal(calls[0].isFormData, true);
+  assert.equal(calls[0].modelField, "async-multipart-video");
+});
+
 test("Image editing uploads the source image through the declared multipart route", async () => {
   let request: { url: string; body: FormData } | undefined;
   globalThis.fetch = (async (input, init) => {
