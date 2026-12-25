@@ -56,8 +56,8 @@ func (p *Proxy) serveTarget(w http.ResponseWriter, r *http.Request, tgt target, 
 		instanceUUID: tgt.instanceUUID,
 		model:        ident.model,
 		currentInstance: func() string {
-			if tgt.attempt != nil && tgt.attempt.current != nil {
-				return tgt.attempt.current.c.instanceUUID
+			if tgt.attempt != nil && tgt.attempt.sentTo != "" {
+				return tgt.attempt.sentTo
 			}
 			return tgt.instanceUUID
 		},

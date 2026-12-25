@@ -680,7 +680,7 @@
       "suggestedActiveHint": "已自动预选最近 {{hours}} 小时活跃的部署和节点。",
       "start": "开始收集",
       "startConfirm": "开始收集诊断信息？",
-      "startConfirmEmpty": "未选择部署和节点，本次仅收集服务端日志，确认开始？",
+      "startConfirmEmpty": "未选择部署和节点，本次只收集服务端日志和平台记录，不含节点与实例日志，确认开始？",
       "started": "已开始收集，完成后可在下方下载。",
       "running": "收集中…",
       "empty": "还没有收集过诊断信息",

@@ -115,11 +115,14 @@ func renderBundleSummary(b Bundle, docs map[string]any, workDir string) string {
 				name = uuid
 			}
 			if selected {
-				name += " (collected)"
+				name += " (selected)"
 			}
 			state := strField(n, "State")
 			archOS := strings.TrimSpace(strField(n, "Arch") + " " + strField(n, "Kernel"))
-			vendorGPU := fmt.Sprintf("%s ×%v", strField(n, "GPUVendor"), n["GPUCount"])
+			vendorGPU := "-"
+			if n != nil {
+				vendorGPU = fmt.Sprintf("%s ×%v", strField(n, "GPUVendor"), n["GPUCount"])
+			}
 			driver := strField(n, "GPUDriver")
 			hostSummary := "-"
 			findingsSummary := "-"

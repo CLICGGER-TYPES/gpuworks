@@ -1628,7 +1628,7 @@ curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutines.txt
 
 不能登录客户服务器时，让管理员在 **设置 → 诊断** 里操作，把下载的压缩包发回来。
 
-**收集诊断信息**：选时间范围（默认最近 24 小时，最长 7 天）、相关的部署和节点（默认预选最近 24 小时有失败的部署，没有失败时为活跃的部署，以及它们所在的和其他近期活跃的节点；都清空则只收集 server 日志），点**开始收集**；完成后在列表里下载 `gpuworks-diagnostics-<id>.tar.gz`。包里有：
+**收集诊断信息**：选时间范围（默认最近 24 小时，最长 7 天）、相关的部署和节点（默认预选最近 24 小时有失败的部署，没有失败时为活跃的部署，以及它们所在的和其他近期活跃的节点；都清空则只收集 server 日志与平台记录，不含节点和实例日志），点**开始收集**；完成后在列表里下载 `gpuworks-diagnostics-<id>.tar.gz`。包里有：
 
 | 路径 | 内容 |
 |---|---|
@@ -1640,7 +1640,7 @@ curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutines.txt
 | `server/stalls/stall-<时间>.txt` | 时间范围内的[卡顿报告](#server-卡住或偶发变慢时卡顿报告与现场堆栈)，原样收入 |
 | `members/index.json` | 只在[控制面集群](../explanation/control-plane-cluster.md)上有：每个成员一项。成员的部分没收到时 `missing` 写明原因，收到了则没有这个字段（`unreachable` 连不上、`timeout` 超时、`refused` 对方不认本成员的密钥、`unsupported` 对方的版本还没有这个功能（升级过程中未升级的成员）、`busy` 对方正在为另一次收集读取、`failed` 对方报错、应答的不是要找的成员或传到一半断了，错误原文在 `evidence`），应答的成员密钥指纹（`answered_key`），被截断的内容（`truncated`），以及该成员的时钟与收集成员相差多少毫秒（`clock_offset_ms`，以请求发出的时刻为准）。有成员没收到时 `complete` 为 `false` |
 | `members/<成员>/` | 每个成员一个目录，名字是成员的数据库地址（`:` 换成 `_`）。`server.log` 是该成员时间范围内的 server 日志，`role-events.log` 是其中的数据库角色记录，`leader-changes.log` 是其中的 leader 变化汇总，`stalls/` 是它的卡顿报告，`cluster-status.txt` 是它看到的集群状态（第一行 `Observed:` 是观察的时刻，最多比收集早 30 秒），`member.json` 是它的版本、server 与数据库辅助程序的 SHA-256、存储档位和日志文件位置。发起收集的成员（`self: true`）的日志和卡顿报告在 `server/` 下，不重复放 |
-| `nodes/<uuid>/agent.log`、`doctor.json` | 所选节点（不选时为所选部署的实例所在节点）的 agent 日志与诊断报告 |
+| `nodes/<uuid>/agent.log`、`doctor.json` | 所选节点（不选时为所选部署的实例所在节点，含时间范围内已删除的实例原来所在的节点）的 agent 日志与诊断报告 |
 | `nodes/<uuid>/dmesg-hardware.log` | 该节点内核日志里与加速卡、PCIe、内存不足有关的最新 200 行；与所选时间范围无关。读不到时写明原因，没有相关记录时没有这个文件 |
 | `nodes/<uuid>/accelerator-links.txt` | 只在昇腾节点上有：`hccn_tool` 报告的每张卡的链路与 TLS 状态 |
 | `instances/<uuid>.log` | 所选部署的实例日志，含时间范围内已删除的实例 |

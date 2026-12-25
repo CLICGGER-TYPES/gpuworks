@@ -234,13 +234,31 @@ func TestDiagnosticsSuggestScopeFitsInOneCollection(t *testing.T) {
 		return dep.ID
 	}
 	small := add("small", 1)
-	add("large", 5)
+	large := add("large", 5)
 	pair := add("pair", 2)
 	got, err := st.DiagnosticsRepo().SuggestScope(context.Background(), now.Add(-24*time.Hour), 4, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.DeploymentIDs, []uint{pair, small}) || !slices.Equal(got.FailedDeploymentIDs, got.DeploymentIDs) {
+	if !slices.Equal(got.DeploymentIDs, []uint{pair, small}) || !slices.Equal(got.FailedDeploymentIDs, []uint{pair, large, small}) {
 		t.Fatalf("scope = %+v, want deployments %v", got, []uint{pair, small})
+	}
+
+	// None of the failed ones fits: healthy deployments are not offered instead.
+	healthy := add("healthy", 1)
+	if err := st.DB().Model(&Instance{}).Where("deployment_id = ?", healthy).Update("state", "running").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uint{small, pair} {
+		if err := st.DB().Where("deployment_id = ?", id).Delete(&Instance{}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = st.DiagnosticsRepo().SuggestScope(context.Background(), now.Add(-24*time.Hour), 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.DeploymentIDs) != 0 || !slices.Equal(got.FailedDeploymentIDs, []uint{large}) {
+		t.Fatalf("scope = %+v, want no deployment and %d named as failed", got, large)
 	}
 }

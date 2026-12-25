@@ -400,11 +400,19 @@ func (r *DiagnosticsRepo) SuggestScope(ctx context.Context, since time.Time, max
 	}
 
 	out := diagnostics.SuggestedScope{
-		WindowSeconds:       int(diagnostics.SuggestedScopeWindow.Seconds()),
-		FailedDeploymentIDs: chooseDeployments(c.failed, instanceCount, maxInstances),
+		WindowSeconds: int(diagnostics.SuggestedScopeWindow.Seconds()),
+		FailedDeploymentIDs: slices.DeleteFunc(slices.Clone(c.failed), func(id uint) bool {
+			_, exists := instanceCount[id]
+			return !exists
+		}),
 	}
-	out.DeploymentIDs = out.FailedDeploymentIDs
-	if len(out.DeploymentIDs) == 0 {
+	// A failed deployment too large for one collection is still named and its
+	// nodes still come first; healthy deployments do not take its place.
+	source := out.FailedDeploymentIDs
+	if len(source) > 0 {
+		out.DeploymentIDs = chooseDeployments(source, instanceCount, maxInstances)
+	} else {
+		source = c.active
 		out.DeploymentIDs = chooseDeployments(c.active, instanceCount, maxInstances)
 	}
 	existing := make(map[string]bool, len(nodes))
@@ -412,7 +420,7 @@ func (r *DiagnosticsRepo) SuggestScope(ctx context.Context, since time.Time, max
 		existing[uuid] = true
 	}
 	var ordered []string
-	for _, id := range out.DeploymentIDs {
+	for _, id := range slices.Concat(out.DeploymentIDs, source) {
 		ordered = append(ordered, c.depNodes[id]...)
 	}
 	for _, uuid := range append(ordered, c.nodes...) {

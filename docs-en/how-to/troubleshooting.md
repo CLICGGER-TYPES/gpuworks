@@ -1626,7 +1626,7 @@ When the server does not run under systemd, use the server process's own PID; se
 
 When you cannot log in to the customer's servers, have an administrator work in **Settings → Diagnostics** and send back the downloaded archive.
 
-**Collect diagnostics**: choose a time range (the last 24 hours by default, at most 7 days) and the related deployments and nodes (pre-selected: the deployments that failed in the last 24 hours, or the active ones when none failed, with the nodes they are on and other recently active nodes; with both cleared, only the server logs are collected), then click **Start collecting**; when it finishes, download `gpuworks-diagnostics-<id>.tar.gz` from the list. The archive holds:
+**Collect diagnostics**: choose a time range (the last 24 hours by default, at most 7 days) and the related deployments and nodes (pre-selected: the deployments that failed in the last 24 hours, or the active ones when none failed, with the nodes they are on and other recently active nodes; with both cleared, only the server logs and platform records are collected, without node or instance logs), then click **Start collecting**; when it finishes, download `gpuworks-diagnostics-<id>.tar.gz` from the list. The archive holds:
 
 | Path | Content |
 |---|---|
@@ -1638,7 +1638,7 @@ When you cannot log in to the customer's servers, have an administrator work in 
 | `server/stalls/stall-<time>.txt` | The [stall reports](#server-卡住或偶发变慢时卡顿报告与现场堆栈) in the time range, as written |
 | `members/index.json` | Only on a [control-plane cluster](../explanation/control-plane-cluster.md): one entry per member. When a member's part did not arrive, `missing` says why; the field is absent when it did (`unreachable`, `timeout`, `refused` when the member does not accept this member's key, `unsupported` when the member's release does not have this yet (a member not yet upgraded during an upgrade), `busy` when it is reading for another collection, `failed` when it answered with an error, was not the member asked for, or the transfer broke off; the error's own text is in `evidence`), the fingerprint of the member key that answered (`answered_key`), what was cut (`truncated`), and how many milliseconds the member's clock differs from the collecting member's (`clock_offset_ms`, measured at the moment the request is sent). `complete` is `false` when a member's part is missing |
 | `members/<member>/` | One directory per member, named by the member's database address (`:` replaced by `_`). `server.log` is the member's server log in the time range, `role-events.log` the database role records in it, `leader-changes.log` the leader change summaries in it, `stalls/` its stall reports, `cluster-status.txt` the cluster status as it saw it (the first line, `Observed:`, is when it looked, at most 30 seconds before the collection), and `member.json` its version, the SHA-256 of its server and database helper, its storage tier and where its log file is. The log and stall reports of the member that made the collection (`self: true`) are under `server/` and are not repeated |
-| `nodes/<uuid>/agent.log`, `doctor.json` | The chosen nodes' (without a choice, the nodes of the chosen deployments' instances) agent logs and diagnosis reports |
+| `nodes/<uuid>/agent.log`, `doctor.json` | The chosen nodes' (without a choice, the nodes of the chosen deployments' instances, those of instances removed in the time range included) agent logs and diagnosis reports |
 | `nodes/<uuid>/dmesg-hardware.log` | The latest 200 lines of the node's kernel log about accelerators, PCIe and running out of memory, whatever the time range. It says why when the log cannot be read, and is absent when there is no such line |
 | `nodes/<uuid>/accelerator-links.txt` | On Ascend nodes only: each card's link and TLS state as `hccn_tool` reports it |
 | `instances/<uuid>.log` | The chosen deployments' instance logs, those of instances removed in the time range included |
@@ -1836,7 +1836,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 9666d90fa163370158e0f17f81f95d815c9d6cfc3f8d193d81cd91e32dcdeda0 ## When the Server Hangs or Is Slow Now and Then: Stall Reports and Live Stacks -->
 
-<!-- translation-source-sha256: 58f7140eb59e8f486c0174125c3cfc226ea71e3bf32a90a63d7904c92d57014c ## When You Cannot Log In On Site: Debug Collection and Collecting Diagnostics -->
+<!-- translation-source-sha256: bb2a67442508424c4214e78679e6b7128788669491f975d2ea5d8dcc63d14b24 ## When You Cannot Log In On Site: Debug Collection and Collecting Diagnostics -->
 
 <!-- translation-source-sha256: 97464b0cc0487dd092db58965cef5481789d52481daa8dd57eadb81ab61e0d42 ### Control-Plane Cluster: the Archive Holds All Three Members' Records -->
 

@@ -680,7 +680,7 @@
       "suggestedActiveHint": "Pre-selected recently active deployments and nodes from the last {{hours}} hours.",
       "start": "Start collecting",
       "startConfirm": "Start collecting diagnostics?",
-      "startConfirmEmpty": "No deployments or nodes selected. This will collect server logs only. Start anyway?",
+      "startConfirmEmpty": "No deployments or nodes selected. This will collect the server logs and platform records only, without node or instance logs. Start anyway?",
       "started": "Collecting; download it below when it is ready.",
       "running": "Collecting…",
       "empty": "No diagnostics collected yet",
