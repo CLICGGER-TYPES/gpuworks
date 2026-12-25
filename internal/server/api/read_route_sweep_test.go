@@ -46,7 +46,8 @@ type sweepRig struct {
 	stubbed *atomic.Int64
 }
 
-func newSweepRig(t *testing.T) *sweepRig {
+// with changes the dependencies last.
+func newSweepRig(t *testing.T, with ...func(*Deps)) *sweepRig {
 	t.Helper()
 	files := newSweepFiles(t)
 	// A distribution source the server reads its channel from: a local
@@ -59,7 +60,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	var reached *sweepReached
 	stubbed := new(atomic.Int64)
 	marketClock := new(atomic.Int64)
-	rig, auths := ledgerRig(t, store.PlatformTokenRead, withEveryCoreMount, func(d *Deps) {
+	rig, auths := ledgerRig(t, store.PlatformTokenRead, append([]func(*Deps){withEveryCoreMount, func(d *Deps) {
 		stub := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			stubbed.Add(1)
 			w.WriteHeader(http.StatusNoContent)
@@ -83,7 +84,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 			}
 			return nil, errors.New("node not connected")
 		}
-	})
+	}}, with...)...)
 	st := rig.st
 	node, err := st.RegisterNode("sweep-node", store.HashToken("sweep-token"), "sweep-node")
 	if err != nil {

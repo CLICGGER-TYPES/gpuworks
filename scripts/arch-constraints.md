@@ -2159,6 +2159,61 @@ awk '/^var deleteRoutesPending = \[\]string\{/ {inside=1; next}
 初值 33：40 个删除路由里，节点与部署的删除路由在登记表上，5 个不删资源（控制台兜底路由、推理网关、playground 网关、
 停止调试会话、撤回等待中的唤醒）。看不到的：路由清单本身由 `TestRouterInventoryMatchesCompleteContract` 守住，所以新路由不会漏数。
 
+### audit_routes_pending（初值 275，2026-12-24）
+
+意图：每条写入路由在成功时留下一条审计事件，或者在写明原因的封闭清单上（[ADR 0104](../docs/adr/0104-audit-events.md) 决策 4）。
+还没接上的路由列在 `internal/server/api/audit_routes_pending_test.go` 的 `auditRoutesPending` 与
+`internal/server/app/member_route_audit_pending_test.go` 的 `memberRoutesPending` 里；`TestEveryWriteRouteAppendsAuditEvent` 与
+`TestMemberRouteSourcesAreClassified` 要求每条路由恰好在一份清单上、清单不点名不存在的路由。计数对象是两份清单的条目，单位是**路由**；全部接上时为 0。
+
+```sh
+go run ./scripts/auditroutes -count pending
+```
+
+只看条数，接上一条就能放进一条新的，所以 `scripts/auditroutes -baseline <基线提交>` 另外逐名比较：基线的清单里没有的路由一律 FAIL，没有放行的写法，
+新路由要在同一改动里写事件并加用例。基线里的清单按变量名在 `internal/server` 下查找，所以清单换文件时照样比较；基线里找不到这个变量时按空清单算，
+全部条目都是新的。只有基线还没有这条预算时才跳过比较并打印 NOTE。
+
+同一次比较还看着 `auditedReads` 与 `auditedGets`（照样要记事件的 GET）：条目离开清单（改成不审计，或路由删除、改名）要在 `audit_exempt_routes` 一节的
+「调整记录」里有一行，否则 FAIL：
+
+```
+- 不再审计 `<路由，与清单里的键相同>`（GWKS-<单号>）：<原因>
+```
+
+跳过比较的窗口：GitLab 合并请求的基线是 `CI_MERGE_REQUEST_DIFF_BASE_SHA`。分支早于这两条预算的合并请求，基线里没有预算，条数与名字都不比较；
+预算进入主分支之后，改动路由的在途合并请求要先 rebase 再合入。
+
+初值 275：API 与集群入网 267 条，成员之间与本机套接字 8 条。看不到的：
+
+- 按构建标签隐藏的 API 路由；路由清单本身由 `TestRouterInventoryMatchesCompleteContract` 守住。
+- 扩展的路由（编译进来的模块与插件包，`/api/v1/x/` 下）：两处遍历都不含它们，也不计入本条。降到 0 只说明核心的路由接完了；扩展路由的写入由核心补记
+  一条兜底事件（ADR 0104 决策 5），随其实施步骤 4 加入，在那之前不能说「所有 API 都记审计」。
+- 不登记路由、自己比较请求路径的函数：`TestPathsAreAnsweredOnlyWhereRoutesAreKnown` 逐个点名并数读路径的次数，新增一处就失败，但分支里做了什么靠评审。
+
+### audit_exempt_routes（初值 59，2026-12-24）
+
+意图：会改动什么却不留审计事件的路由是一份封闭清单，每条有理由（ADR 0104 决策 4 与 2026-12-20 修订第 5 条）。计数对象是
+`internal/server/api/audit_exempt.go` 的 `auditExemptRoutes`、`internal/server/app/member_route_audit_test.go` 的
+`memberProtocolRoutes` 与 `internal/server/api/audit_gets_test.go` 的 `auditUnrecordedGets`（有副作用的 GET）的条目，单位是**路由**。写库、动用凭据或访问节点的路由不进这份清单；`TestAuditExemptRoutesChangeNothing` 逐条验证。
+
+```sh
+go run ./scripts/auditroutes -count exempt
+```
+
+基线的清单里没有的路由，必须在本节的「调整记录」里有一行（独占一行、从行首写起），否则 FAIL：
+
+```
+- 豁免 `<路由，与清单里的键相同>`（GWKS-<单号>）：<原因>
+```
+
+条数超过限额时，另按文首规则写 `- 放宽` 行。从待办清单移到这里的路由也算新增，同样要记录。已有条目改了理由以外的内容（类别、可写的表、
+可读发布频道、可查 DNS）也要一行同样格式的记录，去掉一项除外。记录只对加入它的那次改动有效：基线里已有的行不算。
+
+初值 59：API 23 条，成员之间 31 条，有副作用的 GET 5 条。只读但测试跑不到底的 GET 列在 `auditUnprovenGets`，逐条写明它做什么，不计入本条
+（缺夹具的那部分另由 `read_routes_excluded_for_a_missing_fixture` 计数）。看不到的：理由是否成立靠评审；推理网关、控制台文件的挂载、
+AI 助手与通知在测试里是替身。
+
 ### delete_tables_pending（初值 69，2026-12-08）
 
 意图：每张迁移建出的表在删除登记表（`internal/server/store/deleters.go`）里有去向：属于某种资源（删、置空、保留或拒绝），

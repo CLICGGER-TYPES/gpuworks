@@ -63,7 +63,7 @@ ADR 0104 决定 2 要求每个请求点名的对象在写事务里记一条 `ok`
    - 规模用例 `TestDeleteNodesChunkHoldsTheWriterBriefly` 仿照 `TestDeleteModelsAtTheLimitHoldsTheWriterBriefly`（`store/model_delete_batch_scale_test.go:48`）：1000 节点、带真实 GPU/模型文件/镜像行的夹具上删一块，同时跑心跳写入，持锁 100 ms 以内；它是 `reapChunk` 的门。
    - 不用按文本数 `store` 里 `.Delete(` 调用点的度量：137 处里多数是保留期、会话、推送状态和缓存，计数衡量的是噪声。
 
-8. **审计。** 立即形态：每个点名且被删除的对象在事务里一条 `ok` 事件（`recordAudits`），被拒绝的、`not_found` 的、级联带走的不记。标记形态：接受时在第一个事务里对根记一条 `ok`；属主的分块和最后删根行是内部步骤，不记（ADR 0104 决定 4 不记 reconcile）。标记形态的 `ok` 表示「已接受并承诺完成」，与 `deployments.delete` 今天的含义相同；完成与否看行是否还在，停滞在 DTO 上可见。不需要修订 ADR 0104。
+8. **审计。** 立即形态：每个点名且被删除的对象在事务里一条 `ok` 事件（`recordAudits`），每个被拒绝的条目一条带码与对象的 `refused`（ADR 0104 决策 3；2026-12-24 订正，原文为不记），`not_found` 的、级联带走的不记。标记形态：接受时在第一个事务里对根记一条 `ok`；属主的分块和最后删根行是内部步骤，不记（ADR 0104 决定 4 不记 reconcile）。标记形态的 `ok` 表示「已接受并承诺完成」，与 `deployments.delete` 今天的含义相同；完成与否看行是否还在，停滞在 DTO 上可见。不需要修订 ADR 0104。
 
 9. **索引按测量加。** `model_files(node_id)` 和 `image_nodes(node_id)` 加（行数是模型或镜像版本 × 节点，每次节点删除都扫；写入发生在下载、驱逐和镜像清单变化时，不在心跳路径上）。`storage_nodes(node_id)`、`storage_node_states(node_id)` 只在第 0 步测出它们在一块里占得多时加。`model_files(storage_id)` 和 `deployments.node_ids` 不加（存储删除单个且少见；文本列表索引帮不上，一个事务扫一次 3000 行）。每个索引是一个增量迁移，带结果结构、幂等重开、迁移中途注入失败三项测试。
 

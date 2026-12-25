@@ -61,6 +61,7 @@ var membershipRigs atomic.Int64
 
 type membershipRig struct {
 	h       http.Handler
+	st      *store.Store
 	session string
 	member  string
 	fake    *fakeMembership
@@ -109,7 +110,7 @@ func newMembershipRig(t *testing.T, membership ClusterMembership) membershipRig 
 		t.Fatal(err)
 	}
 	fake, _ := membership.(*fakeMembership)
-	return membershipRig{h: h, session: session, member: member, fake: fake}
+	return membershipRig{h: h, st: st, session: session, member: member, fake: fake}
 }
 
 func (r membershipRig) do(t *testing.T, method, path, bearer, body string) *httptest.ResponseRecorder {

@@ -63,7 +63,7 @@ ADR 0104 decision 2 requires each object a request names to record one `ok` even
    - The scale test `TestDeleteNodesChunkHoldsTheWriterBriefly` follows `TestDeleteModelsAtTheLimitHoldsTheWriterBriefly` (`store/model_delete_batch_scale_test.go:48`): on a fixture of 1000 nodes with real GPU, model file and image rows, it deletes one chunk while heartbeat writes run, and holds the lock for under 100 ms; it is the gate for `reapChunk`.
    - There is no metric that counts `.Delete(` call sites in `store` by text: most of the 137 are retention, sessions, push state and caches, so the count measures noise.
 
-8. **Audit.** Immediate form: each named object that is deleted records one `ok` event in the transaction (`recordAudits`); refused, `not_found` and cascaded objects record none. Marked form: on acceptance, one `ok` for the root in the first transaction; the owner's chunks and the final deletion of the root row are internal steps and are not recorded (ADR 0104 decision 4 does not record reconciles). The `ok` of the marked form means "accepted and committed to completion", the same as `deployments.delete` means today; whether it completed is seen from whether the row is still there, and a stall is visible on the DTO. ADR 0104 does not need revising.
+8. **Audit.** Immediate form: each named object that is deleted records one `ok` event in the transaction (`recordAudits`), and each refused item one `refused` with its code and object (ADR 0104 decision 3; corrected 2026-12-24, it said none); `not_found` and cascaded objects record none. Marked form: on acceptance, one `ok` for the root in the first transaction; the owner's chunks and the final deletion of the root row are internal steps and are not recorded (ADR 0104 decision 4 does not record reconciles). The `ok` of the marked form means "accepted and committed to completion", the same as `deployments.delete` means today; whether it completed is seen from whether the row is still there, and a stall is visible on the DTO. ADR 0104 does not need revising.
 
 9. **Indexes are added by measurement.** `model_files(node_id)` and `image_nodes(node_id)` are added (their rows are model or image version × node, scanned by every node deletion; they are written on download, eviction and image manifest changes, not on the heartbeat path). `storage_nodes(node_id)` and `storage_node_states(node_id)` are added only if step 0 measures them taking a large share of a chunk. `model_files(storage_id)` and `deployments.node_ids` get none (storage is deleted one at a time and rarely; an index cannot help a text list, and one transaction scans 3000 rows once). Each index is an incremental migration with three tests: the resulting schema, an idempotent reopen, and a failure injected mid-migration.
 
@@ -113,7 +113,7 @@ Differences from decision 6: the Slurm entry's list memory does not subscribe to
 
 <!-- translation-source-sha256: 1e8a280e2c2e57cc4e72f1f7ba38c9cb669aa50b50c6776eacc5745768350b86 ## Background -->
 
-<!-- translation-source-sha256: c1151997d416a3239c643753c951a2628db39a0c2b5873f0856c002b3416efb3 ## Decision -->
+<!-- translation-source-sha256: 9d76bee86c9b79915a88714f35fd5cd264225e8233f83d3cdee2e5cf6b53189b ## Decision -->
 
 <!-- translation-source-sha256: 5a771daa7b1151f3365f17fbb29d6f9592b92fad2e163cbb53a1002a7433e8f5 ## Consequences -->
 

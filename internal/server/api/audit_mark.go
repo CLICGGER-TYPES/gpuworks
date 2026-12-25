@@ -18,17 +18,23 @@ type auditMarkKey struct{}
 // store raises when a write of the request reports what it changed
 // (store.Audit.Mark). A write request answered with 2xx whose mark says
 // nothing is a mistake of the route's code: it is logged and counted, and no
-// event is made up for it (ADR 0104 decision 3). A store that keeps no audit
-// events leaves the handler as it is.
+// event is made up for it (ADR 0104 decision 3). A route of auditExemptRoutes
+// has nothing to report. A store that keeps no audit events leaves the handler
+// as it is.
 func auditMark(st *store.Store, method, pattern string, next http.Handler) http.Handler {
 	if !st.KeepsAudit() {
 		return next
 	}
+	exempt := auditExempts(method, pattern)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mark := &store.AuditMark{}
 		r = r.WithContext(context.WithValue(r.Context(), auditMarkKey{}, mark))
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if exempt {
 			next.ServeHTTP(w, r)
 			return
 		}

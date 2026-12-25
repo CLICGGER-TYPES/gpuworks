@@ -1039,6 +1039,18 @@ measure() {
          inside && /^\t"/ {n++}
          END {print n+0}' internal/server/api/delete_rule_routes_test.go
     ;;
+  audit_routes_pending)
+    # Write routes that record no audit event yet (ADR 0104 decision 4): the
+    # entries of auditRoutesPending and memberRoutesPending, which the
+    # coverage tests hold to the routes.
+    CGO_ENABLED=0 go run ./scripts/auditroutes -count pending 2>/dev/null || echo NOTFOUND
+    ;;
+  audit_exempt_routes)
+    # Routes that change or may change something and leave no audit event:
+    # the entries of auditExemptRoutes, memberProtocolRoutes and
+    # auditUnrecordedGets.
+    CGO_ENABLED=0 go run ./scripts/auditroutes -count exempt 2>/dev/null || echo NOTFOUND
+    ;;
   read_routes_excluded_for_a_missing_fixture)
     # Routes of effect read that are not read routes because the sweep's
     # rig lacks what their handler needs (ADR 0147 decision 3 B): the
@@ -1444,6 +1456,17 @@ else
     echo "  NOTE: $BUDGET_FILE not found at baseline $baseline_sha; skipping"
   fi
   rm -f "$baseline_tmp"
+fi
+
+# The two audit budgets count routes; this compares their names and what each
+# exemption allows, so that a covered route cannot make room for a new one that
+# records nothing.
+echo "audit routes vs baseline (scripts/auditroutes):"
+if [ -z "$baseline_sha" ]; then
+  # A strict run has already failed for the missing baseline.
+  echo "  NOTE: no baseline commit; the names of the audit route lists are not compared"
+elif ! CGO_ENABLED=0 go run ./scripts/auditroutes -baseline "$baseline_sha"; then
+  failures=$((failures + 1))
 fi
 
 # --- dependency direction (plan §5.3) --------------------------------------
