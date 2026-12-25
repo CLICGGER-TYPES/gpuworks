@@ -14,9 +14,13 @@
 | `w4a8-sglang-hygon-bw-tp8-dfly21` | **8 × 海光 BW（64 GiB）** | W4A8 + CPU FP8 Engram · BF16 KV **651K** · DFly2.1（`draft=6`） | **8 卡海光 BW 极速单路 + 并发破千**：单路代码 **166.4 tok/s**（`draft=8` 数学达 **203.0** / 代码 **177.1**），32 路并发 **1,012.4 tok/s**（单路 76.8），GSM8K-100 **94%** |
 | `w4a8-sglang-hygon-bw-tp8-dfly21-fp8kv` | **8 × 海光 BW（64 GiB）** | W4A8 + CPU FP8 Engram · **原生 1M FP8 LUT KV（1.02M）** · DFly2.1 | **8 卡海光 BW 原生百万上下文**：256 项 L1 LUT 加速 FP8 Sparse MLA，原生 1,023,488 tokens HBM KV 池，32 路 **829.5 tok/s**，GSM8K-100 **91%** |
 | `w4a8-sglang-hygon-bw-tp4-dfly21` | **4 × 海光 BW（64 GiB）** | W4A8 + CPU FP8 Engram · BF16 KV **459K** · DFly2.1（`draft=6`） | **4 卡部署与单机 8 卡双副本高吞吐**：单实例 32 路 **811.0 tok/s**；8 卡机设 `副本数=2` 实测 64 路 **1,719.6 tok/s**，4K×16 并发预填 **9,108.9 tok/s** |
+| `w4a8-sglang-hygon-k100ai-tp4-dfly21` | **4 × 海光 K100_AI（64 GiB）** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **538K** · DFly2.1（`draft=6`） | **4 卡海光 K100_AI 极速单路与高精度**：单路 JSON **101.8 tok/s**、数学 **99.9 tok/s**（`draft=8` 数学 **110.7** / JSON **107.9**），32 路 **410.0 tok/s**，GSM8K-100 **96%** |
+| `w4a8-sglang-hygon-k100ai-tp4-dfly21-fp8kv` | **4 × 海光 K100_AI（64 GiB）** | W4A8 INT8-MFMA + CPU FP8 Engram · **847K FP8 LUT KV** · DFly2.1（`draft=6`） | **4 卡海光 K100_AI 超长上下文**：256 项 L1 LUT 加速 FP8 Online Flash Sparse MLA，KV 池扩容 +57% 至 **846,912 tokens**，GSM8K-100 **94%** |
+| `w4a8-sglang-hygon-k100ai-tp4-throughput` | **4 × 海光 K100_AI（64 GiB）** | W4A8 INT8-MFMA + CPU FP8 Engram · BF16 KV **465K** · 无投机（`max_bs=64`） | **4 卡海光 K100_AI 批量高并发吞吐**：64 路并发端到端 **682.2 tok/s**，稳态解码峰值 **834.1 tok/s**（单卡 **208.5 tok/s**），KV 仅占 4% |
 
 ## 模板替你做的事
 
+- **海光 K100_AI（`gfx928`）分组 INT8-MFMA W4A8 MoE + 零工作区在线 Flash Sparse MLA**：针对 `gfx928` 缺少 `gfx936` 专用 DeepGEMM HIP-C/ASM 与 `flash_mla_cuda` 二进制的架构差异，K100_AI 档位复用同一份 150.28 GB W4A8 权重与 `dtk26.04-sglang0.5.23-r5` 镜像，自动应用 `hy41-flash-k100.tar.gz`（116 KiB）：解锁 `gfx928` 132 B/tok 缩放 INT8 Index-K 缓存，以自研分组 INT8-MFMA W4A8 MoE 核（无锁单启动分桶、连续合并访存、寄存器内 INT4 解包直驱硬件 INT8 MFMA）和零工作区在线 Flash Sparse MLA Prefill / Split-K 核（原生支持 BF16 与 256 项 L1 LUT FP8 KV、原生 `attn_sink` 与 `topk_length` 早停）打满 4 卡 PCIe 拓扑算力。
 - **海光 BW W4A8 + Per-Row FP8 Engram + 256 项 L1 LUT Split-K Sparse MLA**：海光 BW 档位统一拉取 [`gpuworks/Hy4.1-flash-Channel-INT4-w4a8`](https://modelscope.cn/models/gpuworks/Hy4.1-flash-Channel-INT4-w4a8)（150.28 GB，路由专家 Per-Channel W4A8 INT8、63.5B Engram 离线 Per-Row FP8 E4M3、ViT 与 DFly2.1 保留高精度），复用公网 `dtk26.04-sglang0.5.23-r5` 镜像并自动应用 111 KiB 运行期补丁（HIP-C W4A8 打包核、Split-K Sparse MLA + L1 LUT FP8 反量化、EP 本地专家预过滤、`HY4_ENGRAM_CPU_OFFLOAD=1`、`--scheduler-recv-interval 10` 与 `GLOO_SOCKET_IFNAME=lo`）。
 
 - **零精度损失 SAIL DeepGEMM W4A16 nopad MoE**：将官方 `compressed-tensors` `pack-quantized` INT4 路由专家权重（`group_size=128`）重排为 Marlin 布局，并逐位无损 4× 展开 scale 至 `group_size=32`（最大误差 `0.0000`、余弦相似度 `1.000000`），通过 `SGLANG_SAIL_DEEPGEMM_MOE_TP_FUSED=0` 直走 `m_grouped_gemm_w4a16_nopad`（在 PPU-ZW810E 上较 fused 路径快 1.65×–2.74×）。
@@ -86,3 +90,24 @@
 
 - 单机 8 卡海光 BW1000 部署 2 套 4 卡 `w4a8-sglang-hygon-bw-tp4-dfly21`（`副本数=2`）实测：C=16 **852.2 tok/s**（单路 76.3）、C=32 **1,298.8 tok/s**（单路 64.2）、C=64 **1,719.6 tok/s**（单卡 215 tok/s），16 路 4K 并发冷预填 **9,108.9 tok/s**。
 - 海光 BW 8 卡档位默认使用 `--speculative-num-draft-tokens 6` 兼顾高并发与单路延迟；如追求极限单路数学/代码响应，可在参数中改为 `8`（实测单路数学 **203.0 tok/s**、代码 **177.1 tok/s**、JSON **163.9 tok/s**）。
+
+## 实测：海光 K100_AI（2026-12-25）
+
+单机 **4 × 海光 K100_AI**（`gfx928`，每卡 64 GiB HBM2e，实测 HBM 拷贝带宽 832.2 GB/s，PCIe 拓扑，DTK 26.04.1，SGLang 0.5.23 `dtk26.04-sglang0.5.23-r5` + `hy41-flash-k100.tar.gz`，权重 `gpuworks/Hy4.1-flash-Channel-INT4-w4a8`，确定性采样 `temperature=0.0`）。
+
+| 负载 / 指标 | 4 卡 BF16 KV + DFly2.1 | 4 卡 847K FP8 LUT KV | 4 卡高并发吞吐（无投机） |
+| --- | ---: | ---: | ---: |
+| 单卡权重显存 | **24.45 GiB** | **24.45 GiB** | **24.16 GiB** |
+| 原生 HBM KV 池 | **538,944** | **846,912（+57.1%）** | **464,896** |
+| 单路 JSON（`no_think`, 512t） | **101.8**（`draft=8` 达 **107.9**） | **90.5** | 31.4 |
+| 单路数学（`think`, 512t） | **99.9**（`draft=8` 达 **110.7**） | **89.4** | 31.5 |
+| 单路代码（`no_think`, 512t） | **69.5** | **66.0** | 31.4 |
+| 16 路并发总输出（256t/路） | **371.8**（单路 40.7） | **294.6**（单路 30.4） | 236.7 |
+| 32 路并发总输出（256t/路） | **410.0**（稳态峰值 **437.8**） | **337.6** | **423.2**（稳态峰值 **523.1**） |
+| 64 路并发总输出（256t/路） | — | — | **682.2**（稳态峰值 **834.1**，单卡 **208.5**） |
+| 16K 单路冷预填 / 8K×8 并发冷预填 | **1,768.9 / 1,831.2 tok/s** | **1,874.0 / 1,968.9 tok/s** | — |
+| 64K Radix 热前缀命中 | **59,666.1 tok/s**（1.01 s） | **60,036.7 tok/s**（1.00 s） | — |
+| GSM8K-100（`no_think`） | **96 / 100（96.0%）** | **94 / 100（94.0%）** | — |
+| 思考 / 工具 / 代码 / 视觉 / NIAH 4K–64K | **全通过（2/2·3/3·3/3·4/4·5/5）** | **全通过（2/2·3/3·3/3·4/4·5/5）** | — |
+
+- 在 4 × K100_AI 上，DFly2.1 投机解码将单路速度由无投机基线 `31.4 tok/s` 最高拉升至 `110.7 tok/s`（`draft=8`，**3.53×**），默认档位采用 `draft=6` 以兼顾单路百 tok/s 体验与 32 路高并发；若场景以 32–64 路批量吞吐为主，建议选用 `w4a8-sglang-hygon-k100ai-tp4-throughput`（64 路稳态解码峰值 **834.1 tok/s**）。
