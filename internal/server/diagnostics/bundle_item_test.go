@@ -96,6 +96,8 @@ func TestBundleItemIDs(t *testing.T) {
 		"server/disk.json": BundleItemServerDisk, "server/gpuworks-server.log": BundleItemServerLog,
 		"server/host-identity.json": BundleItemServerHost,
 		"debug/s1/session.json":     BundleItemDebugFile, "nodes/n1": BundleItemNode, "nodes/n1/agent.log": BundleItemNodeAgentLog,
+		"summary.md": BundleItemSummary, "nodes": BundleItemNode,
+		"nodes/n1/dmesg-hardware.log": BundleItemNodeDmesg, "nodes/n1/accelerator-links.txt": BundleItemNodeAcceleratorLinks,
 		"nodes/n1/doctor.json": BundleItemNodeDoctor, "nodes/n1/debug/s1.log": BundleItemNodeDebugFile,
 		"instances/i1.log": BundleItemInstanceLog, "db": BundleItemRecords, "db/nodes.json": BundleItemRecord,
 	} {

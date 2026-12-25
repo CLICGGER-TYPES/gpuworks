@@ -110,7 +110,7 @@ export interface DiagnosticsBundles {
   /** Control-plane members that did not answer; their collections are not listed. */
   unavailable_members?: string[];
   limits: DiagnosticsBundlesLimits;
-  /** Server-computed default selection covering recent failures or active deployments. */
+  /** Server-computed default selection covering recent failures or active deployments; only when asked for. */
   suggested_scope?: DiagnosticsSuggestedScope;
 }
 

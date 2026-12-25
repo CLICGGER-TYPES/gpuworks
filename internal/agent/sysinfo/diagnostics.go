@@ -20,7 +20,11 @@ const (
 	hccnLinksTotalTimeout = 5 * time.Second
 )
 
-var dmesgHardwarePattern = regexp.MustCompile(`(?i)\b(oom|killed process|out of memory|devmm|207001|ascend|davinci|hccs|hccl|npu|xid|nvrm|gpu|rocm|kfd|amdgpu|musa|pcie|aer)\b`)
+// dmesgHardwarePattern matches a word that starts with one of the names:
+// drivers log their functions and threads (devmm_shm_send_info_to_dev,
+// oom_reaper, pcieport), so what follows the name is free, while a letter or
+// digit before it is another word (input, room).
+var dmesgHardwarePattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:oom|killed process|out of memory|devmm|207001|ascend|davinci|hccs|hccl|npu|xid|nvrm|gpu|rocm|kfd|amdgpu|musa|pcie|aer)`)
 
 // Package vars for hermetic unit testing.
 var (
@@ -41,12 +45,13 @@ func ReadHardwareDmesg(ctx context.Context) ([]byte, bool) {
 	runCtx, cancel := context.WithTimeout(ctx, dmesgHardwareTimeout)
 	defer cancel()
 	out, err := DiagRunCmd(runCtx, "dmesg", "-T")
-	if err != nil && len(bytes.TrimSpace(out)) == 0 {
+	if err != nil {
 		out, err = DiagRunCmd(runCtx, "dmesg")
 	}
-	if err != nil && len(bytes.TrimSpace(out)) == 0 {
-		msg := fmt.Sprintf("# dmesg unavailable: %v\n", err)
-		return []byte(msg), true
+	if err != nil {
+		// The output is what dmesg said of it, such as a denied read.
+		text := strings.Join(strings.Fields(string(out[:min(len(out), 400)])), " ")
+		return fmt.Appendf(nil, "# dmesg unavailable: %v %s\n", err, text), true
 	}
 	filtered := FilterHardwareDmesg(string(out), dmesgHardwareMaxLines, dmesgHardwareMaxBytes)
 	if len(filtered) == 0 {
@@ -56,7 +61,7 @@ func ReadHardwareDmesg(ctx context.Context) ([]byte, bool) {
 }
 
 // FilterHardwareDmesg extracts the latest hardware/memory lines up to maxLines
-// and maxBytes.
+// and maxBytes; over a bound the oldest are left out.
 func FilterHardwareDmesg(raw string, maxLines, maxBytes int) []byte {
 	var matched []string
 	for _, line := range strings.Split(raw, "\n") {
@@ -74,15 +79,15 @@ func FilterHardwareDmesg(raw string, maxLines, maxBytes int) []byte {
 	if len(matched) > maxLines {
 		matched = matched[len(matched)-maxLines:]
 	}
-	var buf bytes.Buffer
-	for _, line := range matched {
-		if buf.Len()+len(line)+1 > maxBytes {
-			break
-		}
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	first, size := len(matched), 0
+	for first > 0 && size+len(matched[first-1])+1 <= maxBytes {
+		first--
+		size += len(matched[first]) + 1
 	}
-	return buf.Bytes()
+	if first == len(matched) {
+		return nil
+	}
+	return []byte(strings.Join(matched[first:], "\n") + "\n")
 }
 
 func findHCCNTool() string {

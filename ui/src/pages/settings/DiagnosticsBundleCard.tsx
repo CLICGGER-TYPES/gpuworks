@@ -9,7 +9,7 @@ import { CheckStatusBadge } from "../../checkStatus";
 import { useIsAdmin } from "../../components/useIsAdmin";
 import { formatBytes } from "../../format";
 import { nodeDisplayName } from "../../nodeDisplay";
-import { diagnosticsBundleDownloadURL, type DiagnosticsBundle, type DiagnosticsBundleItem } from "../../diagnosticsApi";
+import { diagnosticsBundleDownloadURL, type DiagnosticsBundle, type DiagnosticsBundleItem, type DiagnosticsSuggestedScope } from "../../diagnosticsApi";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
 import { DiagnosticsBundleScopeNotice, ScopeTagList } from "./DiagnosticsBundleScope";
@@ -49,7 +49,7 @@ export default function DiagnosticsBundleCard() {
   const bundles = usePolling(() => api.diagnosticsBundles(), 5000);
   const deployments = usePolling(() => api.deployments(), 60000);
   const nodes = usePolling(() => api.nodes(), 60000);
-  const [windowChoice, setWindowChoice] = useState<string>("1");
+  const [chosenWindow, setWindowChoice] = useState<string>();
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [deploymentIDs, setDeploymentIDs] = useState<number[]>([]);
   const [nodeUUIDs, setNodeUUIDs] = useState<string[]>([]);
@@ -58,20 +58,27 @@ export default function DiagnosticsBundleCard() {
   const scopeInitialized = useRef(false);
 
   const limits = bundles.data?.limits;
-  const suggested = bundles.data?.suggested_scope;
+  const windowChoice = chosenWindow ?? String((limits?.default_window_seconds ?? 86400) / 3600);
+  const [suggested, setSuggested] = useState<DiagnosticsSuggestedScope>();
   const hasSuggested = Boolean(suggested && (suggested.deployment_ids.length > 0 || suggested.node_uuids.length > 0));
   const silent = bundles.data?.unavailable_members ?? [];
   const clustered = (bundles.data?.bundles ?? []).some((b) => b.member);
   const running = (bundles.data?.bundles ?? []).some((b) => b.state === "running");
 
+  // Asked once when the card opens. Without an answer nothing is pre-selected,
+  // and the confirmation says what an empty selection collects.
   useEffect(() => {
-    if (scopeInitialized.current || !suggested) return;
-    scopeInitialized.current = true;
-    if (suggested.deployment_ids.length > 0 || suggested.node_uuids.length > 0) {
-      setDeploymentIDs(suggested.deployment_ids);
-      setNodeUUIDs(suggested.node_uuids);
-    }
-  }, [suggested]);
+    let alive = true;
+    api.diagnosticsSuggestedScope().then((scope) => {
+      if (!alive || !scope) return;
+      setSuggested(scope);
+      if (scopeInitialized.current) return;
+      scopeInitialized.current = true;
+      setDeploymentIDs(scope.deployment_ids);
+      setNodeUUIDs(scope.node_uuids);
+    }, () => undefined);
+    return () => { alive = false; };
+  }, []);
 
   const deploymentNameByID = useMemo(() => {
     const map = new Map<number, string>();

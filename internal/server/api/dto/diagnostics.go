@@ -88,7 +88,8 @@ type DiagnosticsBundles struct {
 // DiagnosticsSuggestedScope is the server's recommended default scope for a
 // new diagnostics collection: recently failed deployments first, falling back
 // to recently active deployments when all are healthy, plus their nodes and
-// recently active nodes within the collection limits.
+// recently active nodes within the collection limits. It is present only when
+// the request asks for it (include=suggested_scope).
 type DiagnosticsSuggestedScope struct {
 	WindowSeconds       int      `json:"window_seconds"`
 	DeploymentIDs       []uint   `json:"deployment_ids"`

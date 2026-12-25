@@ -211,9 +211,15 @@ func TestDiagnosticsBundleRoutes(t *testing.T) {
 			t.Fatalf("member %s %s = %d", r.method, r.path, rec.Code)
 		}
 	}
-	if rec := call(admin, http.MethodGet, "/api/v1/diagnostics/bundles", ""); rec.Code != http.StatusOK ||
-		strings.TrimSpace(rec.Body.String()) != `{"bundles":[],"limits":{"default_window_seconds":3600,"max_window_seconds":604800,"max_nodes":64,"max_instances":64,"keep_days":7},"suggested_scope":{"window_seconds":86400,"deployment_ids":[7],"failed_deployment_ids":[7],"node_uuids":["n-1"]}}` {
-		t.Fatalf("empty list = %d %s", rec.Code, rec.Body.String())
+	limits := `{"bundles":[],"limits":{"default_window_seconds":86400,"max_window_seconds":604800,"max_nodes":64,"max_instances":64,"keep_days":7}`
+	for path, want := range map[string]string{
+		"/api/v1/diagnostics/bundles": limits + `}`,
+		"/api/v1/diagnostics/bundles?include=suggested_scope": limits +
+			`,"suggested_scope":{"window_seconds":86400,"deployment_ids":[7],"failed_deployment_ids":[7],"node_uuids":["n-1"]}}`,
+	} {
+		if rec := call(admin, http.MethodGet, path, ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("empty list %s = %d %s", path, rec.Code, rec.Body.String())
+		}
 	}
 	// No leadership term has begun: no collection starts, and the answer
 	// says to ask again, a retryable refusal before work (ADR 0147

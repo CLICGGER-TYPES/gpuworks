@@ -203,12 +203,16 @@ func (a *apiHandlers) getDiagnosticsBundles(w http.ResponseWriter, r *http.Reque
 			out.Bundles = append(out.Bundles, keptBundleDTO(b))
 		}
 		out.Coverage = dto.Coverage{Partial: list.Partial, UnavailableMembers: list.Unavailable}
-		suggested := a.d.Diagnostics.SuggestScope(r.Context())
-		out.SuggestedScope = &dto.DiagnosticsSuggestedScope{
-			WindowSeconds:       suggested.WindowSeconds,
-			DeploymentIDs:       suggested.DeploymentIDs,
-			FailedDeploymentIDs: suggested.FailedDeploymentIDs,
-			NodeUUIDs:           suggested.NodeUUIDs,
+		// Only when asked: the list is polled while a collection runs, and the
+		// suggestion reads instances and a day of events.
+		if r.URL.Query().Get("include") == "suggested_scope" {
+			suggested := a.d.Diagnostics.SuggestScope(r.Context())
+			out.SuggestedScope = &dto.DiagnosticsSuggestedScope{
+				WindowSeconds:       suggested.WindowSeconds,
+				DeploymentIDs:       suggested.DeploymentIDs,
+				FailedDeploymentIDs: suggested.FailedDeploymentIDs,
+				NodeUUIDs:           suggested.NodeUUIDs,
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

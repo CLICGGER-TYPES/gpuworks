@@ -2,6 +2,7 @@ package diagnostics
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -92,6 +93,9 @@ func TestEmptyScopeSummaryWarnsExplicitly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !b.From.Equal(now.Add(-24*time.Hour)) || !b.To.Equal(now) {
+		t.Fatalf("default window = %s to %s, want the last 24 hours", b.From, b.To)
+	}
 	done := waitBundle(t, m, b.ID)
 	if done.State != "ready" {
 		t.Fatalf("bundle failed: %+v", done)
@@ -99,5 +103,32 @@ func TestEmptyScopeSummaryWarnsExplicitly(t *testing.T) {
 	files := readArchive(t, m.bundleArchive(b.ID))
 	if !strings.Contains(files["summary.md"], "WARNING") || !strings.Contains(files["summary.md"], "server logs and cluster metadata only") {
 		t.Fatalf("empty scope summary should warn: %s", files["summary.md"])
+	}
+}
+
+// The timeline keeps the latest events of all the deployments, whichever
+// order their records come in, and names the ones that ended a retry.
+func TestSummaryTimelineKeepsTheLatestAcrossDeployments(t *testing.T) {
+	base := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	var events []map[string]any
+	for dep, day := range []int{1, 0} { // the first deployment's are the newer
+		for i := range maxSummaryEvents {
+			events = append(events, map[string]any{"DeploymentID": dep + 1, "Code": "REPLICA_REBUILT",
+				"CreatedAt": base.AddDate(0, 0, day).Add(time.Duration(i) * time.Minute).Format(time.RFC3339Nano)})
+		}
+	}
+	events = append(events, map[string]any{"DeploymentID": 2, "Code": "UNIT_RETRY_EXHAUSTED", "CreatedAt": base.AddDate(0, 0, 2).Format(time.RFC3339Nano)})
+	text := renderBundleSummary(Bundle{}, map[string]any{
+		"events":      events,
+		"deployments": []map[string]any{{"ID": 1, "Name": "a|b", "State": "running", "Engine": "vllm", "Image": "img:v1"}},
+	}, "")
+	if newer, older := strings.Count(text, "`2026-12-25T"), strings.Count(text, "`2026-12-24T"); newer != maxSummaryEvents-1 || older != 0 {
+		t.Fatalf("timeline keeps %d newer and %d older events:\n%s", newer, older, text)
+	}
+	if !strings.Contains(text, "`UNIT_RETRY_EXHAUSTED`") || !strings.Contains(text, fmt.Sprintf("latest %d of %d", maxSummaryEvents, len(events))) {
+		t.Fatalf("timeline = %s", text)
+	}
+	if !strings.Contains(text, "| 1 | `a\\|b` | `running` | `vllm` | `img:v1` | false |") {
+		t.Fatalf("deployments table = %s", text)
 	}
 }

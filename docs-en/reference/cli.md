@@ -379,7 +379,7 @@ Collects diagnostics without the server, for when the server does not start or t
 | `--data DIR` | As for `reset-password` | Data directory |
 | `--db PATH` | `<data>/gpuworks.db` | SQLite path |
 | `--log-file PATH` | `<data>/logs/gpuworks-server.log`; for a cluster member see below | Server log file (with its rotated generations) |
-| `--since DURATION` | `1h` | Collect this much recent time; ignored with `--from`/`--to` |
+| `--since DURATION` | `24h` | Collect this much recent time; ignored with `--from`/`--to` |
 | `--from T`, `--to T` | None | Time range (RFC 3339); give both |
 | `--deployments IDS` | None | Comma-separated deployment IDs whose records and instance logs to include |
 | `--instances UUIDS` | None | Comma-separated instance UUIDs whose logs to include |
@@ -470,7 +470,7 @@ Manually upgrade the agent: download the new version from the server, replace th
 
 By default, print a node environment self-check. Use `--state DIR` to select the Agent directory:
 
-- Host, CPU, memory, root partition capacity, and filesystem type (mount flags: network, noexec, read-only, container layer). "Diagnostics" in node details additionally includes paths such as the model, udocker, and agent directories, and reports checks for runtime initialization failures, `noexec` / read-only mounts, and data in container layers. See [Troubleshooting](../how-to/troubleshooting.md#运行时初始化失败与容器节点的文件系统).
+- Host, CPU, memory, memory page size and transparent hugepage settings, `/dev/shm` capacity and mount options, root partition capacity, and filesystem type (mount flags: network, noexec, read-only, container layer). "Diagnostics" in node details additionally includes paths such as the model, udocker, and agent directories, and reports checks for runtime initialization failures, `noexec` / read-only mounts, and data in container layers. See [Troubleshooting](../how-to/troubleshooting.md#运行时初始化失败与容器节点的文件系统).
 - Availability and versions of `docker`, `python3`, and `dcgmi`.
 - GPU: vendor, driver version, and each card's model/GPU memory/architecture/NUMA/health status.
 - Runtime plugin detection results and whether device injection can be planned.
@@ -757,7 +757,7 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 762521050469bb46a7abbd2d1e614997566572221a86387838656f54066db0df ### Maintenance journal -->
 
-<!-- translation-source-sha256: d4f68796006b655c9857cc4e05b8c33c2b527107c2b193c351d44d8ef3ca2e54 ## gpuworks support-bundle -->
+<!-- translation-source-sha256: f52fff78970d94323bbbd1b4d43c93dcadb1c4111ca8fdd0353a127277940cef ## gpuworks support-bundle -->
 
 <!-- translation-source-sha256: 3dd2ae37a11fd7403c31c028058240a2a7b77aec6a47c5a8cf575ba53f2d0a27 ## gpuworks-agent configure -->
 
@@ -767,7 +767,7 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 5731cc34927db6de988ad28f03ac7dbd4db006e51ac679d9b86172a80f079840 ## gpuworks-agent upgrade -->
 
-<!-- translation-source-sha256: aca0959be080b318b5542440d6379ee7084de5f9d4773c1ff29aa09af5cca0cf ## gpuworks-agent doctor -->
+<!-- translation-source-sha256: 8d408b85b403d4c022022d4c053abf814e57bd6cc2e2f7d26ddad5eee20a2b47 ## gpuworks-agent doctor -->
 
 <!-- translation-source-sha256: 6b9fac49d2172a7533468857d9496a0770a2a427bbbb4230a933f67a1dde4e37 ## gpuworks-agent grant-device-access -->
 

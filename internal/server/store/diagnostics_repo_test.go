@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -210,5 +211,36 @@ func TestDiagnosticsSuggestScopePrioritizesFailuresAndFallsBackToActive(t *testi
 	// Failed deployment's node comes first, followed by other recently active nodes.
 	if !slices.Equal(failScope.NodeUUIDs, []string{"node-a", "node-b"}) {
 		t.Fatalf("failed scope nodes = %v, want [node-a node-b]", failScope.NodeUUIDs)
+	}
+}
+
+// What is suggested can be collected: the deployments' instances together fit
+// in one collection, and a deployment that does not fit gives way to the next.
+func TestDiagnosticsSuggestScopeFitsInOneCollection(t *testing.T) {
+	st := newTestStore(t)
+	tenant := st.InTenant(DefaultTenantID)
+	owner := timelineOwner(t, tenant)
+	now := time.Now().UTC()
+	add := func(name string, replicas int) uint {
+		dep, err := tenant.CreateDeploymentWithRequirements(&Deployment{Name: name, ServedName: name, OwnerAccountID: owner}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range replicas {
+			if err := st.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: fmt.Sprintf("%s-%d", name, i), DeploymentID: dep.ID, State: "failed", CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dep.ID
+	}
+	small := add("small", 1)
+	add("large", 5)
+	pair := add("pair", 2)
+	got, err := st.DiagnosticsRepo().SuggestScope(context.Background(), now.Add(-24*time.Hour), 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.DeploymentIDs, []uint{pair, small}) || !slices.Equal(got.FailedDeploymentIDs, got.DeploymentIDs) {
+		t.Fatalf("scope = %+v, want deployments %v", got, []uint{pair, small})
 	}
 }

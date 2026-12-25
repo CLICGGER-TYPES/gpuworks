@@ -191,8 +191,14 @@ func (t *Tee) WithGroup(name string) slog.Handler {
 	return &Tee{inner: t.inner.WithGroup(name), shared: t.shared, pre: t.pre}
 }
 
+// endedSizeLimit is the reason of a session its own limit closed.
+const endedSizeLimit = "size_limit"
+
 func (s *session) close(reason string) {
-	if s.filter != nil {
+	// The size limit closes the session from inside the handler's own write,
+	// with the handler's lock held: another record through it would wait for
+	// that lock forever, and there is no room left for one.
+	if s.filter != nil && reason != endedSizeLimit {
 		for _, sum := range s.filter.Flush(s.owner.now()) {
 			_ = s.handler.Handle(context.Background(), sum)
 		}
@@ -222,7 +228,7 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	}
 	if s.written.Load()+int64(len(p)) > s.limit {
 		s.mu.Unlock()
-		s.close("size_limit")
+		s.close(endedSizeLimit)
 		return len(p), nil
 	}
 	n, err := s.file.Write(p)

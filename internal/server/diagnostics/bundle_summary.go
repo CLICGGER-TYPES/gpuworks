@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,22 @@ import (
 )
 
 const maxSummaryEvents = 100
+
+// summaryEventCodes are the events the timeline shows besides the ones that
+// carry a failure.
+var summaryEventCodes = map[string]bool{
+	"REPLICA_REBUILT":          true,
+	"UNIT_RETRY_EXHAUSTED":     true,
+	"DEPLOYMENT_UNSCHEDULABLE": true,
+	"DEPLOYMENT_EDITED":        true,
+	"INSTANCE_REMOVED":         true,
+}
+
+// eventTime is when an event record was written; zero when it does not say.
+func eventTime(e map[string]any) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, strField(e, "CreatedAt"))
+	return at
+}
 
 // renderBundleSummary produces summary.md for the archive root using only
 // already-collected bundle metadata, redacted database snapshots, and staged
@@ -68,8 +85,8 @@ func renderBundleSummary(b Bundle, docs map[string]any, workDir string) string {
 		write("| --- | --- | --- | --- | --- | --- |")
 		for _, d := range deps {
 			write("| %v | `%s` | `%s` | `%s` | `%s` | %v |",
-				d["ID"], strField(d, "Name"), strField(d, "State"),
-				strField(d, "Engine"), strField(d, "Image"), boolField(d, "TemplateDeviated"))
+				d["ID"], sanitizeCell(strField(d, "Name")), strField(d, "State"),
+				sanitizeCell(strField(d, "Engine")), sanitizeCell(strField(d, "Image")), boolField(d, "TemplateDeviated"))
 		}
 	}
 
@@ -136,13 +153,14 @@ func renderBundleSummary(b Bundle, docs map[string]any, workDir string) string {
 		for _, e := range events {
 			code := strField(e, "Code")
 			dataStr := strField(e, "Data")
-			if strings.Contains(dataStr, `"failure"`) ||
-				code == "REPLICA_REBUILT" ||
-				code == "DEPLOYMENT_EDITED" ||
-				code == "INSTANCE_REMOVED" {
+			if strings.Contains(dataStr, `"failure"`) || summaryEventCodes[code] {
 				keyEvents = append(keyEvents, e)
 			}
 		}
+		// The records come deployment by deployment; the timeline is one.
+		slices.SortStableFunc(keyEvents, func(a, b map[string]any) int {
+			return eventTime(a).Compare(eventTime(b))
+		})
 		if len(keyEvents) > 0 {
 			write("")
 			write("## Key Failures & Lifecycle Events")
@@ -303,5 +321,5 @@ func truncateSummary(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "…"
+	return strings.ToValidUTF8(s[:maxLen], "") + "…"
 }

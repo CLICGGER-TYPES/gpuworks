@@ -16,6 +16,7 @@ const { default: DiagnosticsBundleCard } = await import("../src/pages/settings/D
 type DebugSessionState = import("../src/diagnosticsApi.ts").DebugSessionState;
 type DebugSessionStart = import("../src/diagnosticsApi.ts").DebugSessionStart;
 type DiagnosticsBundles = import("../src/diagnosticsApi.ts").DiagnosticsBundles;
+type DiagnosticsSuggestedScope = import("../src/diagnosticsApi.ts").DiagnosticsSuggestedScope;
 type DiagnosticsBundleStart = import("../src/diagnosticsApi.ts").DiagnosticsBundleStart;
 
 const d = locale.settings.diagnostics as {
@@ -29,9 +30,9 @@ const limits = {
   default_duration_seconds: 600, min_duration_seconds: 60, max_duration_seconds: 3600, default_max_bytes: 10 * 2 ** 30,
   max_max_bytes: 50 * 2 ** 30, node_max_bytes: 200 * 2 ** 20, request_max_bytes: 16 * 2 ** 20, keep_days: 7,
 };
-const bundleLimits = { default_window_seconds: 3600, max_window_seconds: 604800, max_nodes: 64, max_instances: 64, keep_days: 7 };
+const bundleLimits = { default_window_seconds: 86400, max_window_seconds: 604800, max_nodes: 64, max_instances: 64, keep_days: 7 };
 
-function stub({ role = "admin", debug, bundles }: { role?: string; debug?: () => DebugSessionState | Error; bundles?: () => DiagnosticsBundles | Error }) {
+function stub({ role = "admin", debug, bundles, suggested }: { suggested?: DiagnosticsSuggestedScope; role?: string; debug?: () => DebugSessionState | Error; bundles?: () => DiagnosticsBundles | Error }) {
   const starts: DebugSessionStart[] = [];
   const bundleStarts: DiagnosticsBundleStart[] = [];
   let stops = 0;
@@ -56,11 +57,16 @@ function stub({ role = "admin", debug, bundles }: { role?: string; debug?: () =>
     if (v instanceof Error) throw v;
     return v;
   };
+  let suggestions = 0;
+  apiModule.api.diagnosticsSuggestedScope = async () => {
+    suggestions++;
+    return suggested;
+  };
   apiModule.api.startDiagnosticsBundle = async (body) => {
     bundleStarts.push(body);
     return { id: "b1", requested_by: "admin", created_at: "", from: "", to: "", deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: true, state: "running", size_bytes: 0, items: [] };
   };
-  return { starts, bundleStarts, stops: () => stops };
+  return { starts, bundleStarts, stops: () => stops, suggestions: () => suggestions };
 }
 
 function renderWith(node: React.ReactNode) {
@@ -161,7 +167,7 @@ test("collecting diagnostics sends the window and lists the archive to download"
   const sent = api.bundleStarts[0];
   assert.equal(sent.doctor, false);
   assert.deepEqual([sent.deployment_ids, sent.node_uuids], [[], []]);
-  assert.equal(Date.parse(sent.to!) - Date.parse(sent.from!), 3600 * 1000, "the default window is the last hour");
+  assert.equal(Date.parse(sent.to!) - Date.parse(sent.from!), 86400 * 1000, "the default window is the server's");
 
   list = { bundles: [ready], limits: bundleLimits };
   cleanup();
@@ -283,16 +289,7 @@ test("each card states what it does in one line and keeps the details behind the
 
 test("pre-selects suggested deployments and nodes, allows clearing and restoring suggested scope, and warns on empty scope", async () => {
   const api = stub({
-    bundles: () => ({
-      bundles: [],
-      limits: bundleLimits,
-      suggested_scope: {
-        window_seconds: 86400,
-        deployment_ids: [7],
-        failed_deployment_ids: [7],
-        node_uuids: ["n1"],
-      },
-    }),
+    suggested: { window_seconds: 86400, deployment_ids: [7], failed_deployment_ids: [7], node_uuids: ["n1"] },
   });
   const user = renderWith(<DiagnosticsBundleCard />);
   assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
@@ -302,6 +299,10 @@ test("pre-selects suggested deployments and nodes, allows clearing and restoring
   await waitFor(() => assert.equal(api.bundleStarts.length, 1));
   assert.deepEqual(api.bundleStarts[0].deployment_ids, [7]);
   assert.deepEqual(api.bundleStarts[0].node_uuids, ["n1"]);
+  // The time collected by default covers what the suggestion looked at.
+  assert.equal(Date.parse(api.bundleStarts[0].to!) - Date.parse(api.bundleStarts[0].from!), 86400_000);
+  // Starting reads the list again, not the suggestion.
+  assert.equal(api.suggestions(), 1);
 
   // Clearing selection shows the restore button, and confirming empty scope warns the user.
   cleanup();

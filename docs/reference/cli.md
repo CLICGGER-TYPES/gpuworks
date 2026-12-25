@@ -379,7 +379,7 @@ server 每次启动时，在读入推送状态之后、拉起任何插件之前�
 | `--data DIR` | 同 `reset-password` | 数据目录 |
 | `--db PATH` | `<data>/gpuworks.db` | SQLite 路径 |
 | `--log-file PATH` | `<data>/logs/gpuworks-server.log`；集群成员见下 | server 日志文件（连同轮转的各代） |
-| `--since DURATION` | `1h` | 收集最近这么久；给了 `--from`/`--to` 时忽略 |
+| `--since DURATION` | `24h` | 收集最近这么久；给了 `--from`/`--to` 时忽略 |
 | `--from T`、`--to T` | 无 | 时间范围（RFC 3339），两者都要给 |
 | `--deployments IDS` | 无 | 逗号分隔的部署 ID：收集其记录与实例日志 |
 | `--instances UUIDS` | 无 | 逗号分隔的实例 UUID：收集其日志 |
@@ -470,7 +470,7 @@ server 每次启动时，在读入推送状态之后、拉起任何插件之前�
 
 默认打印节点环境自检，可用 `--state DIR` 指定 Agent 目录：
 
-- 主机、CPU、内存、根分区容量及其文件系统类型（挂载标记：网络、noexec、只读、容器层）；节点详情里的「诊断」另含模型目录、udocker 目录、agent 目录等路径，并给出运行时初始化失败、`noexec` / 只读挂载、容器层数据的检查结果，见[排障](../how-to/troubleshooting.md#运行时初始化失败与容器节点的文件系统)；
+- 主机、CPU、内存、内存页大小与透明大页设置、`/dev/shm` 容量与挂载选项、根分区容量及其文件系统类型（挂载标记：网络、noexec、只读、容器层）；节点详情里的「诊断」另含模型目录、udocker 目录、agent 目录等路径，并给出运行时初始化失败、`noexec` / 只读挂载、容器层数据的检查结果，见[排障](../how-to/troubleshooting.md#运行时初始化失败与容器节点的文件系统)；
 - `docker`、`python3`、`dcgmi` 是否可用及版本；
 - GPU：厂商、驱动版本、每张卡的型号/显存/架构/NUMA/健康状态；
 - 运行时插件的检测结果、设备注入是否可规划；

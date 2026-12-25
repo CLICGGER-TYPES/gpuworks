@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -303,161 +304,190 @@ func (r *DiagnosticsRepo) SnapshotRecords(_ context.Context, scope diagnostics.S
 	return docs, depIDs, nil
 }
 
+// The bounds of what a scope suggestion reads: instances per state, and events.
+const (
+	suggestInstancesPerState = 500
+	suggestEvents            = 5000
+)
+
+// suggestFailureCodes are the events that say a deployment failed without
+// carrying the failure itself.
+var suggestFailureCodes = map[string]bool{
+	EventReplicaRebuilt:          true,
+	EventUnitRetryExhausted:      true,
+	EventDeploymentUnschedulable: true,
+}
+
 // SuggestScope recommends deployments and nodes to include in a new diagnostics
 // collection based on recent failures and active deployments since the given
 // timestamp. Recently failed deployments take precedence; when every deployment
-// is healthy, recently active or running deployments are chosen instead. Nodes
-// associated with the selected deployments come first, followed by other nodes
-// with recent deployment activity, bounded by maxNodes.
-func (r *DiagnosticsRepo) SuggestScope(_ context.Context, since time.Time, maxDeployments, maxNodes int) (diagnostics.SuggestedScope, error) {
+// is healthy, recently active or running deployments are chosen instead. The
+// deployments chosen have at most maxInstances instances together, which is
+// what one collection reads. Nodes associated with the selected deployments
+// come first, followed by other nodes with recent deployment activity, bounded
+// by maxNodes.
+func (r *DiagnosticsRepo) SuggestScope(ctx context.Context, since time.Time, maxInstances, maxNodes int) (diagnostics.SuggestedScope, error) {
 	if r == nil || r.st == nil {
 		return diagnostics.SuggestedScope{}, errNilDiagnosticsStore
 	}
-	if maxDeployments <= 0 {
-		maxDeployments = diagnostics.MaxBundleInstances
-	}
-	if maxNodes <= 0 {
-		maxNodes = diagnostics.MaxBundleNodes
-	}
+	db := acrossTenants(r.st.reader()).db.WithContext(ctx)
 
-	existingDeps := map[uint]bool{}
-	var depRows []Deployment
-	if err := acrossTenants(r.st.reader()).db.Select("id").Find(&depRows).Error; err != nil {
+	// Current instances, newest first within a state: each state is one range
+	// of its index, already in id order.
+	var instances []Instance
+	for _, state := range []string{proto.InstFailed, proto.InstStarting, proto.InstPulling, proto.InstPending, proto.InstRunning} {
+		var rows []Instance
+		if err := db.Select("deployment_id, node_id, state").Where("state = ?", state).
+			Order("id desc").Limit(suggestInstancesPerState).Find(&rows).Error; err != nil {
+			return diagnostics.SuggestedScope{}, err
+		}
+		instances = append(instances, rows...)
+	}
+	// Recent events, newest first: deployments whose failed instances were
+	// already rebuilt or removed, and the nodes they ran on.
+	// The ids the window can hold bound the read; the times decide.
+	window, err := r.st.ResolveEventWindow(EventWindow{Since: since})
+	if err != nil {
 		return diagnostics.SuggestedScope{}, err
 	}
-	for _, d := range depRows {
-		existingDeps[d.ID] = true
-	}
-	nodeUUIDByID := map[uint]string{}
-	existingNodes := map[string]bool{}
-	var nodeRows []Node
-	if err := r.st.reader().Select("id, uuid").Find(&nodeRows).Error; err == nil {
-		for _, n := range nodeRows {
-			nodeUUIDByID[n.ID] = n.UUID
-			existingNodes[n.UUID] = true
+	var events []InstanceEvent
+	if !window.empty {
+		if err := db.Select("deployment_id, node_uuid, code, data").Where("id >= ? AND created_at >= ?", window.ids.from, since.UTC()).
+			Order("id desc").Limit(suggestEvents).Find(&events).Error; err != nil {
+			return diagnostics.SuggestedScope{}, err
 		}
 	}
 
-	var (
-		failedDeps  []uint
-		activeDeps  []uint
-		depNodes    = map[uint][]string{}
-		recentNodes []string
-		seenFailed  = map[uint]bool{}
-		seenActive  = map[uint]bool{}
-		seenNode    = map[string]bool{}
-		addFailedDep = func(id uint) {
-			if id == 0 || !existingDeps[id] || seenFailed[id] {
-				return
-			}
-			seenFailed[id] = true
-			failedDeps = append(failedDeps, id)
-		}
-		addActiveDep = func(id uint) {
-			if id == 0 || !existingDeps[id] || seenActive[id] {
-				return
-			}
-			seenActive[id] = true
-			activeDeps = append(activeDeps, id)
-		}
-		addDepNode = func(depID uint, nodeUUID string) {
-			if depID == 0 || nodeUUID == "" || !existingNodes[nodeUUID] {
-				return
-			}
-			if !slices.Contains(depNodes[depID], nodeUUID) {
-				depNodes[depID] = append(depNodes[depID], nodeUUID)
-			}
-		}
-		addRecentNode = func(nodeUUID string) {
-			if nodeUUID == "" || !existingNodes[nodeUUID] || seenNode[nodeUUID] {
-				return
-			}
-			seenNode[nodeUUID] = true
-			recentNodes = append(recentNodes, nodeUUID)
-		}
-	)
-
-	// 1. Current instances (newest updated first): failed instances mark their
-	// deployments as failed; running/active ones provide the healthy fallback
-	// and active nodes.
-	var instances []Instance
-	if err := acrossTenants(r.st.reader()).db.
-		Select("deployment_id, node_id, state").
-		Where("state IN ?", []string{
-			proto.InstFailed, proto.InstStarting, proto.InstPulling,
-			proto.InstPending, proto.InstRunning,
-		}).
-		Order("updated_at desc").
-		Limit(500).
-		Find(&instances).Error; err != nil {
+	c := newScopeCandidates()
+	nodeIDs := map[uint]bool{}
+	for _, inst := range instances {
+		nodeIDs[inst.NodeID] = true
+	}
+	nodeUUIDByID, err := r.st.nodeUUIDsByID(ctx, slices.Collect(maps.Keys(nodeIDs)))
+	if err != nil {
 		return diagnostics.SuggestedScope{}, err
 	}
 	for _, inst := range instances {
-		nodeUUID := nodeUUIDByID[inst.NodeID]
-		addDepNode(inst.DeploymentID, nodeUUID)
-		addRecentNode(nodeUUID)
-		if inst.State == proto.InstFailed {
-			addFailedDep(inst.DeploymentID)
-		}
-		addActiveDep(inst.DeploymentID)
-	}
-
-	// 2. Recent events in [since, now] (newest first, bounded): capture
-	// deployments whose failed instances were already rebuilt/removed and the
-	// nodes where recent deployments ran.
-	var events []InstanceEvent
-	if err := acrossTenants(r.st.reader()).db.
-		Select("deployment_id, node_uuid, code, data").
-		Where("created_at >= ?", since).
-		Order("id desc").
-		Limit(snapshotEventsPerScope).
-		Find(&events).Error; err != nil {
-		return diagnostics.SuggestedScope{}, err
+		c.add(inst.DeploymentID, nodeUUIDByID[inst.NodeID], inst.State == proto.InstFailed)
 	}
 	for _, ev := range events {
-		addDepNode(ev.DeploymentID, ev.NodeUUID)
-		addRecentNode(ev.NodeUUID)
-		if ev.Code == "REPLICA_REBUILT" || strings.Contains(ev.Data, `"failure"`) {
-			addFailedDep(ev.DeploymentID)
-		}
-		if ev.DeploymentID > 0 {
-			addActiveDep(ev.DeploymentID)
-		}
+		c.add(ev.DeploymentID, ev.NodeUUID, suggestFailureCodes[ev.Code] || strings.Contains(ev.Data, `"`+eventFailureParam+`"`))
 	}
 
-	chosenDeps := make([]uint, 0, maxDeployments)
-	chosenFailed := make([]uint, 0, len(failedDeps))
-	if len(failedDeps) > 0 {
-		limit := min(len(failedDeps), maxDeployments)
-		chosenDeps = append(chosenDeps, failedDeps[:limit]...)
-		chosenFailed = append(chosenFailed, failedDeps[:limit]...)
-	} else {
-		limit := min(len(activeDeps), maxDeployments)
-		chosenDeps = append(chosenDeps, activeDeps[:limit]...)
+	// Events outlive their deployment and node: keep the ones that exist.
+	var deployments []uint
+	if err := db.Model(&Deployment{}).Where("id IN ?", c.active).Pluck("id", &deployments).Error; err != nil {
+		return diagnostics.SuggestedScope{}, err
+	}
+	var nodes []string
+	if err := r.st.reader().WithContext(ctx).Model(&Node{}).Where("uuid IN ?", c.nodes).Pluck("uuid", &nodes).Error; err != nil {
+		return diagnostics.SuggestedScope{}, err
+	}
+	var counts []struct {
+		DeploymentID uint
+		N            int
+	}
+	if err := db.Model(&Instance{}).Select("deployment_id, count(*) AS n").Where("deployment_id IN ?", deployments).
+		Group("deployment_id").Scan(&counts).Error; err != nil {
+		return diagnostics.SuggestedScope{}, err
+	}
+	instanceCount := make(map[uint]int, len(deployments))
+	for _, id := range deployments {
+		instanceCount[id] = 0
+	}
+	for _, row := range counts {
+		instanceCount[row.DeploymentID] = row.N
 	}
 
-	chosenNodes := make([]string, 0, maxNodes)
-	pickedNode := map[string]bool{}
-	pickNode := func(uuid string) {
-		if uuid == "" || pickedNode[uuid] || len(chosenNodes) >= maxNodes {
-			return
-		}
-		pickedNode[uuid] = true
-		chosenNodes = append(chosenNodes, uuid)
-	}
-	for _, depID := range chosenDeps {
-		for _, uuid := range depNodes[depID] {
-			pickNode(uuid)
-		}
-	}
-	for _, uuid := range recentNodes {
-		pickNode(uuid)
-	}
-
-	return diagnostics.SuggestedScope{
+	out := diagnostics.SuggestedScope{
 		WindowSeconds:       int(diagnostics.SuggestedScopeWindow.Seconds()),
-		DeploymentIDs:       chosenDeps,
-		FailedDeploymentIDs: chosenFailed,
-		NodeUUIDs:           chosenNodes,
-	}, nil
+		FailedDeploymentIDs: chooseDeployments(c.failed, instanceCount, maxInstances),
+	}
+	out.DeploymentIDs = out.FailedDeploymentIDs
+	if len(out.DeploymentIDs) == 0 {
+		out.DeploymentIDs = chooseDeployments(c.active, instanceCount, maxInstances)
+	}
+	existing := make(map[string]bool, len(nodes))
+	for _, uuid := range nodes {
+		existing[uuid] = true
+	}
+	var ordered []string
+	for _, id := range out.DeploymentIDs {
+		ordered = append(ordered, c.depNodes[id]...)
+	}
+	for _, uuid := range append(ordered, c.nodes...) {
+		if len(out.NodeUUIDs) >= maxNodes {
+			break
+		}
+		if existing[uuid] {
+			delete(existing, uuid)
+			out.NodeUUIDs = append(out.NodeUUIDs, uuid)
+		}
+	}
+	return out, nil
+}
+
+// scopeCandidates are the deployments and nodes a suggestion chooses from, in
+// the order they were first seen.
+type scopeCandidates struct {
+	failed, active []uint
+	nodes          []string
+	depNodes       map[uint][]string
+	seenFailed     map[uint]bool
+	seenActive     map[uint]bool
+	seenNode       map[string]bool
+}
+
+func newScopeCandidates() *scopeCandidates {
+	return &scopeCandidates{depNodes: map[uint][]string{}, seenFailed: map[uint]bool{}, seenActive: map[uint]bool{}, seenNode: map[string]bool{}}
+}
+
+func (c *scopeCandidates) add(deployment uint, node string, failed bool) {
+	if node != "" && !c.seenNode[node] {
+		c.seenNode[node] = true
+		c.nodes = append(c.nodes, node)
+	}
+	if deployment == 0 {
+		return
+	}
+	if !c.seenActive[deployment] {
+		c.seenActive[deployment] = true
+		c.active = append(c.active, deployment)
+	}
+	if failed && !c.seenFailed[deployment] {
+		c.seenFailed[deployment] = true
+		c.failed = append(c.failed, deployment)
+	}
+	if node != "" && !slices.Contains(c.depNodes[deployment], node) {
+		c.depNodes[deployment] = append(c.depNodes[deployment], node)
+	}
+}
+
+// chooseDeployments takes the candidates that exist (the ones instanceCount
+// has) in order, as many as fit in maxInstances; a deployment without an
+// instance row counts as one, for the removed instance its events name.
+func chooseDeployments(candidates []uint, instanceCount map[uint]int, maxInstances int) []uint {
+	var out []uint
+	left := maxInstances
+	for _, id := range candidates {
+		n, exists := instanceCount[id]
+		if n = max(n, 1); !exists || n > left {
+			continue
+		}
+		left -= n
+		out = append(out, id)
+	}
+	return out
+}
+
+func (s *Store) nodeUUIDsByID(ctx context.Context, ids []uint) (map[uint]string, error) {
+	var rows []Node
+	if err := s.reader().WithContext(ctx).Select("id, uuid").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[uint]string, len(rows))
+	for _, n := range rows {
+		out[n.ID] = n.UUID
+	}
+	return out, nil
 }

@@ -167,7 +167,7 @@ func TestBundleCollectsTheWindowRedactedAndSaysWhatItSkipped(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(m.stallDir(), stallIn), []byte("gpuworks stall report\nwaiting:\n  4s  log output\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(m.stallDir(), stallOld), []byte("gpuworks stall report\n"), 0o600)
 
-	b, err := m.StartBundle(context.Background(), BundleRequest{DeploymentIDs: []uint{7}, NodeUUIDs: []string{"n-run", "n-old", "n-pick"}, RequestedBy: "admin"})
+	b, err := m.StartBundle(context.Background(), BundleRequest{From: now.Add(-time.Hour), DeploymentIDs: []uint{7}, NodeUUIDs: []string{"n-run", "n-old", "n-pick"}, RequestedBy: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
