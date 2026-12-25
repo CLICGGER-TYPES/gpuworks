@@ -130,6 +130,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Outside.Marketplace.OnlineEnabled":        memberNone,
 	"Diagnostics.DebugStatus":                  memberNone,
 	"Diagnostics.ListBundles":                  memberNone, // asks the other control-plane members, no agent
+	"Diagnostics.SuggestScope":                 memberNone, // reads local/replicated store only
 	"Diagnostics.LocateBundle":                 memberNone, // asks the other control-plane members, no agent
 	"Diagnostics.OpenBundle":                   memberNone,
 	"Diagnostics.OpenKeptBundle":               memberNone, // streams from another control-plane member

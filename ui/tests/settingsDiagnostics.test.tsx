@@ -280,3 +280,74 @@ test("each card states what it does in one line and keeps the details behind the
     cleanup();
   }
 });
+
+test("pre-selects suggested deployments and nodes, allows clearing and restoring suggested scope, and warns on empty scope", async () => {
+  const api = stub({
+    bundles: () => ({
+      bundles: [],
+      limits: bundleLimits,
+      suggested_scope: {
+        window_seconds: 86400,
+        deployment_ids: [7],
+        failed_deployment_ids: [7],
+        node_uuids: ["n1"],
+      },
+    }),
+  });
+  const user = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
+  await user.click(screen.getByRole("button", { name: d.bundle.start }));
+  assert.ok(await screen.findByText(d.bundle.startConfirm));
+  await confirm(user);
+  await waitFor(() => assert.equal(api.bundleStarts.length, 1));
+  assert.deepEqual(api.bundleStarts[0].deployment_ids, [7]);
+  assert.deepEqual(api.bundleStarts[0].node_uuids, ["n1"]);
+
+  // Clearing selection shows the restore button, and confirming empty scope warns the user.
+  cleanup();
+  const user2 = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
+  await user2.click(screen.getByRole("button", { name: d.bundle.clearScope }));
+  const useSuggested = await screen.findByRole("button", { name: d.bundle.useSuggested });
+  await user2.click(screen.getByRole("button", { name: d.bundle.start }));
+  assert.ok(await screen.findByText(d.bundle.startConfirmEmpty));
+  await confirm(user2);
+  await waitFor(() => assert.equal(api.bundleStarts.length, 2));
+  assert.deepEqual(api.bundleStarts[1].deployment_ids, []);
+  assert.deepEqual(api.bundleStarts[1].node_uuids, []);
+
+  // Clicking "Use suggested deployments and nodes" restores the server-suggested scope.
+  await user2.click(useSuggested);
+  assert.ok(await screen.findByText(d.bundle.suggestedFailedHint.replace("{{hours}}", "24")));
+});
+
+test("shows compact scope counts in the table and folds large scopes in the expanded row", async () => {
+  const manyDeps = Array.from({ length: 10 }, (_, i) => i + 1);
+  const manyNodes = Array.from({ length: 9 }, (_, i) => `node-${i + 1}`);
+  stub({
+    bundles: () => ({
+      bundles: [
+        {
+          id: "b-empty", requested_by: "admin", created_at: "2026-11-02T10:00:00Z", from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z",
+          deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: false, state: "ready", size_bytes: 10, items: [],
+        },
+        {
+          id: "b-large", requested_by: "admin", created_at: "2026-11-02T10:05:00Z", from: "2026-11-02T09:05:00Z", to: "2026-11-02T10:05:00Z",
+          deployment_ids: manyDeps, instance_uuids: [], node_uuids: manyNodes, doctor: true, state: "ready", size_bytes: 2048, items: [],
+        },
+      ],
+      limits: bundleLimits,
+    }),
+  });
+  const user = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.scopeServerOnly));
+  assert.ok(screen.getByText(d.bundle.scopeCounts.replace("{{deployments}}", "10").replace("{{nodes}}", "9")));
+  const expandButtons = screen.getAllByRole("button", { name: /expand row/i });
+  await user.click(expandButtons[1]);
+  // Only first 6 items shown initially; remaining 4 deployments and 3 nodes folded behind toggles.
+  assert.ok(await screen.findByText(d.bundle.scopeShowMore.replace("{{count}}", "4")));
+  assert.ok(screen.getByText(d.bundle.scopeShowMore.replace("{{count}}", "3")));
+  assert.equal(screen.queryByText("#10"), null);
+  await user.click(screen.getByRole("button", { name: d.bundle.scopeShowMore.replace("{{count}}", "4") }));
+  assert.ok(await screen.findByText("#10"));
+});

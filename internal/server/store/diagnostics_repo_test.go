@@ -50,6 +50,9 @@ func TestDiagnosticsRepoNilSafety(t *testing.T) {
 	if _, err := nilRepo.EventInstances(1, time.Time{}, time.Time{}, 1); !errors.Is(err, errNilDiagnosticsStore) {
 		t.Fatalf("EventInstances on nil repo = %v, want errNilDiagnosticsStore", err)
 	}
+	if _, err := nilRepo.SuggestScope(ctx, time.Now().Add(-time.Hour), 10, 10); !errors.Is(err, errNilDiagnosticsStore) {
+		t.Fatalf("SuggestScope on nil repo = %v, want errNilDiagnosticsStore", err)
+	}
 	if _, _, err := nilRepo.SnapshotRecords(ctx, diagnostics.SnapshotScope{}); !errors.Is(err, errNilDiagnosticsStore) {
 		t.Fatalf("SnapshotRecords on nil repo = %v, want errNilDiagnosticsStore", err)
 	}
@@ -147,5 +150,65 @@ func TestDiagnosticsSnapshotKeepsTheLatestEventsAndTheModelFiles(t *testing.T) {
 	got, _ := docs["model_files"].(map[string][]ModelFile)
 	if len(got) != 2 || len(got["node-a"]) != 1 || got["node-a"][0].Message != "403 from the hub" || len(got["shared"]) != 1 || got["shared"][0].StorageID != 2 {
 		t.Fatalf("model files = %+v", got)
+	}
+}
+
+func TestDiagnosticsSuggestScopePrioritizesFailuresAndFallsBackToActive(t *testing.T) {
+	st := newTestStore(t)
+	tenant := st.InTenant(DefaultTenantID)
+	owner := timelineOwner(t, tenant)
+	depFail, err := tenant.CreateDeploymentWithRequirements(&Deployment{Name: "dep-fail", ServedName: "dep-fail", OwnerAccountID: owner}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	depHealthy, err := tenant.CreateDeploymentWithRequirements(&Deployment{Name: "dep-ok", ServedName: "dep-ok", OwnerAccountID: owner}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeA := &Node{UUID: "node-a", Hostname: "gpu-a"}
+	nodeB := &Node{UUID: "node-b", Hostname: "gpu-b"}
+	if err := st.DB().Create(nodeA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Create(nodeB).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// Healthy deployment has a running instance on node-b.
+	if err := st.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "inst-ok", DeploymentID: depHealthy.ID, NodeID: nodeB.ID, State: "running", CreatedAt: now.Add(-time.Hour), UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// When no failures exist, SuggestScope falls back to active deployments and their nodes.
+	repo := st.DiagnosticsRepo()
+	healthyScope, err := repo.SuggestScope(context.Background(), now.Add(-24*time.Hour), 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(healthyScope.DeploymentIDs, []uint{depHealthy.ID}) || len(healthyScope.FailedDeploymentIDs) != 0 || !slices.Equal(healthyScope.NodeUUIDs, []string{"node-b"}) {
+		t.Fatalf("healthy fallback scope = %+v", healthyScope)
+	}
+
+	// Add a recent failure event for depFail on node-a (even with no live instance row).
+	if err := st.DB().Create(&InstanceEvent{
+		DeploymentID: depFail.ID,
+		InstanceUUID: "inst-gone",
+		NodeUUID:     "node-a",
+		Kind:         "state",
+		Code:         "INSTANCE_STATUS_UPDATED",
+		Data:         `{"state":"failed","failure":{"code":"CONTAINER_EXITED"}}`,
+		CreatedAt:    now.Add(-10 * time.Minute),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	failScope, err := repo.SuggestScope(context.Background(), now.Add(-24*time.Hour), 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(failScope.DeploymentIDs, []uint{depFail.ID}) || !slices.Equal(failScope.FailedDeploymentIDs, []uint{depFail.ID}) {
+		t.Fatalf("failed scope deployments = %+v", failScope)
+	}
+	// Failed deployment's node comes first, followed by other recently active nodes.
+	if !slices.Equal(failScope.NodeUUIDs, []string{"node-a", "node-b"}) {
+		t.Fatalf("failed scope nodes = %v, want [node-a node-b]", failScope.NodeUUIDs)
 	}
 }

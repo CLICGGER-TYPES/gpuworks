@@ -205,6 +205,7 @@ func (i *nodeImages) presence(ctx context.Context, refs []string) []proto.ImageP
 		return i.batchPresence(ctx, log, d, batch, refs)
 	}
 	var images []proto.ImagePresence
+	presentCount := 0
 	for _, ref := range refs {
 		var present bool
 		var imageID string
@@ -219,8 +220,14 @@ func (i *nodeImages) presence(ctx context.Context, refs []string) []proto.ImageP
 			log.Warn("image presence inspection failed", "image", ref, "runtime", d.Name(), "err", err)
 			continue
 		}
+		if present {
+			presentCount++
+		}
 		i.seen.observe(ctx, log, d, ref, present)
 		images = append(images, proto.ImagePresence{ImageRef: ref, Present: present, ImageID: imageID, RuntimeSizeBytes: size})
+	}
+	if len(refs) > 1 {
+		log.Debug("checked catalog images", "runtime", d.Name(), "total", len(refs), "present", presentCount, "absent", len(images)-presentCount)
 	}
 	return images
 }

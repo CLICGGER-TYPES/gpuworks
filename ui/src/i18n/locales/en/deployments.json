@@ -481,6 +481,7 @@
   },
   "logExport": {
     "action": "Export logs",
+    "exportDiagnostics": "Export diagnostics bundle",
     "sinceInstance": "Since instance startup",
     "sinceDeployment": "Since deployment creation",
     "sinceAtMost": "{{since}} ({{days}} days at most)",

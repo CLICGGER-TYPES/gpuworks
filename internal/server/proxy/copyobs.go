@@ -31,11 +31,15 @@ const obsKey obsCtxKey = 0
 // logged exactly once when the upstream body is closed, so a single greppable
 // line names the layer that truncated.
 type copyObservation struct {
-	log       *slog.Logger
-	requestID string
-	method    string
-	path      string
-	started   time.Time
+	log             *slog.Logger
+	requestID       string
+	method          string
+	path            string
+	deploymentID    uint
+	instanceUUID    string
+	model           string
+	currentInstance func() string
+	started         time.Time
 
 	// declaredLen is the upstream Content-Length, or -1 when the response is
 	// chunked / has no declared length. status is the upstream status code.
@@ -160,11 +164,14 @@ func (o *copyObservation) finish(readErr error) {
 		"request_id", o.requestID,
 		"method", o.method,
 		"path", o.path,
+	}
+	attrs = append(attrs, o.targetAttrs()...)
+	attrs = append(attrs,
 		"upstream_status", o.status,
 		"declared_length", o.declaredLen,
 		"copied_bytes", written,
-		"duration_ms", duration.Seconds() * 1000,
-	}
+		"duration_ms", duration.Seconds()*1000,
+	)
 	if copyErr != nil {
 		attrs = append(attrs, "copy_error", copyErr.Error())
 	}
@@ -176,6 +183,32 @@ func (o *copyObservation) finish(readErr error) {
 		return
 	}
 	o.log.Debug("proxy response body copied", attrs...)
+}
+
+// targetAttrs returns structured deployment/instance/model log attributes for
+// correlating proxy upstream errors and body-copy records back to the routed
+// deployment and instance.
+func (o *copyObservation) targetAttrs() []any {
+	if o == nil {
+		return nil
+	}
+	var attrs []any
+	if o.deploymentID > 0 {
+		attrs = append(attrs, "deployment_id", o.deploymentID)
+	}
+	inst := o.instanceUUID
+	if o.currentInstance != nil {
+		if live := o.currentInstance(); live != "" {
+			inst = live
+		}
+	}
+	if inst != "" {
+		attrs = append(attrs, "instance_uuid", inst)
+	}
+	if o.model != "" {
+		attrs = append(attrs, "model", o.model)
+	}
+	return attrs
 }
 
 // countingResponseWriter counts bytes written to the client and captures the

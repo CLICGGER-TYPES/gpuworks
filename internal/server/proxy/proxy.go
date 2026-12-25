@@ -363,7 +363,11 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			attrs := []any{"request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err}
+			attrs := []any{"request_id", requestID(r), "method", r.Method, "path", r.URL.Path}
+			if ob, ok := r.Context().Value(obsKey).(*copyObservation); ok && ob != nil {
+				attrs = append(attrs, ob.targetAttrs()...)
+			}
+			attrs = append(attrs, "err", err)
 			if cause := messages.Cause(err); cause != nil {
 				// A cluster answer's text is fixed; what the database or
 				// the network said is logged here, never sent.

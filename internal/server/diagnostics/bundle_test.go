@@ -59,6 +59,9 @@ func (f *fakeSources) DeploymentStartup(id uint) (StartupRecords, error) { retur
 func (f *fakeSources) EventInstances(uint, time.Time, time.Time, int) ([]StartupInstance, error) {
 	return f.named, nil
 }
+func (f *fakeSources) SuggestScope(context.Context, time.Time, int, int) (SuggestedScope, error) {
+	return SuggestedScope{}, nil
+}
 
 func (f *fakeSources) Snapshot(_ context.Context, scope SnapshotScope) (map[string]any, error) {
 	return map[string]any{

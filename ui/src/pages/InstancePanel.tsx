@@ -33,7 +33,9 @@ import InstanceComputeNetworkView from "./InstanceComputeNetwork";
 import type { DistRank } from "./instanceGroups";
 import { shortImageID } from "./instanceImage";
 import { storageTypeLabel } from "../storageDisplay";
+import { DeploymentLogExportStatus } from "./DeploymentLogExport";
 import type { DeploymentLogExport } from "./useDeploymentLogExport";
+import { useIsAdmin } from "../components/useIsAdmin";
 
 // knownPhases are the instance phases with a label of their own.
 const knownPhases = new Set(["image_verify", "image_pull", "image_pull_retry", "image_extract", "container_unpack", "container_prepare",
@@ -65,6 +67,18 @@ export default function InstancePanel({ inst, readyModel, sleepable, params, ran
       buttonText={t("instance.diagnoseButton")} buttonType="tertiary" buttonSize="small" />
   );
   const navigate = useNavigate();
+  const isAdmin = useIsAdmin();
+  const exportDiagnostics = inst.state === "failed" && logExport && isAdmin && (
+    <ZeronButton
+      size="xs"
+      variant="tertiary"
+      loading={logExport.state.phase === "collecting"}
+      disabled={logExport.state.phase === "collecting"}
+      onClick={() => void logExport.start(null)}
+    >
+      {t("logExport.exportDiagnostics")}
+    </ZeronButton>
+  );
   const s = stateLabel(inst.state, tCommon);
   const launch = launchCommand(inst);
   const live = inst.state === "running" || inst.state === "starting" || inst.state === "optimizing";
@@ -137,6 +151,7 @@ export default function InstancePanel({ inst, readyModel, sleepable, params, ran
                     )}
                     {rank?.role === "follower" && <Typography.Text type="secondary">{t("replica.followerHint")}</Typography.Text>}
                     {!messageText && diagnosis}
+                    {!messageText && exportDiagnostics}
                   </Space>
                 </DeploymentInfoField>
                 {showNode && (
@@ -179,7 +194,17 @@ export default function InstancePanel({ inst, readyModel, sleepable, params, ran
                   <DeploymentInfoField label={t("instance.field.message")}>
                     <div className="min-w-0">
                       <Typography.Text type={inst.state === "failed" ? "danger" : undefined}>{messageText}</Typography.Text>
-                      {diagnosis && <>{" "}{diagnosis}</>}
+                      {(diagnosis || exportDiagnostics) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {diagnosis}
+                          {exportDiagnostics}
+                        </div>
+                      )}
+                      {exportDiagnostics && (
+                        <div className="mt-1 empty:hidden">
+                          <DeploymentLogExportStatus logExport={logExport} />
+                        </div>
+                      )}
                     </div>
                   </DeploymentInfoField>
                 )}

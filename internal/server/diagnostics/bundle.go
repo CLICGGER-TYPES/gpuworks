@@ -20,6 +20,9 @@ import (
 const (
 	DefaultBundleWindow = time.Hour
 	MaxBundleWindow     = 7 * 24 * time.Hour
+	// SuggestedScopeWindow is how far back the default scope suggestion looks
+	// for failed deployments and recently active nodes.
+	SuggestedScopeWindow = 24 * time.Hour
 	// BundleKeep is how long a finished collection stays for download.
 	BundleKeep = 7 * 24 * time.Hour
 	// MaxBundleInstances bounds the instances whose logs one collection
@@ -49,6 +52,9 @@ type Sources interface {
 	// EventInstances are the instances the deployment's events in the window
 	// name, the latest first and at most limit: the ones removed since too.
 	EventInstances(id uint, from, to time.Time, limit int) ([]StartupInstance, error)
+	// SuggestScope recommends deployments and nodes to collect based on recent
+	// failures and active deployments since the given time.
+	SuggestScope(ctx context.Context, since time.Time, maxDeployments, maxNodes int) (SuggestedScope, error)
 	// Snapshot is the related records, by document name.
 	Snapshot(ctx context.Context, scope SnapshotScope) (map[string]any, error)
 	// ServerLogFiles are the server's log file and its rotated generations.
@@ -66,6 +72,15 @@ type SnapshotScope struct {
 	DeploymentIDs []uint
 	InstanceUUIDs []string
 	NodeUUIDs     []string
+}
+
+// SuggestedScope is the server's recommended starting selection for a new
+// diagnostics collection.
+type SuggestedScope struct {
+	WindowSeconds       int
+	DeploymentIDs       []uint
+	FailedDeploymentIDs []uint
+	NodeUUIDs           []string
 }
 
 // BundleRequest starts a collection. A zero window is the last hour.
@@ -232,22 +247,60 @@ func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, e
 			map[string]any{"field": "window", "max": int(MaxBundleWindow.Seconds())})
 	}
 	instances := append([]string(nil), req.InstanceUUIDs...)
+	var historicalNodes []string
 	if len(req.DeploymentIDs) > 0 && !req.Startup {
 		more, err := m.sources.DeploymentInstances(req.DeploymentIDs)
 		if err != nil {
 			return nil, err
 		}
 		instances = append(instances, more...)
+		instances = sortedUnique(instances)
+		// Include removed instances named by events in the window (such as
+		// failed/rebuilt replicas whose container logs outlive the instance
+		// row), while keeping present instances first and respecting bounds.
+		present := make(map[string]bool, len(instances))
+		for _, u := range instances {
+			present[u] = true
+		}
+		for _, id := range req.DeploymentIDs {
+			named, err := m.sources.EventInstances(id, req.From, req.To, MaxBundleInstances)
+			if err != nil {
+				return nil, err
+			}
+			added := 0
+			for _, inst := range named {
+				if inst.NodeUUID != "" {
+					historicalNodes = append(historicalNodes, inst.NodeUUID)
+				}
+				if inst.UUID == "" || present[inst.UUID] {
+					continue
+				}
+				if added >= maxRemovedInstances || len(instances) >= MaxBundleInstances {
+					break
+				}
+				present[inst.UUID] = true
+				instances = append(instances, inst.UUID)
+				added++
+			}
+		}
 	}
 	instances = sortedUnique(instances)
 	nodes := sortedUnique(req.NodeUUIDs)
 	if len(nodes) == 0 {
-		// No node named: the nodes the chosen instances are on.
-		running, err := m.sources.InstanceNodes(instances)
-		if err != nil {
-			return nil, err
+		// No node named: the nodes the chosen instances (including removed
+		// historical ones from the window) are or were on.
+		var running []string
+		if len(instances) > 0 {
+			var err error
+			running, err = m.sources.InstanceNodes(instances)
+			if err != nil {
+				return nil, err
+			}
 		}
-		nodes = sortedUnique(running)
+		nodes = sortedUnique(append(running, historicalNodes...))
+		if len(nodes) > MaxBundleNodes {
+			nodes = nodes[:MaxBundleNodes]
+		}
 	}
 	if len(instances) > MaxBundleInstances || len(nodes) > MaxBundleNodes {
 		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "a collection reads at most 64 instances and 64 nodes",
@@ -456,6 +509,38 @@ func (m *Manager) readBundle(id string) (Bundle, bool) {
 		return Bundle{}, false
 	}
 	return b, true
+}
+
+// SuggestScope returns the server's recommended deployments and nodes for a
+// new diagnostics collection based on the last SuggestedScopeWindow.
+func (m *Manager) SuggestScope(ctx context.Context) SuggestedScope {
+	empty := SuggestedScope{
+		WindowSeconds:       int(SuggestedScopeWindow.Seconds()),
+		DeploymentIDs:       []uint{},
+		FailedDeploymentIDs: []uint{},
+		NodeUUIDs:           []string{},
+	}
+	if m == nil || m.sources == nil {
+		return empty
+	}
+	since := m.now().Add(-SuggestedScopeWindow)
+	got, err := m.sources.SuggestScope(ctx, since, MaxBundleInstances, MaxBundleNodes)
+	if err != nil {
+		return empty
+	}
+	if got.WindowSeconds <= 0 {
+		got.WindowSeconds = int(SuggestedScopeWindow.Seconds())
+	}
+	if got.DeploymentIDs == nil {
+		got.DeploymentIDs = []uint{}
+	}
+	if got.FailedDeploymentIDs == nil {
+		got.FailedDeploymentIDs = []uint{}
+	}
+	if got.NodeUUIDs == nil {
+		got.NodeUUIDs = []string{}
+	}
+	return got
 }
 
 // OpenBundle opens a ready collection's archive.

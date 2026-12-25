@@ -5,8 +5,10 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 )
 
@@ -299,4 +301,163 @@ func (r *DiagnosticsRepo) SnapshotRecords(_ context.Context, scope diagnostics.S
 		docs["settings"] = settings
 	}
 	return docs, depIDs, nil
+}
+
+// SuggestScope recommends deployments and nodes to include in a new diagnostics
+// collection based on recent failures and active deployments since the given
+// timestamp. Recently failed deployments take precedence; when every deployment
+// is healthy, recently active or running deployments are chosen instead. Nodes
+// associated with the selected deployments come first, followed by other nodes
+// with recent deployment activity, bounded by maxNodes.
+func (r *DiagnosticsRepo) SuggestScope(_ context.Context, since time.Time, maxDeployments, maxNodes int) (diagnostics.SuggestedScope, error) {
+	if r == nil || r.st == nil {
+		return diagnostics.SuggestedScope{}, errNilDiagnosticsStore
+	}
+	if maxDeployments <= 0 {
+		maxDeployments = diagnostics.MaxBundleInstances
+	}
+	if maxNodes <= 0 {
+		maxNodes = diagnostics.MaxBundleNodes
+	}
+
+	existingDeps := map[uint]bool{}
+	var depRows []Deployment
+	if err := acrossTenants(r.st.reader()).db.Select("id").Find(&depRows).Error; err != nil {
+		return diagnostics.SuggestedScope{}, err
+	}
+	for _, d := range depRows {
+		existingDeps[d.ID] = true
+	}
+	nodeUUIDByID := map[uint]string{}
+	existingNodes := map[string]bool{}
+	var nodeRows []Node
+	if err := r.st.reader().Select("id, uuid").Find(&nodeRows).Error; err == nil {
+		for _, n := range nodeRows {
+			nodeUUIDByID[n.ID] = n.UUID
+			existingNodes[n.UUID] = true
+		}
+	}
+
+	var (
+		failedDeps  []uint
+		activeDeps  []uint
+		depNodes    = map[uint][]string{}
+		recentNodes []string
+		seenFailed  = map[uint]bool{}
+		seenActive  = map[uint]bool{}
+		seenNode    = map[string]bool{}
+		addFailedDep = func(id uint) {
+			if id == 0 || !existingDeps[id] || seenFailed[id] {
+				return
+			}
+			seenFailed[id] = true
+			failedDeps = append(failedDeps, id)
+		}
+		addActiveDep = func(id uint) {
+			if id == 0 || !existingDeps[id] || seenActive[id] {
+				return
+			}
+			seenActive[id] = true
+			activeDeps = append(activeDeps, id)
+		}
+		addDepNode = func(depID uint, nodeUUID string) {
+			if depID == 0 || nodeUUID == "" || !existingNodes[nodeUUID] {
+				return
+			}
+			if !slices.Contains(depNodes[depID], nodeUUID) {
+				depNodes[depID] = append(depNodes[depID], nodeUUID)
+			}
+		}
+		addRecentNode = func(nodeUUID string) {
+			if nodeUUID == "" || !existingNodes[nodeUUID] || seenNode[nodeUUID] {
+				return
+			}
+			seenNode[nodeUUID] = true
+			recentNodes = append(recentNodes, nodeUUID)
+		}
+	)
+
+	// 1. Current instances (newest updated first): failed instances mark their
+	// deployments as failed; running/active ones provide the healthy fallback
+	// and active nodes.
+	var instances []Instance
+	if err := acrossTenants(r.st.reader()).db.
+		Select("deployment_id, node_id, state").
+		Where("state IN ?", []string{
+			proto.InstFailed, proto.InstStarting, proto.InstPulling,
+			proto.InstPending, proto.InstRunning,
+		}).
+		Order("updated_at desc").
+		Limit(500).
+		Find(&instances).Error; err != nil {
+		return diagnostics.SuggestedScope{}, err
+	}
+	for _, inst := range instances {
+		nodeUUID := nodeUUIDByID[inst.NodeID]
+		addDepNode(inst.DeploymentID, nodeUUID)
+		addRecentNode(nodeUUID)
+		if inst.State == proto.InstFailed {
+			addFailedDep(inst.DeploymentID)
+		}
+		addActiveDep(inst.DeploymentID)
+	}
+
+	// 2. Recent events in [since, now] (newest first, bounded): capture
+	// deployments whose failed instances were already rebuilt/removed and the
+	// nodes where recent deployments ran.
+	var events []InstanceEvent
+	if err := acrossTenants(r.st.reader()).db.
+		Select("deployment_id, node_uuid, code, data").
+		Where("created_at >= ?", since).
+		Order("id desc").
+		Limit(snapshotEventsPerScope).
+		Find(&events).Error; err != nil {
+		return diagnostics.SuggestedScope{}, err
+	}
+	for _, ev := range events {
+		addDepNode(ev.DeploymentID, ev.NodeUUID)
+		addRecentNode(ev.NodeUUID)
+		if ev.Code == "REPLICA_REBUILT" || strings.Contains(ev.Data, `"failure"`) {
+			addFailedDep(ev.DeploymentID)
+		}
+		if ev.DeploymentID > 0 {
+			addActiveDep(ev.DeploymentID)
+		}
+	}
+
+	chosenDeps := make([]uint, 0, maxDeployments)
+	chosenFailed := make([]uint, 0, len(failedDeps))
+	if len(failedDeps) > 0 {
+		limit := min(len(failedDeps), maxDeployments)
+		chosenDeps = append(chosenDeps, failedDeps[:limit]...)
+		chosenFailed = append(chosenFailed, failedDeps[:limit]...)
+	} else {
+		limit := min(len(activeDeps), maxDeployments)
+		chosenDeps = append(chosenDeps, activeDeps[:limit]...)
+	}
+
+	chosenNodes := make([]string, 0, maxNodes)
+	pickedNode := map[string]bool{}
+	pickNode := func(uuid string) {
+		if uuid == "" || pickedNode[uuid] || len(chosenNodes) >= maxNodes {
+			return
+		}
+		pickedNode[uuid] = true
+		chosenNodes = append(chosenNodes, uuid)
+	}
+	for _, depID := range chosenDeps {
+		for _, uuid := range depNodes[depID] {
+			pickNode(uuid)
+		}
+	}
+	for _, uuid := range recentNodes {
+		pickNode(uuid)
+	}
+
+	return diagnostics.SuggestedScope{
+		WindowSeconds:       int(diagnostics.SuggestedScopeWindow.Seconds()),
+		DeploymentIDs:       chosenDeps,
+		FailedDeploymentIDs: chosenFailed,
+		NodeUUIDs:           chosenNodes,
+	}, nil
 }

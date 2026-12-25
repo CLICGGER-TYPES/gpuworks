@@ -79,9 +79,21 @@ type DiagnosticsBundleStart struct {
 // collections are not listed. It is absent when every member answered,
 // and on a single server.
 type DiagnosticsBundles struct {
-	Bundles []DiagnosticsBundle      `json:"bundles"`
-	Limits  DiagnosticsBundlesLimits `json:"limits"`
+	Bundles        []DiagnosticsBundle        `json:"bundles"`
+	Limits         DiagnosticsBundlesLimits   `json:"limits"`
+	SuggestedScope *DiagnosticsSuggestedScope `json:"suggested_scope,omitempty"`
 	Coverage
+}
+
+// DiagnosticsSuggestedScope is the server's recommended default scope for a
+// new diagnostics collection: recently failed deployments first, falling back
+// to recently active deployments when all are healthy, plus their nodes and
+// recently active nodes within the collection limits.
+type DiagnosticsSuggestedScope struct {
+	WindowSeconds       int      `json:"window_seconds"`
+	DeploymentIDs       []uint   `json:"deployment_ids"`
+	FailedDeploymentIDs []uint   `json:"failed_deployment_ids"`
+	NodeUUIDs           []string `json:"node_uuids"`
 }
 
 // DiagnosticsBundlesLimits are the server's collection bounds.

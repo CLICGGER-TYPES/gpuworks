@@ -36,6 +36,10 @@ func (s RecordlessSources) EventInstances(uint, time.Time, time.Time, int) ([]St
 	return nil, s.Why
 }
 
+func (s RecordlessSources) SuggestScope(context.Context, time.Time, int, int) (SuggestedScope, error) {
+	return SuggestedScope{}, s.Why
+}
+
 func (s RecordlessSources) Snapshot(context.Context, SnapshotScope) (map[string]any, error) {
 	return nil, s.Why
 }

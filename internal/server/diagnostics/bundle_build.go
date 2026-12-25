@@ -26,6 +26,10 @@ import (
 // previous generation are 10 MiB each).
 const agentLogBytes = int64(24 << 20)
 
+// nodeExtraDiagBytes bounds each supplemental node diagnostics text file
+// (such as dmesg-hardware.log or accelerator-links.txt).
+const nodeExtraDiagBytes = int64(256 << 10)
+
 // doctorTimeout is how long a node's diagnosis may take (the server's own
 // wait for one, troubleshooting: agent caps it at 100 s).
 const doctorTimeout = 2*time.Minute + 10*time.Second
@@ -185,6 +189,7 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	redactedDocs := make(map[string]any, len(docs))
 	for _, name := range names {
 		doc := docs[name]
 		stage("db/"+name+".json", func(w io.Writer) (int64, bool, error) {
@@ -196,6 +201,7 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 			if err != nil {
 				return 0, false, err
 			}
+			redactedDocs[name] = redacted
 			raw, err := json.MarshalIndent(redacted, "", "  ")
 			if err != nil {
 				return 0, false, err
@@ -204,6 +210,14 @@ func (m *Manager) buildBundle(ctx context.Context, b Bundle) (Bundle, error) {
 			return int64(n), false, err
 		})
 	}
+
+	// Summary markdown built purely from the already-collected metadata,
+	// redacted records, and node doctor reports.
+	stage("summary.md", func(w io.Writer) (int64, bool, error) {
+		text := renderBundleSummary(b, redactedDocs, work)
+		n, err := io.WriteString(w, text)
+		return int64(n), false, err
+	})
 
 	sort.Slice(b.Items, func(i, j int) bool { return b.Items[i].Path < b.Items[j].Path })
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
@@ -340,6 +354,31 @@ func (m *Manager) collectNode(ctx context.Context, uuid string, sessions []strin
 			} else {
 				logs[1] = raw
 			}
+		case clean == "dmesg-hardware.log" || clean == "accelerator-links.txt":
+			local := filepath.Join(work, "nodes", uuid, clean)
+			if err := m.mkdirAll(filepath.Dir(local), 0o700); err != nil {
+				add(failedItem(name+"/"+clean, messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
+				continue
+			}
+			f, err := m.createFile(local)
+			if err != nil {
+				add(failedItem(name+"/"+clean, messages.CheckDiagnosticsItemStageFailed, err, 0), nil)
+				continue
+			}
+			n, copyErr := io.Copy(f, io.LimitReader(tr, nodeExtraDiagBytes))
+			closeErr := f.Close()
+			if copyErr == nil {
+				copyErr = closeErr
+			}
+			if copyErr != nil {
+				code := messages.CheckDiagnosticsItemReadFailed
+				if isStorageFullError(copyErr) {
+					code = messages.CheckDiagnosticsItemStageFailed
+				}
+				add(failedItem(name+"/"+clean, code, copyErr, n), nil)
+				continue
+			}
+			add(collectedItem(name+"/"+clean, n, false), &stagedEntry{name: name + "/" + clean, path: local})
 		case strings.HasPrefix(clean, "debug/") && !strings.Contains(clean[len("debug/"):], "/"):
 			local := filepath.Join(work, "nodes", uuid, filepath.FromSlash(clean))
 			if err := m.mkdirAll(filepath.Dir(local), 0o700); err != nil {

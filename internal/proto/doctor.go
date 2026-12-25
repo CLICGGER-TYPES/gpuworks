@@ -21,15 +21,26 @@ type DoctorReport struct {
 
 // DoctorHost is the host overview.
 type DoctorHost struct {
-	Hostname      string       `json:"hostname"`
-	OS            string       `json:"os"`
-	Arch          string       `json:"arch"`
-	Kernel        string       `json:"kernel"`
-	CPUModel      string       `json:"cpu_model"`
-	CPUCores      int          `json:"cpu_cores"`
-	MemTotalBytes int64        `json:"mem_total_bytes"`
-	MemAvailBytes int64        `json:"mem_avail_bytes"`
-	Disks         []DoctorDisk `json:"disks"`
+	Hostname        string       `json:"hostname"`
+	OS              string       `json:"os"`
+	Arch            string       `json:"arch"`
+	Kernel          string       `json:"kernel"`
+	CPUModel        string       `json:"cpu_model"`
+	CPUCores        int          `json:"cpu_cores"`
+	MemTotalBytes   int64        `json:"mem_total_bytes"`
+	MemAvailBytes   int64        `json:"mem_avail_bytes"`
+	PageSizeBytes   int          `json:"page_size_bytes,omitempty"`
+	THPEnabled      string       `json:"thp_enabled,omitempty"`
+	THPShmemEnabled string       `json:"thp_shmem_enabled,omitempty"`
+	Shm             *DoctorShm   `json:"shm,omitempty"`
+	Disks           []DoctorDisk `json:"disks"`
+}
+
+// DoctorShm describes /dev/shm capacity and mount options on Linux hosts.
+type DoctorShm struct {
+	TotalBytes   int64  `json:"total_bytes"`
+	AvailBytes   int64  `json:"avail_bytes"`
+	MountOptions string `json:"mount_options,omitempty"`
 }
 
 // DoctorDisk is the capacity of one filesystem path the node depends on.
