@@ -12,8 +12,11 @@ const userEvent = (await import("@testing-library/user-event")).default;
 const { MemoryRouter } = await import("react-router-dom");
 const { api } = await import("../src/api.ts");
 const { analyticsApi } = await import("../src/analyticsApi.ts");
+const { consoleManifestApi } = await import("../src/consoleManifest.ts");
+const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
 const { default: APIKeysPage } = await import("../src/pages/APIKeysPage.tsx");
 const k = locale.apikeys;
+const originalManifest = consoleManifestApi.manifest;
 const original = { apiKeys: api.apiKeys, platformTokens: api.platformTokens, createApiKey: api.createApiKey, revokeApiKey: api.revokeApiKey, setApiKeyScope: api.setApiKeyScope, deployments: api.deployments };
 const all = { all_deployments: true, deployments: [] };
 // The server's scope rule (PUT /apikeys/{prefix}/scope, POST /apikeys):
@@ -26,10 +29,13 @@ const deployments = [
   { id: 7, name: "qwen", served_name: "qwen-chat" },
   { id: 9, name: "llama", served_name: "llama" },
 ] as unknown as import("../src/api.ts").Deployment[];
-function setup(items: import("../src/api.ts").ApiKey[] = []) {
+function setup(items: import("../src/api.ts").ApiKey[] = [], actions: string[] | null = ["apikeys.read", "apikeys.manage"]) {
+  resetConsoleManifestForTest();
+  consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], ...(actions === null ? {} : { actions }) });
   let keyReads = 0;
+  let platformTokenReads = 0;
   api.apiKeys = async () => { keyReads++; return { items, total: items.length }; };
-  api.platformTokens = async () => ({ items: [], total: 0 });
+  api.platformTokens = async () => { platformTokenReads++; return { items: [], total: 0 }; };
   analyticsApi.keyUsage = async () => ({ items: [], time_zone: "UTC" });
   api.deployments = async () => ({ items: deployments, total: deployments.length });
   const created: string[] = [];
@@ -38,9 +44,15 @@ function setup(items: import("../src/api.ts").ApiKey[] = []) {
     return { key: "gw-ONE_TIME_SECRET", name };
   };
   render(<MemoryRouter><I18nextProvider i18n={i18n}><APIKeysPage /></I18nextProvider></MemoryRouter>);
-  return { created, user: userEvent.setup(), keyReads: () => keyReads };
+  return { created, user: userEvent.setup(), keyReads: () => keyReads, platformTokenReads: () => platformTokenReads };
 }
-afterEach(() => { cleanup(); Object.assign(api, original); analyticsApi.keyUsage = originalKeyUsage; });
+afterEach(() => {
+  cleanup();
+  Object.assign(api, original);
+  analyticsApi.keyUsage = originalKeyUsage;
+  consoleManifestApi.manifest = originalManifest;
+  resetConsoleManifestForTest();
+});
 after(() => closeChannels());
 
 test("legacy ownership explains explicit reissue without assigning historical keys to the current user", async () => {
@@ -56,7 +68,7 @@ test("legacy ownership explains explicit reissue without assigning historical ke
 
 test("inference usage example declares JSON while preserving its authentication and request body", async () => {
   setup();
-  const command = screen.getByText((_, element) => element?.tagName === "PRE" && !!element.textContent?.includes("/v1/chat/completions")).textContent ?? "";
+  const command = (await screen.findByText((_, element) => element?.tagName === "PRE" && !!element.textContent?.includes("/v1/chat/completions"))).textContent ?? "";
   assert.ok(command.startsWith(`curl ${window.location.origin}/v1/chat/completions`));
   assert.ok(command.includes('-H "Content-Type: application/json"'));
   assert.ok(command.includes('-H "Authorization: Bearer <key>"'));
@@ -67,7 +79,7 @@ test("inference usage example declares JSON while preserving its authentication 
 
 test("empty and whitespace inference token names do not mutate or reject outside the field", async () => {
   const { created, user } = setup();
-  await user.click(screen.getByRole("button", { name: k.create.button }));
+  await user.click(await screen.findByRole("button", { name: k.create.button }));
   const dialog = await screen.findByRole("dialog");
   for (const name of ["", "   "]) {
     const input = within(dialog).getByRole("textbox");
@@ -90,7 +102,7 @@ test("keyboard creation remains single-flight and preserves the API name value",
     await pending;
     return { key: "gw-ONE_TIME_SECRET", name };
   };
-  await user.click(screen.getByRole("button", { name: k.create.button }));
+  await user.click(await screen.findByRole("button", { name: k.create.button }));
   const dialog = await screen.findByRole("dialog");
   const input = within(dialog).getByRole("textbox");
   await user.type(input, "my-app");
@@ -104,7 +116,7 @@ test("keyboard creation remains single-flight and preserves the API name value",
 test("server refusal preserves the inference token draft and allows a corrected retry", async () => {
   const { user } = setup();
   api.createApiKey = async () => { throw new Error("database is read-only"); };
-  await user.click(screen.getByRole("button", { name: k.create.button }));
+  await user.click(await screen.findByRole("button", { name: k.create.button }));
   const dialog = await screen.findByRole("dialog");
   const input = within(dialog).getByRole("textbox");
   await user.type(input, "retained");
@@ -180,7 +192,7 @@ test("creating defaults to all services and a limited token needs at least one",
   const { user } = setup();
   const sent: unknown[] = [];
   api.createApiKey = async (name, scope) => { checkScope(scope); sent.push({ name, scope }); return { key: "gw-SCOPED_SECRET", name }; };
-  await user.click(screen.getByRole("button", { name: k.create.button }));
+  await user.click(await screen.findByRole("button", { name: k.create.button }));
   let dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByRole("textbox"), "everything");
   await user.click(within(dialog).getByRole("button", { name: k.actions.create }));
@@ -191,7 +203,7 @@ test("creating defaults to all services and a limited token needs at least one",
   setup();
   sent.length = 0;
   api.createApiKey = async (name, scope) => { checkScope(scope); sent.push({ name, scope }); return { key: "gw-SCOPED_SECRET", name }; };
-  await user.click(screen.getByRole("button", { name: k.create.button }));
+  await user.click(await screen.findByRole("button", { name: k.create.button }));
   dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByRole("textbox"), "limited");
   await user.click(within(dialog).getByRole("radio", { name: k.scope.some }));
@@ -240,7 +252,7 @@ test("editing a token's scope starts from its current one and saves the new one"
 test("a failed service list keeps all-services usable and says why the list is empty", async () => {
   const { user } = setup();
   api.deployments = async () => { throw new Error("list unavailable"); };
-  await user.click(screen.getByRole("button", { name: k.create.button }));
+  await user.click(await screen.findByRole("button", { name: k.create.button }));
   const dialog = await screen.findByRole("dialog");
   await user.click(within(dialog).getByRole("radio", { name: k.scope.some }));
   assert.ok(await within(dialog).findByText(/list unavailable/));
@@ -264,7 +276,7 @@ for (const closeWith of ["cancel", "Escape"] as const) {
       } else {
         fireEvent.keyDown(within(dialog).getByRole("textbox"), { key: "Escape", code: "Escape", keyCode: 27 });
       }
-      await user.click(screen.getByRole("button", { name: k.create.button }));
+      await user.click(await screen.findByRole("button", { name: k.create.button }));
       const reopened = await screen.findByRole("dialog");
       assert.equal((within(reopened).getByRole("textbox") as HTMLInputElement).value, "");
       assert.ok(within(reopened).queryByText(k.create.nameRequired) === null, "name validation is cleared");
@@ -276,37 +288,44 @@ for (const closeWith of ["cancel", "Escape"] as const) {
 }
 
 test("a viewer the manifest lists no apikeys.read to sees only the platform tokens, and the keys are never read", async () => {
-  const manifestModule = await import("../src/consoleManifest.ts");
-  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
-  const originalManifest = manifestModule.consoleManifestApi.manifest;
-  try {
-    for (const c of [
-      { actions: ["platform_tokens.manage"], keys: false },
-      { actions: ["apikeys.read", "platform_tokens.manage"], keys: true },
-    ]) {
-      resetConsoleManifestForTest();
-      manifestModule.consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions: c.actions });
-      const { keyReads } = setup();
-      assert.ok(await screen.findByText(k.platform.title));
-      if (c.keys) {
-        assert.ok(await screen.findByText(k.gateway.title), "the inference tokens show with apikeys.read");
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        assert.ok(screen.queryByText(k.gateway.title) === null, "no inference tokens without apikeys.read");
-        assert.equal(keyReads(), 0, "the keys are not read, not even before the manifest answers");
-      }
-      cleanup();
+  for (const c of [
+    { actions: ["platform_tokens.manage"], keys: false },
+    { actions: ["apikeys.read", "platform_tokens.manage"], keys: true },
+  ]) {
+    const { keyReads, platformTokenReads } = setup([], c.actions);
+    assert.equal(keyReads(), 0, "inference keys wait for the manifest");
+    assert.equal(platformTokenReads(), 0, "platform tokens wait for the manifest");
+    assert.equal(screen.queryByRole("button", { name: k.platform.create }), null);
+    assert.ok(await screen.findByText(k.platform.title));
+    assert.ok(platformTokenReads() > 0, "platform tokens load only when platform_tokens.manage is granted");
+    if (c.keys) {
+      assert.ok(await screen.findByText(k.gateway.title), "the inference tokens show with apikeys.read");
+    } else {
+      assert.ok(screen.queryByText(k.gateway.title) === null, "no inference tokens without apikeys.read");
+      assert.equal(keyReads(), 0, "the keys are not read, not even before the manifest answers");
+      assert.ok(screen.getByRole("button", { name: k.platform.create }), "platform token controls remain available independently");
     }
-  } finally {
-    manifestModule.consoleManifestApi.manifest = originalManifest;
-    resetConsoleManifestForTest();
+    cleanup();
+  }
+});
+
+test("read-only and unlisted actions hide inference writes and do not load platform tokens", async () => {
+  const item = { name: "svc", prefix: "gw-svc000000", user_id: 7, created_at: "2026-12-01T00:00:00Z", ...all };
+  for (const actions of [["apikeys.read"], ["apikeys.read", "apikeys.manage_all"], null]) {
+    const { platformTokenReads } = setup([item], actions);
+    assert.equal(screen.queryByRole("button", { name: k.create.button }), null, "no writes while pending");
+    assert.ok(await screen.findByText("gw-svc000000"), "read access still shows the key");
+    assert.equal(screen.queryByRole("columnheader", { name: i18n.t("common:resourceTable.actions") }), null);
+    assert.equal(screen.queryByText(k.platform.title), null);
+    assert.equal(screen.queryByRole("button", { name: k.create.button }), null);
+    assert.equal(screen.queryByRole("button", { name: i18n.t("apikeys:scope.editAria", { name: "svc" }) }), null);
+    assert.equal(screen.queryByRole("button", { name: k.actions.revoke }), null);
+    assert.equal(platformTokenReads(), 0, "platform token requests require platform_tokens.manage");
+    cleanup();
   }
 });
 
 test("a tenant's administrator manages keys without the priority control or a link to Usage analytics, and the classes are never read", async () => {
-  const { consoleManifestApi } = await import("../src/consoleManifest.ts");
-  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
-  const originalManifest = consoleManifestApi.manifest;
   const originalClasses = api.priorityClasses;
   const tenantActions = ["apikeys.read", "apikeys.manage", "apikeys.manage_all", "usage.read_keys", "platform_tokens.manage"];
   const edit = i18n.t("apikeys:priority.editAria", { name: "svc" });
@@ -315,19 +334,20 @@ test("a tenant's administrator manages keys without the priority control or a li
     for (const c of [
       { actions: tenantActions, platform: false },
       { actions: [...tenantActions, "usage.read", "priority_classes.read", "priority_classes.assign"], platform: true },
+      { actions: ["apikeys.read", "usage.read", "priority_classes.read", "priority_classes.assign"], platform: true },
     ]) {
-      resetConsoleManifestForTest();
-      consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions: c.actions });
       let classReads = 0;
       api.priorityClasses = async () => {
         classReads++;
         return { items: [], min_value: -100, max_value: 100, policies: ["within_ceiling"], default_policy: "within_ceiling", ceiling_policies: ["within_ceiling"] };
       };
-      setup([{ name: "svc", prefix: "gw-svc000000", user_id: 7, created_at: "2026-12-01T00:00:00Z", ...all, priority: { class: "", ceiling: "", policy: "within_ceiling" } }]);
+      setup([{ name: "svc", prefix: "gw-svc000000", user_id: 7, created_at: "2026-12-01T00:00:00Z", ...all, priority: { class: "", ceiling: "", policy: "within_ceiling" } }], c.actions);
       analyticsApi.keyUsage = async () => ({ items: [{ prefix: "gw-svc000000", today: counts, last_7_days: counts }], time_zone: "UTC" });
       assert.ok(await screen.findByText("gw-svc000000"));
-      assert.ok(screen.getByRole("button", { name: k.create.button }), "keys are created");
-      assert.ok(screen.getByRole("button", { name: i18n.t("apikeys:scope.editAria", { name: "svc" }) }), "and scoped");
+      const managesKeys = c.actions.includes("apikeys.manage");
+      assert.equal(!!screen.queryByRole("button", { name: k.create.button }), managesKeys);
+      assert.equal(!!screen.queryByRole("button", { name: i18n.t("apikeys:scope.editAria", { name: "svc" }) }), managesKeys);
+      assert.equal(!!screen.queryByRole("button", { name: k.actions.revoke }), managesKeys);
       assert.equal((await screen.findAllByText("42")).length, 2, "both periods' tokens show");
       if (c.platform) {
         assert.ok(await screen.findByRole("button", { name: edit }));
@@ -341,8 +361,6 @@ test("a tenant's administrator manages keys without the priority control or a li
       cleanup();
     }
   } finally {
-    consoleManifestApi.manifest = originalManifest;
     api.priorityClasses = originalClasses;
-    resetConsoleManifestForTest();
   }
 });
